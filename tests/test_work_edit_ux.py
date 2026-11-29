@@ -1,0 +1,226 @@
+"""แก่งคอย work rows on the check page, the owner of 29 Nov 2026 on page 15 (SB-KK022 วิน เตีย: trip sheet 27 วัน / 9,175, the summary
+page 7 read 24 วัน / 9,195): "field name not aligned. no place for me to edit total when its a reading error like this. 9175 is correct".
+
+1. The work table is an aligned grid: its header and every row are laid on the same column template (static/inboxcheck.js
+   ICK_WORK_GRID, app.css .ick-wk-r), ถูกแล้ว / ลบ in the row's own last column; every figure (วัน / OT / ค่าเที่ยว) a plain number box.
+2. A row that disagrees with the other paper says so right there, per differing field, and puts it right: ใช้ของใบนี้ ... ที่หน้า 7 ด้วย /
+   ใช้ของหน้า 7 ... ที่ใบนี้ (a fix of the OTHER page's row -- found by the person's code on the server, inbox.get work_pages[n].other,
+   never a row number guessed), แก้หน้า 7 (that row's figures typed in place), เปิดหน้า 7. The same from the summary's side.
+3. The fixes go through the one save (line_edits.work, app/inbox_ai.clean_work_edits); saved, the pay page's amber is gone.
+
+Fakes only -- never the live database, never a paid read."""
+import json
+
+import pytest
+
+from app import inbox, inbox_ai
+from app import payroll as pw
+from tests.test_advance_row_edits import FID
+from tests.test_inbox import _client, db, fake_reader, readers  # noqa: F401 -- db / readers: the engine's in-memory inbox_files
+from tests.test_inbox_ai import VEH
+from tests.test_inbox_check_page import NODE, run
+from tests.test_payroll import MONTH, TODAY, one, rate, rule, src
+from tests.test_payroll_kk_forfeit import kk, kk_file, kk_page, trip_page
+
+# page 7: the summary -- SB-KK022 is its SECOND row (index 1), so a copy that guessed "row 0" would fix the wrong man
+SUMMARY = kk_page([("SB-KK016", "นายโม เด", "31", "", "7458", "", False), ("SB-KK022", "วิน เตีย", "24", "", "9195", "", False)])
+SHEET = trip_page(15, "022", "วิน เตีย", "27", "9175", bonus="yes")
+OTHER = trip_page(12, "016", "ไม", "31", "7458", bonus="yes")                 # agrees with the summary
+
+
+def pages():
+    return json.loads(json.dumps([SUMMARY, OTHER, SHEET]))
+
+
+def view_of(work=None):
+    pv = {"half": "end", "ai_pages": pages(), "branch": "แก่งคอย", **({"line_edits": {"work": work}} if work else {})}
+    return pw.work_pages_view(pv, ["แก่งคอย"])
+
+
+def pay(work=None):
+    people = [kk("SB-KK016", "โม เด", nickname="ไม"), kk("SB-KK022", "วิน เตีย")]
+    rules = [rule("SB-KK016", "KK-DRV", bonus=True), rule("SB-KK022", "KK-DRV", bonus=True)]
+    f = {**kk_file(*pages()), **({"work_edits": work} if work else {})}
+    return pw.build(src(employees=people, rules=rules, rates=[rate(p["id"], 440) for p in people], advance_files=[f]), MONTH, TODAY)
+
+
+def test_the_server_says_where_the_same_person_is_on_the_other_paper():
+    v = view_of()
+    assert v["15"]["other"] == {"0": {"n": 7, "key": "1", "say": "บันทึกการทำงาน"}} and v["15"]["differ"] == {"0": True}
+    assert v["7"]["other"] == {"0": {"n": 12, "key": "0", "say": "ใบลงเวลา"}, "1": {"n": 15, "key": "0", "say": "ใบลงเวลา"}}
+    assert v["7"]["differ"] == {"0": False, "1": True}
+    # by the code AS SAVED: page 15 fixed to 016 points at the summary's first row; a row added on the summary is found by its id
+    moved = view_of({"15": {"edits": {"0": {"code": "016"}}, "added": []}})
+    assert moved["15"]["other"]["0"]["key"] == "0"
+    added = view_of({"7": {"edits": {"1": {"delete": True}}, "added": [{"id": "w1", "code": "SB-KK022", "name": "", "days": 27.0, "ot": "",
+                                                                         "trip": 9175.0, "note": "", "bonus": ""}]}})
+    assert added["15"]["other"]["0"] == {"n": 7, "key": "+w1", "say": "บันทึกการทำงาน"} and added["15"]["differ"]["0"] is False
+    # nobody on the other paper: no place to copy to
+    alone = pw.work_pages_view({"half": "end", "ai_pages": [json.loads(json.dumps(SHEET))]}, ["แก่งคอย"])
+    assert alone["15"]["other"] == {} and alone["15"]["compare"] == {"0": "ไม่มีในบันทึกการทำงาน"}
+    # another branch's file: the sheet is not used, nothing offered
+    assert pw.work_pages_view({"half": "end", "ai_pages": pages()}, ["สระบุรี"])["15"]["other"] == {}
+
+
+# --------------------------------------------------------------------------------------------- the check page (static/inboxcheck.js, in Node)
+@pytest.fixture
+def data():
+    if NODE is None:
+        pytest.skip("Node is not installed")
+    pv = {"half": "end", "ai_pages": pages(), "branch": "แก่งคอย"}
+    return {"preview": pv, "accounts": [], "vehicles": VEH, "work_pages": json.loads(json.dumps(pw.work_pages_view(pv, ["แก่งคอย"])))}
+
+
+STAND_IN = """
+  const made = [];
+  globalThis.el = (tag, attrs, ...kids) => { const n = { tag, attrs: attrs || {}, kids: kids.flat().filter((k) => k != null && k !== false),
+    className: (attrs || {}).class || "", classList: { toggle() {} }, addEventListener() {}, set textContent(t) { this._t = t; },
+    get textContent() { return this._t; } };
+    made.push(n); return n; };
+  globalThis.document = { querySelector: () => null };
+  globalThis.ickRepaint = () => {};
+  globalThis.fill = (box, ...k) => { box.kids = k.filter(Boolean); };
+  const words = (n) => typeof n === "string" ? n : !n || n.hidden ? "" : [n.attrs.text || "", n._t || "", ...(n.kids || []).map(words)].join(" ");
+  const find = (n, pred, out = []) => { if (n && typeof n === "object") { if (pred(n)) out.push(n); for (const k of n.kids || []) find(k, pred, out); } return out; };
+  const cls = (n) => String(n.className || n.attrs.class || "");
+  ick.f = DATA; ick.saved = ickCopy(DATA.preview.line_edits); ick.draft = ickCopy(ick.saved); ick.editable = true;
+"""
+
+
+def test_the_header_and_every_row_share_one_column_template(data, tmp_path):
+    got = run("(() => {" + STAND_IN + """
+      const out = {};
+      for (const n of [7, 15]) {
+        const card = ickWorkEl({ n, image: true });
+        const rows = find(card, (x) => cls(x).split(" ").includes("ick-wk-r"));
+        const cellsOf = (r) => r.kids.filter((k) => cls(k).split(" ").includes("c"));
+        out[n] = { templates: [...new Set(rows.map((r) => r.attrs.style))], head: rows[0].kids.map((k) => k.attrs.text),
+          counts: rows.map((r) => cellsOf(r).length), fields: rows.slice(1).map((r) => cellsOf(r).map((c) => cls(c).split(" ")[1])),
+          numbers: rows.slice(1).map((r) => cellsOf(r).filter((c) => /c-(days|ot|trip)\\b/.test(cls(c))).map((c) => c.kids.filter((k) => k.tag === "input" && k.attrs.inputmode === "decimal").length)),
+          ok: rows.slice(1).map((r) => words(cellsOf(r).find((c) => cls(c).includes("c-act")))) };
+      }
+      out.grid = ICK_WORK_GRID;
+      return out;
+    })()""", data, tmp_path)
+    for n, kind in ((7, "table"), (15, "trip")):
+        g = got[str(n)]
+        cols = got["grid"][kind]
+        assert g["templates"] == ["--wk-cols: " + " ".join(c[2] for c in cols)], n        # header and rows: the very same template
+        assert g["head"] == [c[1] for c in cols] and set(g["counts"]) == {len(cols)}
+        assert all(f == [f"c-{c[0]}" for c in cols] for f in g["fields"])                  # each cell in its own column, in order
+        assert all(x == [1, 1, 1] for x in g["numbers"])                                   # วัน / OT / ค่าเที่ยว: a number box each
+        assert all("ถูกแล้ว" in t and "ลบ" in t for t in g["ok"])                         # ถูกแล้ว on every row, in the row
+    assert got["grid"]["trip"][-1][0] == got["grid"]["table"][-1][0] == "act"
+
+
+def test_the_mismatch_note_offers_both_ways_and_the_other_pages_editor(data, tmp_path):
+    got = run("(() => {" + STAND_IN + """
+      const note = (n, key) => { const card = ickWorkEl({ n, image: true });
+        const row = find(card, (x) => x.attrs["data-work-key"] === `${n}:${key}`)[0];
+        return words(find(row, (x) => cls(x).startsWith("ick-wk-x"))[0]); };
+      const out = { sheet: note(15, "0"), summary: note(7, "1"), fine: note(7, "0") };
+      ick.workOpen = new Set(["15:0"]);
+      const card = ickWorkEl({ n: 15, image: true });
+      out.editor = find(card, (x) => cls(x) === "ick-wk-ed").map(words);
+      out.boxes = find(card, (x) => x.tag === "input" && /หน้า 7$/.test(x.attrs["aria-label"] || "")).map((x) => [x.attrs["aria-label"], x.attrs.value]);
+      ick.f = { ...DATA, can_edit_rows: false };
+      out.ro = note(15, "0");
+      return out;
+    })()""", data, tmp_path)
+    s = got["sheet"]
+    assert "ไม่ตรงกับ บันทึกการทำงาน หน้า 7 อ่านได้ 24 วัน · ค่าเที่ยว 9,195 · ใบนี้: 27 วัน · ค่าเที่ยว 9,175" in s
+    assert "ใช้ของใบนี้ (27 วัน · ค่าเที่ยว 9,175) ที่หน้า 7 ด้วย" in s and "ใช้ของหน้า 7 (24 วัน · ค่าเที่ยว 9,195) ที่ใบนี้" in s
+    assert "แก้หน้า 7" in s and "เปิดหน้า 7" in s
+    m = got["summary"]
+    assert "ไม่ตรงกับ ใบลงเวลา หน้า 15 อ่านได้ 27 วัน · ค่าเที่ยว 9,175 · แถวนี้: 24 วัน · ค่าเที่ยว 9,195" in m
+    assert "ใช้ของแถวนี้ (24 วัน · ค่าเที่ยว 9,195) ที่ใบลงเวลา หน้า 15 ด้วย" in m and "ใช้ของใบลงเวลา หน้า 15 (27 วัน · ค่าเที่ยว 9,175) ที่แถวนี้" in m
+    assert "ตรงกับใบลงเวลา หน้า 12" in got["fine"] and "ใช้ของ" not in got["fine"]
+    assert got["boxes"] == [["วัน บันทึกการทำงาน หน้า 7", "24"], ["ค่าเที่ยว บันทึกการทำงาน หน้า 7", "9195"], ["OT ชม. บันทึกการทำงาน หน้า 7", ""]]
+    assert "บันทึกการทำงาน หน้า 7 (วิน เตีย):" in got["editor"][0]
+    # who may not fix pay sees what differs and the page link, no buttons
+    assert "อ่านได้ 24 วัน" in got["ro"] and "ใช้ของ" not in got["ro"] and "แก้หน้า 7" not in got["ro"] and "เปิดหน้า 7" in got["ro"]
+
+
+def test_copying_across_writes_the_other_pages_row_by_the_persons_code(data, tmp_path):
+    got = run("(() => {" + STAND_IN + """
+      const view = (n) => ickWorkView(n, ickWorkOf(DATA, n), ick.draft);
+      const out = {};
+      out.copied = ickWorkAcross(15, view(15)[0], true);                    // ใช้ของใบนี้ ... ที่หน้า 7 ด้วย
+      out.there = ickPayload(ick.draft).work;
+      out.after = ickWorkOther(15, view(15)[0]);
+      out.after = { fields: out.after.fields, pending: out.after.pending };
+      out.n = ickCount(ick.saved, ick.draft);
+      out.again = ickWorkAcross(15, view(15)[0], true);                     // they agree now: nothing to copy
+      ick.draft = ickCopy(ick.saved);
+      ickWorkAcross(15, view(15)[0], false);                                // ใช้ของหน้า 7 ... ที่ใบนี้
+      out.here = ickPayload(ick.draft).work;
+      ick.draft = ickCopy(ick.saved);
+      ickWorkAcross(7, view(7)[1], false);                                  // from the summary's side: ใช้ของใบลงเวลา หน้า 15 ที่แถวนี้
+      out.fromSummary = ickPayload(ick.draft).work;
+      ick.draft = ickCopy(ick.saved);
+      const o = ickWorkOther(15, view(15)[0]);                              // แก้หน้า 7: typed in place, onto that row
+      ickWorkSet(o.n, o.view, "trip", "9,175");
+      out.typed = ickPayload(ick.draft).work;
+      out.typedFields = ickWorkOther(15, view(15)[0]).fields;
+      ickWorkSet(o.n, ickWorkOther(15, view(15)[0]).view, "trip", "9195");   // typed back: no fix left
+      out.back = ickPayload(ick.draft).work || {};
+      // a code being retyped: the server's match is of the saved code -- nothing offered until it is saved
+      ickWorkSet(15, view(15)[0], "code", "016");
+      out.retyped = ickWorkOther(15, view(15)[0]);
+      return out;
+    })()""", data, tmp_path)
+    assert got["copied"] == ["days", "trip"]
+    assert got["there"] == {"7": {"edits": {"1": {"days": 27, "trip": 9175}}, "added": []}}           # row 1: SB-KK022's, not row 0
+    assert got["after"] == {"fields": [], "pending": True} and got["n"] == 1 and got["again"] == []
+    assert got["here"] == {"15": {"edits": {"0": {"days": 24, "trip": 9195}}, "added": []}}
+    assert got["fromSummary"] == got["there"]
+    assert got["typed"] == {"7": {"edits": {"1": {"trip": "9,175"}}, "added": []}} and got["typedFields"] == ["days"]
+    assert got["back"] == {} and got["retyped"] is None
+    # what the page sends is what the save accepts
+    pv = {"ai_pages": pages()}
+    assert inbox_ai.clean_work_edits(pv, got["there"]) == {"7": {"edits": {"1": {"days": 27.0, "trip": 9175.0}}, "added": []}}
+
+
+def test_the_sheets_figures_copied_to_the_summary_clear_the_pay_pages_amber():
+    before = one(pay(), "SB-KK022")["cells"]
+    assert (before["days"]["state"], before["trip"]["state"]) == ("carry", "carry")
+    assert "ไม่ตรงกัน: ใบลงเวลา หน้า 15: 9,175 · บันทึกการทำงาน หน้า 7: 9,195 (ใช้ใบลงเวลา)" in before["trip"]["note"]
+    fix = inbox_ai.clean_work_edits({"ai_pages": pages()}, {"7": {"edits": {"1": {"days": 27, "trip": 9175}}, "added": []}})
+    after = one(pay(fix), "SB-KK022")["cells"]
+    assert (after["days"]["state"], after["days"]["value"], after["trip"]["state"], after["trip"]["value"]) == ("ok", 27, "ok", 9175)
+    assert "ตรงกับบันทึกการทำงาน (เอกสาร 340 หน้า 7)" in after["trip"]["note"] and "ไม่ตรง" not in after["trip"]["note"]
+    assert one(pay(fix), "SB-KK016")["cells"]["trip"]["state"] == "ok"                 # the first row untouched
+    assert view_of(fix)["15"]["differ"] == {"0": False} and view_of(fix)["7"]["differ"]["1"] is False
+
+
+# --------------------------------------------------------------------------------------------- the one save, end to end
+@pytest.fixture
+def engine(monkeypatch, db, readers):
+    monkeypatch.setattr(inbox_ai, "_vehicles", lambda: VEH)
+    monkeypatch.setattr(inbox_ai, "_cash_fuel_lines", lambda m, b, h: [])
+    monkeypatch.setattr(inbox_ai, "_earlier_docs", lambda *a: [])
+    readers.append(fake_reader("scan", 0, log=[]))
+
+
+def test_a_copy_saved_once_is_on_both_papers_and_the_pay_page_forgets(db, engine, monkeypatch):
+    from app import supabase
+    monkeypatch.setattr(supabase, "configured", lambda: False)
+    rs = [{**SUMMARY, "n": 7, "summary": "บันทึกการทำงาน", "branch_hints": ["แก่งคอย"]}, {**SHEET, "n": 8, "summary": "ใบลงเวลา", "branch_hints": ["แก่งคอย"]}]
+    pv = inbox_ai.from_pages(json.loads(json.dumps(rs)), "สิ้นเดือน.pdf", {})
+    db.rows[FID] = {"id": FID, "file_name": "สิ้นเดือน.pdf", "kind": "scan", "status": "read", "storage_path": f"inbox/{FID}.pdf",
+                    "mime_type": "application/pdf", "batches": [], "choices": {}, "branches": ["แก่งคอย"], "_t": 0, "sha256": "s",
+                    "ai_usage": {"model": "m", "calls": 8, "input_tokens": 8000, "output_tokens": 1600}, "month": "2026-11", "half": "end",
+                    "preview": json.loads(json.dumps({**pv, "half": "end"}))}
+    got = inbox.get(FID)                                                     # GET: reads only
+    assert got["work_pages"]["8"]["other"] == {"0": {"n": 7, "key": "1", "say": "บันทึกการทำงาน"}} and got["work_pages"]["8"]["differ"]["0"]
+    assert "line_edits" not in db.rows[FID]["preview"]
+    pw._answers["x"] = "old"
+    out = inbox.save_edits(FID, {"edits": {}, "added": [], "work": {"7": {"edits": {"1": {"days": 27, "trip": 9175}}, "added": []}}},
+                           version=got["edits_version"])
+    assert "x" not in pw._answers                                            # the pay page reads it at once
+    assert out["work_pages"]["8"]["differ"] == {"0": False} and out["work_pages"]["7"]["differ"]["1"] is False
+    assert db.rows[FID]["preview"]["line_edits"]["work"] == {"7": {"edits": {"1": {"days": 27.0, "trip": 9175.0}}, "added": []}}
+    # without the employees menu: refused, as any work fix
+    with pytest.raises(inbox.Forbidden):
+        inbox.save_edits(FID, {"edits": {}, "added": [], "work": {"7": {"edits": {"1": {"days": 24}}, "added": []}}}, see_pay=False,
+                         version=out["edits_version"])

@@ -1023,20 +1023,63 @@ function ickAdvSync(pg) {
 // read straight by the pay page (app/payroll.py edit_work_rows). Only who may see pay fixes them (inbox.get can_edit_rows).
 const ICK_WORK_TITLE = { table: "บันทึกการทำงาน รายคน: วัน / OT / ค่าเที่ยว (แก้ได้ เทียบกับรูป)",
   trip: "ใบลงเวลา พขร.: วัน / ค่าเที่ยว / OT / เบี้ยขยัน (แก้ได้ เทียบกับรูป)" };
-const ICK_WORK_COLS = {             // [field, header, input attributes]
-  table: [["days", "วัน"], ["ot", "OT ชม."], ["trip", "ค่าเที่ยว"], ["note", "หมายเหตุ"]],
-  trip: [["days", "วัน"], ["trip", "ค่าเที่ยว"], ["ot", "OT ชม."], ["bonus", "เบี้ยขยัน"]],
+// the columns of a work table, [field, header, width] -- the header and every row are laid on the SAME template (owner, 29 Nov 2026:
+// "field name not aligned"), sized so the whole row, ถูกแล้ว / ลบ included, fits the panel beside the scan at 1366 px with the menu open;
+// a narrower panel (app.css @container) puts each row on two lines with the labels over the boxes
+const ICK_WORK_GRID = {
+  table: [["code", "รหัส", "92px"], ["name", "ชื่อ", "minmax(84px, 1fr)"], ["days", "วัน", "52px"], ["ot", "OT ชม.", "56px"], ["trip", "ค่าเที่ยว", "84px"],
+    ["note", "หมายเหตุ", "minmax(72px, .8fr)"], ["act", "ตรวจ", "104px"]],
+  trip: [["code", "รหัส", "76px"], ["name", "ชื่อ", "minmax(84px, 1fr)"], ["days", "วัน", "52px"], ["trip", "ค่าเที่ยว", "84px"], ["ot", "OT ชม.", "56px"],
+    ["bonus", "เบี้ยขยัน", "96px"], ["act", "ตรวจ", "104px"]],
 };
+const ICK_WORK_COLS = { table: ICK_WORK_GRID.table.slice(2, -1), trip: ICK_WORK_GRID.trip.slice(2, -1) };   // the boxes after รหัส / ชื่อ
+const ICK_WORK_LABEL = { code: "รหัส", name: "ชื่อ", days: "วัน", ot: "OT ชม.", trip: "ค่าเที่ยว", note: "หมายเหตุ", bonus: "เบี้ยขยัน" };
+const ickWorkTemplate = (kind) => `--wk-cols: ${ICK_WORK_GRID[kind === "trip" ? "trip" : "table"].map((c) => c[2]).join(" ")}`;
+const ICK_WORK_CMP = ["days", "trip", "ot"];                      // what the pay page compares between the two papers (app/payroll.py _cross)
+const ickWorkFig = (f, x) => {
+  const t = Number(x).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return f === "days" ? `${t} วัน` : f === "ot" ? `OT ${t} ชม.` : `ค่าเที่ยว ${t}`;
+};
+const ickWorkFigs = (v, fields) => fields.map((f) => ickWorkFig(f, ickWorkNorm(f, v.v[f]))).join(" · ");
+
+// the same person's row on the other paper (inbox.get work_pages[n].other: its page and row key, found by his staff code on the server --
+// never a row number guessed here), as the screen shows it now: both rows with their unsaved fixes. fields = the figures the two write
+// differently (days exact, baht / hours more than 1 apart, a blank on either side no difference -- as the pay page, app/payroll.py _cross).
+// null: no other row known, this row's code is being retyped (the server matched the saved one), or one of the two is deleted / new.
+function ickWorkOther(n, v, draft) {
+  const wp = ickWorkOf(ick.f, n);
+  if (!wp || !v || v.state === "deleted" || v.state === "new" || v.chg.has("code")) return null;
+  const o = (wp.other || {})[v.key];
+  const owp = o ? ickWorkOf(ick.f, o.n) : null;
+  const ov = owp ? ickWorkView(o.n, owp, draft || ick.draft).find((x) => x.key === String(o.key)) : null;
+  if (!ov || ov.state === "deleted") return null;
+  const fields = ICK_WORK_CMP.filter((f) => {
+    const a = ickWorkNorm(f, v.v[f]), b = ickWorkNorm(f, ov.v[f]);
+    return typeof a === "number" && typeof b === "number" && (f === "days" ? a !== b : Math.abs(a - b) > 1);
+  });
+  return { n: o.n, key: String(o.key), say: o.say || (wp.kind === "trip" ? "บันทึกการทำงาน" : "ใบลงเวลา"), view: ov, fields,
+    pending: v.chg.size > 0 || ov.chg.size > 0 };
+}
+
+// ใช้ของใบนี้ ... ที่หน้า 7 ด้วย (toOther) / ใช้ของหน้า 7 ... ที่ใบนี้: the figures the two papers write differently copied onto the other
+// row (or onto this one) as a fix, through the same draft as typing -- saved by บันทึกการแก้ (checked by app/inbox_ai.clean_work_edits),
+// marked as edited, typed back or ลบ undoes it. -> the fields copied ([] when they already agree)
+function ickWorkAcross(n, v, toOther) {
+  const o = ickWorkOther(n, v);
+  if (!o || !o.fields.length) return [];
+  const [from, toN, toV] = toOther ? [v, o.n, o.view] : [o.view, n, v];
+  for (const f of o.fields) ickWorkSet(toN, toV, f, ickWorkNorm(f, from.v[f]));
+  return o.fields;
+}
 
 function ickWorkEl(pg) {
   const wp = ickWorkOf(ick.f, pg.n);
   if (!wp) return null;
   const kind = wp.kind === "trip" ? "trip" : "table";
-  const cols = ICK_WORK_COLS[kind];
   const view = ickWorkView(pg.n, wp, ick.draft);
-  const body = el("tbody", {}, ...view.map((v) => ickWorkRowEl(pg, wp, v, cols)));
-  const table = el("div", { class: "ick-adv-wrap" }, el("table", { class: "ick-adv edit ick-work" },
-    el("thead", {}, el("tr", {}, ...["รหัส", "ชื่อ", ...cols.map((c) => c[1]), ""].map((t) => el("th", { text: t })))), body));
+  const head = el("div", { class: "ick-wk-r head", style: ickWorkTemplate(kind), role: "row" },
+    ...ICK_WORK_GRID[kind].map(([f, t]) => el("div", { class: `c c-${f}${ICK_WORK_NUMS.includes(f) ? " num" : ""}`, role: "columnheader", text: t })));
+  const table = el("div", { class: "ick-wk", role: "table", "aria-label": ICK_WORK_TITLE[kind] }, head, ...view.map((v) => ickWorkRowEl(pg, wp, v)));
   const unsure = view.filter((v) => v.unsure && !v.ok && v.state !== "deleted" && !v.chg.size);
   const allOk = ickRowsEd() && unsure.length ? el("button", { class: "btn small", type: "button", text: `ถูกแล้วทั้งตาราง (${unsure.length} แถวต้องตรวจ)`,
     title: "ดูกับรูปแล้ว ทุกแถวที่ต้องตรวจในตารางนี้ถูกต้อง", onclick: () => { for (const v of unsure) ickWorkFlag(pg.n, v, "ok", true); ickRepaint(pg.n); } }) : null;
@@ -1060,11 +1103,74 @@ function ickWorkEl(pg) {
     wp.unused ? el("p", { class: "small warn-text", text: wp.unused }) : el("p", { class: "small muted", text: kind === "trip"
       ? "หน้าคำนวณเงินเดือนใช้ใบลงเวลานี้เป็นหลักสำหรับ พขร. แก่งคอย (กลุ่ม KK-DRV; บันทึกการทำงานไว้เทียบ ไม่ตรงกัน = ให้ตรวจ · คนกลุ่มอื่นใช้บันทึกการทำงาน ใบลงเวลาไว้เทียบ) · เบี้ยขยัน ตามติ๊ก ถ้าไม่ได้ติ๊ก หยุดได้ 4 วัน"
       : "หน้าคำนวณเงินเดือนใช้ตารางนี้ (พขร. ที่มีใบลงเวลา ใช้ใบลงเวลาเป็นหลัก ตารางนี้ไว้เทียบ)" }),
-    el("p", { class: "small muted", text: ickRowsEd() ? "แก้แล้วกด บันทึกการแก้ (Ctrl+S)"
+    el("p", { class: "small muted", text: ickRowsEd() ? "แก้แล้วกด บันทึกการแก้ (Ctrl+S) · ตัวเลขที่ไม่ตรงกับอีกใบ แก้ได้ที่นี่ทั้งสองใบ"
       : ick.editable ? "แก้ตารางนี้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)" : "" }), again);
 }
 
-function ickWorkRowEl(pg, wp, v0, cols) {
+// the line under a row: what the other paper writes for the same person and, when the two disagree, the fix right there (owner, 29 Nov
+// 2026: "no place for me to edit total when its a reading error like this") -- copy either way, fix the other paper's figures in place
+// (แก้หน้า 7), or open that page. Rewritten as the owner types (paint(false)); the inline editor is rebuilt only when opened / closed, so
+// typing in it never loses the cursor. -> { box, paint }
+function ickWorkCrossEl(pg, wp, getV, onChange) {
+  const ed = ickRowsEd();
+  const trip = wp.kind === "trip";
+  ick.workOpen = ick.workOpen || new Set();
+  const openKey = () => `${pg.n}:${getV().key}`;
+  const state = () => { const v = getV(); const o = ickWorkOther(pg.n, v); return { v, o, warn: o ? o.fields.length > 0 : !!(v.differ && v.compare) }; };
+  const kids = ({ v, o }) => {
+    if (!o) return v.compare && v.state !== "deleted" ? [el("span", { class: `ick-work-cmp small ${v.differ ? "warn-text" : "muted"}`,
+      text: `${v.differ ? "ไม่ตรงกับ " : ""}${v.compare}` })] : [];
+    const open = el("button", { class: "linkbtn small", type: "button", text: `เปิดหน้า ${o.n}`, title: `ดู${o.say} หน้า ${o.n} กับรูป`,
+      onclick: () => { ick.page = o.n; ickRender(); window.scrollTo(0, 0); } });
+    if (!o.fields.length) return [el("span", { class: "small" }, el("span", { class: "ok-text", text: `ตรงกับ${o.say} หน้า ${o.n}${o.pending ? " (รอบันทึก)" : ""}` }), " · ", open)];
+    const here = trip ? "ใบนี้" : "แถวนี้", there = trip ? `หน้า ${o.n}` : `ใบลงเวลา หน้า ${o.n}`;
+    const mine = ickWorkFigs(v, o.fields), theirs = ickWorkFigs(o.view, o.fields);
+    const go = (toOther) => () => { ickWorkAcross(pg.n, getV(), toOther); ickRepaint(pg.n); if (o.n !== pg.n) ickRepaint(o.n); };
+    const isOpen = ick.workOpen.has(openKey());
+    return [
+      el("span", { class: "small warn-text", text: `ไม่ตรงกับ ${o.say} หน้า ${o.n} อ่านได้ ${theirs} · ${here}: ${mine}` }),
+      el("div", { class: "ick-wk-x-acts" }, ed ? el("button", { class: "btn small", type: "button", text: `ใช้ของ${here} (${mine}) ที่${there} ด้วย`, onclick: go(true),
+        title: `แก้${o.say} หน้า ${o.n} ให้เป็นตัวเลขของ${here} — บันทึกการแก้แล้ว หน้าคำนวณเงินเดือนจะตรงกัน` }) : null,
+      ed ? el("button", { class: "btn small", type: "button", text: `ใช้ของ${there} (${theirs}) ที่${here}`, onclick: go(false),
+        title: `แก้${here}ให้เป็นตัวเลขของ${o.say} หน้า ${o.n}` }) : null,
+      ed ? el("button", { class: "linkbtn small", type: "button", text: isOpen ? `ปิดช่องแก้หน้า ${o.n}` : `แก้หน้า ${o.n}`, "aria-expanded": String(isOpen),
+        onclick: () => { if (ick.workOpen.has(openKey())) ick.workOpen.delete(openKey()); else ick.workOpen.add(openKey()); paint(true); } }) : null, open),
+    ];
+  };
+  // แก้หน้า 7: that person's row on the other paper -- its compared figures as plain number boxes, each written as a fix of THAT row
+  const editorEl = ({ o }) => {
+    if (!ed || !o || !ick.workOpen.has(openKey())) return null;
+    return el("div", { class: "ick-wk-ed", role: "group", "aria-label": `แก้${o.say} หน้า ${o.n}` },
+      el("span", { class: "small muted", text: `${o.say} หน้า ${o.n}${o.view.v.name ? ` (${o.view.v.name})` : ""}:` }),
+      ...ICK_WORK_CMP.map((f) => {
+        const x = el("input", { type: "text", inputmode: "decimal", class: "num", value: String(o.view.v[f] ?? ""), "aria-label": `${ICK_WORK_LABEL[f]} ${o.say} หน้า ${o.n}` });
+        x.addEventListener("input", () => {
+          const now = ickWorkOther(pg.n, getV());
+          if (now) ickWorkSet(now.n, now.view, f, x.value);
+          paint(false);
+          onChange();
+        });
+        x.addEventListener("change", () => { if (o.n !== pg.n && $(`ickP${o.n}`)) ickRepaint(o.n); });
+        return el("label", { class: "ick-wk-ed-f" }, el("span", { text: ICK_WORK_LABEL[f] }), x);
+      }));
+  };
+  const s0 = state(), k0 = kids(s0);
+  const msg = el("div", { class: "ick-wk-x-msg" }, ...k0);
+  let editor = editorEl(s0);
+  const box = el("div", { class: `ick-wk-x${s0.warn ? " warn" : ""}` }, msg, editor);
+  box.hidden = !k0.length;
+  const paint = (whole) => {
+    const s = state();
+    const k = kids(s);
+    fill(msg, ...k);
+    box.className = `ick-wk-x${s.warn ? " warn" : ""}`;
+    if (whole) { editor = editorEl(s); fill(box, msg, editor); }
+    box.hidden = !k.length;
+  };
+  return { box, paint };
+}
+
+function ickWorkRowEl(pg, wp, v0) {
   let v = v0;
   const ro = !ickRowsEd() || v.state === "deleted";
   const refresh = () => { v = ickWorkView(pg.n, ickWorkOf(ick.f, pg.n), ick.draft).find((x) => x.key === v.key) || v; };
@@ -1073,53 +1179,68 @@ function ickWorkRowEl(pg, wp, v0, cols) {
     x.disabled = ro;
     return x;
   };
-  const trip = wp.kind === "trip";
+  const kind = wp.kind === "trip" ? "trip" : "table";
+  const trip = kind === "trip";
+  const lab = (f) => el("span", { class: "ick-wk-lab", "aria-hidden": "true", text: ICK_WORK_LABEL[f] });
   const code = inp("code", { maxlength: "12", placeholder: trip ? "016" : "SB-XX000", "aria-label": "รหัส", class: "code" });
   const name = trip || v.added ? inp("name", { maxlength: "100", placeholder: "ชื่อ", "aria-label": "ชื่อ" }) : null;
   const boxes = {};
-  for (const [f, label] of cols) {
+  for (const [f] of ICK_WORK_COLS[kind]) {
     if (f === "bonus") {
       const sel = el("select", { "aria-label": "เบี้ยขยัน" }, ...ICK_WORK_BONUS.map(([val, t]) => el("option", { value: val, text: t })));
       sel.value = String(v.v.bonus ?? "");
       sel.disabled = ro;
       boxes[f] = sel;
-    } else if (f === "note") boxes[f] = inp(f, { maxlength: "100", "aria-label": label, class: "note" });
-    else boxes[f] = inp(f, { inputmode: "decimal", "aria-label": label, class: f === "trip" ? "num" : "num days" });
+    } else if (f === "note") boxes[f] = inp(f, { maxlength: "100", "aria-label": ICK_WORK_LABEL[f], class: "note" });
+    else boxes[f] = inp(f, { inputmode: "decimal", "aria-label": ICK_WORK_LABEL[f], class: "num" });       // every figure a plain number box
   }
   // the staff code the pay page matched the row to ("016" on a แก่งคอย sheet = SB-KK016), until the code is retyped
-  const who = v.code && v.code !== ickWorkNorm("code", v.v.code) ? el("span", { class: "small muted", text: ` = ${v.code}` }) : null;
-  const cmp = v.compare ? el("span", { class: `ick-work-cmp small ${v.differ ? "warn-text" : "muted"}`,
-    text: `${v.differ ? "ไม่ตรงกับ " : ""}${v.compare}` }) : null;
+  const who = v.code && v.code !== ickWorkNorm("code", v.v.code) ? el("span", { class: "ick-wk-who small muted", text: `= ${v.code}` }) : null;
   const flagText = el("span", {});
+  const flag = !v.added ? el("span", { class: "ick-flag" }, flagText) : null;
+  // ถูกแล้ว on every row the reader gave, in the row's own last column (owner, 29 Nov 2026: it was off-screen, the row scrolled sideways)
   const okBtn = !ro && !v.added ? el("button", { class: "linkbtn small ick-okbtn", type: "button" }) : null;
-  const flag = !v.added ? el("span", { class: "ick-flag" }, flagText, okBtn) : null;
   const del = el("button", { class: "linkbtn small", type: "button", text: v.state === "deleted" ? "เอาคืน" : "ลบ",
     "aria-label": v.state === "deleted" ? "เอาแถวนี้คืน" : "ลบแถวนี้" });
   del.disabled = !ickRowsEd();
-  const cells = { code: el("td", {}, code, who), name: el("td", {}, name || el("span", { text: v.v.name || "–" }), flag, cmp) };
-  for (const [f] of cols) cells[f] = el("td", { class: f === "note" || f === "bonus" ? "" : "num" }, boxes[f]);
-  const row = el("tr", { "data-work-key": `${pg.n}:${v.key}` }, cells.code, cells.name, ...cols.map(([f]) => cells[f]), el("td", {}, del));
+  const cell = (f, ...kids) => el("div", { class: `c c-${f}${ICK_WORK_NUMS.includes(f) ? " num" : ""}`, role: "cell" }, ...kids);
+  const cells = { code: cell("code", lab("code"), code, who),
+    name: cell("name", lab("name"), name || el("span", { class: "ick-wk-name", text: v.v.name || "–" }), flag) };
+  ICK_WORK_COLS[kind].forEach(([f], i) => { cells[f] = cell(f, lab(f), boxes[f]); cells[f].className += ` f${i + 1}`; });
+  const cross = ickWorkCrossEl(pg, wp, () => v, () => ickRefresh());
+  const row = el("div", { class: "ick-wk-r", style: ickWorkTemplate(kind), role: "row", "data-work-key": `${pg.n}:${v.key}` },
+    cells.code, cells.name, ...ICK_WORK_COLS[kind].map(([f]) => cells[f]), cell("act", okBtn, del), cross.box);
   const paint = () => {
     const unsure = v.unsure && !v.chg.size && v.state !== "deleted";
-    row.className = [v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
+    const savedOk = !!((((((ick.saved || {}).work || {})[pg.n] || {}).edits || {})[v.key] || {}).ok);
+    row.className = ["ick-wk-r", v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
     for (const f of ICK_WORK_FIELDS) if (cells[f]) cells[f].classList.toggle("chg", v.state !== "new" && v.chg.has(f));
     if (who) who.hidden = v.chg.has("code");
     if (flag) {
-      flag.hidden = !unsure;
+      flag.hidden = !(unsure || v.ok) || v.state === "deleted";
       flagText.className = v.ok ? "ok-text" : "warn-text";
-      flagText.textContent = v.ok ? "ถูกแล้ว (รอบันทึก) " : v.derived ? "ทำจากคำอธิบายหน้า " : "อ่านไม่ชัด ";
-      if (okBtn) okBtn.textContent = v.ok ? "ยกเลิก" : "ถูกแล้ว";
+      flagText.textContent = v.ok ? (savedOk ? "ตรวจกับรูปแล้ว" : "ถูกแล้ว (รอบันทึก)") : v.derived ? "ทำจากคำอธิบายหน้า" : "อ่านไม่ชัด";
+    }
+    if (okBtn) {
+      okBtn.textContent = v.ok ? "ยกเลิกถูกแล้ว" : "ถูกแล้ว";
+      okBtn.title = v.ok ? "เอาถูกแล้วออก" : "ดูกับรูปแล้ว แถวนี้ถูกต้อง";
     }
   };
   const on = (f, input, ev = "input") => input && input.addEventListener(ev, () => {
     ickWorkSet(pg.n, v, f, input.value);
     refresh();
     paint();
+    cross.paint(false);
     ickRefresh();
   });
   on("code", code);
   on("name", name);
-  for (const [f] of cols) on(f, boxes[f], f === "bonus" ? "change" : "input");
+  for (const [f] of ICK_WORK_COLS[kind]) on(f, boxes[f], f === "bonus" ? "change" : "input");
+  // with every page on the screen (ทุกหน้า) the other paper's row shows the new comparison once the box is left
+  for (const x of [code, ...Object.values(boxes)]) x.addEventListener("change", () => {
+    const o = (wp.other || {})[v.key];
+    if (o && o.n !== pg.n && $(`ickP${o.n}`)) ickRepaint(o.n);
+  });
   if (okBtn) okBtn.onclick = () => { ickWorkFlag(pg.n, v, "ok", !v.ok); refresh(); paint(); ickRefresh(); };
   del.onclick = () => { ickWorkToggle(pg.n, v); ickRepaint(pg.n); };
   paint();

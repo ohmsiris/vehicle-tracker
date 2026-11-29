@@ -2991,6 +2991,48 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-adv.edit select { font: inherit; font-size: 13px; padding: 3px 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface, transparent); color: inherit; }
 .ick-adv.edit td.chg select { border-color: var(--warn); background: var(--warn-soft); }
 .ick-work-cmp { display: block; margin-top: 2px; white-space: normal; }
+/* the work rows as an aligned grid (owner, 29 Nov 2026: "field name not aligned"): the header and every row share one column template
+   (--wk-cols, set on each from static/inboxcheck.js ICK_WORK_GRID) that fits the panel beside the scan -- ถูกแล้ว / ลบ in the last column,
+   never scrolled off; a narrow panel (a phone, a small window) puts each row on two lines with the labels over the boxes */
+.ick-wk { container-type: inline-size; min-width: 0; font-size: 13px; }
+.ick-wk-r { display: grid; grid-template-columns: var(--wk-cols); gap: 4px 6px; align-items: start; padding: 5px 4px; border-bottom: 1px solid var(--line); min-width: 0; }
+.ick-wk-r > .c { min-width: 0; }
+.ick-wk-r.head { font-size: 12px; font-weight: 650; color: var(--muted); padding: 2px 4px 5px; border-bottom-color: var(--line-strong); align-items: end; }
+.ick-wk-r.head > .num { text-align: right; padding-right: 7px; }
+.ick-wk-r.head > .c-act { text-align: right; }
+.ick-wk-lab { display: none; }
+.ick-wk input, .ick-wk select { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line-strong);
+  border-radius: 6px; background: var(--surface); color: var(--text); }
+.ick-wk select { padding: 4px 3px; }
+.ick-wk input.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ick-wk input.code { text-transform: uppercase; }
+.ick-wk input:focus, .ick-wk select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.ick-wk input:disabled, .ick-wk select:disabled { background: var(--surface-2); color: var(--text-2); }
+.ick-wk .c.chg input, .ick-wk .c.chg select { border-color: var(--warn); background: var(--warn-soft); }
+.ick-wk-r.edited > .c-code input:not(:focus) { box-shadow: inset 3px 0 0 var(--accent); }
+.ick-wk-r.new input { border-color: var(--accent); }
+.ick-wk-r.unsure { background: var(--warn-soft); }
+.ick-wk-r.deleted > .c { opacity: .6; }
+.ick-wk-r.deleted input, .ick-wk-r.deleted .ick-wk-name { text-decoration: line-through; }
+.ick-wk-name { display: block; padding: 5px 0 0; overflow-wrap: anywhere; }
+.ick-wk-who { display: block; margin-top: 1px; white-space: nowrap; }
+.ick-wk-r > .c-act { display: flex; flex-wrap: wrap; gap: 2px 10px; justify-content: flex-end; align-items: center; padding-top: 5px; }
+.ick-wk-r > .c-act .ick-okbtn { margin-left: 0; }
+.ick-wk-x { grid-column: 1 / -1; display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.ick-wk-x.warn { padding: 7px 9px; background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 6px; }
+.ick-wk-x-msg { display: grid; gap: 6px; justify-items: start; }
+.ick-wk-x-acts { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.ick-wk-ed { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: end; padding-top: 6px; border-top: 1px dashed var(--warn-line); }
+.ick-wk-ed-f { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+.ick-wk-ed-f input { width: 92px; }
+@container (max-width: 600px) {
+  .ick-wk-r { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "code name name act" "f1 f2 f3 f4"; row-gap: 6px; }
+  .ick-wk-r.head { display: none; }
+  .ick-wk-lab { display: block; font-size: 11px; color: var(--muted); margin-bottom: 1px; }
+  .ick-wk-r > .c-code { grid-area: code; } .ick-wk-r > .c-name { grid-area: name; } .ick-wk-r > .c-act { grid-area: act; padding-top: 16px; }
+  .ick-wk-r > .f1 { grid-area: f1; } .ick-wk-r > .f2 { grid-area: f2; } .ick-wk-r > .f3 { grid-area: f3; } .ick-wk-r > .f4 { grid-area: f4; }
+  .ick-wk-name { padding-top: 4px; }
+}
 /* a narrower column (a laptop with the sidebar open): each line on two rows, and the column names on the same two rows above them */
 @container (max-width: 760px) {
   .ick-r { grid-template-columns: 128px minmax(0, 1fr) minmax(0, 1fr) 96px 44px; grid-template-areas: "date text text amt act" "acc acc veh dest dest"; }

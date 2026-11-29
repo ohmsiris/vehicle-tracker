@@ -1591,9 +1591,12 @@ def work_pages_view(preview: dict, branches=None, half=None) -> dict:
     "rows": [the rows as read -- work_rows_of, never with the fixes, which the page lays over them], "codes": [the staff code each row
     is, WITH its saved fix: "016" -> SB-KK016], "added": {"<added id>": that added row's code}, "compare": {"<row index>" | "+<added
     id>": the other paper's figures for that person in this file, with the owner's saved fixes -- or why the row is nobody's},
-    "differ": {same keys: True when they disagree, or the row is nobody's}, "unused": why the pay page does not use this page ("")}}.
-    Codes and comparisons are of the rows as saved (review, 29 Nov 2026: a code fixed 028 -> 029 compared the old person). A mid-month
-    file gives nothing: the pay page reads only the end-of-month copy. Pure."""
+    "differ": {same keys: True when they disagree, or the row is nobody's}, "other": {same keys: {"n": the other paper's page, "key":
+    that person's row there ("<row index>" | "+<added id>"), "say": "บันทึกการทำงาน" | "ใบลงเวลา"}} -- where the check page copies
+    figures across or fixes the other paper in place (owner, 29 Nov 2026: "no place for me to edit total when its a reading error
+    like this"), "unused": why the pay page does not use this page ("")}}. Codes and comparisons are of the rows as saved (review,
+    29 Nov 2026: a code fixed 028 -> 029 compared the old person). A mid-month file gives nothing: the pay page reads only the
+    end-of-month copy. Pure."""
     preview = preview or {}
     if (half or preview.get("half")) == "mid":
         return {}
@@ -1605,11 +1608,10 @@ def work_pages_view(preview: dict, branches=None, half=None) -> dict:
     used = work_branch_file(f)
     table = work_records([f])
     trips = trip_records([f])["by_code"]
-    out: dict = {}
+    shown = []                                                # (page, trip?, rows as read, [(key, row as saved, gone, code)])
     for p in pages:
         if not is_work_page(p):
             continue
-        trip = is_trip_sheet(p)
         rows = work_rows_of(p)
         pe = fixes.get(str(p.get("n"))) if isinstance(fixes.get(str(p.get("n"))), dict) else {}
         edits = pe.get("edits") if isinstance(pe.get("edits"), dict) else {}
@@ -1620,9 +1622,20 @@ def work_pages_view(preview: dict, branches=None, half=None) -> dict:
         for a in pe.get("added") or []:
             if isinstance(a, dict) and a.get("id"):
                 keyed.append((f"+{a['id']}", a, False))
-        codes, added, compare, differ = [], {}, {}, {}
-        for key, r, gone in keyed:
-            code = work_code(r, branches) or ""
+        shown.append((p, is_trip_sheet(p), rows, [(k, r, gone, work_code(r, branches) or "") for k, r, gone in keyed]))
+    where: dict = {}                                          # (trip?, code, page) -> the row key the record is (its first filled row)
+    for p, trip, _rows, keyed in shown:
+        for key, r, gone, code in keyed:
+            if gone or not code:
+                continue
+            filled = any(_amount(r.get(k)) is not None for k in ("days", "ot", "trip"))
+            spot = (trip, code, p.get("n"))
+            if spot not in where or (filled and not where[spot][1]):
+                where[spot] = (key, filled)
+    out: dict = {}
+    for p, trip, rows, keyed in shown:
+        codes, added, compare, differ, other = [], {}, {}, {}, {}
+        for key, r, gone, code in keyed:
             if key.startswith("+"):
                 added[key[1:]] = code
             else:
@@ -1635,18 +1648,22 @@ def work_pages_view(preview: dict, branches=None, half=None) -> dict:
                 else:
                     compare[key], differ[key] = WORK_NOBODY, True
                 continue
-            other = (table if trip else trips).get(code)
+            theirs = (table if trip else trips).get(code)
             mine = (trips if trip else table).get(code)
-            if not other or other.get("blank"):
+            if not theirs or theirs.get("blank"):
                 if trip:
                     compare[key] = "ไม่มีในบันทึกการทำงาน"
                 continue
-            compare[key] = _compare_words("บันทึกการทำงาน" if trip else "ใบลงเวลา", other)
+            say = "บันทึกการทำงาน" if trip else "ใบลงเวลา"
+            compare[key] = _compare_words(say, theirs)
+            spot = where.get((not trip, code, theirs.get("page")))
+            if spot and (not trip or used):
+                other[key] = {"n": theirs.get("page"), "key": spot[0], "say": say}
             if mine and not mine.get("blank"):
-                differ[key] = any(mine[k] is not None and other[k] is not None and (mine[k] != other[k] if k == "days" else abs(mine[k] - other[k]) > 1)
+                differ[key] = any(mine[k] is not None and theirs[k] is not None and (mine[k] != theirs[k] if k == "days" else abs(mine[k] - theirs[k]) > 1)
                                   for k in ("days", "trip", "ot"))
         out[str(p.get("n"))] = {"kind": "trip" if trip else "table", "rows": rows, "codes": codes, "added": added, "compare": compare,
-                                "differ": differ, "unused": WORK_NOT_USED if trip and not used else ""}
+                                "differ": differ, "other": other, "unused": WORK_NOT_USED if trip and not used else ""}
     return out
 
 
