@@ -2852,12 +2852,14 @@ def _pw_call(fn, *args, **kwargs):
 
 
 @app.get("/api/payroll/checklist")
-def api_payroll_checklist(month: str = Query(default=""), fresh: bool = Query(default=False), x_app_token: str = Header(default=""),
-                          token: str = Query(default="")) -> dict:
-    """What the pay calculation of a pay month (26th - 25th) needs and what is already in: by kind of input and per person. Reads only."""
+def api_payroll_checklist(month: str = Query(default=""), fresh: bool = Query(default=False), have: str = Query(default="", max_length=32),
+                          x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """What the pay calculation of a pay month (26th - 25th) needs and what is already in: by kind of input and per person. Reads only.
+    have = the stamp of the answer the page shows: the same answer comes back as {"same": true} (the read on every return to the tab)."""
     from app import mgr, payroll
     _check_token(x_app_token, token)
-    return _pw_call(payroll.load, month, mgr.today_th(), fresh=fresh)
+    out = _pw_call(payroll.load, month, mgr.today_th(), fresh=fresh)
+    return payroll.same_as(out, have) or out
 
 
 @app.patch("/api/payroll/rules/{employee_id}")
@@ -2882,6 +2884,20 @@ def api_payroll_reopen(body: dict = Body(...), x_app_token: str = Header(default
     from app import mgr, payroll_close
     _check_owner(x_app_token, token)
     return _pw_call(payroll_close.reopen, body.get("month"), body.get("note"), _who(x_app_token or token), mgr.today_th())
+
+
+@app.get("/api/payroll/export")
+@app.get("/api/payroll/export.xlsx")
+def api_payroll_export(month: str = Query(default=""), form: str = Query(default=""), x_app_token: str = Header(default=""),
+                       token: str = Query(default="")) -> Response:
+    """The pay month as an Excel workbook in the v9 layout, one per HQ form (form=drivers|workers), the slips with the bank accounts
+    (owner, 29 Nov 2026): the owner only -- the one place an account number leaves the database. app/payroll_export.py."""
+    from urllib.parse import quote
+    from app import mgr, payroll_export
+    _check_owner(x_app_token, token)
+    body, name = _pw_call(payroll_export.download, month, form, mgr.today_th())
+    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename=\"payroll.xlsx\"; filename*=UTF-8''{quote(name)}",
+                                                            "Cache-Control": "no-store"})
 
 
 @app.get("/api/payables")

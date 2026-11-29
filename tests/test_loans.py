@@ -261,6 +261,19 @@ def test_what_payroll_deducts_in_a_month_and_recording_it(db):
     assert sorted(r["due"] for r in ln.month_deductions("2027-01")["rows"]) == [500.0, 1500.0]        # the first loan's last instalment and the delayed one's first
 
 
+def test_a_loan_that_is_behind_is_never_recorded_twice_for_the_same_month(db):
+    """Review, 29 Nov 2026: October unpaid, November 2,000. The 26th job records November's 2,000; summarize() puts it against October
+    first, so November still reads due -- ปิดงวด (or the job again) must not record a second 2,000 for 11/2026."""
+    lid = ln.create_loan(form(first_month="2026-10"))["id"]
+    assert ln.apply_month("2026-11")["recorded"] == 1
+    m = ln.month_deductions("2026-11")["rows"][0]
+    assert m["recorded"] == 2000.0 and m["due"] == 2000.0                   # what the bug read: still due, because October took it
+    assert ln.apply_month("2026-11")["recorded"] == 0
+    assert ln.close_month(date(2026, 11, 26))["recorded"] == 0
+    repays = [e for e in db.t["employee_loan_entries"] if e["loan_id"] == lid and e["kind"] == "repay"]
+    assert [(e["amount"], e["pay_month"]) for e in repays] == [(2000.0, "2026-11-01")]
+
+
 def test_an_unpaid_month_carries_over_as_overdue(db):
     ln.create_loan(form(first_month="2026-09"))
     m = ln.month_deductions("2026-11")

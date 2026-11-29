@@ -47,6 +47,8 @@ never "*" on a people table, never a phone number, a bank account, an ID / passp
 The build functions are pure (plain rows in, the answer out) and unit-tested; the loaders at the bottom only read, side by side, each one
 guarded so that a source that fails is named in "failed" instead of blanking the page.
 """
+import hashlib
+import json
 import logging
 import re
 import threading
@@ -213,7 +215,11 @@ SELECTS = {
     # ปิดงวด (schema_v99.sql, owner 29 Nov 2026): which months are closed, and the closed months' own lines (สะสมยกไป carries over)
     "pay_closings": "month,status,closed_at,closed_by,reopened_at,reopened_by,reopen_note,fingerprint",
     "pay_closing_answer": "month,status,closed_at,closed_by,fingerprint,answer",
-    "pay_closing_lines": "month,employee_id,code,savings,refund,save_bf,save_cf",
+    "pay_closing_lines": "month,employee_id,code,held,savings,refund,save_bf,save_cf",
+    # reopening keeps the closed figures whole (pay_closing_archive, review 29 Nov 2026); no account number is in either table
+    "pay_closing_full": "month,closed_at,closed_by,fingerprint,totals,open_items,answer",
+    "pay_closing_archive_lines": "month,employee_id,code,form,branch,pay_group,held,left_before,state,days,wage,commission,bag,ot,trip,bonus,extra,"
+                                 "refund,income,savings,advance,loan,loan_card,common,penalty,other,sso,deductions,net,save_bf,save_cf,owe_bf,owe_cf,paid_by",
     "pay_old": "month,code,employee_id,refund,flags,savings_balance:details->savings_balance,bag:parts->bag,other:parts->other",
     "route_driver_days": "employee_id,day,qty,money,spare,money_parts",
     "route_driver_settings": "employee_id,money_split",
@@ -481,13 +487,25 @@ def route_calc(rows: list[dict], first: date, last: date) -> dict:
 
 
 # --------------------------------------------------------------------------------------------- loans (pure)
-def loan_kind(loan: dict, prev_card: float = 0) -> str:
-    """What to call the loan in the note, when the data says so: HQ's ทำบัตร / passport column of last month, an accident."""
-    if prev_card > 0 and loan.get("kind") != "accident":
-        return "ทำบัตร / passport"
+CARD_WORDS = ("บัตร", "passport", "พาสปอร์ต")
+
+
+def loan_kind(loan: dict, prev_card: float = 0, alone: bool = True) -> str:
+    """What to call the loan in the note, when the data says so: HQ's ทำบัตร / passport column of last month, an accident. alone = it
+    is his one loan that is not an accident; with several, HQ's column cannot say which one it was, so only a loan whose reason names
+    บัตร / passport is ทำบัตร (review, 29 Nov 2026: an ordinary loan beside a card loan would all have been printed under ทำบัตร)."""
+    if loan.get("kind") != "accident" and prev_card > 0:
+        if alone or any(w in str(loan.get("reason") or "").lower() for w in CARD_WORDS):
+            return "ทำบัตร / passport"
     if loan.get("kind") == "accident" or "อุบัติเหตุ" in str(loan.get("reason") or ""):
         return "อุบัติเหตุ"
     return ""
+
+
+def loan_kinds(items: list[dict], prev_card: float = 0) -> list[str]:
+    """loan_kind of each of a person's loans of the month (loan_dues items), in their order."""
+    alone = sum(1 for i in items if (i.get("loan") or {}).get("kind") != "accident") <= 1
+    return [loan_kind(i.get("loan") or {}, prev_card, alone) for i in items]
 
 
 def loan_dues(loans: list[dict], entries: list[dict], month: str) -> dict[str, list[dict]]:
@@ -532,8 +550,7 @@ def loan_cell(items: list[dict], prev_card: float = 0) -> dict:
         return NA
     worst = "miss" if any(i["state"] == "miss" for i in items) else "carry" if any(i["state"] == "carry" for i in items) else "ok"
     notes = []
-    for i in items:
-        kind = loan_kind(i["loan"], prev_card)
+    for i, kind in zip(items, loan_kinds(items, prev_card)):
         if i["state"] == "miss":
             text = f"ต้องใส่ยอด (ผ่อนไม่ตายตัว) คงเหลือ {money(i['balance'])}"
         elif i["state"] == "carry":                           # this month's instalment and anything older are two facts: never one sum
@@ -1857,8 +1874,18 @@ def build_person(p: dict, ctx: dict) -> dict:
     base["refund_by"] = {**decided, "on": decided["on"].isoformat() if decided["on"] else None} if decided else None
     if p["left_before"]:
         cells["refund"] = refund_cell(owed, decision=decided)
-        return _finish({**base, "status": status_of(p, start, end, None), "rate": None, "rate2": None, "formula": "",
-                        "go": {"refund": [{"to": "employee", "emp": p["id"], "part": "pay"}]}, "_dated": [], "_spans": [], "_loan_items": []}, cells)
+        status = status_of(p, start, end, None)
+        # HQ's own sheet paid him after the last day IceBox has (SB-FR101: last day 02/06/2026 here, 27 days x 390 on HQ's 10/2026 sheet;
+        # review, 29 Nov 2026): HQ's month shows what HQ paid, never only his savings, and the page says the last day is to be checked
+        own, prev = sheet_rows(p, ctx)
+        ed = _d(p.get("end_date"))
+        late = next((r for r in (own, prev) if r and ed and re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", str(r.get("month") or ""))
+                     and period_bounds(str(r["month"]))[0] > ed and _f((r.get("parts") or {}).get("wage")) > 0), None)
+        if late:
+            status = {**status, "detail": f"HQ จ่ายค่าแรงงวด {my(late['month'])} หลังวันสุดท้ายในระบบ ({dmy(ed)}) — ตรวจวันลาออกในหน้าพนักงาน"}
+        return _finish({**base, "status": status, "rate": None, "rate2": None, "formula": "",
+                        "go": {"refund": [{"to": "employee", "emp": p["id"], "part": "pay"}]}, "_dated": [], "_spans": [], "_loan_items": [],
+                        "_hq": (own, prev) if own else None}, cells)
     first, last = p["first"], p["last"]
     # his counted days, dated [(date, worth, kind)] -- kind route | plant | truck | driver | scan --, kept for the money (app/payroll_money.py:
     # each date at its own rate, เบี้ยขยัน needs every date). None = his days come as a count only (แก่งคอย's work record). build() takes it
@@ -2297,7 +2324,8 @@ def refund_cell(owed: dict, short: bool = False, decision: Optional[dict] = None
     """Savings to pay back to someone who left. short = a person leaving in this very period (the balance is last month's, as printed).
     decision = the owner's tick (refund_decision): paid back in this payroll (the amount, money paid out like any refund) or already
     paid back (0) -- either is settled, green."""
-    said = f" · HQ หมายเหตุ: {owed['said']}" if owed.get("said") else ""
+    # said: HQ's own note -- or, from a closed month, why its figure is only a stand-in (payroll_money.closed_balance)
+    said = (f" · {owed['said']}" if owed.get("from") == "closed" else f" · HQ หมายเหตุ: {owed['said']}") if owed.get("said") else ""
     # the balance: HQ's latest printed one, or a closed month's own สะสมยกไป when that is later (ปิดงวด, owner 29 Nov 2026)
     where = f"งวด {my(owed['month'])} ที่ปิดแล้ว" if owed.get("from") == "closed" else f"ใบ HQ {my(owed['month'])}"
     if decision:
@@ -2779,21 +2807,23 @@ def build(src: dict, month: str, today: date) -> dict:
     owed = {pid: o for pid, rows in tail.items() if (o := savings_owed(rows))}
     # ปิดงวด (owner, 29 Nov 2026): the closed months before this one, and their lines per person. A closed month's สะสมยกไป is the
     # savings balance from then on -- a leaver's owed savings too, once it is later than HQ's last printed one (someone paid back in a
-    # closed month is owed nothing and is not listed again).
+    # closed month is owed nothing and is not listed again). The line of someone whose branch was set aside (แก่งคอย) is information
+    # only -- the owner never confirmed it (it is in no count, no fingerprint) -- so it is never read back as a balance: HQ's own sheet
+    # keeps those (review, 29 Nov 2026).
     closings = src.get("closings", [])
     closed_months = {h.get("month") for h in closings if h.get("status") == "closed"} if isinstance(closings, list) else set()
     closed_lines: dict = {}
     for r in src.get("closing_lines") or [] if isinstance(src.get("closing_lines"), list) else []:
         pid = r.get("employee_id") or by_code.get((r.get("code") or "").upper())
-        if pid and r.get("month") in closed_months and str(r["month"]) < month:
+        if pid and not r.get("held") and r.get("month") in closed_months and str(r["month"]) < month:
             closed_lines.setdefault(pid, []).append(r)
     for pid, got in closed_lines.items():
         c = max(got, key=lambda r: str(r["month"]))
         o = owed.get(pid)
-        if o is None or str(c["month"]) >= str(o["month"]):
-            bal = round(_f(c.get("save_cf")), 2)
+        bal, state, why = pm.closed_balance(c)              # a figure not final when the month closed is never a 0 (review, 29 Nov 2026)
+        if bal is not None and (o is None or str(c["month"]) >= str(o["month"])):
             owed[pid] = {"balance": bal, "month": c["month"], "refunded": bal <= 0 and _f(c.get("refund")) > 0, "unsure": False, "last": c["month"],
-                         "said": "", "from": "closed"}
+                         "said": "" if state == "ok" else why, "from": "closed"}
     rules = {r["employee_id"]: r for r in src.get("rules") or []}
     refund_by = {pid: d for pid, r in rules.items() if (d := refund_decision(r, month))}       # the owner's ticks on leavers' savings
     people, hq_paid = roster(employees, start, end, owed, {pid for pid, d in refund_by.items() if d["kind"] == "paid"})
@@ -3106,6 +3136,21 @@ def served(month: str, today: date, row: Optional[dict]) -> dict:
     return out
 
 
+def stamp(out: dict) -> str:
+    """16 hex of a whole answer: the page sends back the stamp it shows when it reads again on returning to the tab, and an answer that
+    is the same comes back as {"same": true} -- a few bytes, not the 2 MB month, so it may read again on EVERY return (owner, 29 Nov
+    2026: "why again?")."""
+    body = json.dumps({k: v for k, v in out.items() if k != "stamp"}, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def same_as(out: dict, have: str) -> Optional[dict]:
+    """GET /api/payroll/checklist?have=<stamp>: {"same": true, ...} when the answer is the one the page already shows, else None."""
+    if have and isinstance(out, dict) and out.get("stamp") == str(have):
+        return {"same": True, "stamp": out["stamp"], "month": out.get("month")}
+    return None
+
+
 def load(month: str, today: date, fresh: bool = False) -> dict:
     """GET /api/payroll/checklist: the checklist of one pay month ("" = the month being paid now). Kept CACHE_SECONDS per month;
     fresh=True reads again."""
@@ -3132,6 +3177,7 @@ def load(month: str, today: date, fresh: bool = False) -> dict:
         closed = next((h for h in src.get("closings") or [] if isinstance(h, dict) and h.get("month") == month and h.get("status") == "closed"), None)             if isinstance(src.get("closings"), list) else None
         # a closed month is served from the figures stored when the owner pressed ปิดงวด, never rebuilt (app/payroll_close.py)
         out = served(month, today, closed_answer(month)) if closed else build(src, month, today)
+        out["stamp"] = stamp(out)
         with _guard:
             if len(_answers) > 40:
                 _answers.clear()

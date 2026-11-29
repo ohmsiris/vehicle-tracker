@@ -12,8 +12,10 @@ is not final either ("ต้องลด/เลื่อนรายการห
 
 The formulas were checked against HQ's own October 2569 sheets (pay month 2026-10, 107 people: ค่าแรง 105/107, ค่าคอม 107/107, รวมหัก
 107/107, รับสุทธิ 107/107, ค้างยกไป = ค้างยกมา - เงินยืม - ทำบัตร 107/107; tests/test_payroll_money.py keeps a few of those rows):
-  * money is worked in Decimal; ค่าคอม is rounded to whole baht half up (HQ printed satang for 6 people but its รวมรับ is always whole
-    baht), ค่าแรง keeps satang (half days), รวมรับ is rounded to whole baht half up, deductions are as typed;
+  * money is worked in Decimal; ค่าคอม is rounded to whole baht half up, as HQ printed it for 24 of its 30 (SB-PD001 340.80 -> 341,
+    PD002 2,581.85 -> 2,582, PD018 1,824.04 -> 1,824; only 6 kept satang, e.g. PD015 1,703.90, and their รวมรับ is the same either
+    way -- kept whole on review, 29 Nov 2026), ค่าแรง keeps satang (half days), รวมรับ is rounded to whole baht half up, deductions
+    are as typed;
   * ทวาย's ซอง: ROUNDDOWN(ซอง - ค่าน้ำมัน / 140) x บาทต่อซอง, never below 0 (v9's formula);
   * เบี้ยขยัน 1,000 to drivers only (owner, 27 Nov 2026) who worked EVERY date of the period (a ควบกะ counts once, a half day or a
     สำรองขับ day breaks it); งดเบี้ยขยัน is the owner's tick per month (HQ withheld SB-PD028 and SB-PD049 in 10/2026);
@@ -333,8 +335,11 @@ def refund_item(cells: dict, decision: Optional[dict], bf: dict) -> dict:
         state = worst(c["state"], bf.get("state") or "ok")
         return item(state, None if v is None else dec(v), how=f"คืนสะสมทั้งหมด {pw.money(v)}" if v is not None else "", why=bf.get("why", "") if state != "ok" else "",
                     src="สะสมยกมา")
+    if decision and decision.get("late"):                    # paid back in an earlier payroll: that month's own figures carry it
+        return item("ok", Z, how=f"คืนแล้วในงวด {pw.my(decision.get('month') or '')}", src="เจ้าของ")
     if decision:
-        return item("ok", Z, how="คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)", src="เจ้าของ")
+        # paid back outside payroll: the balance is settled -- สะสมยกไป 0, not ยกมา + this month's สะสม (review, 29 Nov 2026)
+        return item("ok", Z, how="คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)", src="เจ้าของ", outside=True)
     v = _num(c.get("value"))
     return item("miss", None if v is None else dec(v), why="รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว", src="สะสมยกมา")
 
@@ -367,8 +372,9 @@ def loan_item(cells: dict, items: list[dict], prev_card: float = 0) -> dict:
     if any(taken(i) is None for i in items):
         return item("miss", None, why=why or "เงินกู้ผ่อนไม่ตายตัว ต้องใส่ยอด", src="เงินกู้", card=None)
     total = sum((taken(i) for i in items), Z)
-    card = sum((taken(i) for i in items if pw.loan_kind(i.get("loan") or {}, prev_card) == CARD), Z)
-    how = " + ".join(f"{pw.money(taken(i))}" + (f" ({k})" if (k := pw.loan_kind(i.get('loan') or {}, prev_card)) else "") for i in items if taken(i))
+    kinds = pw.loan_kinds(items, prev_card)
+    card = sum((taken(i) for i, k in zip(items, kinds) if k == CARD), Z)
+    how = " + ".join(f"{pw.money(taken(i))}" + (f" ({k})" if k else "") for i, k in zip(items, kinds) if taken(i))
     return item(state, r2(total), how=how or "งวดนี้ไม่มีงวดหัก", why=why, src="ตารางผ่อนเงินกู้", card=baht(card))
 
 
@@ -384,6 +390,24 @@ def worked_in(person: dict, month: str) -> bool:
     return bool(ed and ed >= a)
 
 
+def closed_balance(line: dict) -> tuple[Optional[float], str, str]:
+    """A closed month's สะสมยกไป for one person (pay_closing_lines): (value, state, why). Stored = final. A month may be closed with
+    people not final (the owner sees them in the confirm), and their สะสมยกไป is then stored empty -- a leaver still waiting for the
+    คืนสะสม tick, a สะสม not known. That is never a 0 (review, 29 Nov 2026: 6 leavers' 23,000 baht would have read 0, final, and they
+    would have dropped off the page): what came in that month (save_bf) + its สะสม - its คืนสะสม where known (an unticked refund was
+    not paid in that payroll), amber, to be checked; nothing known: None, miss."""
+    m = str(line.get("month") or "")
+    said = f"ตามงวด {pw.my(m)} ที่ปิดแล้ว"
+    v = _num(line.get("save_cf"))
+    if v is not None:
+        return round(v, 2), "ok", said
+    bf = _num(line.get("save_bf"))
+    if bf is None:
+        return None, "miss", f"งวด {pw.my(m)} ปิดตอนยอดสะสมยังไม่ครบ — ไม่รู้ยอดสะสม"
+    v = round(bf + (_num(line.get("savings")) or 0.0) - (_num(line.get("refund")) or 0.0), 2)
+    return v, "carry", f"งวด {pw.my(m)} ปิดตอนยอดสะสมยกไปยังไม่ครบ — ใช้ยอดยกมาของงวดนั้น {pw.money(bf)} บวกสะสม หักคืนที่รู้แล้ว ต้องตรวจ"
+
+
 def savings_bf(month: str, closed: list[dict], hq: list[dict], person: dict, failed: bool = False) -> dict:
     """สะสมยกมา of a pay month (owner, 29 Nov 2026): the latest CLOSED month before it (its สะสมยกไป), else HQ's latest printed balance
     before it (สะสมยกไป on HQ's sheet); on the same month the closed one. {value, state, from closed|hq|None, month, why}.
@@ -397,21 +421,26 @@ def savings_bf(month: str, closed: list[dict], hq: list[dict], person: dict, fai
     h = max((r for r in hq or [] if str(r.get("month") or "") < month and r.get("savings_balance") is not None),
             key=lambda r: str(r["month"]), default=None)
     if c is None and h is None:
-        return {"value": 0.0, "state": "ok", "from": None, "month": None, "why": "ยังไม่มียอดสะสม (ไม่มีชื่อในใบ HQ)"}
+        # on an HQ sheet with no savings printed (SB-PD050 / PD051, 10/2026) is not the same as on none (review, 29 Nov 2026)
+        return {"value": 0.0, "state": "ok", "from": None, "month": None,
+                "why": "ใบ HQ ไม่ได้พิมพ์ยอดสะสมของคนนี้ (ถือว่า 0)" if hq else "ยังไม่มียอดสะสม (ไม่มีชื่อในใบ HQ)"}
+    state = "ok"
     if c is not None and (h is None or str(c["month"]) >= str(h["month"])):
-        src, m, v = "closed", str(c["month"]), _num(c.get("save_cf")) or 0.0
-        said = f"ตามงวด {pw.my(m)} ที่ปิดแล้ว"
+        src, m = "closed", str(c["month"])
+        v, state, said = closed_balance(c)
+        if v is None:
+            return {"value": None, "state": "miss", "from": src, "month": m, "why": said}
     else:
         src, m, v = "hq", str(h["month"]), round(_num(h.get("savings_balance")) or 0.0, 2)
         said = f"ตามใบ HQ {pw.my(m)}"
-    state, why = "ok", said
+    why = said
     gap, g = [], pw.add_month(m, 1)
     while g < month:
         if worked_in(person, g):
             gap.append(g)
         g = pw.add_month(g, 1)
     if gap:
-        state, why = "carry", f"งวด {', '.join(pw.my(x) for x in gap)} ยังไม่ปิด — ยอดยกมา{said}"
+        state, why = "carry", f"งวด {', '.join(pw.my(x) for x in gap)} ยังไม่มียอดสะสมของคนนี้ (ยังไม่ปิดงวด หรือสาขาพักไว้) — ยอดยกมา{said}"
     elif src == "hq":
         blank = sorted(str(r["month"]) for r in hq or [] if m < str(r.get("month") or "") < month and r.get("savings_balance") is None)
         if blank:
@@ -489,6 +518,8 @@ def _finish(p: dict, form: str, items: dict, bf: dict, owe: Optional[dict], paid
     cf_state = worst(bf["state"] if bf.get("value") is not None else "miss", sv["state"] if sv["state"] != "na" else "ok",
                      rf["state"] if rf["state"] != "na" else "ok")
     cf_value = None if bf.get("value") is None or sv["value"] is None or rf["value"] is None else dec(bf["value"]) + dec(sv["value"]) - dec(rf["value"])
+    if rf.get("outside") and sv["value"] is not None:          # คืนแล้ว outside payroll: nothing is left, whatever came in
+        cf_value, cf_state = dec(sv["value"]), sv["state"] if sv["state"] != "na" else "ok"
     save_bf = _balance(bf.get("value"), bf.get("state", "ok"), bf.get("why", ""), **{"from": bf.get("from"), "month": bf.get("month")})
     save_cf = _balance(cf_value, cf_state if cf_value is not None else "miss",
                        "" if cf_state == "ok" else " · ".join(x for x in (bf.get("why") if bf.get("state") != "ok" else "", sv["why"], rf["why"]) if x))
@@ -521,8 +552,8 @@ def person_money(p: dict, rule: Optional[dict], ctx: dict) -> dict:
     items["loan"]["card"] = 0.0
     if p["status"]["key"] == "left_before":                   # someone who left earlier: only his savings to pay back
         items["refund"] = refund_item(cells, decision, bf)
-        return _finish(p, form, items, bf, owe if owe is not None else {"bf": 0.0, "cf": 0.0, "state": "ok"}, ctx.get("paid_by"), "icebox",
-                       {}, [])
+        # loans not readable: ค้างยกมา / ยกไป not known, never a 0 shown as final (review, 29 Nov 2026)
+        return _finish(p, form, items, bf, owe, ctx.get("paid_by"), "icebox", {}, [])
     dated, spans = p.get("_dated"), p.get("_spans") or []
     rate2 = _num(p.get("rate2"))
     items["wage"] = wage_item(cells, spans, dated, rate2)
@@ -535,8 +566,9 @@ def person_money(p: dict, rule: Optional[dict], ctx: dict) -> dict:
     for key in ("advance", "common", "penalty", "other", "sso"):
         items[key] = deduct_item(key, cells)
     items["savings"] = deduct_item("savings", cells)
-    if decision and decision.get("kind") == "pay" and items["refund"]["state"] != "na":
-        # a month that pays the savings back takes none (design 29 Nov 2026; owner to confirm): สะสมยกไป is then 0
+    if decision and not decision.get("late") and items["refund"]["state"] != "na":
+        # a month that pays the savings back -- in this payroll or outside it (คืนแล้ว) -- takes none (design 29 Nov 2026; owner to
+        # confirm; คืนแล้ว too: review, 29 Nov 2026): สะสมยกไป is then 0
         items["savings"] = item("ok", Z, how="เดือนที่คืนสะสม ไม่หักสะสม", src="เจ้าของ")
     items["loan"] = loan_item(cells, p.get("_loan_items") or [], p.get("_prev_card") or 0)
     days_c = cells.get("days") or {}

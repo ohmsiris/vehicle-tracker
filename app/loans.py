@@ -468,9 +468,13 @@ def apply_month(month: str, loan_ids: Optional[list] = None, note: str = "") -> 
     month = parse_month(month) or this_month(today)
     done = 0
     for r in month_deductions(month)["rows"]:
-        if r["due"] <= 0 or (loan_ids and r["loan_id"] not in loan_ids):
+        # what is still to record for THIS pay month: its instalment less what is already recorded against it. due alone is not that:
+        # summarize() puts every repayment against the oldest month first, so on a loan that is behind the month's own entry fills the
+        # older month and this one reads as still due -- a second run (the 26th job, then ปิดงวด) would deduct it twice (review, 29 Nov 2026)
+        amount = baht(max(0, min(cents(r["due"]), cents(r["scheduled"]) - cents(r["recorded"]))))
+        if amount <= 0 or (loan_ids and r["loan_id"] not in loan_ids):
             continue
-        supabase.insert("employee_loan_entries", [{"loan_id": r["loan_id"], "kind": "repay", "amount": r["due"], "entry_date": today.isoformat(), "method": "salary",
+        supabase.insert("employee_loan_entries", [{"loan_id": r["loan_id"], "kind": "repay", "amount": amount, "entry_date": today.isoformat(), "method": "salary",
                                                     "pay_month": f"{month}-01", "note": note or f"หักเงินเดือน {month}"}])
         _refresh_status(_get(r["loan_id"]))
         done += 1
@@ -491,7 +495,8 @@ def month_to_close(today: date) -> str:
 def close_month(today: Optional[date] = None) -> dict:
     """The owner does not press หักแล้ว any more (owner, 28 Nov 2026: "I should just be recording, not having to press หัก if we're doing
     the salary"): once a pay month has ended, every instalment due on the schedule is recorded as deducted from that month's salary.
-    Only what is still unrecorded for that month is written (apply_month), so running it again never doubles. To leave a month out for
+    Only what is still unrecorded for that month is written (apply_month: the month's instalment less what is recorded against that
+    month, a loan that is behind included), so running it again never doubles. To leave a month out for
     someone, change the loan's plan (เลื่อนเดือนเริ่มหัก) before the 26th, or delete that month's entry on the loan afterwards."""
     if not has_v23():
         return {"month": None, "recorded": 0}

@@ -224,6 +224,21 @@ def test_the_loan_is_this_months_instalment_and_the_card_part_is_kept():
     assert money(p)["items"]["loan"]["state"] == "miss"
 
 
+def test_with_two_loans_only_the_one_named_for_a_card_is_card():
+    """Review, 29 Nov 2026: HQ's ทำบัตร column last month cannot say which of two loans it was -- an ordinary loan must not be printed
+    under ทำบัตร with the card one."""
+    def due(lid, amount, reason=""):
+        return {"state": "ok", "amount": amount, "overdue": 0, "balance": 5000.0, "recorded": 0.0, "loan": {"id": lid, "kind": "loan", "reason": reason}}
+    both = [due("L1", 1000, "กู้ซื้อของ"), due("L2", 500, "ทำบัตรต่างด้าว")]
+    p = person("SB-FR020", "DAY", {"days": C("ok", 28), "rate": C("ok", 300), "loan": pw.loan_cell(both, 500)},
+               every(OCT_START, OCT_START + timedelta(days=27)), spans(300.0), loan_items=both, prev_card=500)
+    it = money(p)["items"]["loan"]
+    assert (it["value"], it["card"]) == (1500, 500.0) and pw.loan_kinds(both, 500) == ["", pm.CARD]
+    unnamed = [due("L1", 1000), due("L2", 500)]
+    assert pw.loan_kinds(unnamed, 500) == ["", ""]                           # cannot tell: all under เงินยืม, the total is right
+    assert pw.loan_kinds([due("L1", 1500)], 1500) == [pm.CARD]                # his one loan: as before
+
+
 def test_the_loans_ledger_before_and_after_the_month():
     def loan(**kw):
         return {"id": "L", "employee_id": "P", "kind": "loan", "amount": 9000, "loan_date": "2026-09-01", "status": "active", "repay_mode": "monthly_fixed",
@@ -272,7 +287,8 @@ def test_savings_carried_from_the_closed_month_first_else_hqs_sheet():
     assert pm.savings_bf("2026-12", closed, hq, me) == {"value": 21800, "state": "ok", "from": "closed", "month": "2026-11", "why": "ตามงวด 11/2026 ที่ปิดแล้ว"}
     # a month in between neither closed nor HQ's: the balance is a stand-in
     bf = pm.savings_bf("2027-01", closed, hq, me)
-    assert bf["state"] == "carry" and bf["value"] == 21800 and bf["why"] == "งวด 12/2026 ยังไม่ปิด — ยอดยกมาตามงวด 11/2026 ที่ปิดแล้ว"
+    assert bf["state"] == "carry" and bf["value"] == 21800
+    assert bf["why"] == "งวด 12/2026 ยังไม่มียอดสะสมของคนนี้ (ยังไม่ปิดงวด หรือสาขาพักไว้) — ยอดยกมาตามงวด 11/2026 ที่ปิดแล้ว"
     # ... unless he did not work then (a leaver's balance does not move)
     gone = {"start_date": "2025-01-01", "end_date": "2026-11-20", "status": "resigned"}
     assert pm.savings_bf("2027-01", closed, hq, gone)["state"] == "ok"
@@ -280,6 +296,56 @@ def test_savings_carried_from_the_closed_month_first_else_hqs_sheet():
     assert pm.savings_bf("2026-12", [], hq + [{"month": "2026-11", "savings_balance": None}], me)["state"] == "carry"
     assert pm.savings_bf("2026-11", [], [], me) == {"value": 0.0, "state": "ok", "from": None, "month": None, "why": "ยังไม่มียอดสะสม (ไม่มีชื่อในใบ HQ)"}
     assert pm.savings_bf("2026-11", [], hq, me, failed=True)["state"] == "miss"
+    # on HQ's sheet, which printed no savings for him (SB-PD050 / PD051, 10/2026): 0, and the words say so (review, 29 Nov 2026)
+    assert pm.savings_bf("2026-11", [], [{"month": "2026-10", "savings_balance": None}], me)["why"] == "ใบ HQ ไม่ได้พิมพ์ยอดสะสมของคนนี้ (ถือว่า 0)"
+
+
+def test_a_month_closed_with_a_figure_not_final_never_reads_back_as_a_final_0():
+    """Review, 29 Nov 2026: a month may be closed with red people; their สะสมยกไป is stored empty. Next month must not read it as 0 ok
+    (6 leavers waiting for the คืนสะสม tick, 23,000 baht, would have dropped off the page): ยกมา of that month + its สะสม - its คืน
+    where known, amber; nothing known: miss."""
+    me = {"start_date": "2025-01-01", "end_date": None, "status": "active"}
+    hq = [{"month": "2026-10", "savings_balance": 12000}]
+    waiting = [{"month": "2026-11", "save_cf": None, "save_bf": 4000, "savings": 0, "refund": None}]
+    bf = pm.savings_bf("2026-12", waiting, hq, me)
+    assert (bf["value"], bf["state"], bf["from"]) == (4000, "carry", "closed") and "ปิดตอนยอดสะสมยกไปยังไม่ครบ" in bf["why"]
+    saver = [{"month": "2026-11", "save_cf": None, "save_bf": 12000, "savings": 500, "refund": 0}]
+    assert pm.savings_bf("2026-12", saver, hq, me)["value"] == 12500
+    blank = [{"month": "2026-11", "save_cf": None, "save_bf": None, "savings": None, "refund": None}]
+    assert pm.savings_bf("2026-12", blank, hq, me)["state"] == "miss" and pm.savings_bf("2026-12", blank, hq, me)["value"] is None
+
+
+def test_a_leaver_left_waiting_when_the_month_closed_is_still_listed_with_his_savings():
+    s = route_src(drove("D1", START, END))
+    s["employees"].append(emp("G1", status="resigned", end_date="2026-09-20"))
+    s["pay_tail"] = [tail("G1", 4000, month="2026-09")]
+    s["closings"] = [{"month": "2026-10", "status": "closed"}]
+    s["closing_lines"] = [{"month": "2026-10", "employee_id": "G1", "code": "G1", "held": False, "savings": 0.0, "refund": None, "save_bf": 4000,
+                           "save_cf": None}]
+    g = one(pw.build(s, MONTH, TODAY), "G1")
+    assert g["status"]["key"] == "left_before" and g["cells"]["refund"]["value"] == 4000 and g["cells"]["refund"]["state"] == "miss"
+    assert "ปิดตอนยอดสะสมยกไปยังไม่ครบ" in g["cells"]["refund"]["note"] and "HQ หมายเหตุ" not in g["cells"]["refund"]["note"]
+    assert (g["money"]["save_bf"]["value"], g["money"]["save_bf"]["state"]) == (4000, "carry")
+
+
+def test_a_held_persons_closed_line_is_never_his_balance():
+    """Review, 29 Nov 2026: แก่งคอย is set aside -- its people's figures were never confirmed, so HQ's printed balance stays theirs."""
+    s = route_src(drove("D1", START, END))
+    s["employees"].append(emp("K1", branch="แก่งคอย"))
+    s["rules"].append(rule("K1"))
+    s["rates"].append(rate("K1"))
+    s["pay_tail"] = [tail("K1", 5000, month="2026-10")]
+    s["closings"] = [{"month": "2026-10", "status": "closed"}]
+    s["closing_lines"] = [{"month": "2026-10", "employee_id": "K1", "code": "K1", "held": True, "savings": None, "refund": 0, "save_bf": None,
+                           "save_cf": None}]
+    bf = one(pw.build(s, MONTH, TODAY), "K1")["money"]["save_bf"]
+    assert (bf["value"], bf["from"]) == (5000, "hq")
+
+
+def test_a_leaver_whose_loans_could_not_be_read_has_no_final_owe():
+    p = person("SB-FR095", "", {"refund": C("miss", 2500)}, status="left_before")
+    m = pm.person_money(p, {}, {"start": OCT_START, "end": OCT_END, "bf": {"value": 2500.0, "state": "ok"}, "owe": None, "paid_by": None})
+    assert m["owe_bf"]["state"] == "miss" and m["owe_bf"]["value"] is None and m["owe_cf"]["value"] is None
 
 
 def test_save_carried_forward_and_the_refund_month():
@@ -298,9 +364,12 @@ def test_save_carried_forward_and_the_refund_month():
     p["refund_by"] = None
     m = money(p, bf={"value": 58500.0, "state": "ok", "from": "hq", "month": "2026-09", "why": ""})
     assert (m["items"]["refund"]["state"], m["items"]["refund"]["partial"]) == ("miss", 58500.0) and m["net"]["partial"] == 15400 + 58500 - 890
-    # paid back outside payroll: 0, settled
+    # paid back outside payroll: 0, settled -- no สะสม taken that month, ยกไป 0 (review, 29 Nov 2026: it was ยกมา + สะสม)
     p["refund_by"] = {"kind": "paid", "month": "2026-10", "on": None, "late": False}
-    assert money(p)["items"]["refund"] == {"value": 0.0, "state": "ok", "why": "", "how": "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)", "partial": None, "src": "เจ้าของ"}
+    m = money(p, bf={"value": 58500.0, "state": "ok", "from": "hq", "month": "2026-09", "why": ""})
+    assert m["items"]["refund"] == {"value": 0.0, "state": "ok", "why": "", "how": "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)", "partial": None, "src": "เจ้าของ",
+                                    "outside": True}
+    assert m["items"]["savings"]["value"] == 0 and (m["save_cf"]["value"], m["save_cf"]["state"]) == (0.0, "ok")
 
 
 def test_someone_who_left_before_has_only_his_refund():
@@ -322,6 +391,19 @@ def test_the_form_follows_hqs_two_sheets():
     assert pm.form_of("DAY", "SB-PD099") == "fac"                       # a rule says how he is paid: a DAY person is on the workers' form
     assert pm.form_of("", "SB-PD046") == "drv" and pm.form_of("", "SB-FR081") == "fac"         # leavers with no rule: by the code
     assert pm.form_of("", "SB-KK001", "พนักงานขับรถสาย") == "drv"
+
+
+def test_hq_paying_someone_after_his_last_day_shows_hqs_row_and_says_so():
+    """SB-FR101 (review, 29 Nov 2026): IceBox has his last day 02/06/2026, HQ's 10/2026 sheet paid him 27 x 390. HQ's month shows what
+    HQ paid; the next month still lists him as a leaver (the record decides), with a word to check the last day."""
+    s = src(employees=[emp("A"), emp("F1", status="resigned", end_date="2026-06-02")], rules=[rule("A")], rates=[rate("A")],
+            pay_prev=[prev("A", month="2026-10"), {**prev("F1", {"savings": 0}, {"wage": 10530}, month="2026-10"), "savings_balance": 3000}],
+            pay_tail=[tail("F1", 3000, month="2026-10")])
+    f = one(pw.build(s, "2026-10", date(2026, 10, 30)), "F1")
+    assert f["money"]["source"] == "hq" and f["money"]["items"]["wage"]["value"] == 10530 and f["money"]["income"]["value"] == 10530
+    assert "หลังวันสุดท้ายในระบบ (02/06/2026)" in f["status"]["detail"]
+    g = one(pw.build(s, MONTH, TODAY), "F1")
+    assert g["status"]["key"] == "left_before" and g["money"]["source"] == "icebox" and "ตรวจวันลาออก" in g["status"]["detail"]
 
 
 def test_an_hq_month_is_hqs_own_row():
@@ -457,5 +539,8 @@ def test_the_pay_page_never_reads_an_account_number():
     import re
     from pathlib import Path
     app = Path(pw.__file__).resolve().parent
-    for f in app.glob("payroll*.py"):                                   # no select, no key of the pay page names it
+    for f in app.rglob("*.py"):                                         # no select, no key of the app names it ...
+        if f.name == "payroll_export.py":                               # ... but the owner's Excel download (its slips show it)
+            continue
         assert not re.search(r"[\"',]bank_account", f.read_text(encoding="utf-8")), f.name
+    assert re.search(r",bank_account", (app / "payroll_export.py").read_text(encoding="utf-8"))

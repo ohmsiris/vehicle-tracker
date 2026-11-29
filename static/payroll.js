@@ -9,6 +9,13 @@
 // Owner, 27 Nov 2026: the workbook's written rules are "the primary for now; make sure it's visible and intuitive to see" -- the card
 // กติกาที่ใช้คิดเงิน right under the tiles, and each person's own rule in the unfolded row. แก่งคอย is set aside for now (p.hold):
 // its people stay in the table, last and muted, and are in none of the counts.
+// Owner, 29 Nov 2026 ("i want this page to have full details (both excels we drafted last night combined so i know the สะสมคงยกมา
+// ยกไป too)"): the page now shows the MONEY as well. The รายคน table is split like HQ's two forms (พนักงานขับรถ, then
+// ช่าง+ออฟฟิศ+ฝ่ายผลิต), each one wide table: today's marks, then the money columns that apply in that form (ค่าแรง ... รับสุทธิ, the
+// carried balances, จ่ายโดย), a totals row, and how each figure was worked out in the unfolded person. A figure that waits for an input
+// is never shown as final: grey (the part that is known) or "ยังไม่ครบ", with the reason. The owner closes a month (ปิดงวด: the
+// figures are stored, next month's สะสมยกมา starts from them), may reopen it, and downloads each form as HQ's Excel with its slips.
+// All of it is the server's: p.money, forms, close_check, closing, can_close (app/payroll_money.py, app/payroll_close.py).
 
 const PW_MONTH_RE = /^20\d\d-(0[1-9]|1[0-2])$/;
 const PW_LINK_RE = /^#[A-Za-z0-9][A-Za-z0-9\-_=/.]*$/;          // a page of this site only: the link text comes from the server
@@ -21,7 +28,10 @@ const PW_STATUS_SAY = { working: "ทำงาน", new: "พนักงาน�
 // filter / branch / group / status / kind / q = the filters of the per-person table (kind = "people who are not ok for this input");
 // rules = the rules card is unfolded (it opens that way); unmatched = the list under เบิกล่วงหน้า is unfolded
 // focus = the person to scroll to once the table is drawn (a way back from another page, a saved pay rule)
-const pw_ = { seq: 0, data: null, months: [], def: "", busy: false, filter: "all", branch: "", group: "", status: "", kind: "", q: "", kinds: new Set(), people: new Set(), rules: true, unmatched: false, focus: null };
+// hiddenAt = when the tab was last hidden (the page reads again on return, see pwOnVisible); scrollAt = where each form's table was
+// scrolled to (kept across every redraw); qTimer = the search box's pause before the tables are drawn again
+const pw_ = { seq: 0, data: null, months: [], def: "", busy: false, filter: "all", branch: "", group: "", status: "", kind: "", q: "", kinds: new Set(), people: new Set(), rules: true, unmatched: false, focus: null, hiddenAt: 0,
+  scrollAt: {}, qTimer: 0 };
 
 const pwN = (v) => Number(v || 0).toLocaleString("en-US");
 const pwNorm = (s) => String(s || "").toLowerCase().replace(/[\s\-_.]/g, "");
@@ -157,6 +167,15 @@ function pwRuleChanges(rule, v) {
     else if (t.none) { if (was !== "") out.truck_days = { month: t.month, days: "" }; }
     else if (has) out.truck_days = { month: t.month, clear: true };
   }
+  // งดเบี้ยขยัน of the pay month on screen (owner, 29 Nov 2026; HQ withheld SB-PD028 and SB-PD049 in 10/2026): ticked with his reason,
+  // or taken back; a reason changed on a month already ticked is sent again
+  const b = v.bonus_off;
+  if (b && PW_MONTH_RE.test(b.month || "")) {
+    const has = pwHasMonth(r.bonus_off, b.month), was = has ? String(r.bonus_off[b.month] || "") : null;
+    const why = String(b.why == null ? "" : b.why).trim();
+    if (b.off) { if (!has || why !== was) out.bonus_off = { month: b.month, off: true, why }; }
+    else if (has) out.bonus_off = { month: b.month, off: false };
+  }
   return out;
 }
 
@@ -205,6 +224,134 @@ function pwBackBar(view) {
     el("button", { class: "pw-back-x", type: "button", "aria-label": "ปิดแถบนี้", title: "ปิดแถบนี้", text: "×", onclick: () => { pwForget(); bar.hidden = true; } }));
 }
 
+// ------------------------------------------------------------------ the money (owner, 29 Nov 2026), pure helpers (Node tests)
+const PW_FORMS = ["drv", "fac"];                                   // HQ's order: พนักงานขับรถ, then ช่าง+ออฟฟิศ+ฝ่ายผลิต
+const PW_EXPORT_FORM = { drv: "drivers", fac: "workers" };          // the export endpoint's names for the two forms
+const PW_DRIVER_GROUPS = ["DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "DRV-F", "KK-DRV"];     // เบี้ยขยัน is for drivers only (owner, 27 Nov 2026)
+// the inputs drawn as plain columns beside the money: only those the marks do not already show (v9's yellow % / บาทต่อซอง / วันออกรถ)
+const PW_INPUT_COLS = { pct: { label: "% ค่าคอม", short: "% คอม" }, bag_rate: { label: "บาทต่อซอง", short: "บาท/ซอง" },
+  truck: { label: "วันออกรถ", short: "วันออกรถ" }, rate2: { label: "อัตราออกรถ (บาท/วัน)", short: "อัตราออกรถ" } };
+const PW_SUM_KEYS = ["income", "deductions"];                      // drawn a little bolder; รับสุทธิ is bold
+const PW_SEARCH_MS = 180;                                          // a pause in typing before both wide tables are drawn again (a phone)
+
+// baht as the forms print it: no satang when whole ("9,936"), else two places ("1,703.90")
+const pwBaht = (v) => {
+  if (v == null || v === "") return "";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "";
+  const whole = Math.abs(n - Math.round(n)) < 0.005;
+  return (whole ? Math.round(n) : n).toLocaleString("en-US", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 });
+};
+
+// which of HQ's forms a person is on: the server's money.form; without it the same rule as app/payroll_money.py form_of
+function pwFormOf(p) {
+  const f = p && p.money && p.money.form;
+  if (f === "drv" || f === "fac") return f;
+  const g = (p && p.group) || "";
+  if (g) return PW_DRIVER_GROUPS.includes(g) ? "drv" : "fac";
+  return /^SB-PD/i.test((p && p.code) || "") || String((p && p.position) || "").startsWith("พนักงานขับรถ") ? "drv" : "fac";
+}
+
+// One money figure -> { text, cls, title }. cls: "" final, "carry" a stand-in (amber, with its reason), "part" not final but a part is
+// known (grey: that part), "miss" not final and nothing known ("ยังไม่ครบ"), "na" not his (empty). Never a made-up number as final.
+function pwMoneyText(it, label, why) {
+  if (!it || typeof it !== "object" || it.state === "na") return { text: "", cls: "na", title: null };
+  const lab = label ? `${label}: ` : "";
+  const reason = it.why || why || "";
+  if (it.value != null && it.state !== "miss") {
+    if (it.state === "carry") return { text: pwBaht(it.value), cls: "carry", title: `${lab}ใช้ค่าแทน — ${reason || "รอยืนยัน"}` };
+    return { text: pwBaht(it.value), cls: "", title: it.how ? `${lab}${it.how}` : null };
+  }
+  if (it.partial != null) return { text: pwBaht(it.partial), cls: "part", title: `${lab}ยังไม่ครบ (ที่รู้แล้ว ${pwBaht(it.partial)}) — ${reason || "ยังไม่มีตัวเลข"}` };
+  return { text: "ยังไม่ครบ", cls: "miss", title: `${lab}${reason || "ยังไม่มีตัวเลข"}` };
+}
+// a person's figure for one money column (an item, a total or a balance); a total that is not final says what it waits for
+function pwMoneyCell(m, key, label) {
+  if (!m || typeof m !== "object") return { text: "", cls: "na", title: null };
+  const it = (m.items || {})[key] || m[key];
+  const waits = ["income", "deductions", "net"].includes(key) ? (m.missing || []).filter(Boolean).join(" · ") : "";
+  return pwMoneyText(it, label, waits);
+}
+
+// the columns of one form: the input columns, the money columns (the server's money_columns, in its order, those this form shows) and
+// the header groups over them ({group, span, first})
+function pwFormCols(d, form) {
+  const f = ((d && d.forms) || {})[form];
+  if (!f) return { inputs: [], money: [], groups: [] };
+  const want = new Set(f.columns || []);
+  const money = ((d && d.money_columns) || []).filter((c) => c && want.has(c.key));
+  const inputs = (f.inputs || []).filter((k) => PW_INPUT_COLS[k]).map((k) => ({ key: k, ...PW_INPUT_COLS[k] }));
+  const groups = [];
+  money.forEach((c) => { const g = groups[groups.length - 1]; if (g && g.group === (c.group || "")) g.span += 1; else groups.push({ group: c.group || "", span: 1, first: c.key }); });
+  return { inputs, money, groups };
+}
+// an input as its column shows it: % for the commission, plain numbers otherwise
+const pwInputText = (key, v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? "" : key === "pct" ? `${pwN(v)}%` : pwN(v));
+
+// one sum of a form's totals row: the Σ, grey with "ยังไม่ครบ n คน" when some of it is not final yet
+function pwTotalsText(t, key) {
+  const sums = (t && t.sums) || {}, n = Number(((t && t.partial) || {})[key] || 0);
+  if (!(key in sums)) return { text: "", cls: "na", title: null };
+  return n ? { text: pwBaht(sums[key]), cls: "part", title: `รวมเฉพาะส่วนที่รู้แล้ว — ยังไม่ครบ ${pwN(n)} คน` } : { text: pwBaht(sums[key]), cls: "", title: null };
+}
+
+// what the ปิดงวด confirm lists: red first (รับสุทธิติดลบ, then not final), then amber; the first `max` of each and how many more
+function pwCloseList(check, max) {
+  const c = check || {}, cap = Number.isInteger(max) && max > 0 ? max : 10;
+  const cut = (rows) => { const r = (rows || []).filter(Boolean); return { rows: r.slice(0, cap), more: Math.max(0, r.length - cap), n: r.length }; };
+  return { red: cut([...(c.negative || []), ...(c.miss || [])]), yellow: cut(c.carry || []) };
+}
+
+// สะสม / ค้าง of the unfolded person, spelled out: "ยกมา 21,300 + หักงวดนี้ 500 = ยกไป 21,800 (ตามใบ HQ 10/2026)"
+const pwBalVal = (x) => (!x ? "ยังไม่ครบ" : x.value != null ? pwBaht(x.value) : x.partial != null ? `${pwBaht(x.partial)} (ยังไม่ครบ)` : "ยังไม่ครบ");
+function pwSaveSay(m) {
+  const items = (m && m.items) || {}, bf = (m && m.save_bf) || {}, cf = (m && m.save_cf) || {};
+  const sv = items.savings || {}, rf = items.refund || {};
+  let s = `ยกมา ${pwBalVal(bf)}`;
+  if (sv.state && sv.state !== "na") s += ` + หักงวดนี้ ${pwBalVal(sv)}`;
+  if (rf.state && rf.state !== "na") s += ` − คืน ${pwBalVal(rf)}`;
+  s += ` = ยกไป ${pwBalVal(cf)}`;
+  if (bf.why) s += ` (${bf.why})`;
+  if (cf.state && cf.state !== "ok" && cf.why && cf.why !== bf.why) s += ` — ${cf.why}`;
+  return s;
+}
+function pwOweSay(m) {
+  const ln = ((m && m.items) || {}).loan || {}, bf = (m && m.owe_bf) || {}, cf = (m && m.owe_cf) || {};
+  if ((!ln.state || ln.state === "na") && Number(bf.value) === 0 && Number(cf.value) === 0) return "ไม่มีเงินกู้ค้าง";
+  const card = Number(ln.card || 0);
+  let s = `ยกมา ${pwBalVal(bf)}`;
+  if (ln.state && ln.state !== "na") s += ` − หักงวดนี้ ${pwBalVal(ln)}${card > 0 ? ` (ทำบัตร ${pwBaht(card)})` : ""}`;
+  s += ` = ยกไป ${pwBalVal(cf)}`;
+  if (cf.state && cf.state !== "ok" && cf.why) s += ` — ${cf.why}`;
+  return s;
+}
+// จ่ายโดย in words, from the labels the server sends with the form's totals (the page itself names no account and no number)
+function pwPaidSay(d, form, key) {
+  const pay = ((((d || {}).forms || {})[form] || {}).totals || {}).pay || {};
+  return (pay[key || "none"] || pay.none || {}).label || "ยังไม่ระบุ";
+}
+
+// the file name the server gives (Content-Disposition, UTF-8 first), or the fallback; never a path
+const pwSafeName = (n) => String(n || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 150);
+function pwFileName(cd, fallback) {
+  const s = String(cd || "");
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(s);
+  if (star) { try { const n = pwSafeName(decodeURIComponent(star[1].trim().replace(/^"|"$/g, ""))); if (n) return n; } catch (e) { /* a bad escape: the plain name */ } }
+  const plain = /filename\s*=\s*"([^"]+)"/i.exec(s) || /filename\s*=\s*([^;]+)/i.exec(s);
+  return (plain && pwSafeName(plain[1])) || fallback;
+}
+
+// the page reads again EVERY time it comes back into view (owner, 29 Nov 2026: "why again?" -- the page was left open in a tab while
+// ถูกแล้ว was pressed on the drop-box check page, and the dot stayed yellow; a 20-second wait let a quick return keep the old answer,
+// review 29 Nov 2026). Cheap when nothing changed: the server answers "same" to the stamp the page holds. Never while he is typing in
+// a rule form or a dialog, nor while a read is on its way.
+const pwShouldReload = (s) => !!(s && s.onPage && !s.busy && !s.editing);
+
+// a month closed with ปิดงวด: the page shows the stored figures, and nothing of that month can be changed here until it is reopened
+const pwClosed = () => !!(pw_.data && pw_.data.closing);
+// งดเบี้ยขยัน needs schema_v99.sql (the server says so through can_close.need)
+const pwHasV99 = (d) => !(d && d.can_close && d.can_close.need === "schema_v99.sql");
+
 // ------------------------------------------------------------------ loading
 function openPayroll(sub) {
   showView("payroll");
@@ -219,21 +366,24 @@ function openPayroll(sub) {
   return pwLoad(want.month, true);
 }
 
-async function pwLoad(month, fresh) {
+// quiet = the read on return to the tab: the table stays as it is, and an answer the same as the one on screen is not drawn again
+async function pwLoad(month, fresh, quiet) {
   const seq = ++pw_.seq;                      // a slow answer for an older month must not overwrite a newer one
   showErr("pwError", "");
   const want = month || pw_.def;
   const same = !!(pw_.data && pw_.data.ready !== false && want && pw_.data.month === want);
   pw_.busy = true;
   pwDrawBar(want);
-  if (!same) fill($("pwBody"), el("p", { class: "muted", text: "กำลังโหลด…" }));
+  if (!same) { fill($("pwBody"), el("p", { class: "muted", text: "กำลังโหลด…" })); pw_.scrollAt = {}; }
   const qs = new URLSearchParams();
   if (month) qs.set("month", month);
   if (fresh) qs.set("fresh", "true");
+  if (quiet && same && pw_.data.stamp) qs.set("have", pw_.data.stamp);
   let d;
   try { d = await api(`/api/payroll/checklist${qs.toString() ? `?${qs}` : ""}`); }
   catch (err) {
     if (seq !== pw_.seq) return;
+    if (quiet && same) { pw_.busy = false; pwDrawBar(want); showErr("pwError", `โหลดใหม่ไม่สำเร็จ: ${err.message} — ตัวเลขบนหน้านี้อาจไม่ใช่ล่าสุด`); return; }
     pw_.busy = false; pw_.data = null;
     pwDrawBar(want);
     fill($("pwBody"), el("button", { class: "btn", type: "button", text: "ลองใหม่", onclick: () => pwLoad(month, fresh) }));
@@ -242,12 +392,34 @@ async function pwLoad(month, fresh) {
   }
   if (seq !== pw_.seq) return;
   pw_.busy = false;
+  if (pwSameAnswer(d, pw_.data)) { pwDrawBar(want); return; }     // nothing changed: the page stays exactly as it is
+  const y = quiet && typeof window !== "undefined" ? window.scrollY : null;
   pw_.data = d && typeof d === "object" ? d : {};
   const months = (pw_.data.months || []).filter((m) => PW_MONTH_RE.test(m));
   if (months.length) pw_.months = months;
   if (!month && PW_MONTH_RE.test(pw_.data.month || "")) pw_.def = pw_.data.month;
   pwRender();
+  if (y != null && window.scrollY !== y) window.scrollTo(0, y);
 }
+
+// the server's "nothing changed" (it was sent the stamp of the answer on screen)
+const pwSameAnswer = (d, had) => !!(d && d.same === true && had && had.stamp && d.stamp === had.stamp);
+
+// Back in view (another tab, or another window: focus): read the month on screen again, quietly (the table stays until the answer
+// arrives: pwLoad's "same" path). Not while a rule form is open or a dialog is up -- what he typed would be lost.
+function pwOnVisible(e) {
+  if (typeof document === "undefined") return;
+  if (document.visibilityState === "hidden" || (e && e.type === "blur")) { pw_.hiddenAt = pw_.hiddenAt || Date.now(); return; }
+  const was = pw_.hiddenAt;
+  pw_.hiddenAt = 0;
+  const view = $("payrollView");
+  const editing = !!document.querySelector("#pwBody details.pw-rule[open], dialog.pw-dialog[open]");
+  if (!was || !pwShouldReload({ hiddenMs: Date.now() - was, onPage: !!(view && !view.hidden), busy: pw_.busy, editing })) return;
+  const month = (pw_.data && PW_MONTH_RE.test(pw_.data.month || "")) ? pw_.data.month : "";
+  pwLoad(month, true, true);
+}
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") document.addEventListener("visibilitychange", pwOnVisible);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") { window.addEventListener("blur", pwOnVisible); window.addEventListener("focus", pwOnVisible); }
 
 // The month select (changing it sets the hash, so Back works) and the reload button.
 function pwDrawBar(selected) {
@@ -272,11 +444,13 @@ function pwRender() {
     return;
   }
   pwDrawBar(d.month || "");
+  pwKeepScroll();                 // the whole page is drawn again: where the tables were scrolled to is read before they go
   const failed = (d.failed || []).filter(Boolean);
   // the order a phone reads it in: the numbers, the rules they will be worked out by, what to do, what to decide, then the long lists
   fill($("pwBody"),
     pwTiles(d),
     pwPeriodNote(d),
+    pwCloseCard(d),
     pwRulesCard(d),
     pwFilesCard(d),
     pwDecisionsCard(d),
@@ -299,9 +473,155 @@ function pwShowFocus() {
 // One line under the tiles when the period is not an ordinary closed one: HQ already worked it out, or it is still running.
 function pwPeriodNote(d) {
   const n = Number(d.hq_done || 0);
-  if (n > 0) return el("p", { class: "pw-period small", text: `งวดนี้ HQ คิดและจ่ายแล้ว (มีใบ HQ ${pwN(n)} คน) — รายการหักใช้ยอดจากใบ HQ ของงวดนี้ ช่องอื่นแสดงเฉพาะข้อมูลที่ IceBox มีเอง` });
-  if (d.closed === false) return el("p", { class: "pw-period small", text: `งวดนี้ยังไม่ปิด${pwDmy(d.end) ? ` (ถึง ${pwDmy(d.end)})` : ""} — ตรวจข้อมูลถึงเมื่อวานเท่านั้น` });
+  if (n > 0) return el("p", { class: "pw-period small", text: `งวดนี้ HQ คิดและจ่ายแล้ว (มีใบ HQ ${pwN(n)} คน) — ตัวเงินในตารางเป็นยอดตามใบ HQ · รายการหักใช้ยอดจากใบ HQ ของงวดนี้ ช่องอื่นแสดงเฉพาะข้อมูลที่ IceBox มีเอง` });
+  if (d.closed === false && !d.closing) return el("p", { class: "pw-period small", text: `งวดนี้ยังไม่ปิด${pwDmy(d.end) ? ` (ถึง ${pwDmy(d.end)})` : ""} — ตรวจข้อมูลถึงเมื่อวานเท่านั้น` });
   return null;
+}
+
+// ------------------------------------------------------------------ ปิดงวด and the downloads (owner, 29 Nov 2026)
+// Under the tiles. A closed month: the banner "ปิดงวดแล้ว dd/mm/yyyy" for everyone, เปิดงวดใหม่ for the owner. An open month: the
+// owner's ปิดงวด (or why it cannot be closed yet, in words: a phone has no hover). The two Excel downloads: the owner only.
+function pwCloseCard(d) {
+  const owner = pwCanEdit();
+  const month = PW_MONTH_RE.test(d.month || "") ? d.month : "";
+  const c = d.closing;
+  if (!month || (!c && !owner) || !d.forms) return null;
+  const dl = owner ? el("div", { class: "pw-close-dl" },
+    ...PW_FORMS.filter((f) => (d.forms || {})[f]).map((f) => el("button", { class: "btn small", type: "button", text: `ดาวน์โหลด Excel ${d.forms[f].label || f}`,
+      title: "แบบคำนวณ สรุป วิธีคิด และสลิปตามแบบ HQ (สระบุรี)", onclick: (e) => pwDownload(f, e.currentTarget) }))) : null;
+  if (c) {
+    return el("div", { class: "pw-close done", role: "status" }, pwMark("ok", "ปิดงวดแล้ว", true),
+      el("div", { class: "pw-close-say" }, el("b", { text: `ปิดงวดแล้ว ${pwDmy(c.closed_on || c.closed_at) || ""}`.trim() }),
+        c.by ? ` โดย ${c.by}` : null, el("div", { class: "small pw-sub", text: "ตัวเลขในหน้านี้เป็นยอดที่เก็บไว้ตอนปิดงวด · แก้กติกาหรือกดคืนสะสมของงวดนี้ไม่ได้จนกว่าจะเปิดงวดใหม่" })),
+      owner ? el("button", { class: "btn small", type: "button", text: "เปิดงวดใหม่", onclick: () => pwReopenDialog(d) }) : null, dl);
+  }
+  const can = d.can_close || {};
+  const list = pwCloseList(d.close_check);
+  const left = [list.red.n ? `ยังไม่ครบ ${pwN(list.red.n)} คน` : "", list.yellow.n ? `ใช้ค่าแทน ${pwN(list.yellow.n)} คน` : ""].filter(Boolean).join(" · ");
+  return el("div", { class: "pw-close" },
+    el("button", { class: "btn small primary", type: "button", text: "ปิดงวด", disabled: !can.ok, title: can.ok ? null : can.why || null, onclick: () => pwCloseDialog(d) }),
+    el("div", { class: "pw-close-say small" }, can.ok
+      ? `ตรวจแล้วกดปิดงวด: ตัวเลขของงวดนี้จะถูกเก็บไว้ และสะสมยกไปจะเป็นสะสมยกมาของงวดหน้า${left ? ` · ตอนนี้${left}` : " · ทุกคนครบแล้ว"}`
+      : el("span", {}, el("b", { text: "ยังปิดงวดไม่ได้: " }), can.why || "ยังไม่พร้อม", left ? el("span", { class: "muted", text: ` · ${left}` }) : null),
+      dl ? el("div", { class: "muted", text: "ไฟล์ Excel ของงวดที่ยังไม่ปิดเป็นฉบับร่าง" }) : null),
+    dl);
+}
+
+function pwDialog() {
+  let dlg = $("pwDialog");
+  if (!dlg) { dlg = el("dialog", { id: "pwDialog", class: "pw-dialog" }); document.body.append(dlg); }
+  return dlg;
+}
+
+// the people of one list of the confirm: "SB-FR034 ชื่อ — why", the first ten and "และอีก n คน"
+function pwWhoList(part, tone) {
+  if (!part.n) return null;
+  return el("ul", { class: "pw-who pw-dlg-who" }, ...part.rows.map((r) => el("li", {}, pwMark(tone), el("span", {}, el("b", { text: r.who || "" }),
+    r.form && ((pw_.data || {}).forms || {})[r.form] ? el("span", { class: "muted", text: ` · ${pw_.data.forms[r.form].label}` }) : null, r.why ? ` — ${r.why}` : null))),
+    part.more ? el("li", { class: "muted" }, el("span", {}), el("span", { text: `และอีก ${pwN(part.more)} คน` })) : null);
+}
+
+// ปิดงวด: what will be stored (each form's totals, by transfer / in cash), then who is still red and who amber, then the two buttons
+function pwCloseDialog(d) {
+  const dlg = pwDialog(), month = d.month;
+  const list = pwCloseList(d.close_check);
+  const th = (t, cls) => el("th", { scope: "col", class: cls || null, text: t });
+  const sum = (t, k) => { const x = pwTotalsText(t, k); return el("td", { class: `r ${x.cls}`.trim(), title: x.title, text: x.text }); };
+  const forms = PW_FORMS.filter((f) => (d.forms || {})[f]);
+  const payKeys = [...new Set(forms.flatMap((f) => Object.keys((d.forms[f].totals || {}).pay || {})))];
+  const table = el("div", { class: "pw-dlg-sum" }, el("table", {},
+    el("thead", {}, el("tr", {}, th("แบบ"), th("คน", "r"), th("รวมรับ", "r"), th("รวมหัก", "r"), th("รับสุทธิ", "r"),
+      ...payKeys.map((k) => th(pwPaidSay(d, forms[0], k), "r")))),
+    el("tbody", {}, ...forms.map((f) => { const t = d.forms[f].totals || {}; return el("tr", {}, el("td", { text: d.forms[f].label || f }), el("td", { class: "r", text: pwN(t.people) }),
+      sum(t, "income"), sum(t, "deductions"), sum(t, "net"),
+      ...payKeys.map((k) => { const x = (t.pay || {})[k] || {}; return el("td", { class: `r${x.partial ? " part" : ""}`, title: x.partial ? `ยังไม่ครบ ${pwN(x.partial)} คน` : null,
+        text: x.people ? pwBaht(x.net) : "–" }, x.people ? el("div", { class: "muted small", text: `${pwN(x.people)} คน` }) : null); })); }))));
+  const hold = forms.reduce((n, f) => n + Number(((d.forms[f] || {}).hold || {}).people || 0), 0);
+  const err = el("p", { class: "error", hidden: true });
+  const go = el("button", { class: "btn primary", type: "button", text: list.red.n ? `ปิดงวด (ยังไม่ครบ ${pwN(list.red.n)} คน)` : "ปิดงวด" });
+  const no = el("button", { class: "btn", type: "button", text: "ยกเลิก", onclick: () => dlg.close() });
+  go.onclick = async () => {
+    go.disabled = true; no.disabled = true; err.hidden = true;
+    go.textContent = "กำลังปิดงวด…";
+    try {
+      await api("/api/payroll/close", jsonOpts("POST", { month, fingerprint: d.fingerprint }));
+    } catch (e) {
+      if (e.status === 409) {               // the figures changed since the page was read: read again, he looks and presses again
+        dlg.close();
+        await pwLoad(month, true);
+        showErr("pwError", e.message);
+        return;
+      }
+      err.textContent = `ปิดงวดไม่สำเร็จ: ${e.message}`; err.hidden = false;
+      go.disabled = false; no.disabled = false; go.textContent = "ปิดงวด";
+      return;
+    }
+    dlg.close();
+    await pwLoad(month, true);
+  };
+  fill(dlg, el("h3", { text: `ปิดงวด ${pwMonthLabel(month)}` }),
+    el("p", { class: "muted small", text: "เมื่อปิดงวด ตัวเลขของทุกคนในงวดนี้จะถูกเก็บไว้ หน้านี้จะแสดงยอดที่เก็บไว้ และสะสมยกไปของงวดนี้จะเป็นสะสมยกมาของงวดหน้า · เปิดงวดใหม่ได้ภายหลัง" }),
+    table,
+    hold ? el("p", { class: "muted small", text: `${pwHoldSay()} ${pwN(hold)} คน: เก็บไว้เป็นข้อมูล ไม่นับในยอดรวม` }) : null,
+    list.red.n ? el("div", { class: "pw-dlg-part" }, el("h4", { class: "pw-dlg-bad" }, pwMark("miss"), ` ยังไม่ครบ ${pwN(list.red.n)} คน`),
+      el("p", { class: "small pw-sub", text: "รับสุทธิของคนเหล่านี้ยังไม่ครบ จะเก็บเป็น ยังไม่ครบ และไม่ออกสลิป" }), pwWhoList(list.red, "miss")) : null,
+    list.yellow.n ? el("div", { class: "pw-dlg-part" }, el("h4", {}, pwMark("carry"), ` ใช้ค่าแทน ${pwN(list.yellow.n)} คน`),
+      el("p", { class: "small pw-sub", text: "มีตัวเลข แต่ยังเป็นค่าแทน / รอยืนยัน — จะเก็บตามที่เห็นตอนนี้" }), pwWhoList(list.yellow, "carry")) : null,
+    !list.red.n && !list.yellow.n ? el("p", { class: "small" }, pwMark("ok"), " ทุกคนครบแล้ว") : null,
+    err, el("div", { class: "dialog-actions" }, el("span", { class: "grow" }), no, go));
+  dlg.showModal();
+}
+
+// เปิดงวดใหม่: the stored figures are no longer used; the month is worked out again from the latest data
+function pwReopenDialog(d) {
+  const dlg = pwDialog(), month = d.month;
+  const note = el("textarea", { rows: "2", maxlength: "300", placeholder: "เช่น ต้องแก้วันทำงานของ SB-FR034" });
+  const err = el("p", { class: "error", hidden: true });
+  const go = el("button", { class: "btn primary", type: "button", text: "เปิดงวดใหม่" });
+  const no = el("button", { class: "btn", type: "button", text: "ยกเลิก", onclick: () => dlg.close() });
+  go.onclick = async () => {
+    go.disabled = true; no.disabled = true; err.hidden = true;
+    try {
+      await api("/api/payroll/reopen", jsonOpts("POST", { month, note: note.value.trim() || null }));
+    } catch (e) {
+      err.textContent = `เปิดงวดไม่สำเร็จ: ${e.message}`; err.hidden = false;
+      go.disabled = false; no.disabled = false;
+      return;
+    }
+    dlg.close();
+    await pwLoad(month, true);
+  };
+  fill(dlg, el("h3", { text: `เปิดงวด ${pwMonthLabel(month)} ใหม่` }),
+    el("p", { class: "small", text: "ยอดที่เก็บไว้ตอนปิดงวดจะไม่ถูกใช้แล้ว หน้านี้จะคิดใหม่จากข้อมูลล่าสุด แก้กติกาและกดคืนสะสมได้อีก · สะสมยกไปของงวดนี้จะยังไม่ส่งต่อให้งวดหน้าจนกว่าจะปิดงวดอีกครั้ง" }),
+    el("label", { class: "pw-dlg-note" }, el("span", { class: "muted small", text: "เหตุผล (ไม่บังคับ)" }), note),
+    err, el("div", { class: "dialog-actions" }, el("span", { class: "grow" }), no, go));
+  dlg.showModal();
+}
+
+// one form as HQ's Excel (คำนวณ, สรุป, วิธีคิด, สลิป): fetched with the access code like every request, then saved under the server's name
+async function pwDownload(form, btn) {
+  const d = pw_.data || {}, month = d.month;
+  if (!PW_MONTH_RE.test(month || "") || !PW_EXPORT_FORM[form]) return;
+  const was = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "กำลังเตรียมไฟล์…"; }
+  showErr("pwError", "");
+  try {
+    if (!isPlainAscii(state.token)) throw new Error(NOT_ENGLISH_KEYS);
+    const pin = hrPinValue();
+    const res = await fetch(`/api/payroll/export?month=${month}&form=${PW_EXPORT_FORM[form]}`, { headers: { "X-App-Token": state.token, ...(pin ? { "X-HR-Pin": pin } : {}) } });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const x = (await res.json()).detail; if (typeof x === "string" && x) msg = x; } catch (e) { /* not json */ }
+      throw new Error(msg);
+    }
+    const label = ((d.forms || {})[form] || {}).label || form;
+    const name = pwFileName(res.headers.get("Content-Disposition"), `เงินเดือน ${label} ${month}.xlsx`);
+    const u = URL.createObjectURL(await res.blob());
+    const a = el("a", { href: u, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 5000);
+  } catch (err) { showErr("pwError", `ดาวน์โหลดไม่สำเร็จ: ${err.message}`); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = was; } }
 }
 
 function pwGoPeople() { pwDrawPeople(); const c = $("pwPeopleCard"); if (c) c.scrollIntoView({ block: "start" }); }
@@ -477,6 +797,9 @@ function pwKindsCard(d) {
 // ------------------------------------------------------------------ รายคน
 const pwCellState = (c) => (c && ["ok", "carry", "miss"].includes(c.state) ? c.state : "na");       // anything unknown counts as "not needed"
 const pwCellText = (c) => (!c ? "" : c.text || (c.value != null && c.value !== "" ? (typeof c.value === "number" ? pwN(c.value) : String(c.value)) : ""));
+// the ช่องที่ยังไม่ครบ filter: one input that is not ok, or (PW_NET_KIND) a รับสุทธิ that is not final or amber
+const PW_NET_KIND = "~net";
+const pwKindOpen = (p, key) => (key === PW_NET_KIND ? !!(p && p.money && p.money.state && p.money.state !== "ok") : ["carry", "miss"].includes(pwCellState(((p && p.cells) || {})[key])));
 
 function pwPeopleCard(d) {
   const people = (d.people || []).filter(Boolean);
@@ -510,17 +833,21 @@ function pwPeopleCard(d) {
   statusSel.value = pw_.status;
   // "who is not ok for input X": the same list a kind's line counts (so never a branch that is set aside)
   const cols = (d.columns || []).filter((c) => c && c.key);
-  const open = (key) => people.filter((p) => !p.hold && ["carry", "miss"].includes(pwCellState((p.cells || {})[key]))).length;
+  const open = (key) => people.filter((p) => !p.hold && pwKindOpen(p, key)).length;
   if (pw_.kind && !open(pw_.kind)) pw_.kind = "";
   const kindSel = el("select", { id: "pwKindSel", "aria-label": "ช่องที่ยังไม่ครบ", onchange: (e) => { pw_.kind = e.target.value; pwDrawPeople(); } },
     el("option", { value: "", text: "ทุกช่อง" }),
+    open(PW_NET_KIND) ? el("option", { value: PW_NET_KIND, text: `รับสุทธิยังไม่ครบ / ค่าแทน (${pwN(open(PW_NET_KIND))})` }) : null,
     ...cols.filter((c) => open(c.key)).map((c) => el("option", { value: c.key, text: `ยังไม่ครบ: ${c.label || c.key} (${pwN(open(c.key))})` })));
   kindSel.value = pw_.kind;
+  const money = !!d.forms;
   const legend = el("div", { class: "pw-legend small muted" },
     ...["ok", "carry", "miss", "na"].map((st) => el("span", {}, pwMark(st), ` ${st === "ok" ? "มีข้อมูลของงวดนี้" : st === "carry" ? "ค่าแทน / รอยืนยัน" : st === "miss" ? "ขาด" : "ไม่มีในงวดนี้"}`)),
-    el("span", { text: "กดที่แถวเพื่อดูหมายเหตุของทุกช่อง" }));
+    money ? el("span", {}, el("span", { class: "pw-lg-m carry", text: "1,000" }), " เงินที่ใช้ค่าแทน") : null,
+    money ? el("span", {}, el("span", { class: "pw-lg-m part", text: "1,000" }), " ยังไม่ครบ (เฉพาะส่วนที่รู้แล้ว)") : null,
+    el("span", { text: money ? "เลื่อนตารางไปทางขวาเพื่อดูเงิน · กดที่แถวเพื่อดูหมายเหตุและวิธีคิดเงิน" : "กดที่แถวเพื่อดูหมายเหตุของทุกช่อง" }));
   return el("div", { class: "card pw-card", id: "pwPeopleCard" },
-    el("h3", { class: "pw-h", text: "รายคน" }),
+    el("h3", { class: "pw-h", text: money ? "รายคน และเงินเดือน" : "รายคน" }),
     el("div", { class: "pw-tools", id: "pwTools" },
       // the four numbers are the people the tiles count; who else is in the table is said in words under the tools (a phone has no hover)
       seg("filter", "กรองตามความครบของข้อมูล", [["all", `ทั้งหมด ${pwN(counted.length)}`],
@@ -528,11 +855,18 @@ function pwPeopleCard(d) {
       seg("branch", "กรองตามสาขา", [["", "ทุกสาขา"], ...branches.map((b) => [b, b])]),
       groupSel, statusSel, kindSel,
       el("input", { type: "text", id: "pwSearch", inputmode: "search", autocomplete: "off", placeholder: "ค้นหา: รหัส ชื่อ ชื่อเล่น สถานะ", "aria-label": "ค้นหาพนักงาน", value: pw_.q,
-        oninput: (e) => { pw_.q = e.target.value; pwDrawPeople(); } }),
+        oninput: (e) => { pw_.q = e.target.value; clearTimeout(pw_.qTimer); pw_.qTimer = setTimeout(pwDrawPeople, PW_SEARCH_MS); } }),
       el("span", { class: "muted small pw-shown", id: "pwCount", role: "status" })),
     extra ? el("p", { class: "muted small pw-extra", text: `ในตารางมีอีก ${pwN(aside + gone)} คนที่ไม่นับในตัวเลขข้างบน: ${extra}` }) : null,
     legend,
     el("div", { id: "pwPeople" }));
+}
+
+// where each form's table is scrolled to, into pw_.scrollAt (review, 29 Nov 2026: the reload on return drew the whole page first, so
+// reading the new, empty tables lost both positions -- now read before anything is replaced)
+function pwKeepScroll() {
+  if (typeof document === "undefined") return;
+  document.querySelectorAll("#pwPeople .pw-tablewrap[data-pw-form]").forEach((w) => { pw_.scrollAt[w.dataset.pwForm] = [w.scrollLeft, w.scrollTop]; });
 }
 
 // The table only (the toolbar stays, so the search box keeps its focus while typing).
@@ -553,16 +887,35 @@ function pwDrawPeople() {
     && (!pw_.branch || p.branch === pw_.branch)
     && (!pw_.group || (!pwGone(p) && (pw_.group === PW_NO_GROUP ? !p.group : p.group === pw_.group)))
     && (!pw_.status || (p.status || {}).key === pw_.status)
-    && (!pw_.kind || (mine(p) && ["carry", "miss"].includes(pwCellState((p.cells || {})[pw_.kind]))))
+    && (!pw_.kind || (mine(p) && pwKindOpen(p, pw_.kind)))
     && (!q || pwNorm(`${p.code} ${p.name} ${p.nickname || ""} ${(p.status || {}).label || ""}`).includes(q)));
   $("pwCount").textContent = rows.length === all.length ? `แสดง ${pwN(rows.length)} คน` : `แสดง ${pwN(rows.length)} จาก ${pwN(all.length)} คน`;
   if (!rows.length) { fill(box, el("p", { class: "muted small pw-none", text: all.length ? "ไม่มีใครตรงกับตัวกรองนี้" : "ยังไม่มีรายชื่อของงวดนี้" })); return; }
-  // Narrow columns: every input except the pay group (the heading of each block names it) and the ones nobody on the list has
-  // anything in this period (they are named under the table, and each has its line in the card above).
-  const has = (c) => all.some((p) => pwCellState((p.cells || {})[c.key]) !== "na");
-  const ins = cols.filter((c) => c.key !== "group" && has(c));
-  const empty = cols.filter((c) => c.key !== "group" && !has(c));
-  const ncol = 5 + ins.length;
+  const has = (list, c) => list.some((p) => pwCellState((p.cells || {})[c.key]) !== "na");
+  const empty = cols.filter((c) => c.key !== "group" && !has(all, c));
+  // where each table was scrolled to: drawing again (a search letter, a reload on return) keeps the money columns he was looking at
+  pwKeepScroll();
+  // one table per HQ form (owner, 29 Nov 2026: "split like HQ"); an older answer without forms keeps the one table of marks
+  const forms = d.forms && typeof d.forms === "object" ? PW_FORMS.filter((f) => d.forms[f]) : [];
+  const sections = forms.length
+    ? forms.map((f) => pwFormTable(d, f, rows.filter((p) => pwFormOf(p) === f), all.filter((p) => pwFormOf(p) === f), cols, has))
+    : [pwFormTable(d, "", rows, all, cols, has)];
+  fill(box, ...sections,
+    empty.length ? el("p", { class: "muted small pw-empty-cols", text: `ช่องที่ยังไม่มีข้อมูลของใครในงวดนี้ ไม่แสดงในตาราง: ${empty.map((c) => c.label || c.key).join(", ")}` }) : null);
+  box.querySelectorAll(".pw-tablewrap[data-pw-form]").forEach((w) => { const at = pw_.scrollAt[w.dataset.pwForm]; if (at) { w.scrollLeft = at[0]; w.scrollTop = at[1]; } });
+}
+
+// One of HQ's forms: its heading (how many people, how many final, รับสุทธิ in all), one wide table -- รหัส / ชื่อ sticky, the marks
+// (the inputs someone ON THIS FORM has), the plain input columns, then the money columns of this form under their groups -- a totals
+// row (the people counted; a branch set aside apart, information only), and how much goes by transfer / in cash.
+// f = "" draws the old table of marks alone. rows = the people the filters leave, mine = everyone on this form.
+function pwFormTable(d, f, rows, mine, cols, has) {
+  if (!rows.length) return null;
+  const form = f ? d.forms[f] : null;
+  const fc = f ? pwFormCols(d, f) : { inputs: [], money: [], groups: [] };
+  const ins = cols.filter((c) => c.key !== "group" && has(mine, c));
+  const ncol = 4 + ins.length + fc.inputs.length + fc.money.length + (fc.money.length ? 0 : 1);
+  const starts = new Set(fc.groups.map((g) => g.first));
   const groups = new Map();           // one heading per branch + pay group; inside a group the people keep the server's order
   rows.forEach((p) => { const k = pwGone(p) ? "~gone" : `${p.branch || ""}|${p.group || ""}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); });
   // the people counted first, then those who only wait for savings, and a branch that is set aside last
@@ -581,15 +934,57 @@ function pwDrawPeople() {
       hold ? " " : null, hold ? el("span", { class: "pw-chip", text: "พักไว้ก่อน" }) : null,
       n("miss") ? el("span", { class: "pw-n bad", text: ` · ขาด ${pwN(n("miss"))}` }) : null,
       n("carry") ? el("span", { class: "pw-n warn", text: ` · ค่าแทน ${pwN(n("carry"))}` }) : null))));
-    list.forEach((p) => body.append(...pwPersonRows(p, cols, ins)));
+    list.forEach((p) => body.append(...pwPersonRows(p, cols, ins, fc, starts, ncol)));
   }
-  const th = (text, cls) => el("th", { scope: "col", class: cls || null, text });
-  const head = el("thead", {}, el("tr", {},
-    th("รหัส", "pw-c-code"), th("ชื่อ", "pw-c-name"), th("ตำแหน่ง", "pw-c-pos"), th("สถานะ", "pw-c-st"),
-    ...ins.map((c) => el("th", { scope: "col", class: "pw-c-in", title: c.label || null }, el("abbr", { title: c.label || null, text: c.short || c.label || c.key }))),
-    el("th", { scope: "col", class: "pw-c-caret", "aria-label": "ดูรายละเอียด" })));
-  fill(box, el("div", { class: "pw-tablewrap", tabindex: "0", role: "region", "aria-label": "ตารางรายคน เลื่อนซ้ายขวาได้" }, el("table", { class: "pw-table" }, head, body)),
-    empty.length ? el("p", { class: "muted small pw-empty-cols", text: `ช่องที่ยังไม่มีข้อมูลของใครในงวดนี้ ไม่แสดงในตาราง: ${empty.map((c) => c.label || c.key).join(", ")}` }) : null);
+  const th = (text, cls, more) => el("th", { scope: "col", class: cls || null, text, ...(more || {}) });
+  const inTh = (c, cls) => el("th", { scope: "col", class: cls, title: c.label || null }, el("abbr", { title: c.label || null, text: c.short || c.label || c.key }));
+  const two = fc.money.length > 0;
+  const lead = (more) => [th("รหัส", "pw-c-code", more), th("ชื่อ", "pw-c-name", more), th("ตำแหน่ง", "pw-c-pos", more), th("สถานะ", "pw-c-st", more)];
+  const head = two
+    ? el("thead", {},
+      el("tr", { class: "pw-hg" }, ...lead({ rowspan: "2" }),
+        ins.length + fc.inputs.length ? el("th", { scope: "colgroup", colspan: String(ins.length + fc.inputs.length), class: "pw-hgrp", text: "ข้อมูลที่ใช้คิด" }) : null,
+        ...fc.groups.map((g) => el("th", { scope: "colgroup", colspan: String(g.span), class: "pw-hgrp pw-g-start", text: g.group }))),
+      el("tr", { class: "pw-hc" }, ...ins.map((c) => inTh(c, "pw-c-in")), ...fc.inputs.map((c) => inTh(c, "pw-c-in pw-c-inp")),
+        ...fc.money.map((c) => th(c.label || c.key, `pw-mh${starts.has(c.key) ? " pw-g-start" : ""}${c.key === "net" ? " net" : ""}`))))
+    : el("thead", {}, el("tr", {}, ...lead(), ...ins.map((c) => inTh(c, "pw-c-in")), el("th", { scope: "col", class: "pw-c-caret", "aria-label": "ดูรายละเอียด" })));
+  const label = form ? form.label || f : "";
+  const table = el("table", { class: "pw-table" }, head, body, form && two ? pwTotalsFoot(d, f, ins.length + fc.inputs.length, fc, starts) : null);
+  const wrap = el("div", { class: "pw-tablewrap", tabindex: "0", role: "region", "data-pw-form": f || "all",
+    "aria-label": `ตาราง${label ? ` ${label}` : "รายคน"} เลื่อนซ้ายขวาได้` }, table);
+  if (!form) return wrap;
+  const t = form.totals || {}, hold = Number((form.hold || {}).people || 0);
+  const net = pwTotalsText(t, "net");
+  const filtered = rows.length !== mine.length;
+  const pays = Object.entries(t.pay || {}).filter(([, x]) => x && Number(x.people || 0) > 0);
+  return el("section", { class: "pw-form", "aria-label": label },
+    el("h4", { class: "pw-form-h" }, el("b", { text: label }),
+      el("span", { class: "muted", text: `${pwN(t.people)} คน` }),
+      Number(t.ok || 0) ? el("span", { class: "pw-n ok", text: `ครบ ${pwN(t.ok)}` }) : null,
+      Number(t.carry || 0) ? el("span", { class: "pw-n warn", text: `ค่าแทน ${pwN(t.carry)}` }) : null,
+      Number(t.miss || 0) ? el("span", { class: "pw-n bad", text: `ยังไม่ครบ ${pwN(t.miss)}` }) : null,
+      el("span", { class: "pw-form-net" }, "รับสุทธิรวม ", el("b", { class: net.cls ? `pw-lg-m ${net.cls}` : null, title: net.title, text: net.text || "0" }), " บาท"),
+      hold ? el("span", { class: "muted small", text: `ไม่นับ${pwHoldSay()} ${pwN(hold)} คน` }) : null),
+    wrap,
+    two ? el("p", { class: "small muted pw-form-pay" },
+      pays.length ? `จ่ายโดย: ${pays.map(([, x]) => `${x.label} ${pwN(x.people)} คน ${pwBaht(x.net)} บาท${x.partial ? ` (ยังไม่ครบ ${pwN(x.partial)} คน)` : ""}`).join(" · ")}` : "",
+      filtered ? `${pays.length ? " · " : ""}แถวรวมเป็นยอดของทั้งแบบ ไม่ขึ้นกับตัวกรอง` : "") : null);
+}
+
+// the totals row of a form (the people counted, sticky at the bottom of the table), and under it, apart, a branch that is set aside
+function pwTotalsFoot(d, f, nInfo, fc, starts) {
+  const form = d.forms[f], t = form.totals || {}, h = form.hold || {};
+  const row = (cls, title, say, src) => el("tr", { class: cls },
+    el("td", { class: "pw-c-code" }, title, el("div", { class: "pw-c-sub", text: say })),
+    el("td", { class: "pw-c-name", text: say }), el("td", { class: "pw-c-pos" }), el("td", { class: "pw-c-st" }),
+    nInfo ? el("td", { colspan: String(nInfo) }) : null,
+    ...fc.money.map((c) => {
+      const x = c.key === "paid_by" ? { text: "", cls: "na", title: null } : pwTotalsText(src, c.key);
+      return el("td", { class: `pw-m ${x.cls}${starts.has(c.key) ? " pw-g-start" : ""}${c.key === "net" ? " net" : ""}`, title: x.title, text: x.text });
+    }));
+  return el("tfoot", {},
+    Number(h.people || 0) ? row("hold", (d.hold_branches || []).filter(Boolean).join(", ") || "พักไว้", `พักไว้ก่อน ${pwN(h.people)} คน ไม่นับในรวม`, h) : null,
+    row("pw-total", "รวม", `${pwN(t.people)} คน`, t));
 }
 
 const PW_STATUS_TONE = { new: "info", probation: "warn", resigned: "bad", left_before: "bad" };
@@ -620,6 +1015,7 @@ function pwDetail(p, cols) {
     // this person's own rule, in the workbook's words with his numbers, above the notes
     p.formula ? el("p", { class: "pw-formula" }, el("span", { class: "pw-formula-k", text: "คิดอย่างไร" }), ...pwFormula(p.formula)) : null,
     missing.length ? el("p", { class: "small pw-lack", text: `ขาด: ${missing.join(", ")}` }) : null,
+    pwMoneyBlock(p),
     used.length ? el("dl", { class: "pw-notes" }, ...used.map((c) => {
       const x = cells[c.key], xs = pwCellState(x), text = pwCellText(x);
       return el("div", { class: `pw-note ${xs}` }, el("dt", {}, pwMark(xs), ` ${c.label || c.key}`),
@@ -636,7 +1032,8 @@ const pwCanEdit = () => !(typeof isStaff === "function" && isStaff());
 // "แก้ที่ เวลาทำงาน → · ใบเบิกกลางเดือน หน้า 3 →" under a cell's note: each opens that place on this person and remembers the way back
 function pwGoEl(p, key) {
   const month = (pw_.data || {}).month;
-  const links = pwGoLinks(p, key, month).filter((g) => (g.edit ? pwCanEdit() && !pwGone(p) : !(isStaff() && !staffMayOpen(g.href.slice(1)))));
+  // "แก้ในหน้านี้" opens the rule form: not for someone who left, and not in a closed month (the form is not there then)
+  const links = pwGoLinks(p, key, month).filter((g) => (g.edit ? pwCanEdit() && !pwGone(p) && !pwClosed() : !(isStaff() && !staffMayOpen(g.href.slice(1)))));
   if (!links.length) return null;
   return el("div", { class: "pw-go small" }, el("span", { class: "muted", text: "แก้ที่ " }),
     ...links.flatMap((g, i) => [i ? el("span", { class: "muted", "aria-hidden": "true", text: " · " }) : null, g.edit
@@ -645,7 +1042,7 @@ function pwGoEl(p, key) {
 }
 
 // which box of the pay rule form a cell's "แก้ในหน้านี้" puts the cursor in (days: the วันออกรถ box when the form has one)
-const PW_RULE_FOCUS = { group: "pay_group", sso: "sso", rate: "rate2", days: "rides_with", savings: "savings_amount" };
+const PW_RULE_FOCUS = { group: "pay_group", sso: "sso", rate: "rate2", days: "rides_with", savings: "savings_amount", nobonus: "bonus_off" };
 const PW_ROUTE_GROUPS = ["DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E"];
 
 function pwOpenRule(p, key) {
@@ -661,7 +1058,7 @@ function pwOpenRule(p, key) {
 // server refuses anyone else); also for someone who left before this period, who has no rule form.
 function pwRefundEl(p) {
   const month = (pw_.data || {}).month || "";
-  if (!pwCanEdit() || !p.id || !PW_MONTH_RE.test(month)) return null;
+  if (!pwCanEdit() || !p.id || !PW_MONTH_RE.test(month) || pwClosed()) return null;      // a closed month: the tick of that month is fixed
   // someone paid in this period with no rule yet: his group first -- the server refuses to make one up (review, 29 Nov 2026)
   if (pwRefundNeedsGroup(p)) return el("div", { class: "pw-refund" }, el("span", { class: "muted small", text: PW_REFUND_GROUP_FIRST }));
   const r = p.rule || {}, by = p.refund_by;
@@ -702,9 +1099,13 @@ function pwTruckOn(p, month) {
 // much a month, until how much), and the truck-only days of this period for someone with a second rate who rides with no one driver
 function pwRuleBox(p) {
   if (!pwCanEdit() || pwGone(p) || !p.id) return null;
+  if (pwClosed()) return el("p", { class: "muted small pw-rule-shut", text: "งวดนี้ปิดแล้ว — แก้กติกาคิดเงินไม่ได้จนกว่าจะเปิดงวดใหม่" });
   const r = p.rule || {};
   const d = pw_.data || {}, month = PW_MONTH_RE.test(d.month || "") ? d.month : "";
   const truckOn = pwTruckOn(p, month);
+  // งดเบี้ยขยัน of this month: drivers only, once schema_v99.sql is in
+  const offOn = !!(month && pwHasV99(d) && PW_DRIVER_GROUPS.includes(r.pay_group || p.group || ""));
+  const offHas = offOn && pwHasMonth(r.bonus_off, month);
   const tdHas = truckOn && pwHasMonth(r.truck_days, month), tdSay = tdHas ? pwTruckSay(r.truck_days[month]) : "";
   const people = ((pw_.data || {}).people || []).filter(Boolean);
   const drivers = people.filter((x) => x.id !== p.id && !pwGone(x) && (PW_ROUTE_GROUPS.includes(x.group) || x.position === "พนักงานขับรถสาย"))
@@ -731,6 +1132,11 @@ function pwRuleBox(p) {
     el("input", { name: "truck_days", type: "text", inputmode: "numeric", autocomplete: "off", value: tdSay, placeholder: "เช่น 2, 3, 4" }),
     el("small", { class: "muted", text: `วันที่ในงวด ${pwDmy(d.start)} - ${pwDmy(d.end)} · คั่นด้วย , หรือใส่ 2-4` })),
     el("label", { class: "pw-rule-f pw-rule-c" }, none, el("span", { text: "ไม่มีวันออกรถ" }))] : [];
+  const off = el("input", { name: "bonus_off", type: "checkbox" });
+  off.checked = offHas;
+  const offs = offOn ? [el("label", { class: "pw-rule-f pw-rule-c" }, off, el("span", { text: "งดเบี้ยขยันงวดนี้" })),
+    el("label", { class: "pw-rule-f" }, el("span", { text: "เหตุผลที่งด" }),
+      el("input", { name: "bonus_why", type: "text", autocomplete: "off", maxlength: "200", value: offHas ? String(r.bonus_off[month] || "") : "", placeholder: "เช่น มาสาย 3 ครั้ง" }))] : [];
   const save = el("button", { class: "btn small primary", type: "submit", text: "บันทึกกติกา" });
   const form = el("form", { class: "pw-rule-form", action: "javascript:void 0" },
     el("label", { class: "pw-rule-f" }, el("span", { text: "กลุ่มคิดเงิน" }), group),
@@ -743,13 +1149,15 @@ function pwRuleBox(p) {
     num("savings_amount", "หักสะสม (บาท/เดือน)", r.savings_amount, "0 = ไม่หัก · ว่าง = ตามใบ HQ ล่าสุด"),
     num("savings_cap", "หักสะสมจนครบ (บาท)", r.savings_cap, "หยุดหักเมื่อสะสมถึงยอดนี้ · ว่าง = ไม่กำหนด"),
     ...trucks,
+    ...offs,
     el("div", { class: "pw-rule-act" }, save, msg));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = form.elements;
     const body = pwRuleChanges(p.rule, { pay_group: f.pay_group.value, commission_pct: f.commission_pct.value, bag_rate: f.bag_rate.value, bonus: f.bonus.checked,
       rate2: f.rate2.value, rides_with: f.rides_with.value, sso: f.sso.value, savings_amount: f.savings_amount.value, savings_cap: f.savings_cap.value,
-      truck_days: truckOn ? { month, text: f.truck_days.value, none: f.truck_none.checked } : undefined });
+      truck_days: truckOn ? { month, text: f.truck_days.value, none: f.truck_none.checked } : undefined,
+      bonus_off: offOn ? { month, off: f.bonus_off.checked, why: f.bonus_why.value } : undefined });
     if (!Object.keys(body).length) { fill(msg, "ไม่มีอะไรเปลี่ยน"); return; }
     save.disabled = true;
     fill(msg, "กำลังบันทึก…");
@@ -765,17 +1173,20 @@ function pwRuleBox(p) {
     await pwLoad(((pw_.data || {}).month) || "", true);
   });
   return el("details", { class: "pw-rule", "data-pw-id": p.id },
-    el("summary", {}, "แก้กติกาคิดเงินของคนนี้", el("span", { class: "muted small", text: ` กลุ่ม · ค่าคอม · ซอง · เบี้ยขยัน · อัตราที่สอง · ตามคนขับ · ปกส. · หักสะสม${truckOn ? " · วันออกรถ" : ""}` })),
+    el("summary", {}, "แก้กติกาคิดเงินของคนนี้", el("span", { class: "muted small", text: ` กลุ่ม · ค่าคอม · ซอง · เบี้ยขยัน · อัตราที่สอง · ตามคนขับ · ปกส. · หักสะสม${truckOn ? " · วันออกรถ" : ""}${offOn ? " · งดเบี้ยขยัน" : ""}` })),
     form,
     r.sso_source ? el("p", { class: "muted small", text: `ปกส. ตอนนี้: ${r.sso_source}` }) : null,
     el("p", { class: "muted small", text: "ค่าแรงต่อวัน แก้ที่หน้าพนักงาน · จ่ายโดยบริษัท / HQ แก้ที่ปุ่ม “แก้ไข” ของหน้าพนักงาน" }));
 }
 
-// cols = every column (the unfolded row lists them all), ins = the ones drawn as narrow columns
-function pwPersonRows(p, cols, ins) {
+// cols = every column (the unfolded row lists them all), ins = the ones drawn as narrow columns; fc = the form's input and money
+// columns (pwFormCols), starts = the money columns that open a header group, ncol = how many columns the table has
+function pwPersonRows(p, cols, ins, fc, starts, ncol) {
   const id = p.id || p.code || "";
   const cells = p.cells || {}, st = p.status || {};
-  const cell = el("td", { colspan: String(5 + ins.length) });
+  const money = fc && fc.money.length > 0;
+  const m = p.money || null;
+  const cell = el("td", { colspan: String(ncol) });
   const detail = el("tr", { class: "pw-detail", hidden: !pw_.people.has(id) }, cell);
   const btn = el("button", { class: "pw-caret", type: "button", "aria-expanded": String(pw_.people.has(id)), "aria-label": `ดูหมายเหตุของ ${pwWho(p)}`, text: "›" });
   const tone = ["ok", "carry", "miss"].includes(p.state) ? p.state : "";
@@ -788,8 +1199,10 @@ function pwPersonRows(p, cols, ins) {
       detail.hidden = !open; row.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open));
     } },
     // the person's own state as a shape too (tick / dot / cross), not only as the colour of the row's edge. On a phone the name
-    // (and a status that is not plain "ทำงาน") sits under the code, so the first ticks show without scrolling sideways.
-    el("td", { class: "pw-c-code" }, tone ? pwMark(tone, PW_STATE_SAY[tone]) : null, tone ? " " : null, p.code || "",
+    // (and a status that is not plain "ทำงาน") sits under the code, so the first ticks show without scrolling sideways. With the money
+    // the table is wide: the unfold button sits in the sticky code cell, always in reach.
+    el("td", { class: "pw-c-code" }, money ? el("span", { class: "pw-c-top" }, tone ? pwMark(tone, PW_STATE_SAY[tone]) : null, el("span", { text: p.code || "" }), btn) : null,
+      money ? null : tone ? pwMark(tone, PW_STATE_SAY[tone]) : null, money ? null : tone ? " " : null, money ? null : p.code || "",
       el("div", { class: "pw-c-sub" }, `${p.name || ""}${nick ? ` (${nick})` : ""}`,
         st.key && st.key !== "working" && st.label ? el("span", { class: `lc-badge ${PW_STATUS_TONE[st.key] || ""}`.trim(), text: st.label }) : null)),
     el("td", { class: "pw-c-name" }, p.name || "", nick ? el("span", { class: "muted", text: ` (${nick})` }) : null),
@@ -797,9 +1210,51 @@ function pwPersonRows(p, cols, ins) {
     el("td", { class: "pw-c-st" }, el("span", { class: `lc-badge ${PW_STATUS_TONE[st.key] || ""}`.trim(), text: st.label || "–" }),
       st.detail ? el("div", { class: "muted pw-st-d", text: st.detail }) : null),
     ...ins.map((c) => pwCell(cells[c.key], c)),
-    el("td", { class: "pw-c-caret" }, btn));
+    ...(fc ? fc.inputs : []).map((c) => el("td", { class: "pw-in pw-c-inp", text: pwInputText(c.key, ((m && m.inputs) || {})[c.key]) })),
+    ...(money ? fc.money.map((c) => pwMoneyTd(m, c, starts)) : [el("td", { class: "pw-c-caret" }, btn)]));
   if (pw_.people.has(id)) cell.append(pwDetail(p, cols));
   return [row, detail];
+}
+
+// one money cell of a person: the figure (grey / "ยังไม่ครบ" when not final, amber for a stand-in) with its reason as the hover title;
+// จ่ายโดย in words only
+function pwMoneyTd(m, c, starts) {
+  const cls = `pw-m${starts.has(c.key) ? " pw-g-start" : ""}${c.key === "net" ? " net" : ""}${PW_SUM_KEYS.includes(c.key) ? " sum" : ""}`;
+  if (!m) return el("td", { class: `${cls} na` });
+  if (c.key === "paid_by") return el("td", { class: `${cls} pay${m.paid_by ? "" : " none"}`, text: pwPaidSay(pw_.data, m.form, m.paid_by) });
+  const x = pwMoneyCell(m, c.key, c.label);
+  return el("td", { class: `${cls} ${x.cls}`.trim(), title: x.title, text: x.text });
+}
+
+// เงินเดือนงวดนี้ of the unfolded person: each figure as it was worked out (the v9 วิธีคิด tab: how, from where, what it waits for),
+// รวมรับ / รวมหัก / รับสุทธิ, then สะสม and ค้าง carried, and how he is paid
+function pwMoneyBlock(p) {
+  const m = p.money;
+  if (!m || typeof m !== "object") return null;
+  const d = pw_.data || {};
+  const tr = (cls, label, x, how, why, src) => el("tr", { class: cls || null },
+    el("th", { scope: "row", text: label }),
+    el("td", { class: `num ${x.cls}`.trim(), text: x.text || (x.cls === "na" ? "0" : "") }),
+    el("td", { class: "how" }, how || null, how && src ? el("span", { class: "muted", text: ` · ${src}` }) : !how && src ? el("span", { class: "muted", text: src }) : null,
+      why ? el("span", { class: "why", text: why }) : null));
+  const lines = (m.lines || []).filter(Boolean).map((l) => {
+    const x = pwMoneyText(l);
+    return tr(l.state, l.label || l.key, x, l.how, l.state !== "ok" ? l.why : "", l.src);
+  });
+  const total = (key, label) => {
+    const x = pwMoneyCell(m, key);
+    const it = m[key] || {};
+    const why = it.state === "miss" ? it.why || "ยังไม่ครบ — รอรายการที่ยังไม่ครบข้างบน" : it.state === "carry" ? "มีรายการที่ใช้ค่าแทน" : "";
+    return tr(`sum ${it.state || ""}`.trim(), label, x, "", why, "");
+  };
+  const src = m.source === "hq" ? " (ตามใบ HQ)" : m.source === "closed" ? " (ยอดที่เก็บไว้ตอนปิดงวด)" : "";
+  return el("div", { class: "pw-money" },
+    el("h4", { text: `เงินเดือนงวดนี้${src}` }),
+    lines.length ? el("table", { class: "pw-mt" }, el("tbody", {}, ...lines, total("income", "รวมรับ"), total("deductions", "รวมหัก"), total("net", "รับสุทธิ")))
+      : el("p", { class: "muted small", text: "ไม่มีรายการเงินของคนนี้ในงวดนี้" }),
+    el("p", { class: "pw-bal" }, el("b", { text: "สะสม: " }), pwSaveSay(m)),
+    el("p", { class: "pw-bal" }, el("b", { text: "เงินกู้ค้าง: " }), pwOweSay(m)),
+    el("p", { class: "pw-bal" }, el("b", { text: "จ่ายโดย: " }), pwPaidSay(d, m.form, m.paid_by)));
 }
 
 function pwDecisionsCard(d) {

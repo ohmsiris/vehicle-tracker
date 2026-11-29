@@ -18,7 +18,7 @@ class Db:
 
     def __init__(self, heads=None, missing=False):
         self.heads = {h["month"]: dict(h) for h in heads or []}
-        self.lines, self.writes, self.missing = [], [], missing
+        self.lines, self.writes, self.missing, self.archive = [], [], missing, []
 
     def select(self, table, params=None):
         if self.missing:
@@ -29,9 +29,15 @@ class Db:
             return []
         return [dict(h)] if h else []
 
+    def select_all(self, table, params=None):
+        assert table == "pay_closing_lines" and "bank" not in params["select"]
+        return [dict(r) for r in self.lines if f"eq.{r['month']}" == params["month"]]
+
     def insert(self, table, rows, on_conflict=None, ignore_duplicates=False):
         self.writes.append(("insert", table, len(rows)))
-        if table == "pay_closings":
+        if table == "pay_closing_archive":
+            self.archive += [dict(r) for r in rows]
+        elif table == "pay_closings":
             assert on_conflict == "month"
             for r in rows:
                 self.heads[r["month"]] = dict(r)
@@ -52,7 +58,7 @@ class Db:
 @pytest.fixture
 def db(monkeypatch):
     d = Db()
-    for name in ("select", "insert", "delete", "update"):
+    for name in ("select", "select_all", "insert", "delete", "update"):
         monkeypatch.setattr(supabase, name, getattr(d, name))
     s = route_src(drove("D1", START, END))
     monkeypatch.setattr(pw, "_read", lambda month: {**s, "closings": [{"month": m, "status": h["status"]} for m, h in d.heads.items()],
@@ -115,7 +121,15 @@ def test_reopen_only_from_the_newest_end(db):
     with pytest.raises(pw.PayrollError, match="ต้องเปิดงวด 12/2026 ก่อน"):
         pc.reopen(MONTH, "", "เจ้าของ", AFTER)
     del db.heads["2026-12"]
+    first = {**db.heads[MONTH]}
+    first_lines = [dict(r) for r in db.lines]
+    db.writes.clear()
     got = pc.reopen(MONTH, "  แก้เบิกของ SB-PD001 ", "เจ้าของ", AFTER, now=NOW)
+    # the closed figures are kept whole before the row changes (review, 29 Nov 2026: closing again replaces the row and its lines)
+    assert [w[:2] for w in db.writes] == [("insert", "pay_closing_archive"), ("update", "pay_closings")]
+    a = db.archive[0]
+    assert a["month"] == MONTH and a["closed_by"] == "เจ้าของ" and a["fingerprint"] == first["fingerprint"] and a["reopen_note"] == "แก้เบิกของ SB-PD001"
+    assert a["answer"] == first["answer"] and a["totals"] == first["totals"] and a["lines"] == first_lines and "bank_account" not in repr(a)
     h = db.heads[MONTH]
     assert got["status"] == "reopened" and h["status"] == "reopened" and h["reopen_note"] == "แก้เบิกของ SB-PD001" and h["reopened_by"] == "เจ้าของ"
     assert h["history"][-1]["reopened_at"] == NOW.isoformat() and db.lines                     # the lines stay (ignored from now on)

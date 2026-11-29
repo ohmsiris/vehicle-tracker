@@ -102,6 +102,30 @@ def test_nothing_can_be_deleted_while_something_is_attached(monkeypatch):
     assert deleted == [("employees", {"id": "eq.e1"})]
 
 
+def test_a_closed_pay_month_blocks_deleting_in_a_fresh_process(monkeypatch):
+    """Review, 29 Nov 2026: pay_closing_lines is known without app/payroll_close.py being imported (it is only imported when ปิดงวด is
+    pressed), and it is asked for its own column -- it has no id (its key is month + employee_id)."""
+    import subprocess
+    import sys
+    code = "from app import employees as em; print(('pay_closing_lines', 'employee_id') in em.REFERENCED_BY)"
+    out = subprocess.run([sys.executable, "-X", "utf8", "-c", code], capture_output=True, text=True, cwd=str(__import__("pathlib").Path(__file__).parents[1]))
+    assert out.stdout.strip() == "True", out.stderr
+    asked = []
+
+    def select(table, params):
+        asked.append((table, params["select"]))
+        if params["select"] != "employee_id":
+            raise em.supabase.SupabaseError("column pay_closing_lines.id does not exist")
+        return [{"employee_id": "e1"}]
+    monkeypatch.setattr(em, "has_v21", lambda: True)
+    monkeypatch.setattr(em, "_get", lambda eid: {"id": "e1", "status": "resigned"})
+    monkeypatch.setattr(em, "REFERENCED_BY", [("pay_closing_lines", "employee_id")])
+    monkeypatch.setattr(em.supabase, "select", select)
+    with pytest.raises(em.InvalidEmployee, match="ลาออก"):
+        em.delete_employee("e1")
+    assert asked == [("pay_closing_lines", "employee_id")]
+
+
 def test_every_endpoint_of_the_section_is_locked_by_the_pin(conf):
     from fastapi.testclient import TestClient
     from app.main import app

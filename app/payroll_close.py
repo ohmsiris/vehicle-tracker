@@ -10,10 +10,12 @@ instalments are recorded (loans.apply_month: the same, idempotent entries the 26
 lines are written, and the closed row LAST (it is the commit flag: lines without it are never read). Every cached answer is forgotten:
 the next month's carry-over just changed.
 
-reopen(): only the newest closed month (the chain is opened from its end), the row becomes 'reopened' with who / when / why; the lines
-stay (ignored from then on) and so do the loan entries (the 26th job's own). Nothing else of the month is touched.
+reopen(): only the newest closed month (the chain is opened from its end). First the closed figures are copied, whole, to
+pay_closing_archive (the answer, totals, open items and every line: HQ may already have printed slips from them, and closing the month
+again replaces the row and its lines -- review, 29 Nov 2026); then the row becomes 'reopened' with who / when / why; the lines stay
+(ignored from then on) and so do the loan entries (the 26th job's own). Nothing else of the month is touched.
 
-Tables: pay_closings + pay_closing_lines (schema_v99.sql, RLS, backed up). This module and payroll_rules are the only writers of pay
+Tables: pay_closings + pay_closing_lines + pay_closing_archive (schema_v99.sql, RLS, backed up). This module and payroll_rules are the only writers of pay
 data; app/payroll.py only reads. The answer stored carries no account number: the pay page never reads one.
 """
 from __future__ import annotations
@@ -22,13 +24,11 @@ import json
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from app import employees
 from app import loans as loan_rules
 from app import payroll as pw
 from app import payroll_money as pm
 from app.accounting import period_bounds
 
-employees.REFERENCED_BY.append(("pay_closing_lines", "employee_id"))     # someone with a closed month can only be ลาออก, never deleted
 CHUNK = 200                                       # lines written per request
 NEED = f"ยังปิดงวดไม่ได้ — ต้องรันไฟล์ {pw.NEEDS_CLOSE} ใน Supabase ก่อน"
 CHANGED = "ตัวเลขเปลี่ยนตั้งแต่เปิดหน้า — โหลดใหม่แล้วกดปิดงวดอีกครั้ง"
@@ -118,7 +118,8 @@ def close(month, fingerprint, by: str, today: date, now: Optional[datetime] = No
 
 def reopen(month, note, by: str, today: date, now: Optional[datetime] = None) -> dict:
     """POST /api/payroll/reopen {month, note}: the owner opens a closed month again -- the newest closed one only (a later closed month's
-    balances come from this one). The row stays, as 'reopened', with who / when / why; its lines are kept and ignored."""
+    balances come from this one). The closed figures go to pay_closing_archive first; the row stays, as 'reopened', with who / when /
+    why; its lines are kept and ignored."""
     from app import supabase
     month = pw.parse_month(month)
     had = header(month)
@@ -129,6 +130,14 @@ def reopen(month, note, by: str, today: date, now: Optional[datetime] = None) ->
         raise pw.PayrollError(f"ต้องเปิดงวด {pw.my(after)} ก่อน (ยอดยกมาของงวดนั้นมาจากงวดนี้)")
     now = now or datetime.now(timezone.utc)
     text = pw._norm(note)[:300] or None
+    # the figures as they were closed, whole, before anything changes: a later close replaces the row and its lines
+    full = supabase.select("pay_closings", {"select": pw.SELECTS["pay_closing_full"], "month": f"eq.{month}", "limit": "1"})
+    lines = supabase.select_all("pay_closing_lines", {"select": pw.SELECTS["pay_closing_archive_lines"], "month": f"eq.{month}", "order": "employee_id.asc"})
+    old = full[0] if full else {}
+    supabase.insert("pay_closing_archive", [_plain({"month": month, "closed_at": had.get("closed_at"), "closed_by": had.get("closed_by"),
+                                                    "reopened_at": now.isoformat(), "reopened_by": by, "reopen_note": text,
+                                                    "fingerprint": had.get("fingerprint"), "totals": old.get("totals"), "open_items": old.get("open_items"),
+                                                    "answer": old.get("answer"), "lines": lines or []})])
     history = list(had.get("history") or []) + [{"closed_at": had.get("closed_at"), "closed_by": had.get("closed_by"), "reopened_at": now.isoformat(),
                                                   "reopened_by": by, "reopen_note": text, "fingerprint": had.get("fingerprint")}]
     supabase.update("pay_closings", {"month": f"eq.{month}"}, {"status": "reopened", "reopened_at": now.isoformat(), "reopened_by": by,

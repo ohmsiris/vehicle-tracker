@@ -2898,3 +2898,83 @@ button.pw-go-a { text-decoration: none; font-weight: 600; }
 .pw-back-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pw-back-x { margin-left: auto; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 18px; line-height: 1; padding: 4px 8px; cursor: pointer; border-radius: 6px; }
 @media (max-width: 760px) { .pw-rule-form { grid-template-columns: 1fr 1fr; } .pw-back-who { display: none; } }
+
+/* ---- คำนวณเงินเดือน with the money (owner, 29 Nov 2026: "full details ... so i know the สะสมคงยกมา ยกไป too"): HQ's two forms,
+   each one wide table -- the marks, then the money columns under their groups (รายได้ | รายการหัก | สุทธิ | ยอดยก | จ่าย), a totals row
+   that stays at the bottom of the table, รหัส / ชื่อ sticky. A figure not final is grey (dashed) or "ยังไม่ครบ"; a stand-in amber with a
+   dot -- never colour alone. */
+.pw-form + .pw-form { margin-top: 22px; }
+.pw-form-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 4px 2px 8px; font-size: 15px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.pw-form-h > b { font-size: 16px; font-weight: 700; }
+.pw-form-h .pw-n { font-size: 13.5px; }
+.pw-form-net { font-size: 13.5px; color: var(--text-2); }
+.pw-form-net b { color: var(--text); font-weight: 700; }
+.pw-form-pay { margin: 8px 2px 0; line-height: 1.5; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.pw-form .pw-table .pw-c-code { width: 132px; min-width: 132px; max-width: 132px; }
+.pw-form .pw-table .pw-c-name { left: 132px; }
+.pw-c-top { display: flex; align-items: center; gap: 4px; }
+.pw-c-top .pw-caret { margin-left: auto; padding: 2px 6px; }
+.pw-table thead th[rowspan] { vertical-align: bottom; }
+.pw-table thead th.pw-hgrp { padding-top: 0; padding-bottom: 0; line-height: 27px; text-align: left; color: var(--text); font-weight: 700; }
+.pw-table thead tr.pw-hc th { top: 28px; }
+.pw-table thead th.pw-mh { text-align: right; white-space: normal; min-width: 66px; max-width: 96px; line-height: 1.25; vertical-align: bottom; }
+.pw-table thead th.pw-mh.net { color: var(--text); }
+.pw-table .pw-g-start { border-left: 2px solid var(--line-strong); }
+.pw-table td.pw-c-inp { text-align: right; color: var(--text-2); }
+.pw-table td.pw-m { text-align: right; font-variant-numeric: tabular-nums; min-width: 58px; }
+.pw-table td.pw-m.sum { font-weight: 600; }
+.pw-table td.pw-m.net { font-weight: 750; color: var(--text); }
+.pw-table td.pw-m.pay { text-align: left; color: var(--text-2); }
+.pw-table td.pw-m.pay.none { color: var(--warn); }
+.pw-m.carry, .pw-lg-m.carry, .pw-mt .num.carry { color: var(--warn); }
+.pw-m.carry::before, .pw-lg-m.carry::before, .pw-mt .num.carry::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 2px; }
+.pw-table td.pw-m.part, .pw-lg-m.part, .pw-mt .num.part { color: var(--muted); font-style: italic; text-decoration: underline dashed; text-underline-offset: 3px; }
+.pw-table td.pw-m.miss, .pw-mt .num.miss { color: var(--bad); font-size: 12px; font-weight: 600; }
+.pw-lg-m { font-weight: 600; font-variant-numeric: tabular-nums; }
+.pw-person.hold td.pw-m { opacity: .7; }
+.pw-table tfoot td { position: sticky; bottom: 0; z-index: 1; background: var(--surface-2); font-weight: 650; border-top: 2px solid var(--line-strong); border-bottom: 0; }
+.pw-table tfoot .pw-c-code, .pw-table tfoot .pw-c-name { z-index: 3; }
+.pw-table tfoot tr.hold td { bottom: auto; font-weight: 400; color: var(--muted); border-top: 1px solid var(--line); }
+.pw-table tfoot tr.hold .pw-c-code, .pw-table tfoot tr.hold .pw-c-name { white-space: normal; }
+.pw-table tfoot td.pw-m.part { color: var(--muted); }
+
+/* the unfolded person: เงินเดือนงวดนี้ (the v9 วิธีคิด tab, his own lines) */
+.pw-money { margin: 0 0 10px; padding: 8px 10px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.pw-money h4 { margin: 0 0 4px; font-size: 13px; font-weight: 650; color: var(--text-2); }
+.pw-table .pw-mt { width: 100%; max-width: 980px; border-collapse: collapse; font-size: 13.5px; line-height: 1.45; }
+.pw-table .pw-mt th, .pw-table .pw-mt td { position: static; padding: 3px 10px 3px 0; border-bottom: 1px dashed var(--line); text-align: left; vertical-align: top; white-space: normal; background: none; }
+.pw-table .pw-mt th { font-weight: 600; width: 120px; white-space: nowrap; }
+.pw-table .pw-mt td.num { width: 1%; text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pw-table .pw-mt td.how { color: var(--text-2); overflow-wrap: anywhere; }
+.pw-mt .why { display: block; color: var(--warn); }
+.pw-mt tr.miss .why { color: var(--bad); }
+.pw-table .pw-mt tr.sum th, .pw-table .pw-mt tr.sum td { border-bottom: 1px solid var(--line-strong); font-weight: 700; }
+.pw-bal { margin: 5px 0 0; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.pw-bal b { font-weight: 650; }
+.pw-rule-shut { margin: 10px 0 0; }
+
+/* ปิดงวด, the closed banner and the two downloads (under the tiles) */
+.pw-close { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -4px 0 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.pw-close.done { border-color: var(--ok); background: var(--ok-soft); }
+.pw-close-say { flex: 1 1 280px; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.pw-close-dl { display: flex; flex-wrap: wrap; gap: 8px; }
+dialog.pw-dialog { max-width: 860px; width: calc(100vw - 32px); }
+.pw-dlg-sum { overflow-x: auto; margin: 12px 0 8px; }
+.pw-dlg-sum table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.pw-dlg-sum th, .pw-dlg-sum td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.pw-dlg-sum th { background: var(--surface-2); font-size: 12.5px; font-weight: 650; color: var(--text-2); }
+.pw-dlg-sum .r { text-align: right; }
+.pw-dlg-sum td.part { color: var(--muted); font-style: italic; }
+.pw-dlg-part { margin-top: 12px; }
+.pw-dlg-part h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; font-size: 14px; }
+.pw-dlg-part > p { margin: 0 0 6px; }
+.pw-dlg-bad { color: var(--bad); }
+.pw-dlg-who { max-height: 220px; }
+.pw-dlg-note { display: grid; gap: 4px; }
+.pw-dlg-note textarea { width: 100%; box-sizing: border-box; font: inherit; }
+@media (max-width: 760px) {
+  .pw-form .pw-table .pw-c-code { width: 136px; min-width: 136px; max-width: 136px; }
+  .pw-close > .btn, .pw-close-dl, .pw-close-dl .btn { flex: 1 1 100%; }
+  .pw-table .pw-mt th { width: auto; }
+  .pw-form-h { font-size: 14px; }
+}

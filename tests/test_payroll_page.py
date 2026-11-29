@@ -251,3 +251,176 @@ def test_the_refund_cell_has_its_buttons_and_the_rule_form_its_new_boxes():
     for needle in ('"คืนในงวดนี้"', '"คืนแล้ว"', 'btn("ยกเลิก", null)', 'c.key === "refund" ? pwRefundEl(p) : null', 'num("savings_amount", "หักสะสม (บาท/เดือน)"',
                    'num("savings_cap", "หักสะสมจนครบ (บาท)"', 'name: "truck_days"', '"ไม่มีวันออกรถ"', "วันออกรถ (${pwN(r.rate2)}) งวดนี้"):
         assert needle in js, needle
+
+
+# ------------------------------------------------------------------ the money (owner, 29 Nov 2026: "full details ... so i know the
+# สะสมคงยกมา ยกไป too"): HQ's two forms as wide tables, ปิดงวด, the Excel downloads. The page's pure helpers.
+def test_a_money_figure_is_never_shown_as_final_when_it_is_not(tmp_path):
+    items = [{"value": 9936.0, "state": "ok", "how": "27 วัน × 368", "why": "", "partial": None},
+             {"value": 350.0, "state": "carry", "why": "ส่วนกลาง: อ่านไม่ชัด", "partial": None},
+             {"value": None, "state": "miss", "why": "รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว", "partial": 4000.0},
+             {"value": None, "state": "miss", "why": "ยังไม่ได้แยกวันออกรถ (344)", "partial": None},
+             {"value": 0.0, "state": "na", "why": "", "partial": None},
+             {"value": 1703.9, "state": "ok", "why": "", "partial": None}, None]
+    got = run("""({ items: DATA.items.map((it) => pwMoneyText(it, "ค่าแรง")),
+                    baht: [pwBaht(1000), pwBaht(1703.9), pwBaht(-250), pwBaht(0), pwBaht(null), pwBaht("x"), pwBaht(9150.004)],
+                    net: pwMoneyCell(DATA.m, "net", "รับสุทธิ"), wage: pwMoneyCell(DATA.m, "wage"), bal: pwMoneyCell(DATA.m, "save_cf"), none: pwMoneyCell(null, "net") })""",
+              {"items": items, "m": {"items": {"wage": items[3]}, "net": {"value": None, "state": "miss", "partial": None, "why": ""},
+                                     "save_cf": {"value": 21300.0, "state": "ok", "why": ""}, "missing": ["ค่าแรง (ยังไม่ได้แยกวันออกรถ (344))"]}}, tmp_path)
+    assert got["items"] == [
+        {"text": "9,936", "cls": "", "title": "ค่าแรง: 27 วัน × 368"},
+        {"text": "350", "cls": "carry", "title": "ค่าแรง: ใช้ค่าแทน — ส่วนกลาง: อ่านไม่ชัด"},
+        {"text": "4,000", "cls": "part", "title": "ค่าแรง: ยังไม่ครบ (ที่รู้แล้ว 4,000) — รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว"},
+        {"text": "ยังไม่ครบ", "cls": "miss", "title": "ค่าแรง: ยังไม่ได้แยกวันออกรถ (344)"},
+        {"text": "", "cls": "na", "title": None}, {"text": "1,703.90", "cls": "", "title": None}, {"text": "", "cls": "na", "title": None}]
+    assert got["baht"] == ["1,000", "1,703.90", "-250", "0", "", "", "9,150"]
+    # a total that is not final says what it waits for
+    assert got["net"] == {"text": "ยังไม่ครบ", "cls": "miss", "title": "รับสุทธิ: ค่าแรง (ยังไม่ได้แยกวันออกรถ (344))"}
+    assert got["wage"]["cls"] == "miss" and got["bal"] == {"text": "21,300", "cls": "", "title": None}
+    assert got["none"] == {"text": "", "cls": "na", "title": None}
+
+
+def test_each_form_shows_its_own_columns_under_their_groups(tmp_path):
+    cols = [{"key": k, "label": k, "group": g} for k, g in (("wage", "รายได้"), ("commission", "รายได้"), ("bag", "รายได้"), ("refund", "รายได้"),
+            ("income", "รายได้"), ("savings", "รายการหัก"), ("deductions", "รายการหัก"), ("net", "สุทธิ"), ("save_bf", "ยอดยก"), ("save_cf", "ยอดยก"), ("paid_by", "จ่าย"))]
+    d = {"money_columns": cols, "forms": {
+        "drv": {"label": "พนักงานขับรถ", "columns": ["wage", "commission", "bag", "income", "savings", "deductions", "net", "save_bf", "save_cf", "paid_by"],
+                "inputs": ["days", "rate", "sales", "bags", "fuel", "pct", "bag_rate"]},
+        "fac": {"label": "ช่าง+ออฟฟิศ+ฝ่ายผลิต", "columns": ["wage", "refund", "income", "deductions", "net", "save_bf", "save_cf", "paid_by"], "inputs": ["days", "rate", "rate2"]}}}
+    got = run("""({ drv: pwFormCols(DATA.d, "drv"), fac: pwFormCols(DATA.d, "fac"), none: pwFormCols(DATA.d, "kk"), empty: pwFormCols({}, "drv"),
+                    inp: [pwInputText("pct", 3.5), pwInputText("bag_rate", 3), pwInputText("rate2", null), pwInputText("truck", "x")] })""", {"d": d}, tmp_path)
+    assert [c["key"] for c in got["drv"]["money"]] == ["wage", "commission", "bag", "income", "savings", "deductions", "net", "save_bf", "save_cf", "paid_by"]
+    assert [i["key"] for i in got["drv"]["inputs"]] == ["pct", "bag_rate"]           # the marks already show days, rate, sales, ซอง, fuel
+    assert got["drv"]["groups"] == [{"group": "รายได้", "span": 4, "first": "wage"}, {"group": "รายการหัก", "span": 2, "first": "savings"},
+                                    {"group": "สุทธิ", "span": 1, "first": "net"}, {"group": "ยอดยก", "span": 2, "first": "save_bf"}, {"group": "จ่าย", "span": 1, "first": "paid_by"}]
+    assert [c["key"] for c in got["fac"]["money"]][:3] == ["wage", "refund", "income"] and [i["key"] for i in got["fac"]["inputs"]] == ["rate2"]
+    assert got["none"] == got["empty"] == {"inputs": [], "money": [], "groups": []}
+    assert got["inp"] == ["3.5%", "3", "", ""]
+
+
+def test_who_is_on_which_form(tmp_path):
+    people = [{"money": {"form": "fac"}, "group": "DRV-A"}, {"group": "DRV-D"}, {"group": "KK-DRV"}, {"group": "DAY", "code": "SB-PD099"},
+              {"code": "SB-PD011"}, {"code": "SB-FR081"}, {"position": "พนักงานขับรถสาย"}, {}]
+    assert run("DATA.p.map(pwFormOf)", {"p": people}, tmp_path) == ["fac", "drv", "drv", "fac", "drv", "fac", "drv", "fac"]
+
+
+def test_the_totals_row_and_the_close_confirm(tmp_path):
+    t = {"sums": {"net": 551361.0, "income": 721877.0, "savings": 11500.0}, "partial": {"net": 9, "income": 9}}
+    check = {"miss": [{"id": str(i), "who": f"SB-FR{i:03d}", "form": "fac", "why": "x"} for i in range(12)],
+             "carry": [{"id": "c", "who": "SB-FR003", "form": "fac", "why": "ส่วนกลาง"}], "negative": [{"id": "n", "who": "SB-PD011", "form": "drv", "why": "ติดลบ"}]}
+    got = run("""({ net: pwTotalsText(DATA.t, "net"), sav: pwTotalsText(DATA.t, "savings"), none: pwTotalsText(DATA.t, "paid_by"),
+                    list: pwCloseList(DATA.c), five: pwCloseList(DATA.c, 5), empty: pwCloseList(null) })""", {"t": t, "c": check}, tmp_path)
+    assert got["net"] == {"text": "551,361", "cls": "part", "title": "รวมเฉพาะส่วนที่รู้แล้ว — ยังไม่ครบ 9 คน"}
+    assert got["sav"] == {"text": "11,500", "cls": "", "title": None} and got["none"]["cls"] == "na"
+    # red first (below 0, then not final), then amber; ten of each and how many more
+    assert [r["who"] for r in got["list"]["red"]["rows"]][:2] == ["SB-PD011", "SB-FR000"]
+    assert got["list"]["red"]["n"] == 13 and len(got["list"]["red"]["rows"]) == 10 and got["list"]["red"]["more"] == 3
+    assert got["list"]["yellow"] == {"rows": [check["carry"][0]], "more": 0, "n": 1}
+    assert got["five"]["red"]["more"] == 8 and got["empty"] == {"red": {"rows": [], "more": 0, "n": 0}, "yellow": {"rows": [], "more": 0, "n": 0}}
+
+
+def test_the_balances_are_spelled_out(tmp_path):
+    ok = {"items": {"savings": {"value": 500.0, "state": "ok"}, "refund": {"value": 0.0, "state": "na"}, "loan": {"value": 2000.0, "state": "ok", "card": 1500.0}},
+          "save_bf": {"value": 59000.0, "state": "ok", "why": "ตามใบ HQ 10/2026"}, "save_cf": {"value": 59500.0, "state": "ok", "why": ""},
+          "owe_bf": {"value": 6000.0, "state": "ok"}, "owe_cf": {"value": 4000.0, "state": "ok"}}
+    gone = {"items": {"savings": {"value": 0.0, "state": "na"}, "refund": {"value": None, "state": "miss", "partial": 4000.0}, "loan": {"value": 0.0, "state": "na"}},
+            "save_bf": {"value": 4000.0, "state": "ok", "why": "ตามใบ HQ 09/2026"}, "save_cf": {"value": None, "state": "miss", "why": "รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว"},
+            "owe_bf": {"value": 0.0, "state": "ok"}, "owe_cf": {"value": 0.0, "state": "ok"}}
+    d = {"forms": {"drv": {"totals": {"pay": {"cash": {"label": "เงินสด"}, "none": {"label": "ยังไม่ระบุ"}}}}}}
+    got = run("""[pwSaveSay(DATA.ok), pwOweSay(DATA.ok), pwSaveSay(DATA.gone), pwOweSay(DATA.gone), pwSaveSay(null),
+                  pwPaidSay(DATA.d, "drv", "cash"), pwPaidSay(DATA.d, "drv", null), pwPaidSay({}, "fac", "cash")]""", {"ok": ok, "gone": gone, "d": d}, tmp_path)
+    assert got == ["ยกมา 59,000 + หักงวดนี้ 500 = ยกไป 59,500 (ตามใบ HQ 10/2026)", "ยกมา 6,000 − หักงวดนี้ 2,000 (ทำบัตร 1,500) = ยกไป 4,000",
+                   "ยกมา 4,000 − คืน 4,000 (ยังไม่ครบ) = ยกไป ยังไม่ครบ (ตามใบ HQ 09/2026) — รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว", "ไม่มีเงินกู้ค้าง",
+                   "ยกมา ยังไม่ครบ = ยกไป ยังไม่ครบ", "เงินสด", "ยังไม่ระบุ", "ยังไม่ระบุ"]
+
+
+def test_the_download_name_and_the_reload_on_return(tmp_path):
+    cd = "attachment; filename=\"payroll.xlsx\"; filename*=UTF-8''%E0%B9%80%E0%B8%87%E0%B8%B4%E0%B8%99%E0%B9%80%E0%B8%94%E0%B8%B7%E0%B8%AD%E0%B8%99%2011-2569.xlsx"
+    got = run("""({ names: [pwFileName(DATA.cd, "f.xlsx"), pwFileName('attachment; filename="a b.xlsx"', "f"), pwFileName(DATA.up, "f"),
+                            pwFileName(DATA.broken, "f"), pwFileName(null, "f.xlsx")],
+                    reload: [pwShouldReload({ onPage: true, hiddenMs: 25000 }), pwShouldReload({ onPage: true, hiddenMs: 5000 }), pwShouldReload({ onPage: false, hiddenMs: 9e9 }),
+                             pwShouldReload({ onPage: true, hiddenMs: 9e9, busy: true }), pwShouldReload({ onPage: true, hiddenMs: 9e9, editing: true }), pwShouldReload(null)] })""",
+              {"cd": cd, "up": "attachment; filename*=UTF-8''..%2F..%2Fx.xlsx", "broken": "attachment; filename*=UTF-8''%E0%A4%A"}, tmp_path)
+    assert got["names"] == ["เงินเดือน 11-2569.xlsx", "a b.xlsx", "....x.xlsx", "f", "f.xlsx"]
+    # every return reads again, a quick one too (review, 29 Nov 2026: a 20-second wait let "why again?" happen once more)
+    assert got["reload"] == [True, True, False, False, False, False]
+
+
+def test_the_scroll_survives_the_reload_and_the_same_answer_is_not_drawn_again(tmp_path):
+    """Review, 29 Nov 2026: the reload on return drew the whole page, then read the NEW, empty tables -- both positions were lost. The
+    positions are read before anything is replaced, and an empty table never overwrites them."""
+    got = run("""(() => {
+      const wraps = [{ dataset: { pwForm: "drv" }, scrollLeft: 900, scrollTop: 300 }, { dataset: { pwForm: "fac" }, scrollLeft: 40, scrollTop: 0 }];
+      globalThis.document = { querySelectorAll: (q) => (q.startsWith("#pwPeople") ? wraps : []) };
+      pwKeepScroll();
+      wraps.length = 0;                                   // the page drawn again: the new tables are not there yet
+      pwKeepScroll();
+      const kept = JSON.parse(JSON.stringify(pw_.scrollAt));
+      delete globalThis.document;
+      return { kept, same: [pwSameAnswer({ same: true, stamp: "a" }, { stamp: "a" }), pwSameAnswer({ same: true, stamp: "a" }, { stamp: "b" }),
+                            pwSameAnswer({ month: "2026-11", stamp: "a" }, { stamp: "a" }), pwSameAnswer({ same: true, stamp: "a" }, null)] };
+    })()""", {}, tmp_path)
+    assert got == {"kept": {"drv": [900, 300], "fac": [40, 0]}, "same": [True, False, False, False]}
+
+
+def test_the_server_says_same_to_the_stamp_the_page_holds():
+    from tests.test_payroll import END, START, drove, route_src
+    out = pw.build(route_src(drove("D1", START, END)), MONTH, TODAY)
+    out["stamp"] = pw.stamp(out)
+    assert len(out["stamp"]) == 16 and pw.stamp(out) == out["stamp"]                       # the stamp itself is not in what it stamps
+    assert pw.same_as(out, out["stamp"]) == {"same": True, "stamp": out["stamp"], "month": MONTH}
+    assert pw.same_as(out, "") is None and pw.same_as(out, "0" * 16) is None
+    changed = {**out, "summary": {**out["summary"], "miss": out["summary"]["miss"] + 1}}
+    assert pw.stamp(changed) != out["stamp"]
+
+
+def test_the_rule_form_sends_the_bonus_tick(tmp_path):
+    rule = {"pay_group": "DRV-A", "bonus": True, "bonus_off": {"2026-10": "มาสาย"}}
+    got = run("""[
+      pwRuleChanges(DATA.r, { bonus_off: { month: "2026-11", off: true, why: " ขาดงาน " } }),
+      pwRuleChanges(DATA.r, { bonus_off: { month: "2026-11", off: false, why: "" } }),
+      pwRuleChanges(DATA.r, { bonus_off: { month: "2026-10", off: true, why: "มาสาย" } }),
+      pwRuleChanges(DATA.r, { bonus_off: { month: "2026-10", off: true, why: "มาสาย 3 ครั้ง" } }),
+      pwRuleChanges(DATA.r, { bonus_off: { month: "2026-10", off: false, why: "มาสาย" } }),
+      pwRuleChanges(DATA.r, { bonus_off: { month: "x", off: true } }),
+      pwRuleChanges(null, { bonus_off: { month: "2026-11", off: true } }),
+    ]""", {"r": rule}, tmp_path)
+    assert got == [{"bonus_off": {"month": "2026-11", "off": True, "why": "ขาดงาน"}}, {}, {}, {"bonus_off": {"month": "2026-10", "off": True, "why": "มาสาย 3 ครั้ง"}},
+                   {"bonus_off": {"month": "2026-10", "off": False}}, {}, {"bonus_off": {"month": "2026-11", "off": True, "why": ""}}]
+
+
+def test_the_servers_money_never_shows_a_figure_that_is_not_final(tmp_path):
+    # every person of a built month, every money column of his form: a value the server did not make final is grey or "ยังไม่ครบ"
+    out = json.loads(json.dumps(pw.build(advance_src(factory_pages()), MONTH, TODAY), default=str))
+    got = run("""(() => {
+      const bad = [], seen = { final: 0, open: 0 };
+      for (const p of DATA.d.people) {
+        const f = pwFormOf(p), cols = pwFormCols(DATA.d, f).money;
+        if (!p.money || p.money.form !== f) bad.push(["form", p.code]);
+        for (const c of cols) {
+          if (c.key === "paid_by") continue;
+          const it = (p.money.items || {})[c.key] || p.money[c.key];
+          const x = pwMoneyCell(p.money, c.key, c.label);
+          if (it.value == null) { seen.open += 1; if (!["part", "miss"].includes(x.cls)) bad.push([p.code, c.key, x]); }
+          else if (it.state !== "na") { seen.final += 1; if (x.text !== pwBaht(it.value)) bad.push([p.code, c.key, x]); }
+        }
+      }
+      return { bad, seen, forms: Object.keys(DATA.d.forms || {}) };
+    })()""", {"d": out}, tmp_path)
+    assert got["bad"] == [] and got["seen"]["final"] > 0 and got["forms"] == ["drv", "fac"]
+
+
+def test_close_reopen_and_the_downloads_are_the_owners_and_wired():
+    js = (STATIC / "payroll.js").read_text(encoding="utf-8")
+    for needle in ('api("/api/payroll/close", jsonOpts("POST", { month, fingerprint: d.fingerprint }))', 'api("/api/payroll/reopen", jsonOpts("POST", { month, note:',
+                   "/api/payroll/export?month=${month}&form=${PW_EXPORT_FORM[form]}", '"X-App-Token": state.token', 'PW_EXPORT_FORM = { drv: "drivers", fac: "workers" }',
+                   "ดาวน์โหลด Excel ${d.forms[f].label || f}", "ปิดงวดแล้ว ${pwDmy(c.closed_on || c.closed_at)", '"เปิดงวดใหม่"',
+                   'document.addEventListener("visibilitychange", pwOnVisible)', "e.status === 409"):
+        assert needle in js, needle
+    # the owner only: the downloads and the buttons sit behind pwCanEdit(); a closed month hides the rule form and the refund buttons
+    card = js[js.index("function pwCloseCard("):js.index("function pwDialog(")]
+    assert "const owner = pwCanEdit();" in card and "const dl = owner ?" in card and "if (!month || (!c && !owner)" in card
+    assert 'owner ? el("button", { class: "btn small", type: "button", text: "เปิดงวดใหม่"' in card
+    assert "|| pwClosed()) return null;" in js and 'if (pwClosed()) return el("p", { class: "muted small pw-rule-shut"' in js
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    assert ".pw-table tfoot td { position: sticky; bottom: 0;" in css and ".pw-table thead tr.pw-hc th { top: 28px; }" in css

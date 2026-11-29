@@ -5,8 +5,9 @@
 -- Written only by app/payroll_close.py (the owner's endpoints in app/main.py); app/payroll.py only reads. Backed up by app/backup.py.
 --
 -- pay_closings: one row a pay month. status closed = the month's figures are these; reopened = they were, and are not any more (the
--- row and its lines are kept, history holds the earlier close / reopen pairs). Only a 'closed' row counts: it is written LAST, after
--- the lines, so lines without a closed row are never read.
+-- row and its lines are kept until the month is closed again, history holds the earlier close / reopen pairs, and pay_closing_archive
+-- keeps each earlier close's figures whole). Only a 'closed' row counts: it is written LAST, after the lines, so lines without a closed
+-- row are never read.
 create table if not exists pay_closings (
     month        text primary key check (month ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$'),
     status       text not null check (status in ('closed', 'reopened')),
@@ -33,7 +34,7 @@ create table if not exists pay_closing_lines (
     form         text not null check (form in ('drv', 'fac')),                  -- พนักงานขับรถ / ช่าง+ออฟฟิศ+ฝ่ายผลิต
     branch       text,
     pay_group    text,
-    held         boolean not null default false,                                -- a branch set aside (แก่งคอย): information only
+    held         boolean not null default false,                                -- a branch set aside (แก่งคอย): information only, never read back as a balance
     left_before  boolean not null default false,                                -- left earlier, only savings paid back
     state        text not null check (state in ('ok', 'carry', 'miss')),
     days numeric, wage numeric, commission numeric, bag numeric, ot numeric, trip numeric, bonus numeric, extra numeric, refund numeric,
@@ -46,6 +47,28 @@ create table if not exists pay_closing_lines (
 );
 alter table pay_closing_lines enable row level security;
 revoke all on public.pay_closing_lines from anon, authenticated;
+
+-- pay_closing_archive: a closed month's figures exactly as they were closed, copied when the owner reopens it (review, 29 Nov 2026: HQ
+-- may already have printed slips from them, and closing the month again replaces its pay_closings row and its lines). One row a
+-- reopening: the closed row's answer / totals / open items and every line (as JSON). Written only by app/payroll_close.py reopen(),
+-- read by nobody but the backup (app/backup.py). No account number: neither source table has one.
+create table if not exists pay_closing_archive (
+    id           bigint generated always as identity primary key,
+    month        text not null check (month ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$'),
+    closed_at    timestamptz,
+    closed_by    text,
+    reopened_at  timestamptz not null default now(),
+    reopened_by  text,
+    reopen_note  text,
+    fingerprint  text,
+    totals       jsonb,
+    open_items   jsonb,
+    answer       jsonb,
+    lines        jsonb not null default '[]'::jsonb
+);
+create index if not exists pay_closing_archive_month on pay_closing_archive (month);
+alter table pay_closing_archive enable row level security;
+revoke all on public.pay_closing_archive from anon, authenticated;
 
 -- งดเบี้ยขยัน (HQ withheld SB-PD028 and SB-PD049 in 10/2026 although they worked every day): {"YYYY-MM": "the reason"}, set on the pay
 -- page's rule form (app/payroll_rules.py)
