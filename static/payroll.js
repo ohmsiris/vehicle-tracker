@@ -603,6 +603,10 @@ function pwPeriodNote(d) {
 // its download -- the owner only, and only once nothing is undone; until then the button says how many items to clear and the list
 // under it names each one (a person: a jump to his row, unfolded; the month before: a link to it). One part a form: สระบุรี's two, then
 // แก่งคอย's one (its own workbook, one sheet for everyone there).
+// what one download holds (owner, 29 Nov 2026: "i need the full package"): the v9 tabs, then HQ's own papers (รับสด: the cash pay list,
+// เซ็นรับสลิป: the slip sign sheet -- each only when someone of the form is paid that way; app/payroll_export.py papers)
+const PW_EXPORT_TABS = "สรุป · วิธีคิด · คำนวณ · สลิป · รับสด · เซ็นรับสลิป";
+
 function pwExportCard(d) {
   const owner = pwCanEdit();
   const month = PW_MONTH_RE.test(d.month || "") ? d.month : "";
@@ -627,8 +631,9 @@ function pwExportCard(d) {
         v.say ? el("span", { class: "small pw-sub", text: ` · ${v.say}` }) : null),
       owner ? el("button", { class: `btn small${v.enabled ? " primary" : ""}`, type: "button", text: pw_.exporting === f ? "กำลังเตรียมไฟล์…" : v.button,
         disabled: !on, "data-pw-exp": f, "data-ok": v.enabled ? "1" : "0", "data-text": v.button,
-        title: v.enabled ? `แบบคำนวณ สรุป วิธีคิด และสลิปตามแบบ HQ (${d.forms[f].label || f}) · กดแล้วบันทึกว่าส่งออก` : null,
+        title: v.enabled ? `ชุดเต็มตามแบบ HQ (${d.forms[f].label || f}): ${PW_EXPORT_TABS} · กดแล้วบันทึกว่าส่งออก` : null,
         onclick: v.enabled ? (e) => pwDownload(f, e.currentTarget) : null }) : v.enabled ? null : el("p", { class: "muted small", text: v.button }),
+      owner ? el("p", { class: "muted small pw-exp-tabs", text: `ในไฟล์: ${PW_EXPORT_TABS}` }) : null,
       list, rest, notes);
   });
   return parts.length ? el("div", { class: "pw-export" }, ...parts) : null;
@@ -642,7 +647,7 @@ function pwJumpTo(id) {
   pwRender();
 }
 
-// one form as the final Excel (คำนวณ, สรุป, วิธีคิด, สลิป), and the export recorded: POST with the figures this page shows (their
+// one form as the final Excel (สรุป, วิธีคิด, คำนวณ, สลิป, รับสด, เซ็นรับสลิป), and the export recorded: POST with the figures this page shows (their
 // fingerprint). 409 = not ready, or the figures changed since the page was read: the page reads again and shows why. One at a time
 // (review, 29 Nov 2026): the other form's button is off until this one is done; the server holds a lock as well.
 async function pwDownload(form, btn) {

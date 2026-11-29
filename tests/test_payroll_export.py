@@ -102,7 +102,7 @@ def test_the_tabs_and_columns_of_each_form():
     for form, people, want in (("drivers", drivers(), ["ยอดขาย", "ค่าน้ำมัน", "จำนวนซอง", "% ค่าคอม", "ค่าแรง", "ค่าคอม", "ค่าซอง", "เบี้ยขยัน"]),
                                ("workers", workers(), ["ไปกับรถ", "อัตราไปกับรถ", "ค่าแรง", "OT / ค่าคอม", "เบี้ยขยัน / อื่นๆ"])):
         wb = wb_of(people, form)
-        assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป"]
+        assert wb.sheetnames[:4] == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป"]
         K = wb["คำนวณ"]
         h = heads(K)
         assert all(x in h for x in want)
@@ -222,10 +222,13 @@ def test_the_account_number_is_on_the_slip_of_a_bank_person_only():
 
 
 def test_the_file_name_says_the_form_month_and_what_it_is():
-    assert pe.filename(answer([]), "drivers") == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 (ร่าง).xlsx"
+    assert pe.filename(answer([]), "drivers") == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · คำนวณ · สลิป (ร่าง).xlsx"
     issued = {"at": "2026-11-30T03:05:00+00:00", "by": "เจ้าของ"}                     # 10:05 Thai time
-    assert pe.filename(answer([]), "workers", issued) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569.xlsx"          # the final file
-    assert pe.filename(answer([]), "workers", {"hq": True}) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569 (ตามใบ HQ).xlsx"
+    # the final file, and the papers in it (owner, 29 Nov 2026: "i need the full package")
+    assert pe.filename(answer([]), "workers", issued) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569 · สรุป · คำนวณ · สลิป · รับสด.xlsx"
+    assert pe.filename(answer([]), "workers", {"hq": True}) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569 · สรุป · คำนวณ · สลิป · รับสด (ตามใบ HQ).xlsx"
+    assert pe.filename(answer(drivers()), "drivers", issued) == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · คำนวณ · สลิป · เซ็นรับสลิป.xlsx"
+    assert pe.filename(answer(workers()), "workers", issued).endswith(" · สลิป · รับสด · เซ็นรับสลิป.xlsx")
     wb = wb_of(workers(), "workers", issued=issued)
     assert "ส่งออก 30/11/2569 10:05 โดย เจ้าของ" in wb["สรุป"]["A1"].value and "ร่าง" not in wb["สรุป"]["A1"].value
     assert "สำเนาตามใบ HQ" in wb_of(workers(), "workers", issued={"hq": True})["คำนวณ"]["A1"].value

@@ -82,14 +82,15 @@ def heads(ws):
 # --------------------------------------------------------------------------------------------- แก่งคอย's one workbook
 def test_kaeng_khoi_is_one_workbook_with_one_sheet_in_hqs_kk_order():
     wb, s = pe.build(answer(kk_people()), "kk")
-    assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป"]                         # one calculation sheet for everyone there
+    # one calculation sheet for everyone there; then HQ's papers: the cash list (SB-KK013 is paid in cash), the sign sheet
+    assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "รับสด แก่งคอย", "เซ็นรับสลิป"]
     K = wb["คำนวณ"]
     h = heads(K)
     seen = [x for x in h if x and "(สลิป)" not in x]
     assert seen == ["ลำดับ", "รหัส", "ชื่อ", "ตำแหน่ง", "กลุ่ม", "จ่ายโดย", "วันทำงาน", "อัตรา/วัน", "ค่าแรง", "OT ชม.", "บาท/ชม. OT", "OT",
                     "ยอดขาย", "% ค่าคอม", "ค่าคอม", "ค่าเที่ยว", "เบี้ยขยัน", "คืนสะสม", "รวมรับ", "รวมหัก", "รับสุทธิ",
                     "สะสม", "เบิกล่วงหน้า", "คืนเงินกู้", "ส่วนกลาง", "passport / ทำบัตร", "ความผิด", "อุปกรณ์ / อื่นๆ", "ปกส.",
-                    "ค้างยกมา", "จ่ายค้าง", "ค้างยกไป", "สะสมยกมา", "สะสมยกไป"]
+                    "ค้างยกมา", "จ่ายค้าง", "ค้างยกไป", "สะสมยกมา", "สะสมยกไป", "หมายเหตุ"]
     hidden = [x for x in h if x and "(สลิป)" in x]
     assert hidden and all(K.column_dimensions[K.cell(3, h.index(x) + 1).column_letter].hidden for x in hidden)
     # people by code, as HQ's แก่งคอย sheet lists them; the leaver (savings only) last
@@ -140,7 +141,7 @@ def test_only_the_columns_someone_at_kaeng_khoi_needs():
     h = heads(pe.build(answer(two), "kk")[0]["คำนวณ"])
     assert not {"OT ชม.", "OT", "ยอดขาย", "% ค่าคอม", "ค่าคอม", "ค่าเที่ยว", "เบี้ยขยัน"} & set(h)
     assert {"วันทำงาน", "ค่าแรง", "คืนสะสม", "รวมรับ", "สะสมยกไป"} <= set(h)
-    assert pe.build(answer([]), "kk")[0].sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป"]           # an empty form still opens
+    assert pe.build(answer([]), "kk")[0].sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "รับสด แก่งคอย"]          # an empty form still opens
 
 
 def test_the_kk_slips_are_hqs_three_to_a_page_with_the_ot_hours():
@@ -181,11 +182,12 @@ def test_hqs_copy_says_withheld_without_the_owners_reason():
 
 def test_the_file_names_follow_the_three_forms():
     issued = {"at": "2026-11-30T03:05:00+00:00", "by": "เจ้าของ"}
-    assert pe.filename(answer([]), "kk", issued) == "เงินเดือน แก่งคอย 11-2569.xlsx"
-    assert pe.filename(answer([]), "kk") == "เงินเดือน แก่งคอย 11-2569 (ร่าง).xlsx"
-    assert pe.filename(answer([]), "kk", {"hq": True}) == "เงินเดือน แก่งคอย 11-2569 (ตามใบ HQ).xlsx"
-    assert pe.filename(answer([]), "drivers", issued) == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569.xlsx"
-    assert pe.filename(answer([]), "workers", issued) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569.xlsx"
+    assert pe.filename(answer([]), "kk", issued) == "เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด.xlsx"
+    assert pe.filename(answer([]), "kk") == "เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด (ร่าง).xlsx"
+    assert pe.filename(answer([]), "kk", {"hq": True}) == "เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด (ตามใบ HQ).xlsx"
+    assert pe.filename(answer([]), "drivers", issued) == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · คำนวณ · สลิป.xlsx"
+    assert pe.filename(answer([]), "workers", issued) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569 · สรุป · คำนวณ · สลิป · รับสด.xlsx"
+    assert pe.filename(answer(kk_people()), "kk", issued) == "เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด · เซ็นรับสลิป.xlsx"
     with pytest.raises(pw.PayrollError, match=r"drivers, workers หรือ kk"):
         pe.build(answer([]), "everyone")
 
@@ -352,9 +354,10 @@ def test_the_kk_download_is_recorded_under_kk_and_named_for_the_branch(monkeypat
         r = c.post("/api/payroll/export", json={"month": MONTH, "form": "kk", "fingerprint": ready["kk"]["fingerprint"]}, headers={"X-App-Token": "secret"})
         assert r.status_code == 200 and asked == [(MONTH, "kk")]
         from urllib.parse import quote
-        assert quote("เงินเดือน แก่งคอย 11-2569.xlsx") in r.headers["content-disposition"]
+        assert quote("เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด · เซ็นรับสลิป.xlsx") in r.headers["content-disposition"]
         wb = load_workbook(io.BytesIO(r.content))
-        assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป"] and wb["สลิป"]["H4"].value == ACCOUNT
+        assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "รับสด แก่งคอย", "เซ็นรับสลิป"] and wb["สลิป"]["H4"].value == ACCOUNT
+        assert not any(ACCOUNT in str(c.value) for t in ("รับสด แก่งคอย", "เซ็นรับสลิป") for row in wb[t].iter_rows() for c in row)
         assert "ส่งออก 29/11/2569 17:00 โดย เจ้าของ" in wb["คำนวณ"]["A1"].value
         # the figures changed since the page was read: refused, nothing recorded
         r = c.post("/api/payroll/export", json={"month": MONTH, "form": "kk", "fingerprint": "0" * 16}, headers={"X-App-Token": "secret"})

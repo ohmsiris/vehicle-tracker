@@ -184,7 +184,7 @@ def test_the_export_records_the_lines_then_the_row_and_gives_the_final_file(db, 
     monkeypatch.setattr(loans, "apply_month", lambda month, note="": done.append((month, note)) or {"recorded": 0})
     fp = status()["fingerprint"]
     body, name, st = pe.export(MONTH, "drivers", fp, "เจ้าของ", AFTER, now=NOW)
-    assert name == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569.xlsx" and body[:2] == b"PK"                  # no "(ร่าง)": the final file
+    assert name.startswith("เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · คำนวณ · สลิป") and "(" not in name and body[:2] == b"PK"                  # no "(ร่าง)": the final file
     assert done == [(MONTH, "หักเงินเดือน 2026-11 (บันทึกเมื่อส่งออก)")]
     # the new lines first, then this form's lines of people no longer on it, the row last (review, 29 Nov 2026: a failure halfway
     # never leaves the record before it short of lines)
@@ -275,7 +275,7 @@ def test_a_second_form_keeps_the_first_ones_record(db):
 def test_an_hq_month_downloads_a_copy_and_records_nothing(db):
     db.src["base"]["pay_prev"] = [prev("D1", {"savings": 500}, month=MONTH)]  # HQ's own sheet of this month is in
     body, name, st = pe.export(MONTH, "drivers", "", "เจ้าของ", AFTER)
-    assert st["hq"] and name == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 (ตามใบ HQ).xlsx" and body[:2] == b"PK" and db.writes == []
+    assert st["hq"] and name.startswith("เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป") and name.endswith(" (ตามใบ HQ).xlsx") and body[:2] == b"PK" and db.writes == []
 
 
 def test_the_endpoint_is_the_owners_only_and_says_what_is_undone(db, monkeypatch):
