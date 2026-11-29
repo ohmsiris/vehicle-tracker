@@ -1785,7 +1785,9 @@ def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], 
     wrong = f"{', '.join(dm(d) for d in bad)} ไม่ใช่วันทำงานที่นับ — ไม่นับเป็นวันออกรถ ต้องตรวจ" if bad else ""
     notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong]
     state = "carry" if bad and c["state"] == "ok" else c["state"]
-    return {**cell(state, c["value"], c["text"], " · ".join(x for x in notes if x)), "split": split}
+    # split_by: the rule form keeps its วันออกรถ box for a split it made itself -- a เด็กรถ whose driver gives no split this month
+    # (route ended, early) lost the box once his dates were saved, a driver's split looking the same (review, 29 Nov 2026)
+    return {**cell(state, c["value"], c["text"], " · ".join(x for x in notes if x)), "split": split, "split_by": "owner"}
 
 
 def build_person(p: dict, ctx: dict) -> dict:
@@ -1928,8 +1930,6 @@ def build_person(p: dict, ctx: dict) -> dict:
             cells["sales"] = cell("miss", note=f"ยังไม่มีแหล่งข้อมูล (ใบ HQ {my(ref['month'])} คิดจากยอดขาย {money(ref['sales'])})")
         if bags and not until:
             cells["bags"] = cell("miss", note="ยังไม่มีแหล่งข้อมูล")
-    if rate2 and "split" not in cells["days"]:               # which of his days were truck-only: the dates the owner typed, else not known
-        cells["days"] = owner_truck_cell(cells["days"], att if att and not helper_waits else None, truck_marks(rule, ctx["month"]), first, last, rate2)
 
     # ---- OT hours, trip money (Kaeng Khoi)
     kk = p.get("branch") == "แก่งคอย"
@@ -1949,6 +1949,14 @@ def build_person(p: dict, ctx: dict) -> dict:
     work = ctx.get("work", {}).get((p.get("code") or "").upper()) if p.get("branch") == "แก่งคอย" else None
     if work:
         apply_work(cells, work, first, last, ctx, p)
+
+    # ---- which of his days were truck-only: the dates the owner typed, else not known. After the work record, which rebuilds the
+    # days cell: the reminder / the owner's dates are said on the cell that is paid (review, 29 Nov 2026 -- a แก่งคอย person's
+    # "เจ้าของใส่วันออกรถ ... ยังแยกไม่ได้" was lost and the cell turned green with no split). Days from the work record cannot be
+    # checked against the dates: no attendance month is passed for them.
+    if rate2 and "split" not in cells["days"]:
+        cells["days"] = owner_truck_cell(cells["days"], att if att and not helper_waits and not work else None,
+                                         truck_marks(rule, ctx["month"]), first, last, rate2)
 
     # ---- the attendance page's decisions for someone whose days come from another source (a route driver's sales days, แก่งคอย's
     # work record, ...): its fines are still his (below); a ไม่จ่าย / ครึ่งวัน there is not taken off those days -- said, amber
@@ -2157,8 +2165,7 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
     if w["days"] is not None:
         days = w["days"]
         bad = days > can or days < 0
-        kept = [x for x in str(cells["days"].get("note") or "").split(" · ") if x.startswith("ต้องแยกวันออกรถ")]      # the rate2 reminder stays
-        note = " · ".join([said, *([f"เกิน {can} วันของงวด"] if bad else []), *([w["note"]] if w["note"] else []), *doubt, *kept])
+        note = " · ".join([said, *([f"เกิน {can} วันของงวด"] if bad else []), *([w["note"]] if w["note"] else []), *doubt])      # the rate2 reminder is added after (build_person)
         cells["days"] = cell("miss" if bad else state, days, f"{num(days)} วัน", note)
     if w["ot"] is not None and w["ot"] > 0:
         cells["ot"] = cell(state, w["ot"], f"{num(w['ot'])} ชม.", " · ".join([said, *doubt]))

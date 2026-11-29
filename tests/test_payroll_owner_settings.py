@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app import payroll as pw
 from app import payroll_rules as pr
 from app import supabase, users
-from tests.test_payroll import END, MONTH, N, START, TODAY, decided, drove, emp, one, prev, rate, route_src, rule, scans_of, src
+from tests.test_payroll import END, MONTH, N, START, TODAY, _work_file, decided, drove, emp, one, prev, rate, route_src, rule, scans_of, src
 from tests.test_payroll_links import HIM, ME, FakeDb
 
 RULES = {"to": "rules"}
@@ -190,13 +190,46 @@ def test_a_driver_to_ride_with_still_splits_by_his_days():
     s["rates"].append(rate("W1"))
     c = one(pw.build(s, MONTH, TODAY), "W1")["cells"]["days"]
     assert c["split"] == {"plant": 30, "truck": 1} and "ตามที่เจ้าของใส่" not in c["note"]                   # the driver's days decide, as before
+    assert "split_by" not in c                                                  # ... and the rule form needs no box for him
+
+
+def test_a_helper_whose_driver_gives_no_split_is_split_by_the_owners_days():
+    # "เด็กรถ too" (owner, 29 Nov 2026): a เด็กรถ with a second rate whose driver is in no route group this month gives no split of
+    # his own -- the owner's dates do, and the cell says they are the owner's (split_by), so the rule form keeps its box (review)
+    c = days(pw.build(rider_src(rides_with="GONE"), MONTH, TODAY))
+    assert c["state"] == "carry" and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้")
+    c = days(pw.build(rider_src(rides_with="GONE", truck_days={MONTH: ["2026-11-02", "2026-11-03"]}), MONTH, TODAY))
+    assert (c["state"], c["split"], c["split_by"]) == ("ok", {"plant": 29, "truck": 2}, "owner")
+    assert days(pw.build(rider_src(truck_days={MONTH: []}), MONTH, TODAY))["split_by"] == "owner"
+
+
+def kk_rider_src(**kw):
+    """K7 of แก่งคอย, 390 / 344: his days come from the branch's work record (no attendance page there)."""
+    return src(employees=[emp("SB-KK007", branch="แก่งคอย")], rules=[rule("SB-KK007", "KK-PROD", rate2=344, **kw)], rates=[rate("SB-KK007")],
+               advance_files=[_work_file([("SB-KK007", "28", "", "", "", False)])])
+
+
+def test_a_kaeng_khoi_second_rate_keeps_the_reminder_after_the_work_record():
+    # review, 29 Nov 2026: the work record rebuilt the days cell after the truck-day note was made, so the owner's dates were lost and
+    # the cell turned green with no split. Now the reminder / the dates are said on the work record's cell, and it stays amber.
+    c = one(pw.build(kk_rider_src(), MONTH, TODAY), "SB-KK007")["cells"]["days"]
+    assert (c["state"], c["value"]) == ("carry", 28) and "split" not in c
+    assert c["note"].startswith("ตามบันทึกการทำงาน") and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้")
+    c = one(pw.build(kk_rider_src(truck_days={MONTH: ["2026-11-02"]}), MONTH, TODAY), "SB-KK007")["cells"]["days"]
+    assert (c["state"], c["value"]) == ("carry", 28) and "split" not in c and c["note"].startswith("ตามบันทึกการทำงาน")
+    assert "เจ้าของใส่วันออกรถ 02/11 แต่วันทำงานของคนนี้ไม่ได้มาจากหน้า เวลาทำงาน — ยังแยกไม่ได้" in c["note"]
+    # a work record the reader was unsure of stays as it was decided, the reminder added
+    s = kk_rider_src()
+    s["advance_files"] = [_work_file([("SB-KK007", "40", "", "", "", False)])]
+    c = one(pw.build(s, MONTH, TODAY), "SB-KK007")["cells"]["days"]
+    assert c["state"] == "miss" and "เกิน 31 วันของงวด" in c["note"] and "ต้องแยกวันออกรถ (344)" in c["note"]
 
 
 # --------------------------------------------------------------------------------------------- the rule form, checked
 @pytest.mark.parametrize("body, words", [
     ({"savings_amount": -1}, "หักสะสม: ต้องอยู่ระหว่าง"), ({"savings_amount": "x"}, "หักสะสม: ต้องเป็นตัวเลข"), ({"savings_cap": -5}, "หักสะสมจนครบ"),
     ({"savings_refund": "maybe", "savings_refund_month": MONTH}, "คืนในงวดนี้ / คืนแล้ว"), ({"savings_refund": "pay"}, "งวดไม่ถูกต้อง"),
-    ({"savings_refund_month": MONTH}, "คืนในงวดนี้ / คืนแล้ว"), ({"truck_days": "2, 3"}, "วันออกรถ: ไม่ถูกต้อง"),
+    ({"savings_refund_month": MONTH}, "คืนในงวดนี้ / คืนแล้ว"), ({"truck_days": "2, 3"}, "วันออกรถ: ไม่ถูกต้อง"), ({"truck_days": {"month": MONTH}}, "วันออกรถ: ไม่ถูกต้อง"),
     ({"truck_days": {"month": "11/2026", "days": "2"}}, "งวดไม่ถูกต้อง"), ({"truck_days": {"month": MONTH, "days": "2, x"}}, "อ่าน “x” ไม่ได้"),
     ({"truck_days": {"month": MONTH, "days": "32"}}, "ไม่มีวันที่ 32"), ({"truck_days": {"month": MONTH, "days": "4-2"}}, "ย้อนกลับ"),
     ({"truck_days": {"month": "2026-03", "days": "30"}}, "งวดนี้ไม่มีวันที่ 30"), ({"truck_days": {"month": MONTH, "days": 5}}, "ใส่เป็นวันที่"),
@@ -262,6 +295,7 @@ def test_savings_unchanged_write_nothing(db):
 
 
 def test_a_leaver_with_no_rule_can_still_be_ticked(db):
+    db.staff[HIM] = {"status": "resigned", "end_date": "2026-10-20"}             # left before the period (26/10 - 25/11)
     with pytest.raises(pr.RuleError, match="เลือกกลุ่มคิดเงินก่อน"):                    # anything else still needs his group first
         pr.save(HIM, {"savings_amount": 500, "savings_refund": "paid", "savings_refund_month": MONTH}, TODAY)
     assert db.writes == []
@@ -269,6 +303,33 @@ def test_a_leaver_with_no_rule_can_still_be_ticked(db):
     (kind_, _t, rows), = db.writes
     assert kind_ == "insert" and rows[0]["pay_group"] == "DAY" and rows[0]["savings_refund"] == "paid" and "คืนสะสม" in rows[0]["note"]
     assert rows[0]["savings_refund_on"] == "2026-11-26"
+
+
+@pytest.mark.parametrize("staff", [{"status": "resigned", "end_date": "2026-10-26"}, {"status": "resigned", "end_date": "2026-11-20"},
+                                   {"status": "active"}])
+def test_someone_paid_this_period_with_no_rule_gets_no_made_up_group(db, staff):
+    # review, 29 Nov 2026: a tick on someone who left inside the period gave him DAY, a group the owner never chose, and his month's
+    # pay was then worked out under it. His group first; the page says so in place of the buttons (pwRefundNeedsGroup).
+    db.staff[HIM] = staff
+    with pytest.raises(pr.RuleError, match="เลือกกลุ่มคิดเงินก่อน"):
+        pr.save(HIM, {"savings_refund": "pay", "savings_refund_month": MONTH}, TODAY)
+    assert db.writes == [] and HIM not in db.rules
+
+
+def test_taking_back_a_tick_that_was_never_written_writes_nothing(db):
+    db.staff[HIM] = {"status": "resigned", "end_date": "2026-10-20"}
+    got = pr.save(HIM, {"savings_refund": None}, TODAY)
+    assert db.writes == [] and got["employee_id"] == HIM and got["pay_group"] is None and got["savings_refund"] is None
+
+
+@pytest.mark.parametrize("staff, gone", [({"status": "resigned", "end_date": "2026-10-25"}, True), ({"status": "resigned", "end_date": "2026-10-26"}, False),
+                                         ({"status": "active"}, False), ({"status": "resigned", "end_date": None}, True)])
+def test_left_before_is_the_rosters_left_before(db, staff, gone):
+    db.staff[HIM] = staff
+    assert pr.left_before(HIM, MONTH) is gone
+    row = {"id": HIM, "start_date": None, "end_date": None, **staff}
+    listed, _hq = pw.roster([row], START, END, {HIM: {"balance": 1, "refunded": False}})
+    assert listed[0]["left_before"] is gone
 
 
 def test_before_schema_v98_the_old_fields_still_save(monkeypatch):

@@ -125,6 +125,8 @@ def _trucks(value: Any) -> dict:
         raise RuleError("วันออกรถ: งวดไม่ถูกต้อง")
     if value.get("clear") is True:
         return {"month": month, "days": None}
+    if "days" not in value:                           # settled with none is days "", said; a month alone settles nothing (review, 29 Nov 2026)
+        raise RuleError("วันออกรถ: ไม่ถูกต้อง")
     return {"month": month, "days": truck_dates(value.get("days"), month)}
 
 
@@ -178,13 +180,28 @@ def _missing_column(exc: Exception) -> bool:
     return any(x in str(exc) for x in payroll.NO_COLUMN)
 
 
+NEED_GROUP_FIRST = "คนนี้ยังไม่มีกติกาคิดเงิน — เลือกกลุ่มคิดเงินก่อน (แก้กติกาคิดเงินของคนนี้) แล้วค่อยกดคืนสะสม"
+
+
+def left_before(eid: str, month: str) -> bool:
+    """He left before the pay period of month -- on its list for the savings refund only, as payroll.roster decides it (not active,
+    and no last day inside or after the period)."""
+    from app import supabase
+    rows = supabase.select("employees", {"select": "id,status,end_date", "id": f"eq.{eid}", "limit": "1"})
+    if not rows or rows[0].get("status") == "active":
+        return False
+    e, start = rows[0], period_bounds(month)[0]
+    ed = payroll._d(e.get("end_date")) if e.get("status") == "resigned" else None
+    return not (ed is not None and ed >= start)
+
+
 def save(employee_id: str, data: Any, today: date) -> dict:
     """PATCH /api/payroll/rules/<employee id>: write the checked fields; a person with no rule yet gets one (a pay group is then
-    needed -- except for the tick on a leaver's savings: someone who left before the rules were filled has none, and his gets the
-    group DAY, said in its note). A changed ปกส. says it was the owner's (sso_source), so the สปส.1-10 list is never named for it;
-    emptied = HQ's sheet again. The tick keeps the day it was made (savings_refund_on); the truck-only dates of one month leave the
-    other months as they are. The pay page's answers are forgotten, so the next read shows the change. -> the rule as saved (its
-    whitelisted columns)."""
+    needed -- except for the tick on a leaver's savings: someone who left before the pay period and before the rules were filled has
+    none, and his gets the group DAY, said in its note; someone who left inside the period is paid for it, so he needs his group
+    first). A changed ปกส. says it was the owner's (sso_source), so the สปส.1-10 list is never named for it; emptied = HQ's sheet
+    again. The tick keeps the day it was made (savings_refund_on); the truck-only dates of one month leave the other months as they
+    are. The pay page's answers are forgotten, so the next read shows the change. -> the rule as saved (its whitelisted columns)."""
     from app import supabase
     eid = _uuid(employee_id, "รหัสพนักงาน")
     values = clean(data, eid)
@@ -231,10 +248,15 @@ def save(employee_id: str, data: Any, today: date) -> dict:
             rows = supabase.update("employee_pay_rules", {"employee_id": f"eq.{eid}"}, values)
         else:
             if not values.get("pay_group"):
-                if not set(values) - {*REFUND, "savings_refund_on", "updated_at"}:
-                    values.update(pay_group="DAY", note=f"เพิ่มตอนเจ้าของกดคืนสะสม {payroll.dmy(today)} (ลาออกก่อนมีกติกา)")
-                else:
+                if set(values) - {*REFUND, "savings_refund_on", "updated_at"}:
                     raise RuleError("คนนี้ยังไม่มีกติกาคิดเงิน — เลือกกลุ่มคิดเงินก่อน")
+                if not values.get("savings_refund"):           # the tick taken back with none written: nothing to write
+                    return {"employee_id": eid, **dict.fromkeys(payroll.RULE_FIELDS)}
+                if not left_before(eid, values["savings_refund_month"]):
+                    # someone paid in this period needs the group his pay is worked out under: a DAY made up here would decide it
+                    # for him (review, 29 Nov 2026)
+                    raise RuleError(NEED_GROUP_FIRST)
+                values.update(pay_group="DAY", note=f"เพิ่มตอนเจ้าของกดคืนสะสม {payroll.dmy(today)} (ลาออกก่อนมีกติกา)")
             rows = supabase.insert("employee_pay_rules", [{"employee_id": eid, **values}])
     except supabase.SupabaseError as exc:
         if _missing_column(exc):

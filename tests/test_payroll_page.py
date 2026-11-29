@@ -228,6 +228,24 @@ def test_the_rule_form_sends_the_owners_savings_and_truck_days(tmp_path):
                    {"savings_refund": None}]
 
 
+def test_the_truck_box_stays_for_the_owners_own_split_and_a_refund_waits_for_a_group(tmp_path):
+    # review, 29 Nov 2026: a เด็กรถ whose driver gives no split lost the วันออกรถ box once his dates were saved (his days cell then has
+    # a split too) -- the server marks the owner's split (split_by "owner"); and a tick on someone paid this period with no rule waits
+    # for his group (the server refuses a made-up DAY)
+    people = [
+        {"rule": {"rate2": 344}, "cells": {"days": {}}},
+        {"rule": {"rate2": 344}, "cells": {"days": {"split": {"plant": 29, "truck": 2}, "split_by": "owner"}}},
+        {"rule": {"rate2": 344, "rides_with": "D"}, "cells": {"days": {}}},
+        {"rule": {"rate2": 344, "rides_with": "D"}, "cells": {"days": {"split": {"plant": 29, "truck": 2}, "split_by": "owner"}}},
+        {"rule": {"rate2": 344, "rides_with": "D"}, "cells": {"days": {"split": {"plant": 30, "truck": 1}}}},
+        {"rule": {"rides_with": "D"}, "cells": {"days": {}}},
+        {"rule": None, "cells": {}},
+    ]
+    gone = [{"rule": None, "status": {"key": "resigned"}}, {"rule": None, "status": {"key": "left_before"}}, {"rule": {"pay_group": "DAY"}, "status": {"key": "resigned"}}]
+    got = run("[DATA.p.map((p) => pwTruckOn(p, '2026-11')), pwTruckOn(DATA.p[0], ''), DATA.g.map(pwRefundNeedsGroup)]", {"p": people, "g": gone}, tmp_path)
+    assert got == [[True, True, True, True, False, False, False], False, [True, False, False]]
+
+
 def test_the_refund_cell_has_its_buttons_and_the_rule_form_its_new_boxes():
     js = (STATIC / "payroll.js").read_text(encoding="utf-8")
     for needle in ('"คืนในงวดนี้"', '"คืนแล้ว"', 'btn("ยกเลิก", null)', 'c.key === "refund" ? pwRefundEl(p) : null', 'num("savings_amount", "หักสะสม (บาท/เดือน)"',

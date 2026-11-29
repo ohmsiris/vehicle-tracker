@@ -162,6 +162,8 @@ function pwRuleChanges(rule, v) {
 
 // คืนสะสม (owner, 29 Nov 2026: "cant tick คืนสะสม"): what the two buttons and the undo send for the pay month on screen
 const PW_REFUND_SAY = { pay: "คืนในงวดนี้", paid: "คืนแล้ว" };
+const PW_REFUND_GROUP_FIRST = "ยังไม่มีกติกาคิดเงิน — เลือกกลุ่มคิดเงินที่ แก้กติกาคิดเงินของคนนี้ ก่อน แล้วค่อยกดคืนสะสม";
+const pwRefundNeedsGroup = (p) => !!(p && !p.rule && !pwGone(p));
 const pwRefundBody = (kind, month) => (kind ? { savings_refund: kind, savings_refund_month: month } : { savings_refund: null });
 
 // the views a link of this page opens, and the pages under them (a loan from the loan list, the inbox from a check page): the bar shows
@@ -658,6 +660,8 @@ function pwOpenRule(p, key) {
 function pwRefundEl(p) {
   const month = (pw_.data || {}).month || "";
   if (!pwCanEdit() || !p.id || !PW_MONTH_RE.test(month)) return null;
+  // someone paid in this period with no rule yet: his group first -- the server refuses to make one up (review, 29 Nov 2026)
+  if (pwRefundNeedsGroup(p)) return el("div", { class: "pw-refund" }, el("span", { class: "muted small", text: PW_REFUND_GROUP_FIRST }));
   const r = p.rule || {}, by = p.refund_by;
   const later = !by && PW_REFUND_SAY[r.savings_refund] && PW_MONTH_RE.test(r.savings_refund_month || "") && r.savings_refund_month > month;
   const msg = el("span", { class: "small pw-rule-msg", role: "status" });
@@ -684,14 +688,21 @@ function pwRefundEl(p) {
     ...(said ? [btn("ยกเลิก", null)] : [btn("คืนในงวดนี้", "pay", "primary"), btn("คืนแล้ว", "paid")]), msg);
 }
 
+// the วันออกรถ box: anyone with a second rate whose days no driver splits (a เด็กรถ whose driver's days do split his needs none). A
+// split the owner's own dates made (split_by "owner") keeps the box, to correct or clear them (review, 29 Nov 2026: a เด็กรถ whose
+// driver gives no split this month lost the box once his dates were saved)
+function pwTruckOn(p, month) {
+  const r = (p && p.rule) || {}, dc = ((p && p.cells) || {}).days || {};
+  return !!(month && r.rate2 && (!r.rides_with || !dc.split || dc.split_by === "owner"));
+}
+
 // กติกาคิดเงินของคนนี้: group, commission, baht per ซอง, เบี้ยขยัน, the second rate, the driver a เด็กรถ rides with, ปกส., หักสะสม (how
 // much a month, until how much), and the truck-only days of this period for someone with a second rate who rides with no one driver
 function pwRuleBox(p) {
   if (!pwCanEdit() || pwGone(p) || !p.id) return null;
   const r = p.rule || {};
   const d = pw_.data || {}, month = PW_MONTH_RE.test(d.month || "") ? d.month : "";
-  // the วันออกรถ box: anyone with a second rate whose days no driver splits (a เด็กรถ whose driver's days do split his needs none)
-  const truckOn = !!(month && r.rate2 && (!r.rides_with || !(((p.cells || {}).days || {}).split)));
+  const truckOn = pwTruckOn(p, month);
   const tdHas = truckOn && pwHasMonth(r.truck_days, month), tdSay = tdHas ? pwTruckSay(r.truck_days[month]) : "";
   const people = ((pw_.data || {}).people || []).filter(Boolean);
   const drivers = people.filter((x) => x.id !== p.id && !pwGone(x) && (PW_ROUTE_GROUPS.includes(x.group) || x.position === "พนักงานขับรถสาย"))

@@ -110,14 +110,15 @@ def test_good_values_are_normalised():
 class FakeDb:
     """employees and employee_pay_rules, in memory; every write is recorded."""
 
-    def __init__(self, rules=None, people=(ME, HIM)):
+    def __init__(self, rules=None, people=(ME, HIM), staff=None):
         self.people, self.rules, self.writes = set(people), {r["employee_id"]: dict(r) for r in rules or []}, []
+        self.staff = staff or {}                                                # id -> {status, end_date}
 
     def select(self, table, params=None):
         key = params.get("id", params.get("employee_id", "")).removeprefix("eq.")
         if table == "employees":
-            assert params["select"] == "id"                                     # nothing private is ever read
-            return [{"id": key}] if key in self.people else []
+            assert params["select"] in ("id", "id,status,end_date")             # nothing private is ever read
+            return [{"id": key, **(self.staff.get(key, {}) if params["select"] != "id" else {})}] if key in self.people else []
         assert table == "employee_pay_rules" and "bank" not in params["select"]
         return [dict(self.rules[key])] if key in self.rules else []
 
