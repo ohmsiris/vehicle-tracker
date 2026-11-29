@@ -643,3 +643,13 @@ def test_the_check_page_hides_the_re_read_and_shows_the_fixed_code(node_work, tm
     assert "อ่านหน้านี้ใหม่ (เอาตารางใบลงเวลา)" not in got["ro"] and "อ่านหน้านี้ใหม่ (เอาตารางใบลงเวลา)" in got["rw"]
     assert "+ เพิ่มคน" in got["gone"]
     assert got["added"] == [["+w1", "SB-KK016", "ใบลงเวลา หน้า 12: 31 วัน", True]] and got["can"] == [True, True]
+
+
+def test_a_kk_truck_helper_is_paid_from_his_trip_sheet_like_a_driver():
+    """Owner, 29 Nov 2026: "those are all เด็กรถ that's why the sheets are the same" -- a DAY เด็กรถ's own trip sheet is paid."""
+    from app import payroll as pw
+    table = {"code": "SB-KK028", "days": 24.0, "ot": None, "trip": 4600.0, "note": "", "unsure": False, "blank": False, "page": 8, "short": "เอกสาร 340"}
+    sheet = {"code": "SB-KK028", "days": 27.0, "ot": None, "trip": 7600.0, "note": "", "unsure": False, "blank": False, "page": 20, "short": "เอกสาร 340"}
+    got = pw.kk_row(table, sheet, need_sheet=False, driver=True)
+    assert (got["days"], got["trip"]) == (27.0, 7600.0) and got["cross"]
+    assert pw.HELPER == "เด็กรถ"

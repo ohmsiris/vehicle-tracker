@@ -79,6 +79,7 @@ BRANCHES = ["สระบุรี", "แก่งคอย"]
 # export, their own files are only information and no decision is asked about them. แก่งคอย was set aside on 27 Nov 2026 (the owner would
 # fill its OT in himself later); the owner lifted it on 29 Nov 2026 ("ready to do kk now but can we take the dates and OT from the summary
 # not the timetable"): its days, OT and ค่าเที่ยว come from its month-end work table only (WORK_BRANCHES). The mechanism stays for later.
+HELPER = "เด็กรถ"                                   # the truck helper position (employees.position)
 HOLD_BRANCHES: tuple = ()
 # the branches whose days, OT hours and ค่าเที่ยว come ONLY from the month-end scan's papers -- never from the fingerprint timetable (even
 # when its scans are in) or the trip tables, which are only compared (owner, 29 Nov 2026): a KK-DRV driver's own trip sheet (ใบลงเวลา,
@@ -2613,8 +2614,11 @@ def build_person(p: dict, ctx: dict) -> dict:
     # since 29 Nov 2026 (owner: "data on the smaller pages are usually the correct one"): a driver's own trip sheet first, the summary
     # compared (kk_row)
     code = (p.get("code") or "").upper()
+    # a เด็กรถ rides on the truck and carries his own trip sheet (the same as his driver's): paid from it like a driver (owner, 29 Nov
+    # 2026: "those are all เด็กรถ that's why the sheets are the same" -- SB-KK011 / 022 / 027 / 028 / 029 / 033)
+    sheet_first = group == "KK-DRV" or (p.get("position") or "").strip() == HELPER
     work = kk_row(ctx.get("work", {}).get(code), (ctx.get("trip") or {}).get(code),
-                  need_sheet=group == "KK-DRV" and cells["trip"]["state"] != "na", driver=group == "KK-DRV") if kk else None
+                  need_sheet=group == "KK-DRV" and cells["trip"]["state"] != "na", driver=sheet_first) if kk else None
     if kk:
         dated = None                                         # the work record gives a count, no dates
         if work and not work["blank"]:
