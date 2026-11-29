@@ -1,7 +1,8 @@
-"""วันเด็กรถ on the timetable (owner, 29 Nov 2026: "when i confirm timetable I should be able to see which days they work as เด็กรถ too, if it
-isnt a full day you should suggest possible เด็กรถ days too so i can decide straight away"). app/attendance_truck.py: the suggested days
-(pure), the owner's answer into employee_pay_rules.truck_days / truck_plant, the pay page reading it, and the timetable's JSON. Literal
-rows and fakes only -- never the live database."""
+"""วันเด็กรถ on the timetable (owner, 29 Nov 2026: "when i confirm timetable I should be able to see which days they work as เด็กรถ too", then
+"you auto click 'เป็นเด็กรถ' for me when detecting. But the button should be an off switch for me in that case instead, so its one system").
+app/attendance_truck.py: the detected days (pure), the month's เด็กรถ days from them and the owner's switches (pure), a switch written into
+employee_pay_rules.truck_days / truck_plant, the pay page reading it, and the timetable's JSON and page. Literal rows and fakes only --
+never the live database."""
 import json
 import uuid
 from datetime import datetime, timedelta
@@ -115,81 +116,97 @@ def test_only_his_own_days_of_the_period_are_asked():
     span = at.span_of(MONTH, {"start_date": "2026-11-10", "status": "active"})
     assert span == (N(11, 10), N(11, 25)) and dates(at.candidates(p, span)) == ["2026-11-12"]
     t = at.block(p, {"rate2": 344}, MONTH, None, span)
-    assert t["plant"] == 16 and dates(t["candidates"]) == ["2026-11-12"]
+    assert (t["plant"], t["truck"]) == (15, 1) and dates(t["candidates"]) == ["2026-11-12"]
     assert at.span_of(MONTH, {"end_date": "2026-11-20", "status": "resigned"}) == (N(10, 26), N(11, 20))
-    assert at.open_dates(p, {}, MONTH, span) == [N(11, 12)]
+    assert at.effective_of(p, {}, MONTH, span)["days"] == ["2026-11-12"]
 
 
-# --------------------------------------------------------------------------------------------- answers (pure)
-def test_answers_follow_truck_days_and_truck_plant():
-    r = {"truck_days": {MONTH: ["2026-11-02"]}, "truck_plant": {MONTH: plant(["2026-11-03"])}}
-    assert at.answers(r, MONTH, ["2026-11-02", "2026-11-03", "2026-11-04"]) == {"2026-11-02": "truck", "2026-11-03": "plant", "2026-11-04": None}
-    # the pay page's box settled the month: what is not typed there is a plant day
-    r = {"truck_days": {MONTH: ["2026-11-02"]}, "truck_plant": {MONTH: plant(box=True)}}
-    assert at.answers(r, MONTH, ["2026-11-02", "2026-11-04"]) == {"2026-11-02": "truck", "2026-11-04": "plant"}
-    assert at.answers({"truck_plant": {MONTH: plant(box=True)}}, MONTH, ["2026-11-04"]) == {"2026-11-04": None}    # the box mark with no month
-    assert at.open_dates(lamin(), {"truck_days": {MONTH: ["2026-11-02"]}}, MONTH) == [N(11, 3), N(11, 4)]
-    assert at.open_dates(None, {}, MONTH) == []
-    # the first shape (a list, or "all") still reads
-    assert at.plant_of({"truck_plant": {MONTH: ["2026-11-03"]}}, MONTH) == ({"2026-11-03"}, False)
+# --------------------------------------------------------------------------------------------- the month's เด็กรถ days (pure)
+D2, D3, D4 = "2026-11-02", "2026-11-03", "2026-11-04"
+
+
+def test_detected_days_count_by_themselves_and_the_switches_change_them():
+    """Owner, 29 Nov 2026: "you auto click 'เป็นเด็กรถ' for me when detecting. But the button should be an off switch for me in that
+    case instead, so its one system". effective = (detected - no) | yes, outside the pay page's box."""
+    det = [D2, D3, D4]
+    got = at.effective(det, None, MONTH)
+    assert got == {"days": det, "auto": det, "unchecked": det, "off": [], "whole": False}
+    r = {"truck_days": {MONTH: [D2, "2026-11-10"]}, "truck_plant": {MONTH: plant([D3])}}            # 02 checked, 03 off, 10 by hand
+    assert at.effective(det, r, MONTH) == {"days": [D2, D4, "2026-11-10"], "auto": [D2, D4], "unchecked": [D4], "off": [D3], "whole": False}
+    # nothing detected, nothing switched: no เด็กรถ day -- the month is never "unsettled" any more
+    assert at.effective([], {}, MONTH) == {"days": [], "auto": [], "unchecked": [], "off": [], "whole": False}
+    # the box settled the month: what is typed there is the whole list, as before
+    boxed = {"truck_days": {MONTH: [D2]}, "truck_plant": {MONTH: plant(box=True)}}
+    assert at.effective(det, boxed, MONTH) == {"days": [D2], "auto": [], "unchecked": [], "off": [D3, D4], "whole": True}
+    assert at.effective(det, {"truck_days": {MONTH: []}, "truck_plant": {MONTH: plant(box=True)}}, MONTH)["days"] == []
+    # the box mark with no month typed is no box; another month's switches are not this one's
+    assert at.effective(det, {"truck_plant": {MONTH: plant(box=True)}, "truck_days": {"2026-10": [D2]}}, MONTH)["days"] == det
+    assert at.effective_of(lamin(), {}, MONTH)["unchecked"] == det and at.effective_of(None, {}, MONTH)["days"] == []
+    # the first shapes of truck_plant still read
+    assert at.plant_of({"truck_plant": {MONTH: [D3]}}, MONTH) == ({D3}, False)
     assert at.plant_of({"truck_plant": {MONTH: "all"}}, MONTH) == (set(), True)
     assert at.plant_of({"truck_plant": None}, MONTH) == (set(), False)
+    assert at.marks({"truck_days": {MONTH: [D2]}, "truck_plant": {MONTH: plant([D3], box=True)}}, MONTH) == ({D2}, {D3}, True)
 
 
-def test_yes_and_no_and_the_month_settles_when_nothing_is_open():
-    p = lamin()
-    opened = lambda r: at.open_dates(p, r, MONTH)  # noqa: E731
+def switch(rule, date=None, truck=True, confirm=False, det=(D2, D3, D4)):
+    values = {"month": MONTH, "confirm": True} if confirm else {"month": MONTH, "date": date, "truck": truck}
+    return at.apply(rule, values, set(det))
+
+
+def test_what_a_switch_writes():
+    """on = into yes, out of no; off = out of yes, into no only when detected; ถูกแล้ว = on; confirm = every automatic day still รอตรวจ."""
     r = {"truck_days": {"2026-10": ["2026-10-02"]}, "truck_plant": None}
-    r = at.apply(r, {"month": MONTH, "date": "2026-11-02", "truck": True}, opened)
-    assert r["truck_days"] == {"2026-10": ["2026-10-02"], MONTH: ["2026-11-02"]} and r["truck_plant"] == {MONTH: plant()}
-    r = at.apply(r, {"month": MONTH, "date": "2026-11-03", "truck": False}, opened)
-    assert r["truck_days"][MONTH] == ["2026-11-02"] and r["truck_plant"] == {MONTH: plant(["2026-11-03"])}
-    r = at.apply(r, {"month": MONTH, "date": "2026-11-04", "truck": True}, opened)
-    assert r["truck_days"][MONTH] == ["2026-11-02", "2026-11-04"] and opened(r) == []
-    # changed back: 03/11 was a ride after all; 02/11 was not
-    r = at.apply(r, {"month": MONTH, "date": "2026-11-03", "truck": True}, opened)
-    r = at.apply(r, {"month": MONTH, "date": "2026-11-02", "truck": False}, opened)
-    assert r["truck_days"][MONTH] == ["2026-11-03", "2026-11-04"] and r["truck_plant"] == {MONTH: plant(["2026-11-02"])}
+    r = switch(r, D3, False)                                                    # a detected day off
+    assert r["truck_days"] == {"2026-10": ["2026-10-02"]} and r["truck_plant"] == {MONTH: plant([D3])}
+    assert at.effective([D2, D3, D4], r, MONTH)["days"] == [D2, D4]
+    r = switch(r, D3, True)                                                     # back on: checked now, not รอตรวจ again
+    assert r["truck_days"][MONTH] == [D3] and r["truck_plant"][MONTH] == plant()
+    assert at.effective([D2, D3, D4], r, MONTH)["unchecked"] == [D2, D4]
+    r = switch(r, D2, True)                                                     # ถูกแล้ว on an automatic day
+    assert r["truck_days"][MONTH] == [D2, D3]
+    r = switch(r, confirm=True)                                                 # the rest are right
+    assert r["truck_days"][MONTH] == [D2, D3, D4] and at.effective([D2, D3, D4], r, MONTH)["unchecked"] == []
+    assert switch(r, confirm=True) == r                                         # nothing left: nothing changes
 
 
-def test_all_no_settles_the_month_with_none():
-    p = person({N(11, 25): ("04:29", "17:56")})
-    r = at.apply({"truck_days": None}, {"month": MONTH, "date": "2026-11-25", "truck": False}, lambda r: at.open_dates(p, r, MONTH))
-    assert r["truck_days"] == {MONTH: []} and r["truck_plant"] == {MONTH: plant(["2026-11-25"])}
-    assert pw.truck_marks(r, MONTH) == []                                     # the pay page: settled, no truck day
+def test_a_day_switched_on_by_hand_and_off_again_leaves_nothing():
+    r = switch({"truck_days": None, "truck_plant": None}, "2026-11-10", True)
+    assert r["truck_days"] == {MONTH: ["2026-11-10"]} and at.effective([], r, MONTH)["days"] == ["2026-11-10"]
+    r = switch(r, "2026-11-10", False)
+    assert r["truck_days"] is None and r["truck_plant"] == {MONTH: plant()}     # the pay page's box shows nothing typed
+    assert at.effective([D2], r, MONTH)["days"] == [D2]                         # the automatic day is untouched
 
 
-def test_a_no_before_the_last_one_does_not_settle_and_settle_says_the_rest_are_plant():
-    p = lamin()
-    opened = lambda r: at.open_dates(p, r, MONTH)  # noqa: E731
-    r = at.apply({}, {"month": MONTH, "date": "2026-11-02", "truck": False}, opened)
-    assert r["truck_days"] is None and pw.truck_marks(r, MONTH) is None      # 03/11, 04/11 still open: not settled
-    r = at.apply(r, {"month": MONTH, "settle": True}, opened)
-    assert r["truck_days"] == {MONTH: []} and r["truck_plant"] == {MONTH: plant(["2026-11-02", "2026-11-03", "2026-11-04"])}
-    # a month the box settled keeps its mark whatever is answered
-    r = at.apply({"truck_days": {MONTH: ["2026-11-02"]}, "truck_plant": {MONTH: plant(box=True)}}, {"month": MONTH, "date": "2026-11-02", "truck": False}, opened)
-    assert r["truck_days"] == {MONTH: []} and r["truck_plant"] == {MONTH: plant(["2026-11-02"], box=True)}
+def test_a_switch_in_a_month_the_box_settled_keeps_the_box():
+    boxed = {"truck_days": {MONTH: [D2]}, "truck_plant": {MONTH: plant(box=True)}}
+    r = switch(boxed, D2, False)
+    assert r["truck_days"] == {MONTH: []} and r["truck_plant"] == {MONTH: plant([D2], box=True)}  # [] = the box's whole list: none
+    assert at.effective([D2, D3], r, MONTH)["days"] == []
+    r = switch(r, D3, True)
+    assert r["truck_days"] == {MONTH: [D3]} and at.effective([D2, D3], r, MONTH) == {"days": [D3], "auto": [], "unchecked": [], "off": [D2], "whole": True}
 
 
 def test_the_box_and_the_timetable_never_undo_each_other():
-    """Review, 29 Nov 2026: ไม่ใช่ 02/11 on the timetable, then 03/11 typed in the box, then the box cleared -- 02/11 is still answered."""
-    r = {"truck_plant": {MONTH: plant(["2026-11-02"]), "2026-10": plant(["2026-10-05"])}}
+    """Review, 29 Nov 2026: 02/11 switched off on the timetable, then 03/11 typed in the box, then the box cleared -- 02/11 is still off."""
+    r = {"truck_plant": {MONTH: plant([D2]), "2026-10": plant(["2026-10-05"])}}
     r = {**r, "truck_plant": at.with_box(r, MONTH, True)}
-    assert r["truck_plant"] == {MONTH: plant(["2026-11-02"], box=True), "2026-10": plant(["2026-10-05"])}
+    assert r["truck_plant"] == {MONTH: plant([D2], box=True), "2026-10": plant(["2026-10-05"])}
     r = {**r, "truck_plant": at.with_box(r, MONTH, False)}
-    assert r["truck_plant"][MONTH] == plant(["2026-11-02"])
-    assert at.answers(r, MONTH, ["2026-11-02", "2026-11-03"]) == {"2026-11-02": "plant", "2026-11-03": None}
-    # without schema_v101.sql the box's months read as settled in the box (nothing else could be answered)
+    assert r["truck_plant"][MONTH] == plant([D2])
+    assert at.effective([D2, D3], r, MONTH)["days"] == [D3]
+    # without schema_v101.sql the box's months read as settled in the box (nothing could be switched off)
     assert at.box_only({"truck_days": {MONTH: []}})["truck_plant"] == {MONTH: plant(box=True)}
     assert at.box_only({"truck_days": None})["truck_plant"] is None
 
 
-def test_an_answer_is_checked():
-    assert at.clean({"month": MONTH, "date": "2026-11-02", "truck": True}) == {"month": MONTH, "date": "2026-11-02", "truck": True}
-    assert at.clean({"month": MONTH, "settle": True}) == {"month": MONTH, "settle": True}
-    for bad, say in (({"month": "11/2026", "date": "2026-11-02", "truck": True}, "งวดไม่ถูกต้อง"), ({"month": MONTH, "date": "2026-11-02"}, "ใช่ เด็กรถ / ไม่ใช่"),
+def test_a_switch_is_checked():
+    assert at.clean({"month": MONTH, "date": D2, "truck": True}) == {"month": MONTH, "date": D2, "truck": True}
+    assert at.clean({"month": MONTH, "confirm": True}) == {"month": MONTH, "confirm": True}
+    for bad, say in (({"month": "11/2026", "date": D2, "truck": True}, "งวดไม่ถูกต้อง"), ({"month": MONTH, "date": D2}, "เลือก เปิด / ปิด เด็กรถ"),
                      ({"month": MONTH, "date": "2026-11-26", "truck": True}, "ต้องอยู่ในงวด 26/10/2026 - 25/11/2026"),
-                     ({"month": MONTH, "date": "2026-11-02", "truck": "yes"}, "ใช่ เด็กรถ / ไม่ใช่"), (["x"], "ไม่มีอะไรให้บันทึก")):
+                     ({"month": MONTH, "date": D2, "truck": "yes"}, "เลือก เปิด / ปิด เด็กรถ"), ({"month": MONTH, "settle": True}, "เลือก เปิด / ปิด เด็กรถ"),
+                     (["x"], "ไม่มีอะไรให้บันทึก")):
         with pytest.raises(at.TruckError, match=say):
             at.clean(bad)
 
@@ -200,10 +217,9 @@ STAMP = "2026-11-29T06:00:00+00:00"
 
 @pytest.fixture
 def fake(monkeypatch):
-    from app import payroll_close
     state = {"rule": {"employee_id": ME, "pay_group": "DAY", "rate2": 344, "rides_with": None, "route_until": None, "truck_days": None, "truck_plant": None,
                       "updated_at": STAMP},
-             "writes": [], "has_plant": True, "closed": set(), "forgot": 0, "driver": {}, "lost": 0, "reads": 0, "person": lamin,
+             "writes": [], "has_plant": True, "forgot": 0, "driver": {}, "lost": 0, "reads": 0, "person": lamin,
              "emp": {"id": ME, "start_date": None, "status": "active"}}
 
     def update(table, match, values):
@@ -221,58 +237,82 @@ def fake(monkeypatch):
         state["reads"] += 1
         return ([dict(state["rule"])] if state["rule"] else [], state["has_plant"])
 
+    def never(*a, **k):
+        raise AssertionError("only the pay rule is written")
+
     monkeypatch.setattr(at, "_rules", rules)
     monkeypatch.setattr(at, "_person_month", lambda eid, month: ((state["person"](), state["emp"]) if eid == ME else (None, None)))
     monkeypatch.setattr(at, "_drivers", lambda rules, month, today: state["driver"])
     monkeypatch.setattr(supabase, "update", update)
+    for name in ("insert", "upsert", "delete"):
+        if hasattr(supabase, name):
+            monkeypatch.setattr(supabase, name, never)
     monkeypatch.setattr(pw, "forget", lambda: state.__setitem__("forgot", state["forgot"] + 1))
     return state
 
 
-def test_yes_writes_the_pay_rules_truck_days_and_the_last_answer_settles(fake):
-    got = at.answer(ME, {"month": MONTH, "date": "2026-11-02", "truck": True}, TODAY)["truck"]
-    assert fake["rule"]["truck_days"] == {MONTH: ["2026-11-02"]} and fake["forgot"] == 1
-    assert (got["days"], got["truck"], got["open"], got["settled"]) == (["2026-11-02"], 1, 2, False)
-    at.answer(ME, {"month": MONTH, "date": "2026-11-03", "truck": True}, TODAY)
-    got = at.answer(ME, {"month": MONTH, "date": "2026-11-04", "truck": False}, TODAY)["truck"]
-    assert fake["rule"]["truck_days"] == {MONTH: ["2026-11-02", "2026-11-03"]} and fake["rule"]["truck_plant"] == {MONTH: plant(["2026-11-04"])}
-    assert (got["open"], got["settled"], [c["answer"] for c in got["candidates"]]) == (0, True, ["truck", "truck", "plant"])
+def states(t):
+    return [c["state"] for c in t["candidates"]]
+
+
+def test_switching_off_on_and_checking_on_the_save_path(fake):
+    got = at.person_block(ME, MONTH, TODAY)["truck"]
+    assert (got["days"], got["truck"], got["open"], states(got)) == ([D2, D3, D4], 3, 3, ["auto", "auto", "auto"])
+    got = at.answer(ME, {"month": MONTH, "date": D3, "truck": False}, TODAY)["truck"]
+    assert fake["rule"]["truck_plant"] == {MONTH: plant([D3])} and fake["rule"]["truck_days"] is None and fake["forgot"] == 1
+    assert (got["days"], got["truck"], got["open"], got["off"], states(got)) == ([D2, D4], 2, 2, [D3], ["auto", "off", "auto"])
+    got = at.answer(ME, {"month": MONTH, "date": D2, "truck": True}, TODAY)["truck"]          # ถูกแล้ว
+    assert fake["rule"]["truck_days"] == {MONTH: [D2]} and (got["open"], states(got)) == (1, ["checked", "off", "auto"])
+    got = at.answer(ME, {"month": MONTH, "date": D3, "truck": True}, TODAY)["truck"]          # back on
+    assert fake["rule"]["truck_days"] == {MONTH: [D2, D3]} and fake["rule"]["truck_plant"] == {MONTH: plant()}
+    got = at.answer(ME, {"month": MONTH, "confirm": True}, TODAY)["truck"]                    # เด็กรถอัตโนมัติถูกทั้งหมด
+    assert fake["rule"]["truck_days"] == {MONTH: [D2, D3, D4]} and (got["open"], got["unchecked"], got["auto"]) == (0, [], [D2, D3, D4])
     n = len(fake["writes"])
-    at.answer(ME, {"month": MONTH, "date": "2026-11-04", "truck": False}, TODAY)          # the same answer again: nothing written
+    at.answer(ME, {"month": MONTH, "confirm": True}, TODAY)                                   # nothing left: nothing written
+    at.answer(ME, {"month": MONTH, "date": D4, "truck": True}, TODAY)
     assert len(fake["writes"]) == n
 
 
-def test_two_quick_answers_never_lose_one(fake):
+def test_checking_a_flagged_day_never_decides_its_flag(fake):
+    """ถูกแล้ว on a day that is also a flagged day nobody decided: only the pay rule is written (the fixture refuses any other write);
+    the day stays undecided and is not counted until อนุมัติ / ครึ่งวัน ... is chosen (a separate decision)."""
+    fake["person"] = lambda: person(LAMIN)                                      # the three short days not decided
+    got = at.answer(ME, {"month": MONTH, "date": D2, "truck": True}, TODAY)["truck"]
+    assert fake["rule"]["truck_days"] == {MONTH: [D2]} and len(fake["writes"]) == 1
+    assert (got["days"], got["undecided"], got["truck"], got["waiting"]) == ([D2, D3, D4], [D2, D3, D4], 0, 3)
+
+
+def test_two_quick_switches_never_lose_one(fake):
     """Review, 29 Nov 2026: the write is made only on the rule as it was read (updated_at); changed since, it is read again."""
-    fake["rule"]["truck_days"] = {MONTH: ["2026-11-02"]}                    # what the other answer wrote just before
+    fake["rule"]["truck_days"] = {MONTH: [D2]}                                  # what the other switch wrote just before
     fake["lost"] = 1
-    at.answer(ME, {"month": MONTH, "date": "2026-11-03", "truck": True}, TODAY)
-    assert fake["rule"]["truck_days"] == {MONTH: ["2026-11-02", "2026-11-03"]} and fake["reads"] == 2 and len(fake["writes"]) == 1
+    at.answer(ME, {"month": MONTH, "date": D3, "truck": True}, TODAY)
+    assert fake["rule"]["truck_days"] == {MONTH: [D2, D3]} and fake["reads"] == 2 and len(fake["writes"]) == 1
     fake["lost"] = at.TRIES
     with pytest.raises(at.TruckConflict, match="โหลดหน้าใหม่"):
-        at.answer(ME, {"month": MONTH, "date": "2026-11-04", "truck": True}, TODAY)
+        at.answer(ME, {"month": MONTH, "date": D4, "truck": False}, TODAY)
     assert issubclass(at.TruckConflict, pw.PayrollConflict)                     # 409 (main._pw_call)
 
 
 def test_what_is_refused(fake):
     fake["has_plant"] = False
     with pytest.raises(at.TruckError, match="schema_v101.sql"):
-        at.answer(ME, {"month": MONTH, "date": "2026-11-02", "truck": True}, TODAY)
+        at.answer(ME, {"month": MONTH, "date": D2, "truck": False}, TODAY)
     fake["has_plant"] = True
     fake["driver"] = {"D1": {"own": [N(11, 2)], "who": "D1 คนขับ", "early": False, "missing": []}}
     fake["rule"]["rides_with"] = "D1"
     with pytest.raises(at.TruckError, match="ตามวันที่คนขับออกรถ"):
-        at.answer(ME, {"month": MONTH, "date": "2026-11-02", "truck": True}, TODAY)
+        at.answer(ME, {"month": MONTH, "date": D2, "truck": False}, TODAY)
     fake["rule"]["rides_with"] = None
     fake["person"] = lambda: {**lamin(), "branch": "แก่งคอย"}                 # his days are his work record, not this page's
     with pytest.raises(at.TruckError, match="ไม่ได้มาจากหน้าเวลาทำงาน"):
-        at.answer(ME, {"month": MONTH, "date": "2026-11-02", "truck": True}, TODAY)
+        at.answer(ME, {"month": MONTH, "date": D2, "truck": False}, TODAY)
     fake["person"] = lamin
     fake["rule"].update(rate2=None)
     with pytest.raises(at.TruckError, match="ไม่มีอัตราที่สอง"):
-        at.answer(ME, {"month": MONTH, "date": "2026-11-02", "truck": True}, TODAY)
+        at.answer(ME, {"month": MONTH, "date": D2, "truck": False}, TODAY)
     with pytest.raises(at.TruckError, match="รหัสพนักงานไม่ถูกต้อง"):
-        at.answer("nope", {"month": MONTH, "date": "2026-11-02", "truck": True}, TODAY)
+        at.answer("nope", {"month": MONTH, "date": D2, "truck": False}, TODAY)
     assert fake["writes"] == []
 
 
@@ -282,42 +322,43 @@ def test_one_persons_block_is_read_again_after_a_decision(fake):
     assert got["employee_id"] == ME and got["truck"]["open"] == 3 and got["truck"]["source"] == "owner"
     fake["has_plant"] = False
     fake["rule"]["truck_days"] = {MONTH: []}                                    # settled in the box before schema_v101.sql
-    assert at.person_block(ME, MONTH, TODAY)["truck"]["open"] == 0
+    t = at.person_block(ME, MONTH, TODAY)["truck"]
+    assert (t["open"], t["days"], t["whole"]) == (0, [], True)
     fake["rule"]["rate2"] = None
     assert at.person_block(ME, MONTH, TODAY)["truck"] is None
     with pytest.raises(at.TruckError, match="งวดไม่ถูกต้อง"):
         at.person_block(ME, "x", TODAY)
 
 
-def test_the_answer_is_the_owners_only_like_the_pay_rule(fake, monkeypatch):
+def test_the_switch_is_the_owners_only_like_the_pay_rule(fake, monkeypatch):
     from app import main
     object.__setattr__(main.settings, "app_token", "secret")
     monkeypatch.setattr(main.supabase, "configured", lambda: True)
     monkeypatch.setattr(users, "session_user", lambda t: {"id": 1, "name": "ก", "username": "a1", "menus": ["payroll", "attendance"]} if t == "u_hr" else None)
     monkeypatch.setattr(users, "is_owner_user", lambda u: False)
     c = TestClient(main.app)
-    url, body = f"/api/payroll/truck-day/{ME}", {"month": MONTH, "date": "2026-11-02", "truck": True}
+    url, body = f"/api/payroll/truck-day/{ME}", {"month": MONTH, "date": D2, "truck": False}
     assert c.put(url, json=body, headers={"X-App-Token": "u_hr"}).status_code == 403
     assert c.put(url, json=body).status_code == 403 and fake["writes"] == []
     bad = c.put(url, json={**body, "truck": "x"}, headers={"X-App-Token": "secret"})
-    assert bad.status_code == 400 and "ใช่ เด็กรถ / ไม่ใช่" in bad.json()["detail"]
+    assert bad.status_code == 400 and "เลือก เปิด / ปิด เด็กรถ" in bad.json()["detail"]
     ok = c.put(url, json=body, headers={"X-App-Token": "secret"})
-    assert ok.status_code == 200 and ok.json()["truck"]["days"] == ["2026-11-02"] and len(fake["writes"]) == 1
+    assert ok.status_code == 200 and ok.json()["truck"]["days"] == [D3, D4] and len(fake["writes"]) == 1
     fake["lost"] = at.TRIES
-    assert c.put(url, json={**body, "date": "2026-11-03"}, headers={"X-App-Token": "secret"}).status_code == 409
-    # the timetable tells the page who may answer: the same test as the endpoint above
+    assert c.put(url, json={**body, "date": D3}, headers={"X-App-Token": "secret"}).status_code == 409
+    # the timetable tells the page who may switch: the same test as the endpoint above
     monkeypatch.setattr(at, "get_month", lambda month, today, owner: {"ready": True, "owner": owner})
     monkeypatch.setattr(main.employees, "check_pin", lambda pin: None)
     assert c.get("/api/attendance", headers={"X-App-Token": "secret"}).json() == {"ready": True, "owner": True}
     assert c.get("/api/attendance", headers={"X-App-Token": "u_hr"}).json() == {"ready": True, "owner": False}
     # one card read again: whoever sees the timetable (its own lock)
     r = c.get(f"/api/attendance/truck/{ME}?month={MONTH}", headers={"X-App-Token": "u_hr"})
-    assert r.status_code == 200 and r.json()["truck"]["days"] == ["2026-11-02"]
+    assert r.status_code == 200 and r.json()["truck"]["days"] == [D3, D4]
     assert c.get(f"/api/attendance/truck/{ME}?month={MONTH}").status_code in (401, 403)
     assert c.get(f"/api/attendance/truck/{ME}?month=bad", headers={"X-App-Token": "secret"}).status_code == 400
 
 
-def test_the_pay_pages_box_settles_the_timetables_suggestions(monkeypatch):
+def test_the_pay_pages_box_marks_the_month_and_clearing_it_goes_back_to_automatic(monkeypatch):
     from tests.test_payroll_links import FakeDb
     db = FakeDb(rules=[{"employee_id": ME, "pay_group": "DAY", "rate2": 344, "rides_with": None, "truck_days": None,
                         "truck_plant": {"2026-10": plant(["2026-10-02"]), MONTH: plant(["2026-11-04"])}}], people=(ME,))
@@ -326,17 +367,22 @@ def test_the_pay_pages_box_settles_the_timetables_suggestions(monkeypatch):
     monkeypatch.setattr(pw, "forget", lambda: None)
     pr.save(ME, {"truck_days": {"month": MONTH, "days": "2, 3"}}, TODAY)
     assert db.rules[ME]["truck_plant"] == {"2026-10": plant(["2026-10-02"]), MONTH: plant(["2026-11-04"], box=True)}
-    pr.save(ME, {"truck_days": {"month": MONTH, "clear": True}}, TODAY)      # forgotten: the box mark goes, the timetable's ไม่ใช่ stays
+    assert at.effective([D2, D4, "2026-11-25"], db.rules[ME], MONTH)["days"] == [D2, D3]          # the typed list is the whole list
+    pr.save(ME, {"truck_days": {"month": MONTH, "clear": True}}, TODAY)      # forgotten: the box mark goes, the switches stay
     assert db.rules[ME]["truck_plant"] == {"2026-10": plant(["2026-10-02"]), MONTH: plant(["2026-11-04"])} and db.rules[ME]["truck_days"] is None
+    assert at.effective([D2, D4, "2026-11-25"], db.rules[ME], MONTH)["days"] == [D2, "2026-11-25"]  # automatic again, 04/11 still off
     n = len(db.writes)
-    pr.save(ME, {"truck_days": {"month": "2026-09", "clear": True}}, TODAY)  # a month never answered: nothing to take back
+    pr.save(ME, {"truck_days": {"month": "2026-09", "clear": True}}, TODAY)  # a month never written: nothing to take back
     assert all("truck_plant" not in w[3] for w in db.writes[n:])
 
 
 # --------------------------------------------------------------------------------------------- the pay page reads it
-def rider(truck_plant, reviews=None, **kw):
+RIDES = {N(11, 2): ("05:00", "13:30"), N(11, 3): ("05:05", "14:00")}
+
+
+def rider(truck_plant, reviews=None, special=RIDES, **kw):
     s = src(employees=[emp("W1", "ลามิน ทดสอบ")], rules=[rule("W1", rate2=344, **kw)], rates=[rate("W1")], pay_prev=[prev("W1")],
-            punches=scans_of("W1", {N(11, 2): ("05:00", "13:30"), N(11, 3): ("05:05", "14:00")}),
+            punches=scans_of("W1", special),
             attendance_reviews=[decided("W1", N(11, 2), "approve"), decided("W1", N(11, 3), "approve")] if reviews is None else reviews)
     s["truck_plant"] = truck_plant
     return s
@@ -346,41 +392,80 @@ def days(out):
     return one(out, "W1")["cells"]["days"]
 
 
-def test_the_pay_page_waits_for_the_suggested_days_and_says_where():
-    c = days(pw.build(rider([]), MONTH, TODAY))
-    assert c["state"] == "carry" and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้ หรือเลือกในหน้าเวลาทำงาน · "
-                                                       "น่าจะเป็นวันเด็กรถ 02/11, 03/11 ยังไม่ได้เลือก")
-    assert {"to": "attendance", "emp": "W1"} in one(pw.build(rider([]), MONTH, TODAY), "W1")["go"]["days"]
-    # one answered on the timetable (ใช่ 02/11): split, but amber while 03/11 waits
-    c = days(pw.build(rider([], truck_days={MONTH: ["2026-11-02"]}), MONTH, TODAY))
-    assert c["state"] == "carry" and c["split"] == {"plant": 30, "truck": 1} and c["note"].endswith("น่าจะเป็นวันเด็กรถ 03/11 ยังไม่ได้เลือก — เลือกในหน้าเวลาทำงาน")
-    # both answered: green
-    answered = [{"employee_id": "W1", "truck_plant": {MONTH: plant(["2026-11-03"])}}]
-    c = days(pw.build(rider(answered, truck_days={MONTH: ["2026-11-02"]}), MONTH, TODAY))
-    assert (c["state"], c["split"]) == ("ok", {"plant": 30, "truck": 1}) and "ยังไม่ได้เลือก" not in c["note"]
-    # settled in the box: green too
-    answered = [{"employee_id": "W1", "truck_plant": {MONTH: plant(box=True)}}]
-    assert days(pw.build(rider(answered, truck_days={MONTH: []}), MONTH, TODAY))["state"] == "ok"
+def test_the_pay_page_counts_the_detected_days_by_themselves():
+    """No tap needed: 02/11 and 03/11 (05:00 starts, out and back) are paid at 344 and the cell is final; the note says they were found
+    by themselves, not checked yet, and where to change them."""
+    out = pw.build(rider([]), MONTH, TODAY)
+    c = days(out)
+    assert (c["state"], c["split"]) == ("ok", {"plant": 29, "truck": 2})
+    assert "ออกรถ 02/11, 03/11 (344) — ตรวจพบอัตโนมัติ 2 วัน (ยังไม่ได้ตรวจ) แก้ได้ที่หน้าเวลาทำงาน" in c["note"]
+    assert c["truck_auto"] == {"days": [D2, D3], "auto": [D2, D3], "unchecked": [D2, D3], "whole": False}
+    assert {"to": "attendance", "emp": "W1"} in one(out, "W1")["go"]["days"]
+    assert "ต้องแยกวันออกรถ" not in c["note"] and "ยังไม่ได้เลือก" not in c["note"]
+    # one checked on the timetable (ถูกแล้ว 02/11), 03/11 still automatic
+    c = days(pw.build(rider([], truck_days={MONTH: [D2]}), MONTH, TODAY))
+    assert c["state"] == "ok" and c["split"]["truck"] == 2 and "ตรวจพบอัตโนมัติ 2 วัน (ยังไม่ได้ตรวจ 1 วัน)" in c["note"]
+    # both checked: said without the reminder
+    c = days(pw.build(rider([], truck_days={MONTH: [D2, D3]}), MONTH, TODAY))
+    assert c["state"] == "ok" and c["note"].endswith("ออกรถ 02/11, 03/11 (344) — ตรวจพบอัตโนมัติ 2 วัน แก้ได้ที่หน้าเวลาทำงาน")
+    # 03/11 switched off: one day, and the hand-picked 10/11 beside it
+    off = [{"employee_id": "W1", "truck_plant": {MONTH: plant([D3])}}]
+    c = days(pw.build(rider(off, truck_days={MONTH: ["2026-11-10"]}), MONTH, TODAY))
+    assert c["split"] == {"plant": 29, "truck": 2} and "ออกรถ 02/11, 10/11 (344) — ตรวจพบอัตโนมัติ 1 วัน (02/11) (ยังไม่ได้ตรวจ)" in c["note"]
+    assert c["note"].endswith("ตรวจพบ 03/11 แต่เจ้าของปิดไว้ (ไม่ใช่วันเด็กรถ) — แก้ได้ที่หน้าเวลาทำงาน")
+    # เชน, live 2026-11: his one detected day (02/11, 15 hours) switched off -- no truck day, and the day found is still named
+    off = [{"employee_id": "W1", "truck_plant": {MONTH: plant([D2, D3])}}]
+    c = days(pw.build(rider(off), MONTH, TODAY))
+    assert (c["state"], c["split"]["truck"]) == ("ok", 0)
+    assert c["note"].endswith("ไม่มีวันออกรถ · ตรวจพบ 02/11, 03/11 แต่เจ้าของปิดไว้ (ไม่ใช่วันเด็กรถ) — แก้ได้ที่หน้าเวลาทำงาน")
+
+
+def test_the_unchecked_days_never_block_the_export_nor_change_the_money():
+    from app import payroll_money as pm
+    unchecked = one(pw.build(rider([]), MONTH, TODAY), "W1")
+    checked = one(pw.build(rider([], truck_days={MONTH: [D2, D3]}), MONTH, TODAY), "W1")
+    assert unchecked["cells"]["days"]["state"] == "ok" and unchecked["money"] == checked["money"]
+    wage = unchecked["money"]["items"]["wage"]
+    assert (wage["value"], wage["state"], wage["how"]) == (29 * 390 + 2 * 344, "ok", "29 วัน × 390 + 2 วัน × 344 (ออกรถ)")
+    assert pm.undone_people([unchecked]) == pm.undone_people([checked])
+
+
+def test_no_ride_detected_and_nothing_switched_is_no_truck_day():
+    c = days(pw.build(rider([], special={}, reviews=[]), MONTH, TODAY))
+    assert (c["state"], c["split"]) == ("ok", {"plant": 31, "truck": 0})
+    assert c["note"].endswith("ไม่มีวันออกรถ (ไม่พบวันที่น่าจะเป็นวันเด็กรถ — แก้ได้ที่หน้าเวลาทำงาน)")
+    # settled in the box with none: the typed list (empty) is the whole list
+    boxed = [{"employee_id": "W1", "truck_plant": {MONTH: plant(box=True)}}]
+    c = days(pw.build(rider(boxed, truck_days={MONTH: []}), MONTH, TODAY))
+    assert (c["state"], c["split"]) == ("ok", {"plant": 31, "truck": 0}) and c["note"].endswith("ไม่มีวันออกรถ (เจ้าของยืนยัน)")
+    assert c["truck_auto"]["whole"] is True
 
 
 def test_a_truck_day_not_decided_yet_says_so_on_the_pay_page():
-    """Review, 29 Nov 2026: ใช่ on a flagged day nobody decided -- the pay page said "ไม่ใช่วันทำงานที่นับ ... ต้องตรวจ"; it is only waiting."""
+    """Review, 29 Nov 2026: a เด็กรถ day whose flag nobody decided -- not "ไม่ใช่วันทำงานที่นับ ... ต้องตรวจ"; it is only waiting."""
     answered = [{"employee_id": "W1", "truck_plant": {MONTH: plant(box=True)}}]
-    c = days(pw.build(rider(answered, reviews=[decided("W1", N(11, 3), "approve")], truck_days={MONTH: ["2026-11-02"]}), MONTH, TODAY))
+    c = days(pw.build(rider(answered, reviews=[decided("W1", N(11, 3), "approve")], truck_days={MONTH: [D2]}), MONTH, TODAY))
     assert c["state"] != "ok" and "02/11 ยังไม่ได้ตัดสินวันนี้ในหน้าเวลาทำงาน — ตัดสินแล้วจึงนับเป็นวันออกรถ" in c["note"]
     assert "ไม่ใช่วันทำงานที่นับ" not in c["note"]
+    # the same with nothing typed: 02/11 is detected, still waits for its own decision (the flagged-day rule, as before)
+    c = days(pw.build(rider([], reviews=[decided("W1", N(11, 3), "approve")]), MONTH, TODAY))
+    assert c["state"] == "carry" and c["split"]["truck"] == 1 and "02/11 ยังไม่ได้ตัดสินวันนี้ในหน้าเวลาทำงาน" in c["note"]
 
 
-def test_without_schema_v101_the_pay_page_reads_as_before():
+def test_without_schema_v101_the_box_still_settles_and_the_rest_is_automatic():
     c = days(pw.build(rider(pw.ABSENT, truck_days={MONTH: []}), MONTH, TODAY))
-    assert (c["state"], c["split"]) == ("ok", {"plant": 31, "truck": 0}) and "ยังไม่ได้เลือก" not in c["note"]
+    assert (c["state"], c["split"]) == ("ok", {"plant": 31, "truck": 0}) and "ยังไม่ได้ตรวจ" not in c["note"]
+    c = days(pw.build(rider(pw.ABSENT), MONTH, TODAY))
+    assert (c["state"], c["split"]) == ("ok", {"plant": 29, "truck": 2})
+    # the switches not read at all (a failed read): the box alone, as before -- amber until typed
+    c = days(pw.build(rider(None), MONTH, TODAY))
+    assert c["state"] == "carry" and "ต้องแยกวันออกรถ (344)" in c["note"]
 
 
 # --------------------------------------------------------------------------------------------- the timetable's JSON
 @pytest.fixture
 def reads(monkeypatch):
-    from app import payroll_close
-    state = {"rules": [{"employee_id": "W1", "rate2": 344, "rides_with": None, "truck_days": {MONTH: ["2026-11-02"]}, "truck_plant": None}],
+    state = {"rules": [{"employee_id": "W1", "rate2": 344, "rides_with": None, "truck_days": {MONTH: [D2]}, "truck_plant": None}],
              "has_plant": True, "emps": {"W1": {"id": "W1", "status": "active", "start_date": None}}}
     monkeypatch.setattr(at, "_rules", lambda ids=None: (state["rules"], state["has_plant"]))
     monkeypatch.setattr(at, "_spans", lambda: state["emps"])
@@ -393,24 +478,24 @@ def test_the_timetable_carries_each_second_rate_persons_truck_days(reads):
     out = {"ready": True, "month": MONTH, "people": [first, other], "totals": {"people": 2}}
     got = at.annotate(out, TODAY, True)
     t = got["people"][0]["truck"]
-    assert set(t) == {"rate2", "source", "driver", "days", "not_counted", "undecided", "truck", "plant", "settled", "whole", "candidates", "open", "waiting"}
-    assert (t["source"], t["days"], t["truck"], t["open"], t["settled"], t["rate2"]) == ("owner", ["2026-11-02"], 1, 2, False, 344)
-    assert set(t["candidates"][0]) == {"date", "in", "out", "minutes", "usual", "early", "short", "single", "answer"}
-    assert [c["answer"] for c in t["candidates"]] == ["truck", None, None]
+    assert set(t) == {"rate2", "source", "driver", "days", "auto", "unchecked", "off", "not_counted", "undecided", "truck", "plant", "whole",
+                      "candidates", "open", "waiting"}
+    assert (t["source"], t["days"], t["truck"], t["open"], t["unchecked"], t["rate2"]) == ("owner", [D2, D3, D4], 3, 2, [D3, D4], 344)
+    assert set(t["candidates"][0]) == {"date", "in", "out", "minutes", "usual", "early", "short", "single", "state"}
+    assert states(t) == ["checked", "auto", "auto"]
     assert "truck" not in got["people"][1] and got["totals"]["truck_open"] == 2 and got["totals"]["truck_people"] == 1
     assert (got["truck_can_decide"], got["truck_ready"], got["truck_closed"]) == (True, True, False)
     assert all("edge_starts" not in p for p in got["people"])                 # used here, not sent
     json.dumps(got)                                                            # plain JSON
 
 
-def test_who_cannot_answer_is_not_counted_open_and_the_box_settles_before_v101(reads):
+def test_who_cannot_switch_is_not_counted_open_and_the_box_settles_before_v101(reads):
     got = at.annotate({"ready": True, "month": MONTH, "people": [lamin()], "totals": {}}, TODAY, False)
     assert got["people"][0]["truck"]["open"] == 2 and got["totals"]["truck_open"] == 0          # HR sees them, cannot clear them
     reads["has_plant"] = False                                                 # the box settled 2026-11 before schema_v101.sql
-    reads["rules"][0].update(truck_days={MONTH: ["2026-11-02"]})
     got = at.annotate({"ready": True, "month": MONTH, "people": [lamin()], "totals": {}}, TODAY, True)
     t = got["people"][0]["truck"]
-    assert (t["open"], t["settled"], t["whole"], got["truck_ready"], got["totals"]["truck_open"]) == (0, True, True, False, 0)
+    assert (t["open"], t["days"], t["whole"], states(t), got["truck_ready"], got["totals"]["truck_open"]) == (0, [D2], True, ["checked", "off", "off"], False, 0)
 
 
 def test_only_saraburi_and_only_his_own_days(reads):
@@ -419,17 +504,22 @@ def test_only_saraburi_and_only_his_own_days(reads):
     assert "truck" not in at.annotate({"ready": True, "month": MONTH, "people": [kk], "totals": {}}, TODAY, True)["people"][0]
     reads["emps"]["W1"]["start_date"] = "2026-11-03"
     t = at.annotate({"ready": True, "month": MONTH, "people": [lamin()], "totals": {}}, TODAY, True)["people"][0]["truck"]
-    assert dates(t["candidates"]) == ["2026-11-03", "2026-11-04"] and t["truck"] == 0           # 02/11 is before he started
+    assert dates(t["candidates"]) == [D3, D4] and t["truck"] == 2 and t["not_counted"] == [D2]   # 02/11 is before he started
 
 
 def test_a_truck_day_keeps_no_half_day_suggestion(reads):
     """Review, 29 Nov 2026: "ใช้ตามข้อเสนอทั้งหมด" made an early single-scan ride half a day (0.5 x 344)."""
     p = person({N(11, 2): ("05:10",), N(11, 9): ("07:50",), N(11, 16): None, N(11, 8): None, N(11, 10): None, N(11, 3): None})
-    assert [d["date"] for d in p["days"] if d["suggest"]] == ["2026-11-02", "2026-11-09"]
+    assert [d["date"] for d in p["days"] if d["suggest"]] == [D2, "2026-11-09"]
     reads["rules"][0]["truck_days"] = None
     got = at.annotate({"ready": True, "month": MONTH, "people": [p], "totals": {"suggested": 2}}, TODAY, True)
     assert [d["date"] for d in got["people"][0]["days"] if d["suggest"]] == ["2026-11-09"] and got["totals"]["suggested"] == 1
-    assert dates(got["people"][0]["truck"]["candidates"]) == ["2026-11-02"]
+    assert dates(got["people"][0]["truck"]["candidates"]) == [D2]
+    # switched off, 02/11 is a plant day like any other: it takes the suggestion again
+    reads["rules"][0]["truck_plant"] = {MONTH: plant([D2])}
+    p = person({N(11, 2): ("05:10",), N(11, 9): ("07:50",), N(11, 16): None, N(11, 8): None, N(11, 10): None, N(11, 3): None})
+    got = at.annotate({"ready": True, "month": MONTH, "people": [p], "totals": {"suggested": 2}}, TODAY, True)
+    assert [d["date"] for d in got["people"][0]["days"] if d["suggest"]] == [D2, "2026-11-09"]
 
 
 def test_the_bulk_half_day_skips_truck_days(monkeypatch):
@@ -461,13 +551,13 @@ def test_a_rider_with_a_driver_shows_the_drivers_split_read_only(monkeypatch):
     p = lamin()
     driver = {"own": [N(11, 2), N(11, 3), N(11, 9)], "who": "D1 คนขับ", "early": False, "missing": []}
     t = at.block(p, {"rate2": 344, "rides_with": "D1"}, MONTH, driver)
-    assert (t["source"], t["driver"], t["days"], t["truck"], t["candidates"], t["open"]) == ("driver", "D1 คนขับ", ["2026-11-02", "2026-11-03"], 2, [], 0)
+    assert (t["source"], t["driver"], t["days"], t["truck"], t["candidates"], t["open"], t["auto"]) == ("driver", "D1 คนขับ", [D2, D3], 2, [], 0, [])
 
 
 def test_the_owners_dates_that_do_not_count_are_named_apart():
-    p = person({N(11, 10): ("07:50", "15:00"), N(11, 12): None})               # 10/11 short, not decided; 12/11 no day at all
-    t = at.block(p, {"rate2": 344, "truck_days": {MONTH: ["2026-11-10", "2026-11-12"]}}, MONTH)
-    assert (t["undecided"], t["not_counted"], t["truck"]) == (["2026-11-10"], ["2026-11-12"], 0)
+    p = person({N(11, 10): ("07:50", "15:00"), N(11, 12): None})               # 10/11 short (detected), not decided; 12/11 no day at all
+    t = at.block(p, {"rate2": 344, "truck_days": {MONTH: ["2026-11-12"]}}, MONTH)
+    assert (t["days"], t["undecided"], t["not_counted"], t["truck"]) == (["2026-11-10", "2026-11-12"], ["2026-11-10"], ["2026-11-12"], 0)
 
 
 @pytest.mark.parametrize("err", [supabase.SupabaseError("HTTP 500"), httpx.ReadTimeout("slow")])
@@ -482,66 +572,93 @@ def test_a_failed_read_never_blanks_the_timetable(monkeypatch, err):
 
 
 # --------------------------------------------------------------------------------------------- the page's own helpers (Node)
-CAND = {"date": "2026-11-02", "in": "05:36", "out": "13:56", "minutes": 500, "usual": "07:51", "early": 135, "short": 220, "single": False, "answer": None}
-BLOCK = {"rate2": 344, "source": "owner", "days": ["2026-11-03"], "candidates": [CAND, {**CAND, "date": "2026-11-03", "answer": "truck"}], "open": 1,
-         "settled": False, "plant": 25, "truck": 3, "not_counted": [], "undecided": []}
+CAND = {"date": D2, "in": "05:36", "out": "13:56", "minutes": 500, "usual": "07:51", "early": 127, "short": 220, "single": False, "state": "auto"}
+BLOCK = {"rate2": 344, "source": "owner", "days": [D2, D3, "2026-11-10"], "auto": [D2, D3], "unchecked": [D2], "off": [D4],
+         "candidates": [CAND, {**CAND, "date": D3, "state": "checked"}, {**CAND, "date": D4, "state": "off"}], "open": 1,
+         "whole": False, "plant": 25, "truck": 3, "not_counted": [], "undecided": []}
 
 
 @pytest.mark.skipif(NODE is None, reason="Node is not installed")
-def test_the_page_says_the_suggestion_and_what_is_open(tmp_path):
-    got = run("""({ ask: atTruckAsk(DATA.c), why: atTruckWhy(DATA.c), single: atTruckAsk({ ...DATA.c, out: null, minutes: null }),
-                    line: atTruckLine(DATA.t), other: atTruckLine(DATA.t, false), done: atTruckLine({ ...DATA.t, candidates: [], open: 0, settled: true }),
-                    none: atTruckLine({ ...DATA.t, days: [], candidates: [], open: 0, settled: false }),
+def test_the_page_says_why_and_what_is_waiting(tmp_path):
+    got = run("""({ why: atTruckWhy(DATA.c), single: atTruckWhy({ ...DATA.c, out: null, minutes: null, short: 0 }),
+                    line: atTruckLine(DATA.t), other: atTruckLine(DATA.t, false), done: atTruckLine({ ...DATA.t, unchecked: [], open: 0 }),
+                    none: atTruckLine({ ...DATA.t, days: [], auto: [], unchecked: [], candidates: [], open: 0 }),
+                    box: atTruckLine({ ...DATA.t, days: ["2026-11-03"], auto: [], unchecked: [], whole: true }),
                     gone: atTruckLine({ ...DATA.t, not_counted: ["2026-11-12"], undecided: ["2026-11-10"] }),
                     drv: atTruckLine({ ...DATA.t, source: "driver", driver: "SB-DR001 คนขับ", waiting: 0 }),
-                    split: atTruckSplit(DATA.t), day: atTruckDay({ truck: DATA.t }, "2026-11-03").truck, cand: atTruckDay({ truck: DATA.t }, "2026-11-02").cand.date,
-                    plain: atTruckDay({}, "2026-11-02") })""", {"c": CAND, "t": BLOCK}, tmp_path)
-    assert got == {"ask": "น่าจะเป็นวันเด็กรถ? เข้า 05:36 ออก 13:56 (8:20 ชม.)", "why": "เข้าเร็วกว่าปกติ 2:15 ชม. (ปกติ 07:51) · ขาดกะ 3:40 ชม.",
-                   "single": "น่าจะเป็นวันเด็กรถ? เข้า 05:36 (สแกนขาเดียว ไม่มีเวลาออก)", "line": "วันเด็กรถ (344): รอเลือก 1 วัน — 02/11 · เลือกแล้ว 03/11",
-                   "other": "วันเด็กรถ (344): รอเจ้าของเลือก 1 วัน — 02/11 · เลือกแล้ว 03/11",
-                   "done": "วันเด็กรถ (344): ยืนยันแล้ว — 03/11", "none": "วันเด็กรถ (344): ยังไม่ได้ยืนยันของงวดนี้ — ไม่มีวันที่น่าสงสัย",
-                   "gone": "วันเด็กรถ (344): รอเลือก 1 วัน — 02/11 · เลือกแล้ว 03/11 · 10/11 ยังไม่ได้ตัดสินวันนี้ (อนุมัติ = นับเต็มวันที่ 344)"
+                    split: atTruckSplit(DATA.t), plain: atTruckSplit({ ...DATA.t, auto: [] }),
+                    days: ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-10", "2026-11-11"].map((x) => atTruckDay({ truck: DATA.t }, x).state),
+                    on: atTruckDay({ truck: DATA.t }, "2026-11-10").on, nothing: atTruckDay({}, "2026-11-02") })""", {"c": CAND, "t": BLOCK}, tmp_path)
+    assert got == {"why": "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม.", "single": "เข้า 05:36 (สแกนขาเดียว) · เข้าเร็วกว่าปกติ 2:07 ชม.",
+                   "line": "วันเด็กรถ (344): 02/11, 03/11, 10/11 · เด็กรถอัตโนมัติ 1 วัน รอตรวจ (นับแล้ว)",
+                   "other": "วันเด็กรถ (344): 02/11, 03/11, 10/11 · เด็กรถอัตโนมัติ 1 วัน รอเจ้าของตรวจ (นับแล้ว)",
+                   "done": "วันเด็กรถ (344): 02/11, 03/11, 10/11", "none": "วันเด็กรถ (344): ไม่มี",
+                   "box": "วันเด็กรถ (344): 03/11 · ตามช่องวันออกรถในหน้าคำนวณเงินเดือน (ที่ใส่ไว้คือทั้งหมด)",
+                   "gone": "วันเด็กรถ (344): 02/11, 03/11, 10/11 · เด็กรถอัตโนมัติ 1 วัน รอตรวจ (นับแล้ว) · 10/11 ยังไม่ได้ตัดสินวันนี้ (อนุมัติ = นับเต็มวันที่ 344)"
                            " · 12/11 ไม่ใช่วันทำงานที่นับ ต้องตรวจ",
-                   "drv": "วันเด็กรถ (344): ตามวันที่คนขับออกรถ — SB-DR001 คนขับ · 03/11", "split": "โรงงาน 25 · เด็กรถ 3", "day": True, "cand": "2026-11-02",
-                   "plain": {"truck": False, "cand": None}}
+                   "drv": "วันเด็กรถ (344): ตามวันที่คนขับออกรถ — SB-DR001 คนขับ · 02/11, 03/11, 10/11", "split": "โรงงาน 25 · เด็กรถ 3 (อัตโนมัติ 2)",
+                   "plain": "โรงงาน 25 · เด็กรถ 3", "days": ["auto", "checked", "off", "hand", ""], "on": True,
+                   "nothing": {"on": False, "cand": None, "state": ""}}
 
 
 @pytest.mark.skipif(NODE is None, reason="Node is not installed")
-def test_the_day_row_offers_the_two_buttons_only_to_who_may_answer(tmp_path):
+def test_every_day_has_one_switch_and_only_the_owner_gets_it(tmp_path):
     got = run("""
-      var el = (tag, attrs, ...kids) => ({ tag, text: (attrs || {}).text || "", disabled: (attrs || {}).disabled || null,
+      var el = (tag, attrs, ...kids) => ({ tag, text: (attrs || {}).text || "", disabled: (attrs || {}).disabled || null, role: (attrs || {}).role || null,
+                                          checked: (attrs || {})["aria-checked"] || null, title: (attrs || {}).title || null, cls: (attrs || {}).class || "",
                                           kids: kids.flat().filter((k) => (k && typeof k === "object") || (typeof k === "string" && k.trim())) });
       const words = (n) => (typeof n === "string" ? [n] : n ? [n.text, ...n.kids.flatMap(words)].filter(Boolean) : []);
-      const p = { employee_id: "W1", truck: { ...DATA.t, not_counted: ["2026-11-12"] } };
-      const day = (date, flag) => ({ date, flag: flag || "ok", shifts: [{ in: "05:36", out: "13:56" }], review: null });
+      const sw = (n) => { const s = n.kids.find((k) => k.role === "switch"); return s ? [s.checked, s.title, s.cls] : null; };
+      const p = { employee_id: "W1", name: "ลามิน", truck: { ...DATA.t, not_counted: ["2026-11-12"] } };
+      const day = (date, flag, review) => ({ date, flag: flag || "ok", shifts: [{ in: "05:36", out: "13:56" }], review: review || null });
       at.data = { truck_can_decide: true, truck_ready: true, truck_closed: false };
-      const owner = { open: words(atTruckControls(p, day("2026-11-02"))), flagged: words(atTruckControls(p, day("2026-11-02", "short"))),
-                      done: words(atTruckControls(p, day("2026-11-03"))), count: atTruckOpen(p),
-                      chip: words(atTruckChip(p, day("2026-11-02"))), truck: words(atTruckChip(p, day("2026-11-03"))), head: words(atTruckHead(p)) };
-      at.allDays.add("W1");
-      const plainAll = atTruckControls(p, day("2026-11-10"));
-      at.truckPick.add("W1");
-      const plainPick = words(atTruckControls(p, day("2026-11-10")));
-      at.truckPick.delete("W1"); at.allDays.delete("W1");
+      const row = (date, flag, review) => { const c = atTruckControls(p, day(date, flag, review)); return c ? { sw: sw(c), words: words(c) } : null; };
+      const owner = { auto: row("2026-11-02"), checked: row("2026-11-03"), off: row("2026-11-04"), hand: row("2026-11-10"), plain: row("2026-11-11"),
+                      flagged: row("2026-11-02", "short"), unpaid: row("2026-11-11", "short", { decision: "unpaid" }),
+                      added: atTruckControls(p, { date: "2026-11-11", flag: "manual", shifts: [], review: { decision: "approve" } }),
+                      count: atTruckOpen(p), head: words(atTruckHead(p)),
+                      tags: ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-10", "2026-11-11"].map((x) => words(atTruckChip(p, day(x)))) };
       at.truckBusy = true;
       const busy = atTruckControls(p, day("2026-11-02")).kids.every((b) => b.disabled === true);
       at.truckBusy = false;
       const waits = words(atTruckChip({ ...p, truck: { ...p.truck, undecided: ["2026-11-03"] } }, day("2026-11-03", "short")));
+      const boxed = words(atTruckChip({ ...p, truck: { ...p.truck, whole: true } }, day("2026-11-04")));
       at.data = { truck_can_decide: false, truck_ready: true };
-      const other = { buttons: atTruckControls(p, day("2026-11-02")), chip: words(atTruckChip(p, day("2026-11-03"))), count: atTruckOpen(p),
-                      head: words(atTruckHead(p)) };
+      const other = { buttons: atTruckControls(p, day("2026-11-02")), chip: words(atTruckChip(p, day("2026-11-10"))), auto: words(atTruckChip(p, day("2026-11-02"))),
+                      count: atTruckOpen(p), head: words(atTruckHead(p)) };
       at.data = { truck_can_decide: true, truck_ready: false };
-      ({ owner, busy, waits, other, before: atTruckOpen(p), plainAll, plainPick })""", {"t": BLOCK}, tmp_path)
+      ({ owner, busy, waits, boxed, other, before: atTruckOpen(p) })""", {"t": BLOCK}, tmp_path)
     o = got["owner"]
-    assert o["open"] == ["ใช่ เด็กรถ", "ไม่ใช่"] and o["flagged"] == ["ใช่ เด็กรถ (อนุมัติเต็มวัน)", "ไม่ใช่"] and o["done"] == ["ไม่ใช่เด็กรถ"]
-    assert o["chip"] == ["น่าจะเป็นวันเด็กรถ? เข้า 05:36 ออก 13:56 (8:20 ชม.)", "เข้าเร็วกว่าปกติ 2:15 ชม. (ปกติ 07:51) · ขาดกะ 3:40 ชม."]
-    assert o["truck"] == ["เด็กรถ 344"] and o["count"] == 1
-    assert o["head"][-2:] == ["ที่เหลือ 1 วันไม่ใช่วันเด็กรถ — ยืนยันงวดนี้", "เอา 12/11 ออกจากวันเด็กรถ"]
+    assert o["auto"] == {"sw": ["true", "ตรวจพบอัตโนมัติ — เปิดอยู่ กดเพื่อปิด", "atswitch on"], "words": ["เด็กรถ", "ถูกแล้ว"]}
+    assert o["checked"] == {"sw": ["true", "ตรวจพบอัตโนมัติ (ถูกแล้ว) — กดเพื่อปิด", "atswitch on"], "words": ["เด็กรถ"]}
+    assert o["off"] == {"sw": ["false", "ตรวจพบอัตโนมัติ แต่ปิดอยู่ — กดเพื่อเปิด", "atswitch"], "words": ["เด็กรถ"]}
+    assert o["hand"]["sw"] == ["true", "เลือกเอง — กดเพื่อปิด", "atswitch on"]
+    assert o["plain"]["sw"] == ["false", "กดเพื่อนับวันนี้เป็นวันเด็กรถ", "atswitch"]
+    assert o["flagged"]["words"] == ["เด็กรถ", "ถูกแล้ว"]                     # no "อนุมัติเต็มวัน" folded in: the flag is its own decision
+    assert o["unpaid"] is None and o["added"] is None and o["count"] == 1
+    assert o["tags"] == [["อัตโนมัติ", "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม."],
+                         ["อัตโนมัติ · ถูกแล้ว", "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม."],
+                         ["ปิดเอง", "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม."], [], []]
+    assert o["head"][-2:] == ["เด็กรถอัตโนมัติถูกทั้งหมด (1)", "เอา 12/11 ออกจากวันเด็กรถ"]
     assert got["busy"] is True
-    assert got["waits"] == ["เด็กรถ 344", "ยังไม่ได้ตัดสินวันนี้ — อนุมัติ = นับเต็มวันที่ 344"]
-    other = got["other"]                                                       # read-only: the chips, no buttons, nothing counted as open
-    assert other["buttons"] is None and other["chip"] == ["เด็กรถ 344"] and other["count"] == 0
-    assert other["head"][0].startswith("วันเด็กรถ (344): รอเจ้าของเลือก 1 วัน") and len(other["head"]) == 1
-    assert got["before"] == 0                                                  # before schema_v101.sql: nothing can be answered
-    # an ordinary day gets no เป็นวันเด็กรถ button, even with every day shown -- only after เลือกวันเด็กรถเอง (owner, 29 Nov 2026: เชน)
-    assert got["plainAll"] is None and got["plainPick"] == ["เป็นวันเด็กรถ"]
+    assert got["waits"][-1] == "ยังไม่ได้ตัดสินวันนี้ — ยังไม่นับ (อนุมัติ = นับเต็มวันที่ 344)"
+    assert got["boxed"][0] == "ปิด · ตามช่องวันออกรถ"
+    x = got["other"]
+    assert x["buttons"] is None and x["chip"] == ["เด็กรถ 344"] and x["auto"][:2] == ["เด็กรถ 344", "อัตโนมัติ"] and x["count"] == 0
+    assert x["head"] == ["วันเด็กรถ (344): 02/11, 03/11, 10/11 · เด็กรถอัตโนมัติ 1 วัน รอเจ้าของตรวจ (นับแล้ว) · 12/11 ไม่ใช่วันทำงานที่นับ ต้องตรวจ"]
+    assert got["before"] == 0                                                   # before schema_v101.sql: nothing to switch
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_pay_pages_box_says_what_the_timetable_counts(tmp_path):
+    got = run("""
+      var el = (tag, attrs, ...kids) => ({ tag, text: (attrs || {}).text || "", kids: kids.flat().filter((k) => (k && typeof k === "object") || (typeof k === "string" && k.trim())) });
+      const words = (n) => (typeof n === "string" ? [n] : n ? [n.text, ...n.kids.flatMap(words)].filter(Boolean) : []);
+      const p = (a) => ({ id: "0b6f7c1e-3c3a-4d1e-9b1a-2f4c5d6e7f80", branch: "สระบุรี", cells: { days: a ? { truck_auto: a } : {} } });
+      ({ auto: words(pwTruckPick(p({ days: ["2026-11-02", "2026-11-03"], auto: ["2026-11-02"], unchecked: [], whole: false }), "2026-11")),
+         none: words(pwTruckPick(p({ days: [], auto: [], unchecked: [], whole: false }), "2026-11")),
+         box: words(pwTruckPick(p({ days: ["2026-11-02"], auto: [], unchecked: [], whole: true }), "2026-11")),
+         old: words(pwTruckPick(p(null), "2026-11")), kk: pwTruckPick({ ...p(null), branch: "แก่งคอย" }, "2026-11") })""", {}, tmp_path)
+    link = "หรือเปิด/ปิดในหน้าเวลาทำงาน →"
+    assert got == {"auto": ["หน้าเวลาทำงานนับวันเด็กรถให้: 2, 3 (อัตโนมัติ 1) · ใส่ในช่องนี้ = ใช้ตามที่ใส่ทั้งหมด", link],
+                   "none": ["หน้าเวลาทำงานนับวันเด็กรถให้: ไม่มี · ใส่ในช่องนี้ = ใช้ตามที่ใส่ทั้งหมด", link], "box": [link], "old": [link], "kk": None}

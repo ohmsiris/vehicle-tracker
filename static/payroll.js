@@ -1061,12 +1061,16 @@ function pwTruckOn(p, month) {
   return !!(month && r.rate2 && (!r.rides_with || !dc.split || dc.split_by === "owner"));
 }
 
-// the วันออกรถ box's other place (owner, 29 Nov 2026): the timetable shows his days with the suggested เด็กรถ days, answered there
-// with one tap each -- the same dates as this box
+// the วันออกรถ box's other place (owner, 29 Nov 2026): the timetable counts the days the scans show as rides by itself, with a
+// เด็กรถ switch on every day -- what it counts is said here (cells.days.truck_auto), since this box holds only what was typed or switched on
 function pwTruckPick(p, month) {
   if (!p || p.branch !== "สระบุรี") return null;          // the branch whose days come from the timetable (payroll.ATT_BRANCH)
   const to = pwGoHref({ to: "attendance", emp: p.id }, month);
-  return to ? el("a", { class: "pw-go-a small", href: to.href, text: "หรือเลือกในหน้าเวลาทำงาน →", onclick: () => pwRemember(month, p, to.href) }) : null;
+  const a = ((p.cells || {}).days || {}).truck_auto || null;
+  const said = a && !a.whole ? `หน้าเวลาทำงานนับวันเด็กรถให้: ${a.days.length ? pwTruckSay(a.days) : "ไม่มี"}${a.auto.length ? ` (อัตโนมัติ ${a.auto.length})` : ""}`
+    + " · ใส่ในช่องนี้ = ใช้ตามที่ใส่ทั้งหมด" : "";
+  const link = to ? el("a", { class: "pw-go-a small", href: to.href, text: "หรือเปิด/ปิดในหน้าเวลาทำงาน →", onclick: () => pwRemember(month, p, to.href) }) : null;
+  return said ? el("span", {}, el("small", { class: "muted", text: said }), " ", link) : link;
 }
 
 // กติกาคิดเงินของคนนี้: group, commission, baht per ซอง, เบี้ยขยัน, the second rate, the driver a เด็กรถ rides with, ปกส., หักสะสม (how

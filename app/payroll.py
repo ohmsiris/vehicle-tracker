@@ -1809,18 +1809,20 @@ def attendance_cell(att: dict, driver: Optional[dict], first: date, last: date, 
 
 
 RULE_FORM = "แก้กติกาคิดเงินของคนนี้"               # the pay page's rule form (static/payroll.js pwRuleBox), named in notes that send there
-TIMETABLE = "เลือกในหน้าเวลาทำงาน"                 # the timetable's วันเด็กรถ suggestions (app/attendance_truck.py), the other place to settle them
+TIMETABLE = "เลือกในหน้าเวลาทำงาน"                 # the timetable's วันเด็กรถ switches (app/attendance_truck.py), the other place to set them
+AUTO_FIX = "แก้ได้ที่หน้าเวลาทำงาน"
 
 
-def truck_pending(p: dict, rule: Optional[dict], ctx: dict) -> Optional[list[date]]:
-    """The timetable's suggested truck days of this person not answered yet (app/attendance_truck.open_dates); None when the answers
-    could not be read (schema_v101.sql not run, a failed read): the cell then reads as before."""
+def truck_auto(p: dict, rule: Optional[dict], ctx: dict) -> Optional[dict]:
+    """His เด็กรถ days as the timetable has them (owner, 29 Nov 2026: the days the scans show as rides count by themselves, the owner
+    switches any day on or off -- app/attendance_truck.effective): {days, auto, unchecked, off, whole}; None when they cannot be known
+    here (not สระบุรี's timetable, his attendance month or the switches not read): the cell then reads the box alone, as before."""
     plant = ctx.get("truck_plant")
     person = (ctx.get("attendance") or {}).get(p["id"])
-    if plant is None or not person or p.get("first") is None:
+    if plant is None or not person or p.get("first") is None or p.get("branch") != ATT_BRANCH:
         return None
     from app import attendance_truck                         # it imports this module: taken here, once both are loaded
-    return attendance_truck.open_dates(person, {**(rule or {}), "truck_plant": plant.get(p["id"])}, ctx["month"], (p["first"], p["last"]))
+    return attendance_truck.effective_of(person, {**(rule or {}), "truck_plant": plant.get(p["id"])}, ctx["month"], (p["first"], p["last"]))
 
 
 def truck_marks(rule: Optional[dict], month: str) -> Optional[list[date]]:
@@ -1855,37 +1857,55 @@ def split_dated(dated: list[tuple], truck: dict) -> list[tuple]:
 
 
 def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], first: date, last: date, rate2: float,
-                     pending: Optional[list[date]] = None) -> dict:
+                     auto: Optional[dict] = None) -> dict:
     """The days cell of someone with a second rate whose days no driver splits (owner, 29 Nov 2026: SB-FR034, SB-FR076, SB-FR080 ride
-    with no one driver -- "ต้องแยกวันออกรถ (344)" stayed amber for ever). The owner types his truck-only dates on the rule form
-    (truck_marks): split = {plant, truck}, truck = those of the dates that are counted days of his attendance month (a half day counts
-    its half; a ควบกะ day one truck day, the rest of it plant). A date that is no counted day is named and keeps the cell amber. Not
-    settled yet: the reminder stays, and says where to settle it -- the rule form, or the timetable (owner, 29 Nov 2026: "when i confirm
-    timetable I should be able to see which days they work as เด็กรถ too"), whose suggested days not answered yet (pending,
-    truck_pending) keep the cell amber even once some dates are in."""
+    with no one driver -- "ต้องแยกวันออกรถ (344)" stayed amber for ever). His truck-only dates (marks): split = {plant, truck}, truck =
+    those of the dates that are counted days of his attendance month (a half day counts its half; a ควบกะ day one truck day, the rest of
+    it plant). A date that is no counted day is named and keeps the cell amber; one whose flag is not decided yet says it counts once it is.
+    auto (truck_auto) = the timetable knows his days: marks are its เด็กรถ days -- detected by themselves, switched there -- and the month
+    is always known (none detected, none switched = no truck day). The automatic days are named with where to change them; those the owner
+    has not looked at yet are said (ยังไม่ได้ตรวจ) but never keep the cell amber: the money is the same (owner, 29 Nov 2026). Without auto,
+    the box alone: not typed yet, the reminder stays, and says where to set it."""
     def carry(note: str) -> dict:
         return {**c, "state": "carry" if c["state"] == "ok" else c["state"], "note": " · ".join(x for x in (c["note"], note) if x)}
-    ask = f"น่าจะเป็นวันเด็กรถ {runs(pending)} ยังไม่ได้เลือก" if pending else ""
     if marks is None:
         pick = f" หรือ{TIMETABLE}" if att is not None else ""
-        return carry(" · ".join(x for x in (f"ต้องแยกวันออกรถ ({money(rate2)}) — ใส่วันออกรถได้ที่ {RULE_FORM}{pick}", ask) if x))
+        return carry(f"ต้องแยกวันออกรถ ({money(rate2)}) — ใส่วันออกรถได้ที่ {RULE_FORM}{pick}")
     if att is None:                                           # his days are not the attendance page's: the dates cannot be checked
         return carry(f"เจ้าของใส่วันออกรถ {', '.join(dm(d) for d in marks) or 'ไม่มี'} แต่วันทำงานของคนนี้ไม่ได้มาจากหน้า เวลาทำงาน — ยังแยกไม่ได้")
     good, bad, by_day = owner_truck_map(att, marks, first, last)
     truck = round(sum(by_day.values()), 2)
     split = {"plant": round(att["total"] - truck, 2), "truck": truck}
-    said = (f"ออกรถ {', '.join(dm(d) for d in good)} ({money(rate2)}) ตามที่เจ้าของใส่" if good
-            else "ไม่มีวันออกรถ (เจ้าของยืนยัน)" if not marks else "")
+    counted = set(good)
+    auto_days = [d for d in (_d(x) for x in (auto or {}).get("auto") or []) if d in counted]
+    todo = [d for d in (_d(x) for x in (auto or {}).get("unchecked") or []) if d in counted]
+    picked = auto is not None and not auto.get("whole")       # the timetable's switches, not the box's typed list
+    if auto_days:
+        some = f" ({', '.join(dm(d) for d in auto_days)})" if len(auto_days) < len(good) else ""
+        check = "" if not todo else " (ยังไม่ได้ตรวจ)" if len(todo) == len(auto_days) else f" (ยังไม่ได้ตรวจ {len(todo)} วัน)"
+        said = f"ออกรถ {', '.join(dm(d) for d in good)} ({money(rate2)}) — ตรวจพบอัตโนมัติ {len(auto_days)} วัน{some}{check} {AUTO_FIX}"
+    elif good:
+        said = f"ออกรถ {', '.join(dm(d) for d in good)} ({money(rate2)}) ตามที่เจ้าของ" + ("เลือก" if picked else "ใส่")
+    elif picked and not marks:
+        said = "ไม่มีวันออกรถ" + ("" if (auto or {}).get("off") else f" (ไม่พบวันที่น่าจะเป็นวันเด็กรถ — {AUTO_FIX})")
+    else:
+        said = "ไม่มีวันออกรถ (เจ้าของยืนยัน)" if not marks else ""
+    off = [d for d in (_d(x) for x in (auto or {}).get("off") or []) if d] if picked else []
+    if off:                                                   # found by the scans, switched off by the owner: said, so it is seen
+        said += f" · ตรวจพบ {', '.join(dm(d) for d in off)} แต่เจ้าของปิดไว้ (ไม่ใช่วันเด็กรถ) — {AUTO_FIX}"
     waits = [d for d in bad if d in set(att.get("open") or [])]      # a flagged day not decided yet: it counts once it is (review, 29 Nov 2026)
     lost = [d for d in bad if d not in waits]
     wrong = f"{', '.join(dm(d) for d in lost)} ไม่ใช่วันทำงานที่นับ — ไม่นับเป็นวันออกรถ ต้องตรวจ" if lost else ""
     wait = f"{', '.join(dm(d) for d in waits)} ยังไม่ได้ตัดสินวันนี้ในหน้าเวลาทำงาน — ตัดสินแล้วจึงนับเป็นวันออกรถ" if waits else ""
-    notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong, wait,
-             f"{ask} — {TIMETABLE}" if ask else ""]
-    state = "carry" if (bad or ask) and c["state"] == "ok" else c["state"]
+    notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong, wait]
+    state = "carry" if bad and c["state"] == "ok" else c["state"]
     # split_by: the rule form keeps its วันออกรถ box for a split it made itself -- a เด็กรถ whose driver gives no split this month
     # (route ended, early) lost the box once his dates were saved, a driver's split looking the same (review, 29 Nov 2026)
-    return {**cell(state, c["value"], c["text"], " · ".join(x for x in notes if x)), "split": split, "split_by": "owner"}
+    out = {**cell(state, c["value"], c["text"], " · ".join(x for x in notes if x)), "split": split, "split_by": "owner"}
+    if auto is not None:                                      # the box's hint on the pay page: what the timetable counts by itself
+        out["truck_auto"] = {"days": [x.isoformat() for x in good], "auto": [x.isoformat() for x in auto_days], "unchecked": [x.isoformat() for x in todo],
+                             "whole": bool(auto.get("whole"))}
+    return out
 
 
 def build_person(p: dict, ctx: dict) -> dict:
@@ -2078,8 +2098,9 @@ def build_person(p: dict, ctx: dict) -> dict:
     # checked against the dates: no attendance month is passed for them.
     if rate2 and "split" not in cells["days"]:
         seen = att if att and not helper_waits and not work else None
-        marks = truck_marks(rule, ctx["month"])
-        cells["days"] = owner_truck_cell(cells["days"], seen, marks, first, last, rate2, pending=truck_pending(p, rule, ctx) if seen else None)
+        auto = truck_auto(p, rule, ctx) if seen else None    # สระบุรี's timetable: its เด็กรถ days, detected and switched there
+        marks = [d for d in (_d(x) for x in auto["days"]) if d] if auto is not None else truck_marks(rule, ctx["month"])
+        cells["days"] = owner_truck_cell(cells["days"], seen, marks, first, last, rate2, auto=auto)
         if "split" in cells["days"] and dated is not None:   # the owner's dates are paid at rate2
             dated = split_dated(dated, owner_truck_map(seen, marks, first, last)[2])
 
@@ -2245,7 +2266,7 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
             add("days", {"to": "attendance", "emp": pid})
         if rule.get("rides_with"):
             add("days", {"to": "driver-days", "emp": rule["rides_with"], "say": "ของคนขับ"}, rules)
-    if rule.get("rate2"):                                    # his truck days: the rule form, or the timetable's suggestions
+    if rule.get("rate2"):                                    # his truck days: the rule form, or the timetable's switches
         add("days", rules, {"to": "attendance", "emp": pid} if p.get("branch") == ATT_BRANCH and not route else None)
     add("fuel", {"to": "cash-fuel"}, {"to": "accounts-in", "say": "บัตรน้ำมัน"})
     for key in ("ot", "trip"):
@@ -2917,8 +2938,11 @@ def build(src: dict, month: str, today: date) -> dict:
            "attendance": ({} if "attendance_reviews" not in src else None if src.get("attendance_reviews") is None or src.get("punches") is None
                           else attendance_month(month, employees, src["punches"], src["attendance_reviews"])),
            "att_open": {}, "att_used": set(),
-           # the timetable's ไม่ใช่วันเด็กรถ answers by person (None = not read: the วันออกรถ cell reads as before, truck_pending)
-           "truck_plant": ({r["employee_id"]: r.get("truck_plant") for r in src["truck_plant"]} if isinstance(src.get("truck_plant"), list) else None),
+           # the timetable's เด็กรถ switches by person (truck_auto): no column yet (schema_v101.sql) = every month typed in the box is the
+           # box's (as attendance_truck.box_only); None = not read: the วันออกรถ cell reads the box alone
+           "truck_plant": ({r["employee_id"]: r.get("truck_plant") for r in src["truck_plant"]} if isinstance(src.get("truck_plant"), list)
+                           else {pid: ({m: {"no": [], "box": True} for m in r["truck_days"]} if isinstance(r.get("truck_days"), dict) else None)
+                                 for pid, r in rules.items() if r} if src.get("truck_plant") == ABSENT else None),
            "hold_ids": {p["id"] for p in people if not p["left_before"] and held(p.get("branch"))}}
     # สะสมยกมา of everyone on the list: one figure for the page, the savings cap and a leaver's คืนสะสม (payroll_money.savings_bf)
     ctx["save_bf"] = {p["id"]: pm.savings_bf(month, closed_lines.get(p["id"], []), tail.get(p["id"], []), p, failed=ctx["tail_failed"] or ctx["prev_failed"])
@@ -3198,8 +3222,8 @@ def _read(month: str) -> dict:
         ("closings", "สถานะส่งออกเงินเดือน", closing_rows("pay_closings", {"select": SELECTS["pay_closings"], "order": "month.asc"})),
         ("closing_lines", "สถานะส่งออกเงินเดือน", closing_rows("pay_closing_lines", {"select": SELECTS["pay_closing_lines"], "month": f"lt.{month}",
                                                                            "order": "month.asc,employee_id.asc"})),
-        # the owner's ไม่ใช่วันเด็กรถ answers on the timetable (schema_v101.sql, app/attendance_truck.py): no column yet = ABSENT, the
-        # วันออกรถ cell then reads as before
+        # the owner's เด็กรถ switches on the timetable (schema_v101.sql, app/attendance_truck.py): no column yet = ABSENT, the
+        # months typed in the box are then the box's
         ("truck_plant", "วันเด็กรถ (หน้าเวลาทำงาน)", truck_plant_rows),
     ]
 

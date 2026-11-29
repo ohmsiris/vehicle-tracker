@@ -1,30 +1,39 @@
 """
 วันเด็กรถ on the timetable (เวลาทำงาน, #attendance) -- owner, 29 Nov 2026: "when i confirm timetable I should be able to see which days they
-work as เด็กรถ too, if it isnt a full day you should suggest possible เด็กรถ days too so i can decide straight away".
+work as เด็กรถ too, if it isnt a full day you should suggest possible เด็กรถ days too so i can decide straight away"; then, the same day,
+ONE system instead of suggestions to tap: "you auto click 'เป็นเด็กรถ' for me when detecting. But the button should be an off switch for me
+in that case instead"; and "when warning ที่ต้องตัดสิน can you mark วันเป็นเด็กรถ as ต้องตัดสิน too so im aware".
 
 A production worker with a second daily rate (employee_pay_rules.rate2, 390 / 344) at สระบุรี (the branch whose days come from this page,
 payroll.ATT_BRANCH) is paid the second rate for a day he only rode a route truck out and back. The pay page (app/payroll.py) splits his
 days two ways, and this page shows the very same split, over his own days of the period (start_date / a leaver's end_date):
   driver  he rides with one route driver (rides_with): his truck-only days are worked out from the driver's own days (payroll.truck_dates),
           read-only here ("ตามวันที่คนขับออกรถ").
-  owner   anyone else: the owner names the dates -- employee_pay_rules.truck_days {"YYYY-MM": ["YYYY-MM-DD", ...]}, the field the pay page's
-          rule box "วันออกรถ (344) งวดนี้" writes. A month written there is settled (an empty list = settled with none).
+  owner   anyone else: the days the scans show as a ride (candidates, detected) are เด็กรถ days by themselves, and the owner switches any
+          day on or off.
 
-For the owner kind this page suggests the days that look like a ride (candidates, pure): a counted day whose first scan is EARLY_MINUTES
-or more before his usual start (the trucks leave at 04:00 - 06:00; 2 - 4/11/2026 ลามิน 05:36 against about 07:51 = 2:15, 25/11/2026 แทะมิน 04:29
-against 07:50), or a complete day at least SHORT_MINUTES short of his shift that started about on time (out and back is 8 - 9 hours of a
-12-hour shift; a late start or a night shift is not a ride). His usual start is the middle start of his own complete days in the WINDOW_DAYS
-before the day, and again in those after it -- the days just outside the period count too (attendance.build_month edge_starts): an early
-start must be early against both (one side alone where only one has enough days) -- not against the whole month: เชน (SB-FR080) moved to a
-04:30 - 06:00 start from 13/11/2026, so the days after the change are not early against the days that follow them.
+Detected (candidates, pure): a counted day whose first scan is EARLY_MINUTES or more before his usual start (the trucks leave at 04:00 -
+06:00; 2 - 4/11/2026 ลามิน 05:36 against about 07:51 = 2:15, 25/11/2026 แทะมิน 04:29 against 07:50), or a complete day at least SHORT_MINUTES
+short of his shift that started about on time (out and back is 8 - 9 hours of a 12-hour shift; a late start or a night shift is not a ride).
+His usual start is the middle start of his own complete days in the WINDOW_DAYS before the day, and again in those after it -- the days
+just outside the period count too (attendance.build_month edge_starts): an early start must be early against both (one side alone where
+only one has enough days) -- not against the whole month: เชน (SB-FR080) moved to a 04:30 - 06:00 start from 13/11/2026, so the days after
+the change are not early against the days that follow them.
 
-The owner answers each suggestion: ใช่ adds the date to truck_days[month]; ไม่ใช่ records a plant day in employee_pay_rules.truck_plant
-(schema_v101.sql) so it is not asked again:  {"YYYY-MM": {"no": ["YYYY-MM-DD", ...], "box": true}}  -- "no" the dates he said are plant
-days, "box" he settled the month in the pay page's box, where what he typed is the whole list (every other day is a plant day). The two
-are kept apart, so typing in the box and clearing it again never loses an answer given here. When no suggestion is left open the month is
-written as settled (truck_days[month], possibly []). The pay page keeps the cell amber while a suggestion is open (payroll.truck_pending).
+The month's เด็กรถ days (effective, pure) = (detected - the owner's "no") | the owner's "yes", where
+  yes  employee_pay_rules.truck_days {"YYYY-MM": ["YYYY-MM-DD", ...]} -- the days he switched on, or confirmed (ถูกแล้ว);
+  no   employee_pay_rules.truck_plant {"YYYY-MM": {"no": ["YYYY-MM-DD", ...], "box": true}} (schema_v101.sql) -- the detected days he
+       switched off;
+unless the pay page's box "วันออกรถ (344) งวดนี้" settled the month (truck_plant[month].box with truck_days[month] typed there): then
+what is typed is the whole list, as before. A month is never "unsettled" any more: no detection and no switch = no เด็กรถ day.
+A detected day he has not looked at (on by itself, not in "yes") is "รอตรวจ": counted among the timetable's ค้างตัดสิน so he sees it, paid
+at the second rate all the same, and never a blocker on the pay page (its note says ยังไม่ได้ตรวจ). Writing a switch (apply, pure):
+  on   the date into "yes", out of "no" (a detected day switched back on is then checked, not รอตรวจ again);
+  off  the date out of "yes"; into "no" only when it is detected (a day he only switched on goes back to nothing stored);
+  ถูกแล้ว / confirm  the detected days still รอตรวจ into "yes" (one date, or all of his) -- never the attendance flag's own decision.
+truck_days[month] is dropped when "yes" is empty outside the box, so the pay page's box shows only what was typed or switched on.
 Saving: the owner only, like the pay rule (PUT /api/payroll/truck-day/<employee id>, app/main.py); any pay month can be changed (nothing locks); the
-write is made only on the rule as it was read (its updated_at), so two quick answers never lose one.
+write is made only on the rule as it was read (its updated_at), so two quick taps never lose one.
 """
 from __future__ import annotations
 
@@ -47,7 +56,7 @@ LATE_OK = 30                 # ... that started no later than this after his usu
 WINDOW_DAYS = 10             # his usual start: the middle start of his complete days this many days before the day, and after it ...
 MIN_SIDE = 3                 # ... a side with at least this many of them counts; with neither, the whole month's
 TRIES = 3                    # a rule changed between the read and the write is read again this many times (answer)
-NEED_V101 = "ฐานข้อมูลยังไม่มีช่องเก็บคำตอบ “ไม่ใช่วันเด็กรถ” — ต้องรัน schema_v101.sql ก่อน"
+NEED_V101 = "ฐานข้อมูลยังไม่มีช่องเก็บวันที่ปิดเด็กรถ — ต้องรัน schema_v101.sql ก่อน"
 RULE_COLS = "employee_id,pay_group,rate2,rides_with,route_until,truck_days,updated_at"
 
 
@@ -115,10 +124,10 @@ def candidates(person: dict, span: Optional[tuple[date, date]] = None) -> list[d
     return out
 
 
-# --------------------------------------------------------------------------------------------- the answers (pure)
+# --------------------------------------------------------------------------------------------- the owner's switches (pure)
 def plant_of(rule: Optional[dict], month: str) -> tuple[set[str], bool]:
-    """(the dates the owner said ไม่ใช่ to, whether the pay page's box settled the month) from employee_pay_rules.truck_plant. Reads
-    {"no": [...], "box": true}; an older list (only "no") or "all" (only "box") too."""
+    """(the detected dates the owner switched off, whether the pay page's box marked the month) from employee_pay_rules.truck_plant.
+    Reads {"no": [...], "box": true}; an older list (only "no") or "all" (only "box") too."""
     raw = (rule or {}).get("truck_plant")
     v = raw.get(month) if isinstance(raw, dict) else None
     if v == "all":
@@ -132,13 +141,13 @@ def plant_of(rule: Optional[dict], month: str) -> tuple[set[str], bool]:
 
 
 def plant_value(no: set[str], box: bool) -> dict:
-    """What truck_plant[month] holds: kept even when empty -- the month was answered on this page or in the box (schema_v101.sql's fill
-    of the months typed before it was run looks for rows never answered)."""
+    """What truck_plant[month] holds: kept even when empty -- the month was written on this page or in the box (schema_v101.sql's fill
+    of the months typed before it was run looks for rows never written)."""
     return {"no": sorted(no), **({"box": True} if box else {})}
 
 
 def with_box(rule: dict, month: str, on: bool) -> dict:
-    """truck_plant after the pay page's box set (on) or forgot a month: only the box mark changes, the answers given here stay."""
+    """truck_plant after the pay page's box set (on) or forgot a month: only the box mark changes, the switches made here stay."""
     raw = rule.get("truck_plant")
     months = dict(raw) if isinstance(raw, dict) else {}
     no, _box = plant_of(rule, month)
@@ -147,26 +156,35 @@ def with_box(rule: dict, month: str, on: bool) -> dict:
 
 
 def box_only(rule: dict) -> dict:
-    """A database without schema_v101.sql: every month the box settled reads as settled in the box (nothing else can be answered then)."""
+    """A database without schema_v101.sql: every month the box set reads as settled in the box (nothing can be switched off then)."""
     td = rule.get("truck_days")
     return {**rule, "truck_plant": {m: {"no": [], "box": True} for m in td} if isinstance(td, dict) else None}
 
 
-def answers(rule: Optional[dict], month: str, dates: list[str]) -> dict[str, Optional[str]]:
-    """{date: "truck" | "plant" | None} for the suggested dates: the owner's dates in truck_days, his ไม่ใช่ in truck_plant; the box
-    settling the month makes every date he did not type a plant day. Pure."""
-    marks = payroll.truck_marks(rule, month)
-    yes = {d.isoformat() for d in marks or []}
+def marks(rule: Optional[dict], month: str) -> tuple[set[str], set[str], bool]:
+    """(yes: the dates in truck_days[month], no: the dates switched off, box: the month settled in the pay page's box -- its mark AND
+    the month typed there). Pure."""
+    td = (rule or {}).get("truck_days")
+    has = isinstance(td, dict) and month in td
+    yes = {str(x)[:10] for x in td[month]} if has and isinstance(td[month], list) else set()
     no, box = plant_of(rule, month)
-    return {x: "truck" if x in yes else "plant" if x in no or (box and marks is not None) else None for x in dates}
+    return yes, no, box and has
 
 
-def open_dates(person: Optional[dict], rule: Optional[dict], month: str, span: Optional[tuple[date, date]] = None) -> list[date]:
-    """The suggested days not answered yet (the pay page keeps the cell amber while there are any). Pure."""
-    if not person:
-        return []
-    got = answers(rule, month, [c["date"] for c in candidates(person, span)])
-    return sorted(date.fromisoformat(x) for x, a in got.items() if a is None)
+def effective(detected, rule: Optional[dict], month: str) -> dict:
+    """The month's เด็กรถ days of an owner-kind person from the dates the scans show as rides (detected) and his switches (pure):
+    {days: every เด็กรถ date, auto: those that are detected (outside the box), unchecked: the auto ones he has not looked at yet (not
+    in yes: รอตรวจ), off: the detected dates that are not เด็กรถ days, whole: the box settled the month}. Sorted ISO dates."""
+    det = sorted(set(detected))
+    yes, no, box = marks(rule, month)
+    days = set(yes) if box else (set(det) - no) | yes
+    return {"days": sorted(days), "auto": [] if box else [d for d in det if d in days],
+            "unchecked": [] if box else [d for d in det if d in days and d not in yes], "off": [d for d in det if d not in days], "whole": box}
+
+
+def effective_of(person: Optional[dict], rule: Optional[dict], month: str, span: Optional[tuple[date, date]] = None) -> dict:
+    """effective() over one attendance person's detected days (candidates). Pure."""
+    return effective([c["date"] for c in candidates(person, span)] if person else [], rule, month)
 
 
 def span_of(month: str, emp: Optional[dict]) -> tuple[date, date]:
@@ -179,35 +197,36 @@ def span_of(month: str, emp: Optional[dict]) -> tuple[date, date]:
 
 
 def block(person: dict, rule: dict, month: str, driver: Optional[dict] = None, span: Optional[tuple[date, date]] = None) -> dict:
-    """What the timetable shows of one second-rate person for the month (pure): {rate2, source driver|owner, driver, days [truck dates],
-    not_counted [owner's dates that are no counted day], undecided [owner's dates whose flag is not decided yet: they count once it is],
-    truck, plant, settled, whole, candidates [+ answer], open, waiting}."""
+    """What the timetable shows of one second-rate person for the month (pure): {rate2, source driver|owner, driver, days [เด็กรถ dates],
+    auto [detected, on], unchecked [auto, รอตรวจ], off [detected, off], not_counted [his dates that are no counted day], undecided [his
+    dates whose flag is not decided yet: they count once it is], truck, plant, whole, candidates [+ state auto|checked|off], open (=
+    unchecked), waiting}."""
     first, last = span or attendance.month_range(month)
     att = payroll.count_attendance(person, first, last) or {"total": 0.0, "days": [], "open": []}
     rate2 = payroll._f(rule.get("rate2"))
     if driver and not driver.get("early"):
         dated = payroll.truck_dates(att, driver, first, last)
         truck = round(sum(w for _d, w in dated), 2)
-        return {"rate2": rate2, "source": "driver", "driver": driver.get("who") or "", "days": [d.isoformat() for d, _w in dated], "not_counted": [],
-                "undecided": [], "truck": truck, "plant": round(att["total"] - truck, 2), "settled": True, "whole": False, "candidates": [], "open": 0,
-                "waiting": len(att["open"])}
-    marks = payroll.truck_marks(rule, month)
-    good, bad, by_day = payroll.owner_truck_map(att, marks or [], first, last)
+        return {"rate2": rate2, "source": "driver", "driver": driver.get("who") or "", "days": [d.isoformat() for d, _w in dated], "auto": [],
+                "unchecked": [], "off": [], "not_counted": [], "undecided": [], "truck": truck, "plant": round(att["total"] - truck, 2), "whole": False,
+                "candidates": [], "open": 0, "waiting": len(att["open"])}
+    cands = candidates(person, (first, last))
+    eff = effective([c["date"] for c in cands], rule, month)
+    on, todo = set(eff["days"]), set(eff["unchecked"])
+    good, bad, by_day = payroll.owner_truck_map(att, [date.fromisoformat(x) for x in eff["days"]], first, last)
     waits = set(att["open"])
     truck = round(sum(by_day.values()), 2)
-    cands = candidates(person, (first, last))
-    got = answers(rule, month, [c["date"] for c in cands])
-    cands = [{**c, "answer": got[c["date"]]} for c in cands]
-    left = sum(1 for c in cands if c["answer"] is None)
-    return {"rate2": rate2, "source": "owner", "driver": "", "days": [d.isoformat() for d in marks or []],
+    cands = [{**c, "state": "off" if c["date"] not in on else "auto" if c["date"] in todo else "checked"} for c in cands]
+    return {"rate2": rate2, "source": "owner", "driver": "", "days": eff["days"], "auto": eff["auto"], "unchecked": eff["unchecked"], "off": eff["off"],
             "not_counted": [d.isoformat() for d in bad if d not in waits], "undecided": [d.isoformat() for d in bad if d in waits],
-            "truck": truck, "plant": round(att["total"] - truck, 2), "settled": marks is not None and not left, "whole": plant_of(rule, month)[1],
-            "candidates": cands, "open": left, "waiting": len(att["open"])}
+            "truck": truck, "plant": round(att["total"] - truck, 2), "whole": eff["whole"], "candidates": cands, "open": len(eff["unchecked"]),
+            "waiting": len(att["open"])}
 
 
 def held_dates(t: dict) -> set[str]:
-    """The days of a block that must not take the timetable's bulk "half a day" suggestion: a truck day, or one that may be (open)."""
-    return set(t["days"]) | {c["date"] for c in t["candidates"] if c["answer"] != "plant"}
+    """The days of a block that must not take the timetable's bulk "half a day" suggestion: its เด็กรถ days (a whole day at the second
+    rate) -- a detected day switched off is a plant day like any other."""
+    return set(t["days"])
 
 
 # --------------------------------------------------------------------------------------------- reading
@@ -261,10 +280,10 @@ def _mine(p: dict, rule: Optional[dict]) -> bool:
 
 
 def annotate(out: dict, today: date, can_decide: bool) -> dict:
-    """The timetable's month (attendance.get_month) with p["truck"] on everyone with a second rate, the open suggestions counted
-    (totals.truck_open: only where this viewer can answer them) and whether he may. His truck days and the days that may be ones lose
-    the bulk "half a day" suggestion (a truck day is a whole day at the second rate). A failure here never blanks the timetable: it is said
-    instead. edge_starts (build_month's days around the period) is used here and not sent."""
+    """The timetable's month (attendance.get_month) with p["truck"] on everyone with a second rate, the automatic เด็กรถ days not
+    checked yet counted (totals.truck_open, shown among ค้างตัดสิน: only where this viewer can switch them) and whether he may. His เด็กรถ
+    days lose the bulk "half a day" suggestion (a เด็กรถ day is a whole day at the second rate). A failure here never blanks the timetable:
+    it is said instead. edge_starts (build_month's days around the period) is used here and not sent."""
     out["truck_can_decide"] = bool(can_decide)
     try:
         if not out.get("ready") or not out.get("people"):
@@ -346,27 +365,28 @@ def person_block(employee_id: str, month: str, today: date) -> dict:
     return {"employee_id": eid, "truck": block(person, rule, month, driver, span_of(month, emp))}
 
 
-# --------------------------------------------------------------------------------------------- the owner's answer
+# --------------------------------------------------------------------------------------------- the owner's switch
 class TruckError(payroll.PayrollError):
     """Refused, with a message shown as it is (400)."""
 
 
 class TruckConflict(payroll.PayrollConflict):
-    """The rule kept changing while the answer was written (409)."""
+    """The rule kept changing while the switch was written (409)."""
 
 
 def clean(data: Any) -> dict:
-    """{month, date, truck: true|false} or {month, settle: true}. Pure."""
+    """{month, date, truck: true|false} (the switch on / off; ถูกแล้ว is truck true on an automatic day) or {month, confirm: true} (every
+    automatic day of his still รอตรวจ is right). Pure."""
     if not isinstance(data, dict):
         raise TruckError("ไม่มีอะไรให้บันทึก")
     try:
         month = payroll.parse_month(data.get("month"))
     except payroll.PayrollError:
         raise TruckError("งวดไม่ถูกต้อง")
-    if data.get("settle") is True:
-        return {"month": month, "settle": True}
+    if data.get("confirm") is True:
+        return {"month": month, "confirm": True}
     if not isinstance(data.get("truck"), bool):
-        raise TruckError("เลือก ใช่ เด็กรถ / ไม่ใช่")
+        raise TruckError("เลือก เปิด / ปิด เด็กรถ")
     day = payroll._d(data.get("date"))
     start, end = period_bounds(month)
     if not day or not start <= day <= end or len(str(data.get("date"))) != 10:
@@ -374,43 +394,43 @@ def clean(data: Any) -> dict:
     return {"month": month, "date": day.isoformat(), "truck": data["truck"]}
 
 
-def apply(rule: dict, values: dict, open_after) -> dict:
-    """The new {truck_days, truck_plant} of a rule after one answer (pure). open_after(rule) -> the suggestions still open with the new
-    answers: none left = the month is settled (truck_days[month] written, possibly [])."""
+def apply(rule: dict, values: dict, detected) -> dict:
+    """The new {truck_days, truck_plant} of a rule after one switch (pure); detected = the dates the scans show as rides this month.
+      on       into yes, out of no;
+      off      out of yes, into no only if detected (a day only switched on by hand goes back to nothing stored);
+      confirm  the automatic days still รอตรวจ into yes.
+    Outside the pay page's box, truck_days[month] is dropped once yes is empty; in the box it stays (possibly []: the whole list).
+    truck_plant[month] is always written (schema_v101.sql's fill looks for rows never written)."""
     month = values["month"]
+    det = set(detected)
     td = dict(rule["truck_days"]) if isinstance(rule.get("truck_days"), dict) else {}
     tp = dict(rule["truck_plant"]) if isinstance(rule.get("truck_plant"), dict) else {}
-    yes = set(td.get(month) or []) if isinstance(td.get(month), list) else set()
-    no, box = plant_of(rule, month)
-    if values.get("settle"):
-        for x in open_after({**rule, "truck_days": {**td, month: sorted(yes)}}):     # what is still open is a plant day
-            no.add(x.isoformat())
+    yes, no, box = marks(rule, month)
+    mark = plant_of(rule, month)[1]                           # the box's own mark, kept as it is
+    if values.get("confirm"):
+        yes |= set(effective(det, rule, month)["unchecked"])
+    elif values["truck"]:
+        yes.add(values["date"])
+        no.discard(values["date"])
+    else:
+        yes.discard(values["date"])
+        if values["date"] in det:
+            no.add(values["date"])
+    if yes or box:
         td[month] = sorted(yes)
     else:
-        day = values["date"]
-        if values["truck"]:
-            yes.add(day)
-            no.discard(day)
-        else:
-            yes.discard(day)
-            no.add(day)
-        if values["truck"] or month in td:
-            td[month] = sorted(yes)
-    tp[month] = plant_value(no, box)
-    new = {**rule, "truck_days": td or None, "truck_plant": tp}
-    if month not in td and not open_after(new):              # every suggestion answered: settled
-        td[month] = sorted(yes)
-        new["truck_days"] = td
-    return new
+        td.pop(month, None)
+    tp[month] = plant_value(no, mark)
+    return {**rule, "truck_days": td or None, "truck_plant": tp}
 
 
 def answer(employee_id: str, data: Any, today: date) -> dict:
-    """PUT /api/payroll/truck-day/<employee id>: the owner's ใช่ / ไม่ใช่ on one day (or "settle": the rest are plant days) -> the
-    person's truck block as it is now."""
+    """PUT /api/payroll/truck-day/<employee id>: the owner's switch on one day (on / off / ถูกแล้ว), or "confirm": all his automatic days
+    are right -> the person's truck block as it is now. The attendance flag of the day is never decided here."""
     eid = _uuid(employee_id)
     values = clean(data)
     month = values["month"]
-    person, emp = None, None
+    person, emp, detected = None, None, set()
     for _try in range(TRIES):
         rules, has_plant = _rules([eid])
         if not has_plant:
@@ -427,8 +447,8 @@ def answer(employee_id: str, data: Any, today: date) -> dict:
             driver = _drivers([rule], month, today).get(rule.get("rides_with")) if rule.get("rides_with") else None
             if driver and not driver.get("early"):
                 raise TruckError(f"วันเด็กรถของคนนี้คิดตามวันที่คนขับออกรถ ({driver['who']}) — แก้ที่นี่ไม่ได้")
-        span = span_of(month, emp)
-        new = apply(rule, values, lambda r: open_dates(person, r, month, span))
+            detected = {c["date"] for c in candidates(person, span_of(month, emp))}
+        new = apply(rule, values, detected)
         change = {k: new.get(k) for k in ("truck_days", "truck_plant") if new.get(k) != rule.get(k)}
         if not change:
             break
@@ -439,4 +459,4 @@ def answer(employee_id: str, data: Any, today: date) -> dict:
             break
     else:
         raise TruckConflict("วันเด็กรถของคนนี้ถูกแก้พร้อมกันจากที่อื่น — โหลดหน้าใหม่แล้วลองอีกครั้ง")
-    return {"employee_id": eid, "truck": block(person, new, month, None, span)}
+    return {"employee_id": eid, "truck": block(person, new, month, None, span_of(month, emp))}
