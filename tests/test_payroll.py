@@ -2093,3 +2093,27 @@ def test_the_handwritten_columns_come_from_the_signed_copy_when_it_is_in():
     assert [r["common"] for r in with_signed["deduct"]["E1"]] == [350] and with_signed["by_person"]["E1"][0]["amount"] == 3000
     alone = pw.advance_view([mid], emp)                                       # no signed copy yet: the mid-month rows stand
     assert [r["common"] for r in alone["deduct"]["E1"]] == [0]
+
+
+def test_the_days_after_a_route_ended_follow_the_attendance_page():
+    """SB-PD011 (owner, 29 Nov 2026): his route ended 17/11, หน้าโรง after it. At สระบุรี those days come from the attendance page,
+    decided like everyone else's: a day waiting there keeps him amber, every day decided clears him."""
+    special = {N(11, 18): ("12:00",), N(11, 21): None, N(11, 23): None, N(11, 24): ("12:00",)}       # two single scans, two days off
+    s = route_src(drove("D1", START, date(2026, 11, 17)), punches=scans_of("D1", special),
+                  attendance_reviews=[decided("D1", N(11, 24), "unpaid")])
+    s["rules"][0].update(route_until="2026-11-17")
+    s["rates"] = [rate("D1", 400, since="2026-11-18"), rate("D1", 350)]
+    out = pw.build(s, MONTH, TODAY)
+    p = one(out, "D1")
+    c = p["cells"]["days"]
+    # 23 route days + 18/11-25/11: 19, 20, 22, 25 complete (4), 24 ไม่จ่าย (0), 18 a single scan nobody decided yet
+    assert (c["state"], c["value"], c["text"]) == ("carry", 27, "27 วัน")
+    assert c["note"] == ("ขับรถสาย 23 วัน · 18/11-25/11 ทำงานอื่น 4 วัน (ตามเวลาทำงาน: ครบกะ 4 · ไม่จ่าย 1 (นับ 0))"
+                         " · เวลาทำงาน: รอตัดสิน 1 วัน (18/11) ยังไม่นับ")
+    assert {"to": "attendance", "emp": "D1"} in p["go"]["days"]
+    assert "18/11" in file(out, "attendance_review")["summary"]
+    # decided: cleared; the ไม่จ่าย after the route is taken off, so it is not said again as "not from that page"
+    s["attendance_reviews"].append(decided("D1", N(11, 18), "approve"))
+    c = one(pw.build(s, MONTH, TODAY), "D1")["cells"]["days"]
+    assert (c["state"], c["value"]) == ("ok", 28)
+    assert "ต้องตรวจ" not in c["note"]

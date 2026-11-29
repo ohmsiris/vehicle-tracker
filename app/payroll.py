@@ -1747,6 +1747,7 @@ def build_person(p: dict, ctx: dict) -> dict:
                         "go": {"refund": [{"to": "employee", "emp": p["id"], "part": "pay"}]}}, cells)
     first, last = p["first"], p["last"]
     att = None                                               # his เวลาทำงาน days, when they are what his days come from
+    att_after = None                                         # a route that ended: the page gives his days after this one
     own, prev = sheet_rows(p, ctx)                           # HQ's sheet of this very month (HQ already paid it), else the latest one before
     ref = own or prev
     parts, deds = (ref or {}).get("parts") or {}, (ref or {}).get("deductions") or {}
@@ -1797,15 +1798,28 @@ def build_person(p: dict, ctx: dict) -> dict:
             after = [until + timedelta(days=i) for i in range(1, (last - until).days + 1)]
             seen = sorted(d for d in scans if d > until)
             span = f"{dm(after[0])}-{dm(after[-1])}" if len(after) > 1 else dm(after[0])
-            if seen:
+            person = (ctx.get("attendance") or {}).get(p["id"]) if p.get("branch") == ATT_BRANCH else None
+            # สระบุรี: the days after the route come from the attendance page, decided like everyone else's (owner, 29 Nov 2026)
+            post = count_attendance(person, until + timedelta(days=1), last) if person else None
+            if post:
+                att_after = until
+                ctx["att_used"].add(p["id"])
+                if post["open"]:
+                    state = "carry" if state == "ok" else state
+                    ctx["att_open"][p["id"]] = post["open"]
+                notes += [f"ขับรถสาย {worked} วัน", f"{span} ทำงานอื่น {num(post['total'])} วัน ({attendance_words(post)})"]
+                if post["open"]:
+                    notes.append(open_words(post["open"]) + " ยังไม่นับ")
+                worked = worked + post["total"]
+            elif seen:
                 state = "carry" if state == "ok" else state
                 notes += [f"ขับรถสาย {worked} วัน", f"{span} ทำงานอื่น: มีสแกน {len(seen)} วัน ยังไม่ได้สรุป"]
                 worked += len(seen)
             else:
                 state = "miss"
                 notes.append(f"{span} ทำงานอื่น ยังไม่มีข้อมูลวันทำงาน")
-        cells["days"] = cell(state, worked, f"{worked} วัน", " · ".join(notes))
-        gap = f"ยังขาด {len(rc['missing'])} วัน" if rc["missing"] else ""
+        cells["days"] = cell(state, worked, f"{num(worked)} วัน", " · ".join(notes))
+        gap =f"ยังขาด {len(rc['missing'])} วัน" if rc["missing"] else ""
         split = p["id"] in ctx["split"]
         sold = rc["lod"] if split else rc["money"]
         # his sales and ซอง are of his own days only; the fuel of a day someone else drove is free (owner, 28 Nov 2026): fuel_cell
@@ -1881,7 +1895,9 @@ def build_person(p: dict, ctx: dict) -> dict:
     # work record, ...): its fines are still his (below); a ไม่จ่าย / ครึ่งวัน there is not taken off those days -- said, amber
     seen_att = att if att is not None else attendance_days(p, ctx)
     if att is None and seen_att and cells["days"]["state"] != "na":
-        skipped = [(label, [x["day"] for x in seen_att["days"] if x["kind"] == k]) for k, label in (("unpaid", "ไม่จ่าย"), ("half", "ครึ่งวัน"))]
+        # a route driver whose days after the route came from the page (above): only his route days are from elsewhere
+        skipped = [(label, [x["day"] for x in seen_att["days"] if x["kind"] == k and (att_after is None or x["day"] <= att_after)])
+                   for k, label in (("unpaid", "ไม่จ่าย"), ("half", "ครึ่งวัน"))]
         skipped = [(label, ds) for label, ds in skipped if ds]
         if skipped:
             c = cells["days"]
@@ -2007,6 +2023,8 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
     if route:
         for key in ("days", "sales", "bags"):
             add(key, {"to": "driver-days", "emp": pid})
+        if att_used:                                         # his days after the route ended: the attendance page
+            add("days", {"to": "attendance", "emp": pid})
     else:
         if work:
             add("days", *check_refs([work], "บันทึกการทำงาน"))
