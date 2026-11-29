@@ -2332,6 +2332,10 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
     rules = {"to": "rules"}
     pay = {"to": "employee", "emp": pid, "part": "pay"}
     drop = {"to": "accounts-in"}
+    # แก่งคอย: his days, OT and ค่าเที่ยว are fixed on the work table -- his own row, or (not on it) the table's pages to find him on
+    # (review, 29 Nov 2026: a person missing from it had no link at all)
+    kk = p.get("branch") in WORK_BRANCHES
+    table = check_refs([work], "บันทึกการทำงาน") if work else check_refs(list((ctx.get("work") or {}).values()), "บันทึกการทำงาน") if kk else []
     add("group", rules)
     add("sso", rules, pay if hq and rule.get("sso") is None else None)
     add("rate", {"to": "employee", "emp": pid, "part": "rates"}, rules if rule.get("rate2") else None)
@@ -2340,10 +2344,11 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
             add(key, {"to": "driver-days", "emp": pid})
         if att_used:                                         # his days after the route ended: the attendance page
             add("days", {"to": "attendance", "emp": pid})
+        if kk:
+            add("days", *table)
     else:
-        if work:
-            add("days", *check_refs([work], "บันทึกการทำงาน"))
-        if att_used or (ctx["scans"].get(pid) and p.get("branch") not in WORK_BRANCHES):
+        add("days", *table)
+        if att_used or (ctx["scans"].get(pid) and not kk):
             add("days", {"to": "attendance", "emp": pid})
         if rule.get("rides_with"):
             add("days", {"to": "driver-days", "emp": rule["rides_with"], "say": "ของคนขับ"}, rules)
@@ -2351,7 +2356,7 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
         add("days", rules, {"to": "attendance", "emp": pid} if p.get("branch") == ATT_BRANCH and not route else None)
     add("fuel", {"to": "cash-fuel"}, {"to": "accounts-in", "say": "บัตรน้ำมัน"})
     for key in ("ot", "trip"):
-        add(key, *(check_refs([work], "บันทึกการทำงาน") if work else [drop]))
+        add(key, *(table or [drop]))
     lines = ctx["advance"]["by_person"].get(pid) or []
     add("advance", *(check_refs(lines, "ใบเบิกกลางเดือน") or [drop, pay if hq else None]))
     rows = (dv or {}).get("rows") or []
@@ -2436,12 +2441,16 @@ def work_bonus(w: Optional[dict]) -> Optional[dict]:
     return {"give": give, "say": note, "state": state, "where": f"{w.get('short')} หน้า {w.get('page')}"}
 
 
+WORK_OVER_OK = 2                                   # days over the period a work table may write and stay final (HQ paid 1 over)
+
+
 def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Optional[dict] = None) -> None:
     """The work record's days, OT and ค่าเที่ยว into a แก่งคอย person's cells. ok when read with confidence and it checks out; carry
     (to be looked at) when the reader was unsure, two files or two rows disagree, the name on the paper is not his, the trip table
     could not be compared or says another amount, or a driver's ค่าเที่ยว cell is blank; miss when the days cannot be right (below 0,
-    more than twice the period). More days than the period has is how HQ pays แก่งคอย (a day off worked: 31 days in the 30-day 10/2026 to
-    SB-KK043, KK051, KK052, KK054; 32 in the 31-day 09/2026 to KK028, KK065): said, not a doubt."""
+    more than twice the period). A day or two more than the period has is how HQ pays แก่งคอย (a day off worked: 31 days in the 30-day
+    10/2026 to SB-KK043, KK051, KK052, KK054; 32 in the 31-day 09/2026 to KK028, KK065): said, not a doubt; more than WORK_OVER_OK over
+    is carry (review, 29 Nov 2026)."""
     said = f"ตามบันทึกการทำงาน ({w['short']} หน้า {w['page']})"
     other = bool(p and w.get("name") and not same_person(w["name"], p.get("full_name"), p.get("nickname")))
     doubt = [x for x in ("อ่านไม่ชัด ดูกระดาษ" if w["unsure"] else "", f"ไม่ตรง: {w['clash']}" if w["clash"] else "",
@@ -2452,9 +2461,11 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
         days = w["days"]
         bad = days > 2 * can or days < 0
         over = not bad and days > can
-        extra = [f"เกิน {can} วันของงวด"] if bad else [f"มากกว่า {can} วันของงวด (ทำงานวันหยุด — HQ จ่ายตามจำนวนวันที่เขียน)"] if over else []
+        far = over and days > can + WORK_OVER_OK          # more than HQ was seen to pay: a misread "26" -> "62" must not go out green
+        extra = ([f"เกิน {can} วันของงวด"] if bad else [f"มากกว่า {can} วันของงวด {num(days - can)} วัน — ตรวจกระดาษ"] if far
+                 else [f"มากกว่า {can} วันของงวด (ทำงานวันหยุด — HQ จ่ายตามจำนวนวันที่เขียน)"] if over else [])
         note = " · ".join([said, *extra, *([w["note"]] if w["note"] and w["note"] not in ("-", "–") else []), *doubt])      # the rate2 reminder is added after (build_person)
-        cells["days"] = cell("miss" if bad else state, days, f"{num(days)} วัน", note)
+        cells["days"] = cell("miss" if bad else "carry" if far else state, days, f"{num(days)} วัน", note)
     if w["ot"] is not None and w["ot"] > 0:
         cells["ot"] = cell(state, w["ot"], f"{num(w['ot'])} ชม.", " · ".join([said, *doubt]))
     elif cells["ot"]["state"] != "na" and w["days"] is not None:      # an OT person with his days filled and the OT cell blank: none
@@ -2741,6 +2752,9 @@ def doc_pages(docs: Optional[list[dict]], what: str) -> Optional[dict]:
     return {b: sum(1 for d in docs if d.get("branch") == b and (d.get("kind") == "advance" if what == "advance" else d.get("feed") == "endmonth")) for b in BRANCHES}
 
 
+_CHECK_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")     # a drop-box file id fit for a link (static/payroll.js PW_LINK_RE)
+
+
 def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[dict]:
     """The things to upload or press, in the order to do them."""
     start, end, upto = ctx["start"], ctx["end"], ctx["upto"]
@@ -2877,7 +2891,11 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
                 words.append(f"ยังไม่มีวันทำงาน {len(lost)} คน: " + ", ".join(_who(p) for p in lost[:6]) + (f" และอีก {len(lost) - 6} คน" if len(lost) > 6 else ""))
             if unsure:
                 words.append(f"ต้องตรวจกระดาษ {len(unsure)} คน")
-            f = _file("kk_work", title, "bad" if lost else "warn" if unsure else "ok", "\n".join(words), "#accounts-in", "ลงข้อมูล / แนบไฟล์")
+            first = (check_refs(sorted(ctx["work"].values(), key=lambda w: (_f(w.get("page")), w.get("file_id") or "")), "") or [None])[0]
+            # the table itself, to check the missing / unsure rows on (review, 29 Nov 2026) -- the same hash as pwGoHref's "check"
+            link = f"#accounts-in/check={first['file']}/page={first['n']}" if first and _CHECK_ID.match(str(first["file"])) else "#accounts-in"
+            f = _file("kk_work", title, "bad" if lost else "warn" if unsure else "ok", "\n".join(words), link,
+                      f"บันทึกการทำงาน หน้า {first['n']}" if link != "#accounts-in" else "ลงข้อมูล / แนบไฟล์")
         out.append(set_aside(f) if held(b) else f)
     # ---- Kaeng Khoi trip tables (no upload of their own yet: someone has to load them) -- only compared with the work table's ค่าเที่ยว
     trips = ctx["trips"]

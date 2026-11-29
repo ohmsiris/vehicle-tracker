@@ -498,12 +498,19 @@ def _formula(s: Sheet, c: Col, p: dict, m: dict, r: int, refs: dict, vals: dict,
         return None, None, ""
     if _same(v, want):
         return v, text, note
-    how = (m["items"].get(c.key) or {}).get("how") or ""
+    how = (m["items"].get(c.key) or {}).get("how") or (save_why(m) if c.key == "save_cf" else "")
     if m.get("source") == "hq":
         return want, want, ""
     if e["value"] is not None:
         s.fixed.append((p.get("code"), c.head))
     return want, want, BY_PAGE + (f": {how}" if how else "")
+
+
+def save_why(m: dict) -> str:
+    """Why สะสมยกไป is not ยกมา + หัก − คืน: ไม่คืน with its reason, or คืนแล้ว outside payroll (review, 29 Nov 2026: HQ's sheet showed
+    ยกมา 4,000 -> ยกไป 0 with no word of why)."""
+    rf = (m.get("items") or {}).get("refund") or {}
+    return (m.get("save_cf") or {}).get("note") or (rf.get("how") if rf.get("outside") else "") or ""
 
 
 def _part_words(x: dict, day: list) -> str:
@@ -648,7 +655,7 @@ def _write_summary(wb: Workbook, s: Sheet) -> None:
         for p in zero:
             r += 1
             m = p["money"]
-            why = (m.get("save_cf") or {}).get("note") or m["items"]["refund"].get("how") or "ไม่มียอดจ่าย / หัก"
+            why = save_why(m) or m["items"]["refund"].get("how") or "ไม่มียอดจ่าย / หัก"
             S.cell(r, 1, p.get("code") or "")
             S.cell(r, 2, f"{p.get('name') or ''}: {why}")
             _font(S.cell(r, 1), size=10)
@@ -704,7 +711,7 @@ def _write_how(wb: Workbook, s: Sheet) -> None:
         lines.append(("รับสุทธิ", "รวมรับ − รวมหัก" + (f" · {NOT_FINAL}: {' · '.join(m.get('missing') or [])}" if m["net"]["value"] is None else ""),
                       f"={q('net', k)}", "", m["net"]["value"] is None, MONEY))
         lines.append(("สะสม", f'="ยกมา "&{t("save_bf", k)}&" + หักเดือนนี้ "&{t("savings", k)}&" − คืน "&{t("refund", k)}&" = ยกไป "&{t("save_cf", k)}',
-                      f"={q('save_cf', k)}", m["save_bf"].get("why") or "", m["save_cf"]["value"] is None, MONEY))
+                      f"={q('save_cf', k)}", save_why(m) or m["save_bf"].get("why") or "", m["save_cf"]["value"] is None, MONEY))
         lines.append(("ค้างเงินกู้", f'="ค้างยกมา "&{t("owe_bf", k)}&" − หักเดือนนี้ "&TEXT({q("borrow", k)}+{q("card", k)},"#,##0")&" = ค้างยกไป "&{t("owe_cf", k)}',
                       f"={q('owe_cf', k)}", "ตารางผ่อนเงินกู้", m["owe_cf"]["value"] is None, MONEY))
         for lab, how, val, src, grey, fmt in lines:

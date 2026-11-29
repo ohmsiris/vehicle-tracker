@@ -127,6 +127,51 @@ def test_more_days_than_the_period_is_how_hq_pays_a_day_off_worked():
     assert one(pw.build(s, MONTH, TODAY), "SB-KK013")["cells"]["days"]["state"] == "miss"
 
 
+@pytest.mark.parametrize("days, state", [("31", "ok"), ("32", "ok"), ("33", "ok"), ("34", "carry"), ("62", "carry"), ("63", "miss")])
+def test_days_far_over_the_period_are_to_check(days, state):
+    # review, 29 Nov 2026: a misread "26" -> "62" in a 31-day period was paid green; HQ was seen to pay 1 day over, up to 2 stays final
+    s = kk_month()
+    s["advance_files"] = [kk_file(kk_page([("SB-KK013", "อาซู", days, "48", "", "", False)]))]
+    out = pw.build(s, MONTH, AFTER)
+    p = one(out, "SB-KK013")
+    assert p["cells"]["days"]["state"] == state
+    if state == "carry":
+        assert f"มากกว่า 31 วันของงวด {int(days) - 31} วัน — ตรวจกระดาษ" in p["cells"]["days"]["note"]
+        assert p["money"]["items"]["wage"]["state"] == "carry" and any(u.get("code") == "SB-KK013" for u in out["export"]["fac"]["undone"])
+    if state != "miss":
+        assert p["cells"]["ot"]["state"] == "ok"                          # only the days are in doubt
+
+
+def test_a_new_starter_written_a_whole_month_is_to_check():
+    s = kk_month()
+    s["employees"] = [kk("SB-KK013", "อาซู", start_date="2026-11-20") if e["code"] == "SB-KK013" else e for e in s["employees"]]
+    s["advance_files"] = [kk_file(kk_page([("SB-KK013", "อาซู", "9", "", "", "", False)]))]
+    assert one(pw.build(s, MONTH, AFTER), "SB-KK013")["cells"]["days"]["state"] == "carry"      # 6 days of his own, 9 written
+    s["advance_files"] = [kk_file(kk_page([("SB-KK013", "อาซู", "30", "", "", "", False)]))]
+    assert one(pw.build(s, MONTH, AFTER), "SB-KK013")["cells"]["days"]["state"] == "miss"
+
+
+def test_someone_not_on_the_table_links_to_its_pages_and_the_file_line_opens_the_table():
+    # review, 29 Nov 2026: SB-KK090 is on no row -- his red cells had no link to the table; the files line opened the plain drop box
+    s = kk_month()
+    s["advance_files"] = [kk_file(kk_page([("SB-KK013", "อาซู", "30", "48", "", "", False)]),
+                                  kk_page([("SB-KK001", "สายัณห์", "31", "", "10900", "เบี้ยขยัน", False)], n=8))]
+    out = pw.build(s, MONTH, TODAY)
+    go = one(out, "SB-KK090")["go"]
+    pages = [{"to": "check", "file": "f340", "n": 7, "say": "บันทึกการทำงาน"}, {"to": "check", "file": "f340", "n": 8, "say": "บันทึกการทำงาน"}]
+    assert go["days"] == pages and go["ot"] == pages
+    assert all(r.get("to") != "attendance" for r in go["days"])                       # his scans are no source
+    assert one(out, "SB-KK013")["go"]["days"] == pages[:1] and one(out, "SB-KK001")["go"]["trip"] == pages[1:]
+    f = file(out, "kk_work")
+    assert (f["link"], f["link_label"]) == ("#accounts-in/check=f340/page=7", "บันทึกการทำงาน หน้า 7")
+    # no table yet: the drop box, to upload it
+    s["advance_files"] = []
+    out = pw.build(s, MONTH, TODAY)
+    assert file(out, "kk_work")["link"] == "#accounts-in" and one(out, "SB-KK090")["go"]["ot"] == [{"to": "accounts-in"}]
+    # a สระบุรี person never gets the KK table's pages
+    assert all(r.get("to") != "check" for r in one(pw.build(kk_month(), MONTH, TODAY), "S1")["go"].get("days", []))
+
+
 def test_a_drivers_blank_trip_cell_is_zero_to_check():
     s = kk_month()
     s["advance_files"] = [kk_file(kk_page([("SB-KK001", "สายัณห์", "31", "", "", "", False)]))]
@@ -138,8 +183,10 @@ def test_a_drivers_blank_trip_cell_is_zero_to_check():
     ("เบี้ยขยัน", "27", 1000, "ok"),             # SB-KK057 11/2026: 27 days and the table says เบี้ยขยัน (HQ 10/2026 paid KK057 at 23 days)
     ("เบี้ยขยัน ไม่ได้", "31", 0, "ok"),          # the trip sheets' own words
     ("", "31", 1000, "carry"),                   # a full month with no word: the days rule, to check
-    ("", "29", 0, "ok"),                         # HQ 10/2026: KK001, 29 of 30 days, no bonus
-    ("-", "24", 0, "ok"),
+    # no word and short of a month: 0, but never final (review, 29 Nov 2026) -- HQ 10/2026 paid KK006 at 25 days, KK057 at 23, KK062 at
+    # 28, and not KK001 at 29: the days do not decide it, the owner does
+    ("", "29", 0, "carry"),
+    ("-", "24", 0, "carry"),
 ])
 def test_bonus_follows_the_tables_own_word(note, days, value, state):
     s = kk_month()
@@ -224,6 +271,26 @@ def test_a_zero_line_gets_no_slip_and_is_said_on_the_summary():
     S = wb["สรุป"]
     text = [str(S.cell(x, y).value or "") for x in range(1, S.max_row + 1) for y in (1, 2)]
     assert "ไม่ออกสลิป 1 คน (ยอด 0)" in text and any("ไม่คืน — โกงน้ำแข็งบริษัท" in x for x in text)
+
+
+def test_the_exported_form_says_why_the_savings_went_to_zero():
+    # review, 29 Nov 2026: the คำนวณ cell of สะสมยกไป read "ตัวเลขตามหน้าคิดเงิน" only, and the วิธีคิด สะสม line gave save_bf's why
+    rf = pm.refund_item({"refund": pw.cell("ok", 0, "0")}, pw.refund_decision(WITHHELD, MONTH), {"value": 4000.0})
+    gone = person("g1", "SB-FR081", "DAY", "fac", items(refund=rf), {"days": None}, bf=4000.0, status="left_before")
+    back = pw.refund_decision({"savings_refund": "paid", "savings_refund_month": MONTH, "savings_refund_on": "2026-11-29"}, MONTH)
+    paid_out = person("g2", "SB-FR095", "DAY", "fac", items(refund=pm.refund_item({"refund": pw.cell("ok", 0, "0")}, back, {"value": 1500.0})),
+                      {"days": None}, bf=1500.0, status="left_before")
+    assert pe.save_why(gone["money"]) == "ไม่คืน — โกงน้ำแข็งบริษัท" and pe.save_why(paid_out["money"]) == "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)"
+    assert pe.save_why({"items": {}, "save_cf": {}}) == ""
+    wb, s = pe.build(answer([gone, paid_out]), "fac")
+    C = wb["คำนวณ"]
+    col = s.col("save_cf").letter
+    for p, why in ((gone, "ไม่คืน — โกงน้ำแข็งบริษัท"), (paid_out, "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)")):
+        c = C[f"{col}{s.rows[p['id']]}"]
+        assert c.value == 0 and c.comment is not None and why in c.comment.text
+    W = wb["วิธีคิด"]
+    lines = [[W.cell(r, i).value for i in range(1, 5)] for r in range(1, W.max_row + 1) if W.cell(r, 1).value == "สะสม"]
+    assert [r[3] for r in lines] == ["ไม่คืน — โกงน้ำแข็งบริษัท", "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)"]
 
 
 # --------------------------------------------------------------------------------------------- the rule form
