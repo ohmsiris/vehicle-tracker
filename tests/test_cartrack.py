@@ -46,3 +46,33 @@ def test_without_a_key_it_says_where_to_put_it(monkeypatch):
     with pytest.raises(cartrack.CartrackError) as e:
         cartrack._get("/vehicles/status")
     assert "CARTRACK_API_KEY" in str(e.value)
+
+
+def test_km_driven_is_the_difference_between_two_nights_and_odd_jumps_are_left_out():
+    prev = {"a": {"day": "2026-11-29", "odometer_m": 54_053_700}, "b": {"day": "2026-11-27", "odometer_m": 1_000_000},
+            "c": {"day": "2026-11-29", "odometer_m": 9_000_000}, "d": {"day": "2026-11-29", "odometer_m": 100}}
+    snaps = [{"vehicle_id": "a", "day": "2026-11-30", "odometer_m": 54_163_200},   # 109.5 km
+             {"vehicle_id": "b", "day": "2026-11-30", "odometer_m": 1_300_000},    # 300 km over three days
+             {"vehicle_id": "c", "day": "2026-11-30", "odometer_m": 100},          # went back: a box swapped
+             {"vehicle_id": "d", "day": "2026-11-30", "odometer_m": 2_000_100},    # 2,000 km in a day: not driving
+             {"vehicle_id": "e", "day": "2026-11-30", "odometer_m": 5}]            # first night: nothing yet
+    rows, odd = cartrack.km_rows(prev, snaps)
+    assert [(r["vehicle_id"], r["start_date"], r["end_date"], r["km"]) for r in rows] == [
+        ("a", "2026-11-30", "2026-11-30", 110), ("b", "2026-11-28", "2026-11-30", 300)]
+    assert all(r["kind"] == "gps" and r["notes"] == cartrack.KM_NOTE for r in rows)
+    assert sorted(o["vehicle_id"] for o in odd) == ["c", "d"]
+
+
+def test_the_nightly_reading_waits_for_half_past_eleven_and_runs_once_a_day():
+    from datetime import datetime
+    t = lambda h, m: datetime(2026, 11, 30, h, m, tzinfo=cartrack.THAI_TZ)
+    assert not cartrack.nightly_due(t(23, 29), None)
+    assert cartrack.nightly_due(t(23, 30), "2026-11-29")
+    assert not cartrack.nightly_due(t(23, 45), "2026-11-30")
+
+
+def test_a_chassis_number_is_never_read_as_a_plate():
+    rows = [{"registration": "", "chassis_number": "MP1NMR85HHT103745", "vehicle_name": "x"}]
+    pairs, _, _ = cartrack.match(rows, [{"id": 1, "plate_number": "10-3745", "vehicle_number": "9"}])
+    assert pairs == []
+    assert cartrack.odometer_m({"odometer": 54053700}) == 54053700 and cartrack.odometer_m({"odometer": None}) is None

@@ -46,7 +46,20 @@ function gpsCard() {
     try {
       const r = await api("/api/cartrack/check");
       const by = Object.entries(r.matched_by_branch || {}).map(([b, n]) => `${b} ${n} คัน`).join(" · ");
+      const n = r.nightly || {};
+      const night = !n.ready ? "ยังบันทึกเลขไมล์ GPS ไม่ได้ (ต้องรัน schema_v97.sql)"
+        : n.last_day ? `บันทึกเลขไมล์ GPS ทุกคืน ${n.at} น. — ล่าสุด ${n.last_day.slice(8, 10)}/${n.last_day.slice(5, 7)}/${n.last_day.slice(0, 4)} ${n.trucks} คัน · ระยะทาง 7 วันล่าสุด ${n.km_rows_7d} รายการ (ใช้ในแผนซ่อมบำรุง)`
+        : `บันทึกเลขไมล์ GPS ทุกคืน ${n.at} น. — ยังไม่มีบันทึก (คืนแรกเริ่มนับ คืนถัดไปได้ระยะทางวันแรก)`;
+      const now = el("button", { class: "btn small", type: "button", text: "บันทึกเลขไมล์ตอนนี้" });
+      now.addEventListener("click", async () => {
+        now.disabled = true;
+        try {
+          const t = await api("/api/cartrack/reading", jsonOpts("POST", {}));
+          now.textContent = `บันทึกแล้ว ${t.trucks} คัน` + (t.km_rows ? ` · ระยะทาง ${t.km_rows} คัน รวม ${t.km.toLocaleString()} กม.` : "");
+        } catch (err) { now.textContent = err.message; now.disabled = false; }
+      });
       fill(out,
+        el("div", { class: "pl-set-actions" }, el("span", { class: "muted", text: night }), n.ready ? now : null),
         el("div", {}, el("strong", { text: "เชื่อมต่อได้" }), ` — Cartrack มีรถ ${r.vehicles} คัน ตรงกับรถในระบบ ${r.matched} คัน`, by ? ` (${by})` : ""),
         r.not_here_count ? el("details", { open: (r.not_here || []).some((x) => x.guess) ? "" : null },
           el("summary", { text: `รถใน Cartrack ที่ไม่ตรงกับรถในระบบ ${r.not_here_count} คัน — ไม่นำมาใช้` + ((r.not_here || []).some((x) => x.guess) ? " (บางคันอาจเป็นรถเรา)" : "") }),

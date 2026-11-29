@@ -64,6 +64,7 @@ TABLES: dict[str, str] = {
     "vehicle_plans": "vehicle_id.asc",
     "service_records": "id.asc",
     "km_readings": "id.asc",
+    "cartrack_odometer": "day.asc",
     "service_intervals": "vehicle_class.asc,item_key.asc",
     "service_snoozes": "vehicle_id.asc,item_key.asc",
     "mgr_types": "key.asc",

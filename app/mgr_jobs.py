@@ -185,6 +185,11 @@ def tick() -> int:
     """Makes the recurring tickets that have come due, and closes the loans' pay month once it has ended. Never raises."""
     close_loans()
     try:
+        from app import cartrack
+        cartrack.nightly()          # Cartrack GPS km, once a night (never raises)
+    except Exception:
+        logger.exception("cartrack nightly hook failed")
+    try:
         return mgr.generate_recurring() if mgr.has_v12() else 0
     except Exception:
         logger.exception("recurring tickets job failed")

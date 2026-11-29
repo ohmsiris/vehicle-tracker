@@ -13,7 +13,10 @@ The owner's Cartrack user is an HQ one (owner, 29 Nov 2026): it sees every branc
 So the plate decides: only a vehicle whose plate is a truck in IceBox is ever used; the others are counted and left alone (and a
 new branch later needs only its trucks added here).
 """
+import logging
 import re
+import time
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
@@ -21,6 +24,11 @@ import httpx
 from app.config import settings
 
 TIMEOUT = 30.0
+logger = logging.getLogger(__name__)
+THAI_TZ = timezone(timedelta(hours=7))
+NIGHTLY_AT = (23, 30)          # the nightly reading, Thai time: after the last truck is back
+KM_NOTE = "Cartrack อัตโนมัติ"   # the km_readings rows this module writes (and replaces on a re-run)
+MAX_KM_PER_DAY = 1000          # as app/service_plan.py: more in a day is a box swapped or a reset, not driving
 
 
 class CartrackError(Exception):
@@ -104,6 +112,24 @@ def _digits(s) -> str:
     return re.sub(r"\D", "", s or "")
 
 
+def match(rows: list[dict], vehicles: list[dict]) -> tuple[list[tuple[dict, dict]], dict, set]:
+    """(Cartrack row, our truck) for every Cartrack vehicle whose plate is a truck's plate here -- in the registration, or in the
+    vehicle's name fields (not in any text: a chassis number has plate-shaped digits too). Each truck at most once."""
+    mine: dict = {}
+    for v in vehicles:
+        k = core_plate(v.get("plate_number"))  # the fullest plate-shaped piece
+        if k:
+            mine.setdefault(k, v)
+    pairs, seen = [], set()
+    for r in rows:
+        texts = [plate_of(r)] + [str(r[k]) for k in _NAME_KEYS if isinstance(r.get(k), str)]
+        k = next((c for t in texts for c in cores(t) if c in mine and c not in seen), None)
+        if k:
+            seen.add(k)
+            pairs.append((r, mine[k]))
+    return pairs, mine, seen
+
+
 def summarize(body, vehicles: list[dict]) -> dict:
     """What check() shows. Pure: body = the answer to /vehicles/status, vehicles = the trucks here.
 
@@ -112,19 +138,12 @@ def summarize(body, vehicles: list[dict]) -> dict:
     does not matter. Never by the number alone: a Cartrack plate whose last four digits are those of exactly one of our trucks
     without GPS is only a guess for the owner to look at ("อาจเป็น")."""
     rows = rows_of(body)
-    mine: dict = {}
-    for v in vehicles:
-        k = core_plate(v.get("plate_number"))  # the fullest plate-shaped piece
-        if k:
-            mine.setdefault(k, v)
-    matched, unknown, sample, seen = [], [], {}, set()
+    pairs, mine, seen = match(rows, vehicles)
+    by_row = {id(r): v for r, v in pairs}
+    matched, unknown, sample = [], [], {}
     for r in rows:
-        plate, name = plate_of(r), name_of(r)
-        texts = [plate, name] + [x for x in r.values() if isinstance(x, str)]
-        k = next((c for t in texts for c in cores(t) if c in mine and c not in seen), None)
-        v = mine.get(k) if k else None
+        plate, name, v = plate_of(r), name_of(r), by_row.get(id(r))
         if v:
-            seen.add(k)
             matched.append({"plate": plate or name, "name": name, "truck": v.get("vehicle_number"), "branch": v.get("branch")})
             if not sample:
                 sample = r
@@ -152,8 +171,143 @@ def summarize(body, vehicles: list[dict]) -> dict:
 
 
 def check() -> dict:
-    """Does the key work, and what does the account send? Read-only, one call."""
+    """Does the key work, and what does the account send? One call to Cartrack; also says where the nightly km stands."""
     from app import supabase
     body = _get("/vehicles/status")
     vehicles = supabase.select_all("vehicles", {"select": "id,vehicle_number,plate_number,branch,active", "order": "id.asc"})
-    return summarize(body, vehicles)
+    return {**summarize(body, vehicles), "nightly": nightly_status()}
+
+
+# ------------------------------------------------------------------ step 1: km per truck, every night
+# Cartrack's "odometer" is the GPS box's own count in metres, not the dashboard (KK #6: 54,053,700 m in Cartrack, 220,189 km on its
+# last monthly reading). So the reading itself is never used as the truck's mileage: the difference between two nights is the km the
+# truck drove, written as a 'gps' km_readings row (start = the day after the earlier reading, end = the day of the later one) -- the
+# kind app/service_plan.py estimate_km_per_day already averages over its GPS window. A truck whose dashboard odometer is broken
+# (vehicles.odometer_broken) gets real km this way too.
+
+def thai_now() -> datetime:
+    return datetime.now(THAI_TZ)
+
+
+def odometer_m(row: dict) -> Optional[int]:
+    o = row.get("odometer")
+    return int(o) if isinstance(o, (int, float)) and not isinstance(o, bool) and o > 0 else None
+
+
+def engine_s(row: dict) -> Optional[int]:
+    c = row.get("clock")
+    return int(c) if isinstance(c, (int, float)) and not isinstance(c, bool) and c >= 0 else None
+
+
+def km_rows(prev: dict, snaps: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Pure. prev = {vehicle_id: {"day": iso, "odometer_m": n}} (each truck's latest reading before), snaps = tonight's
+    [{vehicle_id, day, odometer_m}]. Returns (km_readings rows, odd ones skipped): a count that went back (a box swapped or reset)
+    or more than MAX_KM_PER_DAY a day is not driving, and is left out rather than spoil the average."""
+    rows, odd = [], []
+    for s in snaps:
+        p = prev.get(s["vehicle_id"])
+        if not p:
+            continue
+        d0, d1 = date.fromisoformat(str(p["day"])[:10]), date.fromisoformat(str(s["day"])[:10])
+        days = (d1 - d0).days
+        if days <= 0:
+            continue
+        km = (s["odometer_m"] - p["odometer_m"]) / 1000
+        if km < 0 or km > MAX_KM_PER_DAY * days:
+            odd.append({"vehicle_id": s["vehicle_id"], "from": d0.isoformat(), "to": d1.isoformat(), "km": round(km, 1)})
+            continue
+        rows.append({"vehicle_id": s["vehicle_id"], "kind": "gps", "start_date": (d0 + timedelta(days=1)).isoformat(),
+                     "end_date": d1.isoformat(), "km": int(round(km)), "notes": KM_NOTE})
+    return rows, odd
+
+
+_probe = {"at": 0.0, "ok": False}
+
+
+def has_v97() -> bool:
+    """True once schema_v97.sql has run (probed, cached 30 s)."""
+    from app import supabase
+    now = time.time()
+    if now - _probe["at"] < 30:
+        return _probe["ok"]
+    try:
+        supabase.select("cartrack_odometer", {"select": "day", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe.update(at=now, ok=ok)
+    return ok
+
+
+def take_reading(now: Optional[datetime] = None) -> dict:
+    """Reads every matched truck's odometer now and saves it as today's (a second reading the same day replaces the first), then
+    writes the km since each truck's previous day. Run by nightly() at NIGHTLY_AT, or from the ตั้งค่า page."""
+    from app import supabase
+    if not configured():
+        raise CartrackError("ยังไม่ได้ตั้งค่า Cartrack")
+    if not has_v97():
+        raise CartrackError("ยังไม่ได้รัน schema_v97.sql")
+    day = (now or thai_now()).date().isoformat()
+    body = _get("/vehicles/status")
+    vehicles = supabase.select_all("vehicles", {"select": "id,vehicle_number,plate_number,branch,active", "order": "id.asc"})
+    pairs, _, _ = match(rows_of(body), vehicles)
+    snaps = [{"vehicle_id": v["id"], "day": day, "odometer_m": odometer_m(r), "engine_s": engine_s(r), "cartrack_ts": r.get("event_ts") or None}
+             for r, v in pairs if odometer_m(r)]
+    since = (date.fromisoformat(day) - timedelta(days=31)).isoformat()
+    prev: dict = {}
+    for p in supabase.select_all("cartrack_odometer", {"select": "vehicle_id,day,odometer_m", "day": f"gte.{since}", "order": "day.desc"}):
+        if p["day"] < day and p["vehicle_id"] not in prev:
+            prev[p["vehicle_id"]] = p
+    if snaps:
+        supabase.insert("cartrack_odometer", snaps, on_conflict="vehicle_id,day")
+    rows, odd = km_rows(prev, snaps)
+    supabase.delete("km_readings", {"kind": "eq.gps", "notes": f"eq.{KM_NOTE}", "end_date": f"eq.{day}"})
+    if rows:
+        supabase.insert("km_readings", rows)
+    if odd:
+        logger.warning("cartrack: %d odd odometer jumps skipped: %s", len(odd), odd[:5])
+    return {"day": day, "trucks": len(snaps), "km_rows": len(rows), "odd": odd, "km": sum(r["km"] for r in rows)}
+
+
+def nightly_due(now: datetime, last_day: Optional[str]) -> bool:
+    """Pure: past NIGHTLY_AT Thai time and today's reading not taken yet."""
+    return (now.hour, now.minute) >= NIGHTLY_AT and last_day != now.date().isoformat()
+
+
+_nightly = {"day": None, "checked": 0.0}
+
+
+def nightly() -> int:
+    """The scheduler's hook (app/mgr_jobs.tick, every minute): takes the night's reading once a day after NIGHTLY_AT. Never raises."""
+    now = thai_now()
+    if not configured() or not nightly_due(now, _nightly["day"]) or time.monotonic() - _nightly["checked"] < 600:
+        return 0
+    _nightly["checked"] = time.monotonic()
+    try:
+        if not has_v97():
+            return 0
+        from app import supabase
+        day = now.date().isoformat()
+        done = supabase.select("cartrack_odometer", {"select": "day", "day": f"eq.{day}", "read_at": f"gte.{day}T{NIGHTLY_AT[0]:02d}:{NIGHTLY_AT[1]:02d}:00+07:00", "limit": "1"})
+        if not done:
+            take_reading(now)
+        _nightly["day"] = day
+        return 1
+    except Exception:
+        logger.exception("cartrack nightly reading failed")
+        return 0
+
+
+def nightly_status() -> dict:
+    """For the ตั้งค่า card: the last night saved and how many trucks, and the km written in the last 7 days."""
+    from app import supabase
+    if not has_v97():
+        return {"ready": False}
+    last = supabase.select("cartrack_odometer", {"select": "day", "order": "day.desc", "limit": "1"})
+    if not last:
+        return {"ready": True, "last_day": None, "trucks": 0, "km_rows_7d": 0}
+    day = last[0]["day"]
+    trucks = len(supabase.select("cartrack_odometer", {"select": "vehicle_id", "day": f"eq.{day}"}))
+    week = (date.fromisoformat(day) - timedelta(days=6)).isoformat()
+    kms = supabase.select("km_readings", {"select": "km", "kind": "eq.gps", "notes": f"eq.{KM_NOTE}", "end_date": f"gte.{week}"})
+    return {"ready": True, "last_day": day, "trucks": trucks, "km_rows_7d": len(kms), "at": f"{NIGHTLY_AT[0]:02d}:{NIGHTLY_AT[1]:02d}"}

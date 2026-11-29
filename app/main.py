@@ -2052,6 +2052,20 @@ def api_cartrack_check(x_app_token: str = Header(default=""), token: str = Query
         raise HTTPException(422, str(exc))
 
 
+@app.post("/api/cartrack/reading")
+def api_cartrack_reading(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Takes today's Cartrack odometer reading now (the app also does it every night at 23:30) and writes the km since each truck's
+    previous reading. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import cartrack
+    try:
+        return cartrack.take_reading()
+    except cartrack.CartrackError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @app.get("/api/home/trends")
 def api_home_trends(fresh: bool = False, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """The home page's two charts (daily route sales, monthly profit by branch), asked for after the first paint. The owner's alone,
