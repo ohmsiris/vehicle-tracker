@@ -55,6 +55,9 @@ COMMISSION_GROUPS = ("DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "FAC-COM")
 FORMS = {"drv": "พนักงานขับรถ สระบุรี", "fac": "ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี", "kk": "แก่งคอย"}
 FORM_BRANCH = {"drv": "สระบุรี", "fac": "สระบุรี", "kk": "แก่งคอย"}
 KK = "แก่งคอย"
+# HQ's sheet of each form (employee_pay_months.grp): its months are the months HQ paid that form's people (sheet_months)
+FORM_GRP = {"drv": "drivers", "fac": "factory", "kk": "kk"}
+NO_FORM = "สาขา{branch} ยังไม่มีแบบฟอร์มเงินเดือนของตัวเอง (ตอนนี้อยู่ในแบบ {form})"
 NEEDS_V103 = ("kk",)                              # a form key pay_closing_lines takes only once schema_v103.sql is in (v99 allows drv / fac)
 INCOME = ("wage", "commission", "bag", "ot", "trip", "bonus", "extra", "refund")
 DEDUCT = ("savings", "advance", "loan", "common", "penalty", "other", "sso")
@@ -126,6 +129,28 @@ def form_of(group: str, code: str, position: str = "", branch: str = "") -> str:
     if not group and (str(code or "").upper().startswith("SB-PD") or str(position or "").startswith("พนักงานขับรถ")):
         return "drv"
     return "fac"
+
+
+def sheet_of(person: dict, rule: Optional[dict] = None) -> str:
+    """drivers | factory | kk: the HQ sheet (employee_pay_months.grp) a person of the roster is on -- the one of his pay form today."""
+    return FORM_GRP[form_of((rule or {}).get("pay_group") or "", person.get("code"), person.get("position") or "", person.get("branch") or "")]
+
+
+def sheet_months(rows: list[dict], by_id: dict, by_code: dict, rules: dict) -> dict:
+    """{grp: the pay months that HQ sheet has rows in} (review, 29 Nov 2026: by HQ's sheet -- drivers / factory / kk --, not by branch:
+    สระบุรี has two sheets, and its drivers' sheet in for a month is no month of its workers'). A row's sheet is its grp; a row without
+    one (an older read) is on the sheet of the person it is of, else by its code (SB-KK kk, SB-PD drivers, SB-FR factory)."""
+    out: dict = {}
+    for r in rows or []:
+        g = r.get("grp") if r.get("grp") in FORM_GRP.values() else None
+        code = str(r.get("code") or "").upper()
+        if g is None:
+            e = by_id.get(r.get("employee_id")) or by_id.get(by_code.get(code))
+            g = (sheet_of(e, (rules or {}).get(e.get("id"))) if e else
+                 "kk" if code.startswith("SB-KK") else "drivers" if code.startswith("SB-PD") else "factory" if code.startswith("SB-FR") else None)
+        if g and r.get("month"):
+            out.setdefault(g, set()).add(str(r["month"]))
+    return out
 
 
 def _dep(cells: dict, keys) -> tuple[str, str]:
@@ -459,7 +484,7 @@ def savings_bf(month: str, closed: list[dict], hq: list[dict], person: dict, fai
     (the balance may be short of that month's สะสม), or a later HQ sheet printed no balance for him. Neither: 0, ok -- HQ's sheets
     are the record of every saving before IceBox, and he is on none of them (a new hire). The same value is the page's สะสมยกมา, the
     savings cap's balance and a leaver's คืนสะสม. failed = HQ's sheets could not be read: not known.
-    sheets = the pay months HQ's sheets of HIS branch are in (owner, 29 Nov 2026, SB-KK061 เค้ก: home for a month, back, no HQ row for
+    sheets = the pay months HQ's sheet of HIS form is in (sheet_months / sheet_of) (owner, 29 Nov 2026, SB-KK061 เค้ก: home for a month, back, no HQ row for
     10/2026): a month in between that HQ's sheets of his branch cover and that has no row of his at all did not pay him -- nothing was
     taken, so the balance carries over unchanged and is final ("ไม่ได้รับเงินเดือนงวด 10/2026 — ยอดเท่าเดิม"). A month that did pay him
     (a row of his with no balance printed), or one no sheet and no export covers, still leaves it amber."""
@@ -746,7 +771,9 @@ def undone_people(people: list[dict]) -> list[dict]:
     why}]. A branch set aside (แก่งคอย) is in no list: the caller leaves it out.
     A person whose รับสุทธิ is final is still undone while a balance of his (สะสม / ค้าง ยกมา, ยกไป) is a stand-in or not known (review,
     29 Nov 2026: an exported สะสมยกไป is next month's final สะสมยกมา -- a stand-in exported would become final with no amber anywhere).
-    Each balance's reason once (สะสมยกไป's often repeats สะสมยกมา's or an item's)."""
+    Each balance's reason once (สะสมยกไป's often repeats สะสมยกมา's or an item's).
+    A person of a branch that has no form of its own (only สระบุรี's and แก่งคอย's exist; form_of puts anyone else on สระบุรี's) is
+    not final either (review, 29 Nov 2026): a third branch is never paid silently on สระบุรี's form."""
     rank = {"negative": 0, "miss": 1, "carry": 2}
     out = []
     for p in people:
@@ -754,14 +781,17 @@ def undone_people(people: list[dict]) -> list[dict]:
         if not m or p.get("hold"):
             continue
         bal = [k for k in BALANCES if (m.get(k) or {}).get("state", "ok") not in ("ok", "na")]
-        if m["state"] == "ok" and not bal:
+        stray = bool(p.get("branch")) and p["branch"] != FORM_BRANCH.get(m.get("form"), p["branch"])
+        if m["state"] == "ok" and not bal and not stray:
             continue
         worst_bal = "miss" if any(m[k]["state"] == "miss" for k in bal) else "carry" if bal else "ok"
         if m["net"].get("why") == NEGATIVE:
             state = "negative"
         else:
-            state = "miss" if "miss" in (m["state"], worst_bal) else "carry"
+            state = "miss" if stray or "miss" in (m["state"], worst_bal) else "carry"
         whys = [NEGATIVE if state == "negative" else _reasons(m, m["state"]) if m["state"] != "ok" else ""]
+        if stray:
+            whys.insert(0, NO_FORM.format(branch=p["branch"], form=FORMS.get(m.get("form"), "")))
         for k in bal:
             w = (m[k].get("why") or "").strip()
             if not w or not any(w in x for x in whys if x):

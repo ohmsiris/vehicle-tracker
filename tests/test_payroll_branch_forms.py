@@ -154,7 +154,7 @@ def test_the_kk_slips_are_hqs_three_to_a_page_with_the_ot_hours():
     assert X["H4"].value == ACCOUNT and X["B4"].value == "พนักงานขับรถหน้าโรง"                  # แผนก: his own position
     ot_row = 3 + 3 + 5                                                                            # the first slip's OT line
     assert X.cell(ot_row, 1).value == "OT" and X.cell(ot_row + 32, 2).value == f"='คำนวณ'!{s.col('ot_hours').letter}{s.rows['k3']}"
-    assert X.cell(ot_row, 2).value == f"='คำนวณ'!{s.col('ot_hours').letter}{s.rows['k1']}"            # empty for a driver: no OT hours
+    assert X.cell(ot_row, 2).value == "-"                                                         # a driver with no OT: "-", not 0
     found = [(ws.title, c.coordinate) for ws in wb for row in ws.iter_rows() for c in row if c.value == ACCOUNT]
     assert found == [("สลิป", "H4")]
 
@@ -413,3 +413,70 @@ def test_the_page_draws_the_three_forms_in_order(tmp_path):
     assert [c["key"] for c in got["kk"]["inputs"]] == ["ot_rate", "pct"] and [c["key"] for c in got["kk"]["money"]] == ["wage", "ot", "net"]
     v = got["view"]
     assert v["enabled"] is False and v["rows"][0]["why"] == "ต้องรัน schema_v103.sql ก่อน" and v["button"].startswith("ยังส่งออกไม่ได้")
+
+
+# --------------------------------------------------------------------------------------------- review fixes (29 Nov 2026)
+def test_hqs_sheets_cover_months_per_sheet_not_per_branch():
+    """สระบุรี has two HQ sheets: its drivers' sheet in for a month is no month of its workers' (review, 29 Nov 2026)."""
+    by_id = {"D1": emp("D1", position="พนักงานขับรถสาย"), "W1": emp("W1"), "K2": kk("K2")}
+    by_code = {k: k for k in by_id}
+    rules = {"D1": rule("D1", "DRV-A"), "W1": rule("W1"), "K2": rule("K2", "KK-PROD")}
+    rows = [{"month": "2026-10", "code": "SB-PD009", "grp": "drivers"},                      # grp as HQ's sheet has it
+            {"month": "2026-09", "code": "W1", "employee_id": "W1"},                          # no grp (an older read): his sheet today
+            {"month": "2026-08", "code": "SB-KK090"}, {"month": "2026-07", "code": "SB-FR090"}, {"month": "2026-07", "code": "X9"}]
+    got = pm.sheet_months(rows, by_id, by_code, rules)
+    assert got == {"drivers": {"2026-10"}, "factory": {"2026-09", "2026-07"}, "kk": {"2026-08"}}
+    assert [pm.sheet_of(by_id[k], rules[k]) for k in ("D1", "W1", "K2")] == ["drivers", "factory", "kk"]
+    assert pm.FORM_GRP == {"drv": "drivers", "fac": "factory", "kk": "kk"}
+
+
+def test_hqs_drivers_sheet_alone_does_not_make_a_workers_month_unpaid():
+    s = branch_src()
+    # 10/2026: only HQ's สระบุรี drivers' sheet is in; W1 (workers' form) printed 3,000 on 09/2026's factory sheet
+    s["pay_tail"] = [{**tail("W1", 3000.0, month="2026-09"), "grp": "factory"}, {**tail("D1", 900.0, month="2026-10"), "grp": "drivers"}]
+    m = one(pw.build(s, MONTH, AFTER), "W1")["money"]["save_bf"]
+    assert (m["value"], m["state"]) == (3000.0, "carry") and "10/2026" in m["why"] and "unpaid" not in m
+    # HQ's factory sheet of 10/2026 is in too, without him: not paid that month, the balance stays and is final
+    s["pay_tail"].append({**tail("SB-FR200", 100.0, month="2026-10"), "employee_id": None, "grp": "factory"})
+    m = one(pw.build(s, MONTH, AFTER), "W1")["money"]["save_bf"]
+    assert (m["value"], m["state"]) == (3000.0, "ok") and m["why"] == "ไม่ได้รับเงินเดือนงวด 10/2026 — ยอดเท่าเดิม ตามใบ HQ 09/2026"
+
+
+def test_a_branch_without_a_form_of_its_own_is_never_paid_silently_on_saraburis():
+    s = branch_src()
+    s["employees"].append(emp("N1", branch="หนองแค"))
+    s["rules"].append(rule("N1"))
+    s["rates"].append(rate("N1"))
+    out = pw.build(s, MONTH, AFTER)
+    assert one(out, "N1")["money"]["form"] == "fac"
+    u = next(x for x in out["export"]["fac"]["undone"] if x.get("id") == "N1")
+    assert u["state"] == "miss" and u["why"].startswith("สาขาหนองแค ยังไม่มีแบบฟอร์มเงินเดือนของตัวเอง (ตอนนี้อยู่ในแบบ ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี)")
+    assert out["export"]["fac"]["ok"] is False
+    assert not any(x.get("id") == "W1" and "แบบฟอร์ม" in x["why"] for x in out["export"]["fac"]["undone"])     # สระบุรี's own: no such item
+
+
+def test_hqs_copy_cuts_only_the_reasons_own_words():
+    """A reason that is also an ordinary word (ลาออก) is cut only where it stands as the reason (review, 29 Nov 2026)."""
+    people = kk_people()
+    k5 = next(p for p in people if p["code"] == "SB-KK081")
+    why = {**WITHHELD, "savings_refund_note": "ลาออก"}
+    k5["refund_by"] = pw.refund_decision(why, MONTH)
+    k5["money"]["items"]["refund"] = {**k5["money"]["items"]["refund"], "how": "ไม่คืน — ลาออก", "withheld": "ไม่คืน — ลาออก"}
+    k5["status"].update(label="ลาออกแล้ว", detail="ไม่คืน — ลาออก")
+    hq = pe.for_hq(k5)
+    assert hq["status"]["label"] == "ลาออกแล้ว" and hq["status"]["detail"] == "ไม่คืน"
+    assert hq["money"]["items"]["refund"]["how"] == "ไม่คืน" and hq["money"]["items"]["refund"]["withheld"] == "ไม่คืน"
+    assert hq["refund_by"]["note"] == "" and k5["refund_by"]["note"] == "ลาออก" and k5["status"]["detail"] == "ไม่คืน — ลาออก"
+
+
+def test_the_kk_slip_shows_ot_hours_only_for_someone_with_ot_and_its_own_cash_words():
+    wb, s = pe.build(answer(kk_people()), "kk")
+    X, K = wb["สลิป"], wb["คำนวณ"]
+    ot = [X.cell(r, 2).value for r in range(1, X.max_row + 1) if X.cell(r, 1).value == "OT"]
+    codes = [p["code"] for p in pe.slip_people(s)]
+    got = dict(zip(codes, ot))
+    assert got["SB-KK013"] == f"='คำนวณ'!{s.col('ot_hours').letter}{s.rows['k3']}"
+    assert all(got[c] == "-" for c in codes if c != "SB-KK013")
+    texts = [str(c.value) for row in K.iter_rows() for c in row if c.value is not None]
+    assert "เงินสดที่ต้องเบิก (รับเงินสด + ค่าใช้จ่าย + ค่าน้ำมันจ่ายสด)" in texts and not any("คืนสำรอง" in t for t in texts)
+    assert "ช่องที่ไม่ใช่ของคนนั้นว่างไว้ (ช่องเงินเป็น -)" in K["A2"].value

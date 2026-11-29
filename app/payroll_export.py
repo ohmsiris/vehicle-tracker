@@ -428,7 +428,8 @@ def people_of(answer: dict, form: str) -> list[dict]:
 def for_hq(p: dict) -> dict:
     """The person as HQ's copy may show him (owner, 29 Nov 2026: "the ไม่คืน reason must not be printed on HQ's copy"): savings not paid
     back say only ไม่คืน -- "ไม่คืน — <the owner's reason>" anywhere in his figures and notes becomes "ไม่คืน", and the reason is in no
-    text of the workbook. Everything else as it is (a copy: the page's answer is not touched)."""
+    text of the workbook: the reason's own field (refund_by.note) is emptied, and "ไม่คืน — <reason>" / " — <reason>" in any text is cut
+    to "ไม่คืน" -- no other words of his are touched. Everything else as it is (a copy: the page's answer is not touched)."""
     m = p.get("money") or {}
     said = str(((m.get("items") or {}).get("refund") or {}).get("withheld") or "")
     note = str((p.get("refund_by") or {}).get("note") or "").strip()
@@ -439,14 +440,17 @@ def for_hq(p: dict) -> dict:
 
     def clean(x):
         if isinstance(x, str):
-            x = x.replace(f"{WITHHELD} — {note}", WITHHELD).replace(f" — {note}", "")
-            return x.replace(note, "") if len(note) > 1 else x
+            # only the reason's own forms (review, 29 Nov 2026): a bare replace would cut the same words out of any other text of his
+            return x.replace(f"{WITHHELD} — {note}", WITHHELD).replace(f" — {note}", "")
         if isinstance(x, dict):
             return {k: clean(v) for k, v in x.items()}
         if isinstance(x, list):
             return [clean(v) for v in x]
         return x
-    return clean(p)
+    out = clean(p)
+    if isinstance(out.get("refund_by"), dict) and "note" in out["refund_by"]:
+        out["refund_by"] = {**out["refund_by"], "note": ""}
+    return out
 
 
 def extra_income(people: list[dict]) -> list[str]:
@@ -514,7 +518,7 @@ def _write_calc(wb: Workbook, s: Sheet) -> None:
     K["A2"] = ("ช่องสีเหลือง = ข้อมูลที่ระบบดึงมา (แก้ได้) · ช่องอื่นเป็นสูตร · สีเทา = ยังไม่ครบ (ดูหมายเหตุในช่อง) · สีส้ม = รอตรวจ"
                + {"drv": " · ค่าคอม A, B, C = (ยอดขาย − ค่าน้ำมัน) × % · ทวาย ค่าซอง = (ซอง − ค่าน้ำมัน ÷ 140) × บาท/ซอง",
                   "fac": " · ค่าแรง = (วันทำงาน − วันออกรถ) × อัตรา + วันออกรถ × อัตราออกรถ",
-                  "kk": " · ทุกคนของแก่งคอยในแบบเดียว (ตามใบเงินเดือนแก่งคอยของ HQ) · ช่องที่ไม่ใช่ของคนนั้นเป็น - · ค่าแรง = วันทำงาน × อัตรา"
+                  "kk": " · ทุกคนของแก่งคอยในแบบเดียว (ตามใบเงินเดือนแก่งคอยของ HQ) · ช่องที่ไม่ใช่ของคนนั้นว่างไว้ (ช่องเงินเป็น -) · ค่าแรง = วันทำงาน × อัตรา"
                         " · OT = ชม. × บาท/ชม. · ค่าคอม = ยอดขาย × %"}[s.form])
     _font(K["A2"], size=10, italic=True)
     for i, c in enumerate(s.cols, 1):
@@ -679,7 +683,7 @@ def _pay_summary(K, s: Sheet, row: int, last: int) -> None:
             _font(K.cell(row, 1))
             back.append(row)
             row += 1
-        K.cell(row, 1, "เงินสดที่ต้องเบิก (รับเงินสด + คืนสำรอง)")
+        K.cell(row, 1, "เงินสดที่ต้องเบิก (รับเงินสด + คืนสำรอง)" if s.form == "fac" else "เงินสดที่ต้องเบิก (รับเงินสด + ค่าใช้จ่าย + ค่าน้ำมันจ่ายสด)")
         K.cell(row, 7, f"=G{rows[PAY_TEXT['cash']]}+G{back[0]}+G{back[1]}")
         K.cell(row, 7).number_format = MONEY
         _font(K.cell(row, 1), True)
@@ -925,7 +929,8 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
         _slip_put(X, top + 2, 4, "รายได้ :", underline="single")
         _slip_put(X, top + 2, 10, "รวมรับ", h="center")
         work = [("วันทำงานจริง", q("days"), "วัน"), ("ลางาน", "-", "วัน"), ("ขาดงาน", "-", "วัน"), ("มาสาย", "-", "นาที"), ("ออกก่อน", "-", "นาที"),
-                ("OT", q("ot") if "ot" in C else "-", "ชม.")]
+                # OT hours (แก่งคอย) only for someone who has OT: anyone else "-", as the other forms' slips (review, 29 Nov 2026: not "0")
+                ("OT", q("ot") if "ot" in C and p["money"]["items"]["ot"]["state"] != "na" else "-", "ชม.")]
         for i, (lab, v, u) in enumerate(work):
             rr = top + 3 + i
             _slip_put(X, rr, 1, lab); _slip_put(X, rr, 2, v, h="right", fmt="General"); _slip_put(X, rr, 3, u)

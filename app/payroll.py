@@ -229,7 +229,8 @@ SELECTS = {
     "employee_pay_rules_v94": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source",
     "employee_rates": "id,employee_id,daily_rate,effective_from,kind,review,review_note",
     # pct: the % HQ paid on sales (แก่งคอย's SB-KK004: 2% of 157,130 = 3,143 in 10/2026), the stand-in for a rule that has none
-    "pay_prev": "month,code,employee_id,parts,deductions,refund,flags,sales:details->sales,pct:details->commission_pct,savings_balance:details->savings_balance,"
+    # grp: which of HQ's sheets the row is on (drivers / factory / kk) -- the months each sheet covers (savings_bf, SB-KK061)
+    "pay_prev": "month,code,employee_id,grp,parts,deductions,refund,flags,sales:details->sales,pct:details->commission_pct,savings_balance:details->savings_balance,"
                 "loan_before:details->loan_before,loan_after:details->loan_after",
     # ส่งออกแล้ว (schema_v99.sql's tables, owner 29 Nov 2026): which forms of which months were exported, and those figures' lines
     # (สะสมยกไป carries over)
@@ -240,7 +241,7 @@ SELECTS = {
     "pay_closing_full": "month,status,closed_at,closed_by,fingerprint,totals,open_items,answer,history",
     "pay_closing_archive_lines": "month,employee_id,code,form,branch,pay_group,held,left_before,state,days,wage,commission,bag,ot,trip,bonus,extra,"
                                  "refund,income,savings,advance,loan,loan_card,common,penalty,other,sso,deductions,net,save_bf,save_cf,owe_bf,owe_cf,paid_by",
-    "pay_old": "month,code,employee_id,refund,flags,savings_balance:details->savings_balance,bag:parts->bag,other:parts->other",
+    "pay_old": "month,code,employee_id,grp,refund,flags,savings_balance:details->savings_balance,bag:parts->bag,other:parts->other",
     "route_driver_days": "employee_id,day,qty,money,spare,money_parts",
     "route_driver_settings": "employee_id,money_split",
     "attendance_punches": "employee_id,punched_at",
@@ -3628,15 +3629,11 @@ def build(src: dict, month: str, today: date) -> dict:
                                  for pid, r in rules.items() if r} if src.get("truck_plant") == ABSENT else None),
            "hold_ids": {p["id"] for p in people if not p["left_before"] and held(p.get("branch"))}}
     # สะสมยกมา of everyone on the list: one figure for the page, the savings cap and a leaver's คืนสะสม (payroll_money.savings_bf)
-    # the months HQ's sheets of each branch are in: a month of them without a row of his did not pay him (savings_bf, SB-KK061)
-    sheet_months: dict = {}
-    for r in src.get("pay_tail") or []:
-        e = by_id.get(r.get("employee_id")) or by_id.get(by_code.get((r.get("code") or "").upper()))
-        b = (e or {}).get("branch") or ("แก่งคอย" if str(r.get("code") or "").upper().startswith("SB-KK") else "")
-        if b and r.get("month"):
-            sheet_months.setdefault(b, set()).add(str(r["month"]))
+    # the months each of HQ's sheets is in (drivers / factory / kk -- review, 29 Nov 2026: by HQ's sheet, not by branch, as สระบุรี has two):
+    # a month of HIS sheet without a row of his did not pay him (savings_bf, SB-KK061)
+    sheet_months = pm.sheet_months(src.get("pay_tail") or [], by_id, by_code, rules)
     ctx["save_bf"] = {p["id"]: pm.savings_bf(month, closed_lines.get(p["id"], []), tail.get(p["id"], []), p, failed=ctx["tail_failed"] or ctx["prev_failed"],
-                                             sheets=sheet_months.get(p.get("branch") or "", set()))
+                                             sheets=sheet_months.get(pm.sheet_of(p, rules.get(p["id"])), set()))
                       for p in people}
     # the last day the สระบุรี scans reach: days from เวลาทำงาน are only whole when the file covers the period up to yesterday
     ctx["att_through"] = max((d for pid, ds in scans.items() if (by_id.get(pid) or {}).get("branch") == ATT_BRANCH for d in ds), default=None)
@@ -3968,7 +3965,7 @@ def _read(month: str) -> dict:
     # every HQ row, light: for the savings of people who left, and for "is HQ's own sheet of this month in"
     recent, old = src.get("pay_prev"), src.pop("pay_old", None)
     src["pay_tail"] = None if recent is None or old is None else old + [
-        {"month": r.get("month"), "code": r.get("code"), "employee_id": r.get("employee_id"), "refund": r.get("refund"), "flags": r.get("flags"),
+        {"month": r.get("month"), "code": r.get("code"), "employee_id": r.get("employee_id"), "grp": r.get("grp"), "refund": r.get("refund"), "flags": r.get("flags"),
          "savings_balance": r.get("savings_balance"), "bag": (r.get("parts") or {}).get("bag"), "other": (r.get("parts") or {}).get("other")} for r in recent]
     return src
 
