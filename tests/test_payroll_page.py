@@ -336,13 +336,13 @@ def test_the_totals_row_and_the_export_status(tmp_path):
     assert len(w["rows"]) == 10 and w["more"] == 4 and got["five"]["more"] == 9
     assert [r["tone"] for r in got["five"]["rows"]] == ["miss"] * 5
     # ready / exported / changed since / HQ's month: the button is on
-    assert (got["ready"]["enabled"], got["ready"]["tone"], got["ready"]["button"]) == (True, "info", "ดาวน์โหลด Excel พนักงานขับรถ")
+    assert (got["ready"]["enabled"], got["ready"]["tone"], got["ready"]["button"]) == (True, "ok", "ดาวน์โหลด Excel พนักงานขับรถ")
     assert (got["done"]["enabled"], got["done"]["tone"], got["done"]["say"]) == (True, "ok", "ส่งออกแล้ว 29/11/2026 16:30 โดย เจ้าของ")
     assert (got["moved"]["enabled"], got["moved"]["tone"]) == (True, "carry") and got["moved"]["say"].endswith("ดาวน์โหลดใหม่")
     assert (got["hq"]["enabled"], got["hq"]["tone"]) == (True, "info") and [r["id"] for r in got["hq"]["notes"]] == ["x1"]     # said, never blocking
     assert got["ready"]["notes"] == [] and got["wait"]["notes"] == []
     # what the heading's mark says to a screen reader (review, 29 Nov 2026: "ใช้ค่าแทน" for changed since)
-    assert [got[k]["mark"] for k in ("wait", "ready", "done", "moved", "hq")] == ["ยังส่งออกไม่ได้", "พร้อมส่งออก", "ส่งออกแล้ว", "มีการแก้หลังส่งออก", "สำเนาตามใบ HQ"]
+    assert [got[k]["mark"] for k in ("wait", "ready", "done", "moved", "hq")] == ["ยังส่งออกไม่ได้", "พร้อมแล้ว", "ส่งออกแล้ว", "มีการแก้หลังส่งออก", "สำเนาตามใบ HQ"]
     assert got["empty"]["enabled"] is False and got["lying"]["enabled"] is False          # never enabled with something undone
 
 

@@ -112,7 +112,7 @@ def test_a_ready_form_and_what_its_button_says():
     out = built()
     st = out["export"]["drv"]
     assert (st["ok"], st["hq"], st["undone"], st["n"], st["people"]) == (True, False, [], 0, 1)
-    assert st["button"] == "ดาวน์โหลด Excel พนักงานขับรถ สระบุรี" and st["say"] == "ยังไม่ได้ส่งออก" and st["exported"] is None and not st["changed"]
+    assert st["button"] == "ดาวน์โหลด Excel พนักงานขับรถ สระบุรี" and st["say"] == "พร้อมแล้ว — ยังไม่ได้ส่งออก" and st["exported"] is None and not st["changed"]
     assert len(st["fingerprint"]) == 16 and st["fingerprint"] == pm.fingerprint([p for p in out["people"] if p["money"]["form"] == "drv"])
     # the same function, called on its own, gives the same answer (the page and the POST agree)
     assert pw.export_status(MONTH, AFTER, "drv", out["people"], [], 0, {"2026-10"}, []) == st

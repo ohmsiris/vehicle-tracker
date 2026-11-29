@@ -339,12 +339,13 @@ function pwExportView(st, max) {
   const rows = list(s.undone), notes = s.hq ? list(s.notes) : [];
   const enabled = !!s.ok && (s.hq || !rows.length);
   const n = rows.length;
-  const tone = s.hq ? "info" : !enabled ? "miss" : s.changed ? "carry" : s.exported ? "ok" : "info";
-  const mark = s.hq ? "สำเนาตามใบ HQ" : !enabled ? "ยังส่งออกไม่ได้" : s.changed ? "มีการแก้หลังส่งออก" : s.exported ? "ส่งออกแล้ว" : "พร้อมส่งออก";
+  // ready and not yet downloaded reads green "พร้อมแล้ว" (owner, 29 Nov 2026: "can i get a พร้อมแล้ว status")
+  const tone = s.hq ? "info" : !enabled ? "miss" : s.changed ? "carry" : "ok";
+  const mark = s.hq ? "สำเนาตามใบ HQ" : !enabled ? "ยังส่งออกไม่ได้" : s.changed ? "มีการแก้หลังส่งออก" : s.exported ? "ส่งออกแล้ว" : "พร้อมแล้ว";
   const label = s.label || "";
   return { enabled, n, tone, mark, rows: rows.slice(0, cap), more: Math.max(0, rows.length - cap), notes,
     button: enabled ? s.button || `ดาวน์โหลด Excel ${label}`.trim() : s.button || `ยังส่งออกไม่ได้ — เคลียร์ ${pwN(n)} รายการก่อน`,
-    say: s.say || (enabled ? "ยังไม่ได้ส่งออก" : "") };
+    say: s.say || (enabled ? "พร้อมแล้ว — ยังไม่ได้ส่งออก" : "") };
 }
 
 // สะสม / ค้าง of the unfolded person, spelled out: "ยกมา 21,300 + หักงวดนี้ 500 = ยกไป 21,800 (ตามใบ HQ 10/2026)"

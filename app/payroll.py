@@ -3849,7 +3849,7 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
         elif exported["by"]:
             say += f" โดย {exported['by']}"
     else:
-        say = "ยังไม่ได้ส่งออก"
+        say = "พร้อมแล้ว — ยังไม่ได้ส่งออก" if ok else "ยังไม่ได้ส่งออก"     # owner, 29 Nov 2026: "can i get a พร้อมแล้ว status"
     if not ok:
         say += f" · ยังส่งออกไม่ได้ — เคลียร์ {n:,} รายการก่อน"
     out = {**base, "hq": False, "ok": ok, "undone": undone, "notes": [], "n": n, "exported": exported, "changed": changed,
