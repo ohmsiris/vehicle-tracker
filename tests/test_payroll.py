@@ -695,7 +695,7 @@ def test_the_kinds_follow_the_workbooks_columns_and_never_read_as_an_all_clear()
     out = pw.build(src(employees=[emp("A")], rules=[rule("A")], rates=[rate("A")]), MONTH, TODAY)
     pen = kind(out, "penalty")                                                                # nobody has a letter, but the papers that would carry one are not in
     assert (pen["need"], pen["state"]) == (0, "warn") and "ยังไม่ได้อัปโหลดเอกสารสิ้นเดือน" in pen["note"] and "เงินขาดของคนขับ" in pen["later"]
-    assert kind(out, "nobonus")["state"] == "warn" and kind(out, "other")["state"] == "warn" and kind(out, "common")["state"] == "warn"
+    assert kind(out, "nobonus")["state"] != "warn" and kind(out, "other")["state"] == "warn" and kind(out, "common")["state"] == "warn"
     assert kind(out, "fuel")["state"] == "na" and kind(out, "fuel")["note"] == ""              # truly nobody: fuel is asked of the A, B, C, D route drivers only
     assert kind(out, "fuel")["source"] == "ใบแจ้งหนี้บัตรน้ำมัน + น้ำมันเงินสด ของรถสาย กลุ่ม A, B, C และทวาย"
     assert kind(out, "sso")["later"] and not kind(out, "loan")["later"] and not kind(out, "sales")["later"]
@@ -2118,3 +2118,16 @@ def test_the_days_after_a_route_ended_follow_the_attendance_page():
     c = one(pw.build(s, MONTH, TODAY), "D1")["cells"]["days"]
     assert (c["state"], c["value"]) == ("ok", 28)
     assert "ต้องตรวจ" not in c["note"]
+
+
+def test_the_drivers_without_bonus_are_listed_with_why():
+    """Owner, 29 Nov 2026: "is there somewhere to see who doesnt get เบี้ยขยัน" -- the งดเบี้ยขยัน line names them."""
+    def row(code, group, bonus, how="", off=False, hold=False, status="active"):
+        return {"code": code, "name": f"คน {code}", "group": group, "hold": hold, "status": {"key": status},
+                "cells": {"nobonus": pw.cell("ok", text="งด") if off else pw.NA},
+                "money": {"items": {"bonus": {"state": "ok", "value": bonus, "how": how}}}}
+    rows = [row("D1", "DRV-A", 1000), row("D2", "DRV-A", 0, "ไม่ครบ: 07/11, 08/11"), row("D3", "DRV-F", 0, off=True),
+            row("W1", "DAY", 0), row("K1", "KK-DRV", 0, "x", hold=True), row("L1", "DRV-E", 0, "x", status="left_before")]
+    got = pw.no_bonus_words(rows)
+    assert got == "งวดนี้คนขับที่ไม่ได้เบี้ยขยัน — เจ้าของงด 1 คน: D3 คน D3 · มาไม่ครบ 1 คน: D2 คน D2 (ขาด 07/11, 08/11)"
+    assert pw.no_bonus_words([row("D1", "DRV-A", 1000)]) == ""

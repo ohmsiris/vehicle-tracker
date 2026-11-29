@@ -155,7 +155,7 @@ KINDS = [
     ("fuel", "ค่าน้ำมัน", "น้ำมัน", "ใบแจ้งหนี้บัตรน้ำมัน + น้ำมันเงินสด ของรถสาย กลุ่ม A, B, C และทวาย", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
     ("ot", "ชม. OT", "OT", "แก่งคอย: บันทึกการทำงาน ในเอกสารสิ้นเดือน (กล่องรับไฟล์)", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
     ("trip", "ค่าเที่ยว", "เที่ยว", "แก่งคอย: บันทึกการทำงาน (เทียบกับตารางเที่ยว)", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
-    ("nobonus", "งดเบี้ยขยัน", "งดเบี้ย", "เจ้าของตัดสินรายคน", None, None, "ยังไม่มีที่ลงในระบบ"),
+    ("nobonus", "งดเบี้ยขยัน", "งดเบี้ย", "เจ้าของงดรายคน: ติ๊ก งดเบี้ยขยันงวดนี้ ใน แก้กติกาคิดเงินของคนนี้ (คนขับเท่านั้น) · ไม่ติ๊ก = ไม่งด", None, None, ""),
     ("savings", "สะสม", "สะสม", "ใบสรุปเงินเดือน HQ ล่าสุด (เจ้าของยืนยัน 27/11/2026: หักตามใบ HQ) · หรือยอดที่ตั้งไว้ในกติกาของคนนี้", None, None, ""),
     ("advance", "เบิกล่วงหน้า", "เบิก", "ใบเบิกกลางเดือนในกล่องรับไฟล์ (อ่านรายคน) · ถ้ายังไม่มี ใช้ยอดจากใบ HQ ล่าสุดแทน", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
     ("loan", "เงินกู้ / ทำบัตร", "กู้", "เงินกู้ในระบบ (ตารางผ่อนของเดือนนี้)", "#loans", "เงินกู้", ""),
@@ -2495,12 +2495,32 @@ def _who(person: dict) -> str:
 
 
 # --------------------------------------------------------------------------------------------- roll-ups (pure)
+def no_bonus_words(rows: list[dict]) -> str:
+    """Who of the drivers gets no เบี้ยขยัน this month and why (owner, 29 Nov 2026: "is there somewhere to see who doesnt get
+    เบี้ยขยัน"): the owner's งด first, then the days missed -- from each person's money (payroll_money bonus item). Pure."""
+    off, short = [], []
+    for p in rows:
+        if p.get("hold") or p["group"] not in DRIVER_GROUPS or p["status"]["key"] == "left_before":
+            continue
+        b = ((p.get("money") or {}).get("items") or {}).get("bonus") or {}
+        if b.get("state") == "na" or b.get("value"):
+            continue
+        name = _who(p)
+        if p["cells"]["nobonus"]["state"] == "ok" and p["cells"]["nobonus"].get("text") == "งด":
+            off.append(name)
+        else:
+            why = str(b.get("how") or b.get("why") or "").replace("ไม่ครบ: ", "ขาด ").replace("ไม่ครบ ", "ขาด ")
+            short.append(f"{name} ({why})" if why else name)
+    parts = ([f"เจ้าของงด {len(off)} คน: " + ", ".join(off)] if off else []) + ([f"มาไม่ครบ {len(short)} คน: " + ", ".join(short)] if short else [])
+    return ("งวดนี้คนขับที่ไม่ได้เบี้ยขยัน — " + " · ".join(parts)) if parts else ""
+
+
 def kind_notes(ctx: dict) -> dict[str, str]:
     """What is simply not known yet about a kind of input, whatever its cells say: a grey dash must never read as an all-clear
     while the papers that would carry the answer are not in."""
     if ctx["hq_done"]:
         return {}
-    out = {"nobonus": "ยังไม่รู้ว่างดของใคร", "other": "ยังไม่รู้ว่ามีของใคร"}
+    out = {"other": "ยังไม่รู้ว่ามีของใคร"}   # งดเบี้ยขยัน is known: the owner's tick per person (schema_v99), none ticked = none withheld
     papers, advance = ctx["papers_in"], ctx["advance_in"]
     if ctx["advance"]["branches"]:                           # a list read from the drop box is in, booked or not
         advance = {b: (advance or {}).get(b) or (1 if b in ctx["advance"]["branches"] else 0) for b in BRANCHES}
@@ -2993,6 +3013,8 @@ def build(src: dict, month: str, today: date) -> dict:
         gone = sum(1 for p in rows if p["branch"] == b and p["cells"]["refund"]["state"] != "na" and not p["hold"])
         if gone:
             sources["refund"] = sources.get("refund", TITLES_SOURCE["refund"]) + f" · รวมคนที่ลาออกของ{b} {gone} คน (เงินที่ต้องคืน ไม่ได้พักไว้)"
+    if not ctx["hq_done"] and no_bonus_words(rows):
+        sources["nobonus"] = TITLES_SOURCE["nobonus"] + " · " + no_bonus_words(rows)
     hq = hq_months(src, rows)                                  # per form: HQ's months of it (its สะสมยกไป is final)
     return {"ready": True, **frame(month, today), "hq_done": ctx["hq_done"], "hold_branches": list(HOLD_BRANCHES),
             "summary": {"people": len(worked), **n, "hq_paid": hq_paid, "worked": len(worked), "left_before": len(rows) - len(paid), "hold": len(paid) - len(worked)},
