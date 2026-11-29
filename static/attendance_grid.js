@@ -79,7 +79,14 @@ function atCell(p, d, date) {
   }
   const sh = d.shifts || [], first = sh[0], last = sh[sh.length - 1];
   if (!sh.length) c.l1 = "เพิ่มเอง";
-  else { c.l1 = first.in; c.l2 = last.out ? `${last.out}${last.next_day ? "+1" : ""}` : "—"; }
+  else if (sh.length > 1) {
+    // every scan of the day, not only the first in and the last out (owner, 29 Nov 2026: "timetable only showed one scan which made it
+    // difficult to see, you should show all the scans that day" -- SB-FR008 14/11: 00:01 06:49 · 16:22)
+    const times = sh.flatMap((s) => [s.in, s.out ? `${s.out}${s.next_day ? "+1" : ""}` : null]).filter(Boolean);
+    c.l1 = times.slice(0, 2).join(" ");
+    c.l2 = times.slice(2).join(" ") || "—";
+    c.multi = true;
+  } else { c.l1 = first.in; c.l2 = last.out ? `${last.out}${last.next_day ? "+1" : ""}` : "—"; }
   const truck = x.on && r !== "unpaid";
   if (r === "unpaid") Object.assign(c, { l3: AT_SHORT.unpaid, tone: "strike" });
   else if (flagOpen && d.flag === "single") Object.assign(c, { l3: "ขาเดียว", tone: "warn" });
@@ -210,11 +217,11 @@ function atSumLines(p) {
 
 function atCellHtml(p, d, date, opt) {
   const c = atCell(p, d, date), sel = !!(opt.sel && opt.sel.eid === p.employee_id && opt.sel.date === date);
-  const cls = `atc s-${c.st}${c.flagOpen && c.tAuto ? " s-tline" : ""}${c.minor ? " s-minor" : ""}${atKindMatch(p, d, date, opt.kind) ? "" : " dim"}${sel ? " sel" : ""}`;
+  const cls = `atc s-${c.st}${c.multi ? " multi" : ""}${c.flagOpen && c.tAuto ? " s-tline" : ""}${c.minor ? " s-minor" : ""}${atKindMatch(p, d, date, opt.kind) ? "" : " dim"}${sel ? " sel" : ""}`;
   const l3 = c.l3s && (opt.narrow || c.l3.length > 8) ? c.l3s : c.l3;                  // "ขาด 10:41" never fits: "−10:41"
-  const l2 = c.l2.endsWith("+1") ? `${atEsc(c.l2.slice(0, -2))}<small class="nx">+1</small>` : atEsc(c.l2);
+  const l2 = atEsc(c.l2).replace(/\+1/g, '<small class="nx">+1</small>');
   return `<td><button type="button" class="${cls}" data-d="${date}" aria-label="${atEsc(c.label)}"${sel ? ' aria-current="true"' : ""}>`
-    + `<span>${atEsc(c.l1)}</span><span>${l2}</span><span class="l3${c.tone ? ` t-${c.tone}` : ""}">${atEsc(l3)}</span>`
+    + `<span>${atEsc(c.l1).replace(/\+1/g, '<small class="nx">+1</small>')}</span><span>${l2}</span><span class="l3${c.tone ? ` t-${c.tone}` : ""}">${atEsc(l3)}</span>`
     + `${c.wait ? '<i class="dot" aria-hidden="true"></i>' : ""}</button></td>`;
 }
 
