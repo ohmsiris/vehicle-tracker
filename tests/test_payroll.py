@@ -1910,7 +1910,7 @@ def test_two_rates_split_by_the_days_his_driver_drove():
     s["rules"][-1]["rides_with"] = None
     out = pw.build(s, MONTH, TODAY)
     c = one(out, "W1")["cells"]["days"]
-    assert (c["state"], c["value"]) == ("carry", 31) and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้")
+    assert (c["state"], c["value"]) == ("carry", 31) and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้ หรือเลือกในหน้าเวลาทำงาน")
     assert any(d["title"].startswith("พนักงานผลิตที่ออกรถด้วย") and "W1 เชน ทดสอบ (390 / 344)" in d["detail"] for d in out["decisions"])
 
 

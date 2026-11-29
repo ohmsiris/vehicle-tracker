@@ -200,6 +200,27 @@ def _missing_column(exc: Exception) -> bool:
     return any(x in str(exc) for x in payroll.NO_COLUMN)
 
 
+def box_plant(eid: str, t: dict) -> Optional[dict]:
+    """The timetable's answers (employee_pay_rules.truck_plant, schema_v101.sql, app/attendance_truck.py) after the box set or forgot a
+    month: the dates typed in the box are the whole month's ("all": every other day is a plant day, so the timetable's suggestions are
+    answered); forgotten, "all" goes with it (the timetable's own ไม่ใช่ answers stay). None = nothing to write, or no column yet."""
+    from app import supabase
+    try:
+        rows = supabase.select("employee_pay_rules", {"select": "employee_id,truck_plant", "employee_id": f"eq.{eid}", "limit": "1"})
+    except supabase.SupabaseError as exc:
+        if _missing_column(exc):
+            return None
+        raise
+    had = (rows or [{}])[0].get("truck_plant") if rows else None
+    months = dict(had) if isinstance(had, dict) else {}
+    if t["days"] is None:
+        if months.get(t["month"]) == "all":
+            months.pop(t["month"])
+    else:
+        months[t["month"]] = "all"
+    return months if months != (had or {}) else None
+
+
 NEED_GROUP_FIRST = "คนนี้ยังไม่มีกติกาคิดเงิน — เลือกกลุ่มคิดเงินก่อน (แก้กติกาคิดเงินของคนนี้) แล้วค่อยกดคืนสะสม"
 
 
@@ -264,6 +285,9 @@ def save(employee_id: str, data: Any, today: date) -> dict:
             months[t["month"]] = t["days"]
         if months != (old.get("truck_days") or {}):
             values["truck_days"] = months or None
+        plant = box_plant(eid, t)
+        if plant is not None:
+            values["truck_plant"] = plant or None
     if "bonus_off" in values:
         b = values.pop("bonus_off")
         months = dict(old["bonus_off"]) if isinstance(old.get("bonus_off"), dict) else {}

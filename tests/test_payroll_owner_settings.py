@@ -149,7 +149,7 @@ def days(out):
 def test_without_the_owners_days_the_reminder_says_where_to_set_them():
     out = pw.build(rider_src(), MONTH, TODAY)
     c = days(out)
-    assert c["state"] == "carry" and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้")
+    assert c["state"] == "carry" and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้ หรือเลือกในหน้าเวลาทำงาน")
     assert any(d["title"].startswith("พนักงานผลิตที่ออกรถด้วย") and "แก้กติกาคิดเงินของคนนี้" in d["detail"] for d in out["decisions"])
     # another month settled is not this one
     assert "split" not in days(pw.build(rider_src(truck_days={"2026-10": ["2026-10-02"]}), MONTH, TODAY))
@@ -197,7 +197,7 @@ def test_a_helper_whose_driver_gives_no_split_is_split_by_the_owners_days():
     # "เด็กรถ too" (owner, 29 Nov 2026): a เด็กรถ with a second rate whose driver is in no route group this month gives no split of
     # his own -- the owner's dates do, and the cell says they are the owner's (split_by), so the rule form keeps its box (review)
     c = days(pw.build(rider_src(rides_with="GONE"), MONTH, TODAY))
-    assert c["state"] == "carry" and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้")
+    assert c["state"] == "carry" and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้ หรือเลือกในหน้าเวลาทำงาน")
     c = days(pw.build(rider_src(rides_with="GONE", truck_days={MONTH: ["2026-11-02", "2026-11-03"]}), MONTH, TODAY))
     assert (c["state"], c["split"], c["split_by"]) == ("ok", {"plant": 29, "truck": 2}, "owner")
     assert days(pw.build(rider_src(truck_days={MONTH: []}), MONTH, TODAY))["split_by"] == "owner"

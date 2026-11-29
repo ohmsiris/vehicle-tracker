@@ -1061,6 +1061,13 @@ function pwTruckOn(p, month) {
   return !!(month && r.rate2 && (!r.rides_with || !dc.split || dc.split_by === "owner"));
 }
 
+// the วันออกรถ box's other place (owner, 29 Nov 2026): the timetable shows his days with the suggested เด็กรถ days, answered there
+// with one tap each -- the same dates as this box
+function pwTruckPick(p, month) {
+  const to = pwGoHref({ to: "attendance", emp: p && p.id }, month);
+  return to ? el("a", { class: "pw-go-a small", href: to.href, text: "หรือเลือกในหน้าเวลาทำงาน →", onclick: () => pwRemember(month, p, to.href) }) : null;
+}
+
 // กติกาคิดเงินของคนนี้: group, commission, baht per ซอง, เบี้ยขยัน, the second rate, the driver a เด็กรถ rides with, ปกส., หักสะสม (how
 // much a month, until how much), and the truck-only days of this period for someone with a second rate who rides with no one driver
 function pwRuleBox(p) {
@@ -1096,7 +1103,7 @@ function pwRuleBox(p) {
   const trucks = truckOn ? [el("label", { class: "pw-rule-f" }, el("span", { text: `วันออกรถ (${pwN(r.rate2)}) งวดนี้` }),
     el("input", { name: "truck_days", type: "text", inputmode: "numeric", autocomplete: "off", value: tdSay, placeholder: "เช่น 2, 3, 4" }),
     el("small", { class: "muted", text: `วันที่ในงวด ${pwDmy(d.start)} - ${pwDmy(d.end)} · คั่นด้วย , หรือใส่ 2-4` })),
-    el("label", { class: "pw-rule-f pw-rule-c" }, none, el("span", { text: "ไม่มีวันออกรถ" }))] : [];
+    el("label", { class: "pw-rule-f pw-rule-c" }, none, el("span", { text: "ไม่มีวันออกรถ" })), pwTruckPick(p, month)] : [];
   const off = el("input", { name: "bonus_off", type: "checkbox" });
   off.checked = offHas;
   const offs = offOn ? [el("label", { class: "pw-rule-f pw-rule-c" }, off, el("span", { text: "งดเบี้ยขยันงวดนี้" })),

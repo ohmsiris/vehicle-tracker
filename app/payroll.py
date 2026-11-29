@@ -227,6 +227,7 @@ SELECTS = {
     "route_driver_settings": "employee_id,money_split",
     "attendance_punches": "employee_id,punched_at",
     "attendance_reviews": "employee_id,work_date,decision,deduct_amount,note,manual",
+    "truck_plant": "employee_id,truck_plant",                     # the timetable's ไม่ใช่วันเด็กรถ answers (schema_v101.sql)
     "attendance_uploads": "id,filename,period_start,period_end,unknown_codes,created_at",
     "employee_loans": "id,employee_id,kind,amount,loan_date,reason,repay_mode,repay_amount,repay_months,repay_percent,schedule,first_month,status",
     "employee_loan_entries": "id,loan_id,entry_date,kind,amount,pay_month,created_at",
@@ -1808,6 +1809,18 @@ def attendance_cell(att: dict, driver: Optional[dict], first: date, last: date, 
 
 
 RULE_FORM = "แก้กติกาคิดเงินของคนนี้"               # the pay page's rule form (static/payroll.js pwRuleBox), named in notes that send there
+TIMETABLE = "เลือกในหน้าเวลาทำงาน"                 # the timetable's วันเด็กรถ suggestions (app/attendance_truck.py), the other place to settle them
+
+
+def truck_pending(p: dict, rule: Optional[dict], ctx: dict) -> Optional[list[date]]:
+    """The timetable's suggested truck days of this person not answered yet (app/attendance_truck.open_dates); None when the answers
+    could not be read (schema_v101.sql not run, a failed read): the cell then reads as before."""
+    plant = ctx.get("truck_plant")
+    person = (ctx.get("attendance") or {}).get(p["id"])
+    if plant is None or not person:
+        return None
+    from app import attendance_truck                         # it imports this module: taken here, once both are loaded
+    return attendance_truck.open_dates(person, {**(rule or {}), "truck_plant": plant.get(p["id"])}, ctx["month"])
 
 
 def truck_marks(rule: Optional[dict], month: str) -> Optional[list[date]]:
@@ -1841,16 +1854,21 @@ def split_dated(dated: list[tuple], truck: dict) -> list[tuple]:
     return out
 
 
-def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], first: date, last: date, rate2: float) -> dict:
+def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], first: date, last: date, rate2: float,
+                     pending: Optional[list[date]] = None) -> dict:
     """The days cell of someone with a second rate whose days no driver splits (owner, 29 Nov 2026: SB-FR034, SB-FR076, SB-FR080 ride
     with no one driver -- "ต้องแยกวันออกรถ (344)" stayed amber for ever). The owner types his truck-only dates on the rule form
     (truck_marks): split = {plant, truck}, truck = those of the dates that are counted days of his attendance month (a half day counts
     its half; a ควบกะ day one truck day, the rest of it plant). A date that is no counted day is named and keeps the cell amber. Not
-    settled yet: the reminder stays, and says where to settle it."""
+    settled yet: the reminder stays, and says where to settle it -- the rule form, or the timetable (owner, 29 Nov 2026: "when i confirm
+    timetable I should be able to see which days they work as เด็กรถ too"), whose suggested days not answered yet (pending,
+    truck_pending) keep the cell amber even once some dates are in."""
     def carry(note: str) -> dict:
         return {**c, "state": "carry" if c["state"] == "ok" else c["state"], "note": " · ".join(x for x in (c["note"], note) if x)}
+    ask = f"น่าจะเป็นวันเด็กรถ {runs(pending)} ยังไม่ได้เลือก" if pending else ""
     if marks is None:
-        return carry(f"ต้องแยกวันออกรถ ({money(rate2)}) — ใส่วันออกรถได้ที่ {RULE_FORM}")
+        pick = f" หรือ{TIMETABLE}" if att is not None else ""
+        return carry(" · ".join(x for x in (f"ต้องแยกวันออกรถ ({money(rate2)}) — ใส่วันออกรถได้ที่ {RULE_FORM}{pick}", ask) if x))
     if att is None:                                           # his days are not the attendance page's: the dates cannot be checked
         return carry(f"เจ้าของใส่วันออกรถ {', '.join(dm(d) for d in marks) or 'ไม่มี'} แต่วันทำงานของคนนี้ไม่ได้มาจากหน้า เวลาทำงาน — ยังแยกไม่ได้")
     good, bad, by_day = owner_truck_map(att, marks, first, last)
@@ -1859,8 +1877,8 @@ def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], 
     said = (f"ออกรถ {', '.join(dm(d) for d in good)} ({money(rate2)}) ตามที่เจ้าของใส่" if good
             else "ไม่มีวันออกรถ (เจ้าของยืนยัน)" if not marks else "")
     wrong = f"{', '.join(dm(d) for d in bad)} ไม่ใช่วันทำงานที่นับ — ไม่นับเป็นวันออกรถ ต้องตรวจ" if bad else ""
-    notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong]
-    state = "carry" if bad and c["state"] == "ok" else c["state"]
+    notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong, f"{ask} — {TIMETABLE}" if ask else ""]
+    state = "carry" if (bad or ask) and c["state"] == "ok" else c["state"]
     # split_by: the rule form keeps its วันออกรถ box for a split it made itself -- a เด็กรถ whose driver gives no split this month
     # (route ended, early) lost the box once his dates were saved, a driver's split looking the same (review, 29 Nov 2026)
     return {**cell(state, c["value"], c["text"], " · ".join(x for x in notes if x)), "split": split, "split_by": "owner"}
@@ -2057,7 +2075,7 @@ def build_person(p: dict, ctx: dict) -> dict:
     if rate2 and "split" not in cells["days"]:
         seen = att if att and not helper_waits and not work else None
         marks = truck_marks(rule, ctx["month"])
-        cells["days"] = owner_truck_cell(cells["days"], seen, marks, first, last, rate2)
+        cells["days"] = owner_truck_cell(cells["days"], seen, marks, first, last, rate2, pending=truck_pending(p, rule, ctx) if seen else None)
         if "split" in cells["days"] and dated is not None:   # the owner's dates are paid at rate2
             dated = split_dated(dated, owner_truck_map(seen, marks, first, last)[2])
 
@@ -2223,8 +2241,8 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
             add("days", {"to": "attendance", "emp": pid})
         if rule.get("rides_with"):
             add("days", {"to": "driver-days", "emp": rule["rides_with"], "say": "ของคนขับ"}, rules)
-    if rule.get("rate2"):
-        add("days", rules)
+    if rule.get("rate2"):                                    # his truck days: the rule form, or the timetable's suggestions
+        add("days", rules, {"to": "attendance", "emp": pid} if p.get("branch") == ATT_BRANCH and not route else None)
     add("fuel", {"to": "cash-fuel"}, {"to": "accounts-in", "say": "บัตรน้ำมัน"})
     for key in ("ot", "trip"):
         add(key, *(check_refs([work], "บันทึกการทำงาน") if work else [drop]))
@@ -2766,7 +2784,7 @@ def build_decisions(people: list[dict], ctx: dict) -> list[dict]:
         out.append({"title": "พนักงานผลิตที่ออกรถด้วย: ต้องรู้จำนวนวันออกรถอย่างเดียว",
                     "detail": ", ".join(f"{_who(p)} ({money(p['rate'])} / {money(p['rate2'])})" for p in two[:6])
                               + " — วันออกรถอย่างเดียวคิดอัตราที่สอง: แยกวันได้เมื่อตั้งว่าออกรถกับคนขับคนไหน และวันทำงานมาจากหน้า เวลาทำงาน (ตัดสินครบ)"
-                              f" หรือใส่วันออกรถของงวดเองที่ {RULE_FORM}"})
+                              f" หรือใส่วันออกรถของงวดเองที่ {RULE_FORM} หรือ{TIMETABLE}"})
     # a single scan: settled on 28 Nov 2026 -- the owner decides each flagged day on the attendance page (build_files: attendance_review)
     # what the owner said he would bring: shown while a stand-in is still in its place
     waiting = []
@@ -2895,6 +2913,8 @@ def build(src: dict, month: str, today: date) -> dict:
            "attendance": ({} if "attendance_reviews" not in src else None if src.get("attendance_reviews") is None or src.get("punches") is None
                           else attendance_month(month, employees, src["punches"], src["attendance_reviews"])),
            "att_open": {}, "att_used": set(),
+           # the timetable's ไม่ใช่วันเด็กรถ answers by person (None = not read: the วันออกรถ cell reads as before, truck_pending)
+           "truck_plant": ({r["employee_id"]: r.get("truck_plant") for r in src["truck_plant"]} if isinstance(src.get("truck_plant"), list) else None),
            "hold_ids": {p["id"] for p in people if not p["left_before"] and held(p.get("branch"))}}
     # สะสมยกมา of everyone on the list: one figure for the page, the savings cap and a leaver's คืนสะสม (payroll_money.savings_bf)
     ctx["save_bf"] = {p["id"]: pm.savings_bf(month, closed_lines.get(p["id"], []), tail.get(p["id"], []), p, failed=ctx["tail_failed"] or ctx["prev_failed"])
@@ -3124,6 +3144,14 @@ def _read(month: str) -> dict:
                 raise
         return run
 
+    def truck_plant_rows():
+        try:
+            return supabase.select_all("employee_pay_rules", {"select": SELECTS["truck_plant"], "rate2": "not.is.null", "order": "employee_id.asc"})
+        except supabase.SupabaseError as exc:
+            if any(x in str(exc) for x in NO_COLUMN):
+                return ABSENT
+            raise
+
     def scans(a: date, b: date) -> Callable[[], list]:
         return lambda: supabase.select_all("attendance_punches", {"select": SELECTS["attendance_punches"], "punched_at": f"gte.{a.isoformat()}T00:00:00",
                                                                   "and": f"(punched_at.lt.{b.isoformat()}T00:00:00)", "order": "punched_at.asc,id.asc"})
@@ -3166,6 +3194,9 @@ def _read(month: str) -> dict:
         ("closings", "สถานะส่งออกเงินเดือน", closing_rows("pay_closings", {"select": SELECTS["pay_closings"], "order": "month.asc"})),
         ("closing_lines", "สถานะส่งออกเงินเดือน", closing_rows("pay_closing_lines", {"select": SELECTS["pay_closing_lines"], "month": f"lt.{month}",
                                                                            "order": "month.asc,employee_id.asc"})),
+        # the owner's ไม่ใช่วันเด็กรถ answers on the timetable (schema_v101.sql, app/attendance_truck.py): no column yet = ABSENT, the
+        # วันออกรถ cell then reads as before
+        ("truck_plant", "วันเด็กรถ (หน้าเวลาทำงาน)", truck_plant_rows),
     ]
 
     def guarded(name: str, fn: Callable[[], list]) -> Callable[[], Optional[list]]:

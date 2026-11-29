@@ -1255,6 +1255,10 @@ dialog.lndialog { max-width: 720px; width: calc(100vw - 32px); }
 .atfoot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .atmanual { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 .atbtns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* วันเด็กรถ on the timetable (owner, 29 Nov 2026): the suggestion under a day's status, and the card's line of what is open */
+.attruckask { margin-top: 4px; line-height: 1.4; }
+.attruckline { margin: 2px 0 8px; }
+.attable td .atbtns + .atbtns { margin-top: 4px; }
 .atamount { width: 110px; }
 .btn.suggested { border-style: dashed; border-color: var(--warn); }
 .attable td { vertical-align: middle; }

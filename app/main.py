@@ -832,8 +832,16 @@ def api_loan_delete(loan_id: str, x_app_token: str = Header(default=""), token: 
 # ------------------------------------------------------------- เวลาทำงาน (the fingerprint machine's report and the owner's decisions): same lock as พนักงาน
 @app.get("/api/attendance")
 def api_attendance(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """The month's shifts and flags, with each second-rate worker's วันเด็กรถ (app/attendance_truck.py): who may answer its suggestions is
+    whoever may save a pay rule (the owner, _check_owner)."""
+    from app import attendance_truck, mgr
     _check_token(x_app_token, token)
-    return _hr_call(x_hr_pin, attendance.get_month, month)
+    try:
+        _check_owner(x_app_token, token)
+        owner = True
+    except HTTPException:
+        owner = False
+    return _hr_call(x_hr_pin, attendance_truck.get_month, month, mgr.today_th(), owner)
 
 
 @app.post("/api/attendance/upload")
@@ -2868,6 +2876,15 @@ def api_payroll_rule_save(employee_id: str, body: dict = Body(...), x_app_token:
     from app import mgr, payroll_rules
     _check_owner(x_app_token, token)
     return _pw_call(payroll_rules.save, employee_id, body, mgr.today_th())
+
+
+@app.put("/api/payroll/truck-day/{employee_id}")
+def api_payroll_truck_day(employee_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The timetable's วันเด็กรถ answer (owner, 29 Nov 2026): ใช่ / ไม่ใช่ on one day, into the pay rule's own truck_days -- the owner
+    only, exactly like PATCH /api/payroll/rules. app/attendance_truck.py."""
+    from app import attendance_truck, mgr
+    _check_owner(x_app_token, token)
+    return _pw_call(attendance_truck.answer, employee_id, body, mgr.today_th())
 
 
 @app.post("/api/payroll/export")
