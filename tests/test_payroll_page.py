@@ -28,7 +28,7 @@ ctx.globalThis = ctx;
 for (const p of pages) vm.runInContext(fs.readFileSync(p, "utf8"), ctx, { filename: p });
 process.stdout.write(JSON.stringify(vm.runInContext(fs.readFileSync(test, "utf8"), ctx)));
 """
-PAGES = ("payroll.js", "loans.js", "documents.js", "attendance.js", "employees.js", "inboxcheck.js")
+PAGES = ("payroll.js", "loans.js", "documents.js", "attendance.js", "attendance_grid.js", "employees.js", "inboxcheck.js")
 EMP = "0b6f7c1e-3c3a-4d1e-9b1a-2f4c5d6e7f80"
 DRV = "1c7a8d2f-4d4b-4e2f-8c2b-3a5d6e7f8091"
 FILE = "2d8b9e30-5e5c-4f30-9d3c-4b6e7f8091a2"

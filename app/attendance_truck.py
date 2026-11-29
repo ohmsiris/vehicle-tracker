@@ -48,6 +48,7 @@ import httpx
 
 from app import attendance, payroll, supabase
 from app.accounting import period_bounds
+from app.rates import rate_on
 
 logger = logging.getLogger("attendance_truck")
 
@@ -258,6 +259,20 @@ def _spans() -> dict[str, dict]:
     return {e["id"]: e for e in supabase.select_all("employees", {"select": "id,status,start_date,end_date", "order": "id.asc"})}
 
 
+def _day_rates() -> Optional[dict[str, list[dict]]]:
+    """{employee id: his daily rates} (employee_rates), for the "390/344" by a second-rate name on the timetable's grid (owner, 29 Nov
+    2026). Read beside the rules, so no extra wait; None when it cannot be read -- the grid then shows the second rate alone."""
+    try:
+        rows = supabase.select_all("employee_rates", {"select": "employee_id,daily_rate,effective_from", "order": "effective_from.desc,id.asc"})
+    except Exception:                      # only a label: never the reason the truck days fail
+        logger.exception("attendance: daily rates")
+        return None
+    out: dict[str, list[dict]] = {}
+    for r in rows:
+        out.setdefault(r["employee_id"], []).append(r)
+    return out
+
+
 def _drivers(rules: list[dict], month: str, today: date) -> dict[str, dict]:
     """{driver id: his own days of the month} for the drivers the second-rate people ride with, as the pay page works them out
     (payroll.route_calc, only while he is on a route)."""
@@ -302,7 +317,7 @@ def annotate(out: dict, today: date, can_decide: bool) -> dict:
         if not out.get("ready") or not out.get("people"):
             return out
         try:
-            (rules, has_plant), emps = supabase.parallel(_rules, _spans)
+            (rules, has_plant), emps, rates = supabase.parallel(_rules, _spans, _day_rates)
             by_id = {r["employee_id"]: (r if has_plant else box_only(r)) for r in rules}
             mine = [p for p in out["people"] if _mine(p, by_id.get(p["employee_id"]))]
             drivers = _drivers([by_id[p["employee_id"]] for p in mine], out["month"], today) if mine else {}
@@ -314,6 +329,9 @@ def annotate(out: dict, today: date, can_decide: bool) -> dict:
         for p in mine:
             rule = by_id[p["employee_id"]]
             p["truck"] = block(p, rule, out["month"], drivers.get(rule.get("rides_with")), span_of(out["month"], emps.get(p["employee_id"])))
+            day_rate = rate_on((rates or {}).get(p["employee_id"], []), attendance.month_range(out["month"])[1])
+            if day_rate:
+                p["rate1"] = payroll._f(day_rate["daily_rate"])        # his plant-day rate, beside rate2 on the grid ("390/344")
             held = held_dates(p["truck"])
             for d in p["days"]:
                 if d.get("suggest") and d["date"] in held:

@@ -26,6 +26,8 @@
 
   --flag-bg: #fff5d8;  --flag-line: #ebc45b;   /* "the system isn't sure" highlight */
   --hr: #7340c2;       --hr-soft: #f2ecfb;     --hr-line: #c9b3ee;   /* บันทึกในพนักงาน: what goes to the employees' records */
+  --truck: #2667b0;    --truck-soft: #e5effa;  --truck-line: #9cc0e8;   /* เวลาทำงาน grid: a เด็กรถ day */
+  --empty: #efeee9;                                                     /* เวลาทำงาน grid: no record */
 
   --shadow-sm: 0 1px 2px rgba(27, 31, 39, .05);
   --shadow-md: 0 6px 20px rgba(27, 31, 39, .08);
@@ -46,6 +48,8 @@
   --bad: #ff7b86;  --bad-soft: #3a1e23;
   --flag-bg: #3a3012;  --flag-line: #8a6d17;
   --hr: #b896f2;  --hr-soft: #2a2240;  --hr-line: #57458a;
+  --truck: #7fb2ee;  --truck-soft: #1a2a3e;  --truck-line: #3b5f8c;
+  --empty: #14161b;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-md: 0 6px 20px rgba(0, 0, 0, .45);
   --ring: 0 0 0 3px rgba(107, 140, 255, .28);
@@ -1298,6 +1302,109 @@ input[type=date]::-webkit-calendar-picker-indicator:hover, input[type=month]::-w
 .atsched > :not(summary) { margin-left: 16px; margin-right: 16px; }
 .atschedbar { margin-top: 12px; }
 .atsched .tablewrap { margin-bottom: 14px; }
+
+/* เวลาทำงาน as one grid (owner, 29 Nov 2026): a row per person, the dates across, one panel under it (static/attendance_grid.js) */
+.atviewbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.atviews { display: inline-flex; }
+.atviews .btn { border-radius: 0; }
+.atviews .btn:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.atviews .btn:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; margin-left: -1px; }
+.atgtools { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 10px; }
+.atseg { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.atseg .btn { font-variant-numeric: tabular-nums; }
+.atseg-n { color: var(--warn); font-weight: 650; }
+.atseg .btn.primary .atseg-n { color: inherit; }
+.atweek { color: var(--text-2); font-weight: 600; }
+.atlegend { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-left: auto; font-size: 12px; color: var(--text-2); }
+.atlg { display: inline-flex; align-items: center; gap: 5px; }
+.atlg-sw { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line-strong); background: var(--surface); }
+.atlg-sw.s-need { background: var(--warn-soft); border-color: var(--warn-line); }
+.atlg-sw.s-tauto { background: var(--truck-soft); border: 1.5px dashed var(--truck); }
+.atlg-sw.s-truck { background: var(--truck-soft); border-color: var(--truck-line); }
+.atlg-sw.s-empty { background: var(--empty); }
+.atlg-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
+
+.atgridwrap { overflow: auto; max-height: calc(100vh - var(--topbar-h) - 120px); min-height: 200px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface); overscroll-behavior: contain; }
+.atgrid { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 12px; }
+.atgrid th, .atgrid td { padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background-clip: padding-box; }
+.atgrid thead th { position: sticky; top: 0; z-index: 3; height: 44px; background: var(--surface-2); font-weight: 600; text-align: center; color: var(--text-2); }
+.atgrid .atg-name { position: sticky; left: 0; z-index: 2; background: var(--surface); text-align: left; border-right: 1px solid var(--line-strong); }
+.atgrid thead .atg-name { z-index: 5; padding: 0 10px; background: var(--surface-2); }
+.atgrid .atg-sum { position: sticky; right: 0; z-index: 2; background: var(--surface); border-left: 1px solid var(--line-strong); padding: 4px 8px; line-height: 1.35;
+  font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.atgrid .atg-sum span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.atgrid thead .atg-sum { z-index: 5; background: var(--surface-2); }
+.atg-d span { display: block; font-size: 11px; font-weight: 500; color: var(--muted); line-height: 1.2; }
+.atg-d b { display: block; font-size: 14px; line-height: 1.25; color: var(--text); font-variant-numeric: tabular-nums; }
+.atg-d small { font-size: 10px; font-weight: 500; color: var(--muted); }
+.atgrid thead .atg-d.we { background: var(--bg); }
+.atgrid thead .atg-d.today { box-shadow: inset 0 -3px 0 var(--accent); }
+.atgrid thead .atg-d.today b { color: var(--accent); }
+.atgrid .atg-grp th, .atgrid .atg-grp td { position: sticky; top: 44px; z-index: 1; height: 26px; background: var(--surface-2); font-size: 12px; font-weight: 650; color: var(--text-2); }
+.atgrid .atg-grp th.atg-name { z-index: 4; padding: 0 10px; white-space: nowrap; overflow: visible; }
+.atgrid .atg-grp th.atg-name span { font-weight: 500; color: var(--muted); }
+.atgrid .atg-grp .atg-sum { z-index: 4; }
+.atgrid tr.hasopen .atg-name { box-shadow: inset 3px 0 0 var(--warn); }
+
+.atg-who { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 100%; min-height: 52px; padding: 3px 8px 3px 11px; border: 0; margin: 0;
+  background: transparent; color: inherit; font: inherit; text-align: left; line-height: 1.3; cursor: pointer; }
+.atg-who strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.atg-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.atg-open { font-size: 11px; font-weight: 650; color: var(--bad); }
+.atg-who:hover { background: var(--surface-2); }
+.atg-who:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.atg-who.sel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+
+.atc { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 52px; padding: 2px 1px; margin: 0;
+  border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 11.5px; line-height: 1.28; font-variant-numeric: tabular-nums; cursor: pointer; }
+.atc span { display: block; max-width: 100%; min-height: 1.28em; overflow: hidden; white-space: nowrap; }
+.atc .l3 { font-weight: 650; }
+.atc:hover { filter: brightness(.97); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.atc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.atc.sel { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: inset 0 0 0 4px var(--accent-soft); }
+.atc.s-empty, .atc.s-unpaid { background: var(--empty); color: var(--muted); }
+.atc.s-unpaid .l3 { text-decoration: line-through; }
+.atc.s-need { background: var(--warn-soft); }
+.atc.s-need.s-minor { background: var(--surface); box-shadow: inset 3px 0 0 var(--warn-line); }
+.atc.s-tauto, .atc.s-tline { border: 1.5px dashed var(--truck); }
+.atc.s-tauto, .atc.s-truck { background: var(--truck-soft); }
+.atc .t-ok { color: var(--ok); }
+.atc .t-warn { color: var(--warn); }
+.atc .t-truck { color: var(--truck); }
+.atc .t-muted, .atc .t-strike { color: var(--muted); }
+.atc .dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); }
+.atc.dim { opacity: .35; }
+.atc.dim.sel { opacity: 1; }
+[data-theme="dark"] .atc:hover { filter: brightness(1.15); }
+
+.atpanel { position: sticky; bottom: 0; z-index: 6; margin: 10px 0 14px; padding: 12px 16px; max-height: 46vh; overflow: auto; box-shadow: var(--shadow-md); border-top: 3px solid var(--accent); }
+.atpanel.idle { border-top: 1px solid var(--line); padding: 8px 16px; }
+.atp-idle { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.atp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.atp-head h3 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.45; }
+.atp-head h3:focus { outline: none; }
+.atp-head h3:focus-visible { box-shadow: var(--ring); border-radius: 6px; }
+.atp-sub { font-weight: 400; }
+.atp-who { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.atp-who:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 4px; }
+.atp-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 2px; font-size: 14px; }
+.atp-note { margin: 4px 0; }
+.atp-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.atp-row .atmanual { margin-left: 0; }
+.atp-row .atmanual input[type=date] { width: auto; }
+.atpanel .attruckask { margin-top: 6px; }
+.atpanel .attruckline { margin: 8px 0 0; }
+.atp-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+@media (max-width: 767px) {
+  .atlegend { margin-left: 0; }
+  .atgrid .atg-who { padding: 3px 6px 3px 9px; }
+  .atgrid .atg-who strong { font-size: 12px; }
+  .atgrid .atg-grp th.atg-name { padding: 0 8px; }
+  .atc { font-size: 11px; }
+  .atpanel { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; max-height: 62vh; border-radius: 16px 16px 0 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .atpanel.idle { padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); }
+}
 .attime { width: 120px; }
 
 /* ---- สต็อก: the weekly out-list ---- */
@@ -2516,6 +2623,7 @@ main:has(#cashFuelView:not([hidden]) .cf-review) { max-width: 1840px; }
 /* คำนวณเงินเดือน (#payroll), payroll.js (26 Nov 2026): step one, the checklist of what the pay calculation needs.
    Marks are drawn (tick / dot / cross / dash), coloured only with the tokens; the per-person table scrolls inside its own box. */
 main:has(#payrollView:not([hidden])) { max-width: 1480px; }
+main:has(#attendanceView:not([hidden])) { max-width: 1480px; }      /* the grid: half a month of days side by side */
 .pw-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
 .pw-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pw-bar select { width: auto; max-width: 100%; }

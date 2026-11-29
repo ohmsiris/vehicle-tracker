@@ -1,0 +1,248 @@
+"""เวลาทำงาน as one grid (owner, 29 Nov 2026: "can I get like a table view like the timetable sheet instead ... calendar view instead of a
+list ... dates day at the top then the cells have the table ... concerned about all the buttons"). static/attendance_grid.js: the halves
+of a pay month and a phone's weeks, what one cell shows (state, three lines, the waiting dot), the order the panel walks the waiting
+cells, the page a visit opens on, and the markup. Pure helpers run in Node (skipped without it); app/attendance_truck.py gives a
+second-rate person his plant-day rate for the "390/344" by his name. Literal rows and fakes only -- never the live database."""
+import pytest
+
+from app import attendance_truck as at
+from tests.test_attendance_truck import MONTH, TODAY, lamin, reads  # noqa: F401  (reads: the fixture)
+from tests.test_payroll_page import NODE, run
+
+node = pytest.mark.skipif(NODE is None, reason="Node is not installed")
+START, END = "2026-10-26", "2026-11-25"
+
+
+def shift(i, o=None, minutes=0, next_day=False):
+    return {"in": i, "out": o, "next_day": next_day, "minutes": minutes}
+
+
+def day(date, flag="ok", minutes=730, shifts=None, review=None, **kw):
+    return {"date": date, "flag": flag, "minutes": minutes, "ot_minutes": 0, "minor": False, "double": False, "single_no": None, "suggest": None,
+            "shifts": [shift("07:50", "20:00", minutes)] if shifts is None else shifts, "review": review, **kw}
+
+
+def rv(decision, amount=0, label=""):
+    return {"decision": decision, "label": label, "deduct_amount": amount, "note": "", "manual": False}
+
+
+def counts(days, open_=0):
+    return {"days": len(days), "single": 0, "short": 0, "minor": 0, "double": 0, "open": open_, "decided": 0, "minutes": sum(d["minutes"] for d in days), "ot_minutes": 0}
+
+
+CAND = {"in": "05:36", "out": "13:56", "minutes": 500, "usual": "07:51", "early": 127, "short": 220, "single": False}
+A_DAYS = [
+    day("2026-10-27"),
+    day("2026-10-28", "single", 0, [shift("07:52")]),
+    day("2026-11-02", "short", 500, [shift("05:36", "13:56", 500)]),                       # short, and an automatic เด็กรถ day
+    day("2026-11-03", "short", 560, [shift("05:41", "14:53", 560)], rv("approve")),        # approved, เด็กรถ checked
+    day("2026-11-04", "ok", 730),                                                           # detected, switched off
+    day("2026-11-12", "ok", 732, [shift("19:50", "08:02", 732, True)]),                   # a night: out the next day
+    day("2026-11-13", "short", 700, [shift("07:50", "19:30", 700)], minor=True),            # 20 minutes short
+    day("2026-11-14", "single", 0, [shift("07:50")], rv("unpaid")),
+    day("2026-11-15", "single", 0, [shift("07:50")], rv("half")),
+    day("2026-11-16", "short", 600, [shift("07:50", "17:50", 600)], rv("full_penalty", 200)),
+    day("2026-11-17", "manual", 0, [], rv("approve")),
+    day("2026-11-18", "ok", 1100, [shift("06:00", "00:20", 1100, True)], double=True),
+]
+TRUCK = {"rate2": 344, "source": "owner", "driver": "", "days": ["2026-11-02", "2026-11-03"], "auto": ["2026-11-02", "2026-11-03"], "unchecked": ["2026-11-02"],
+         "off": ["2026-11-04"], "not_counted": [], "undecided": ["2026-11-02"], "unpaid": [], "truck": 1, "plant": 9, "whole": False, "open": 1, "waiting": 3,
+         "candidates": [{**CAND, "date": "2026-11-02", "state": "auto"}, {**CAND, "date": "2026-11-03", "state": "checked"}, {**CAND, "date": "2026-11-04", "state": "off"}]}
+A = {"employee_id": "W1", "code": "SB-PD001", "name": "ลามิน <ทดสอบ>", "position": "ผลิต", "branch": "สระบุรี", "expected": 720, "fixed": True,
+     "days": A_DAYS, "counts": counts(A_DAYS, 3), "deduct": 200, "truck": TRUCK, "rate1": 390}
+B_DAYS = [day("2026-10-26", "single", 0, [shift("07:50")]), day("2026-11-20", "short", 679, [shift("07:50", "19:09", 679)])]
+B = {"employee_id": "W2", "code": "SB-PD002", "name": "สมชาย", "position": "ผลิต", "branch": "สระบุรี", "expected": 720, "fixed": True,
+     "days": B_DAYS, "counts": counts(B_DAYS, 2), "deduct": 0}
+C = {"employee_id": "W3", "code": "KK-PD001", "name": "แดง", "position": "ผลิต", "branch": "แก่งคอย", "expected": 540, "fixed": True,
+     "days": [day("2026-10-30", minutes=540)], "counts": counts([day("2026-10-30", minutes=540)]), "deduct": 0}
+DATA = {"a": A, "b": B, "c": C}
+SETUP = "at.data = { start: DATA.start, end: DATA.end, truck_can_decide: true, truck_ready: true, truck_closed: false };"
+
+
+def js(test, extra=None, tmp_path=None):
+    return run(f"(() => {{ {SETUP} {test} }})()", {**DATA, "start": START, "end": END, **(extra or {})}, tmp_path)
+
+
+# --------------------------------------------------------------------------------------------- the dates
+@node
+def test_the_halves_of_a_pay_month_and_a_phones_weeks(tmp_path):
+    got = js("""
+      const half = atHalves(DATA.start, DATA.end), wk = (span) => atPages(DATA.start, DATA.end, span, true).map((g) => [g.label, g.half, g.week]);
+      return { n: atDateList(DATA.start, DATA.end).length, halves: half.map((h) => [h.length, atRangeLabel(h)]),
+               desk: atPages(DATA.start, DATA.end, "half", false).map((g) => g.label), month: atPages(DATA.start, DATA.end, "month", false).map((g) => g.dates.length),
+               phone: wk("half"), phoneMonth: atPages(DATA.start, DATA.end, "month", true).map((g) => g.dates.length),
+               chunks: [16, 15, 31, 7, 8, 1].map((n) => atChunks(Array.from({ length: n }, (_, i) => i)).map((c) => c.length)),
+               feb: atHalves("2027-01-26", "2027-02-25").map((h) => atRangeLabel(h)), odd: atHalves("2026-11-01", "2026-11-05").map((h) => h.length),
+               of: [atPageOf(atPages(DATA.start, DATA.end, "half", true), "2026-11-02"), atPageOf(atPages(DATA.start, DATA.end, "half", false), "2026-11-11"),
+                    atPageOf(atPages(DATA.start, DATA.end, "half", false), "2026-12-01")] };""", tmp_path=tmp_path)
+    assert got["n"] == 31
+    assert got["halves"] == [[16, "26/10–10/11"], [15, "11/11–25/11"]]
+    assert got["desk"] == ["26/10–10/11", "11/11–25/11"] and got["month"] == [31]
+    assert got["phone"] == [["26/10–31/10", 0, 0], ["01/11–05/11", 0, 1], ["06/11–10/11", 0, 2],
+                            ["11/11–15/11", 1, 0], ["16/11–20/11", 1, 1], ["21/11–25/11", 1, 2]]
+    assert got["phoneMonth"] == [6, 5, 5, 5, 5, 5]                    # a phone: at most 6 days, so every day fits 375 pixels
+    assert got["chunks"] == [[6, 5, 5], [5, 5, 5], [7, 6, 6, 6, 6], [7], [4, 4], [1]]
+    assert got["feb"] == ["26/01–10/02", "11/02–25/02"]
+    assert got["odd"] == [3, 2]                                         # not a 26..25 period: cut in the middle
+    assert got["of"] == [1, 1, 0]
+
+
+# --------------------------------------------------------------------------------------------- one cell
+@node
+def test_what_each_cell_shows(tmp_path):
+    got = js("""
+      const m = atDayMap(DATA.a), cell = (p, date) => { const c = atCell(p, (p === DATA.a ? m : atDayMap(p))[date] || null, date);
+        return [c.st, c.l1, c.l2, c.l3, c.tone, c.wait, c.minor, c.flagOpen && c.tAuto]; };
+      return Object.fromEntries([["empty", "2026-10-29"], ["ok", "2026-10-27"], ["single", "2026-10-28"], ["autoShort", "2026-11-02"], ["checked", "2026-11-03"],
+        ["off", "2026-11-04"], ["night", "2026-11-12"], ["minor", "2026-11-13"], ["unpaid", "2026-11-14"], ["half", "2026-11-15"], ["penalty", "2026-11-16"],
+        ["manual", "2026-11-17"], ["double", "2026-11-18"]].map(([k, date]) => [k, cell(DATA.a, date)]).concat([["short41", cell(DATA.b, "2026-11-20")]]));""",
+             tmp_path=tmp_path)
+    assert got == {
+        "empty": ["empty", "", "", "", "", False, False, False],
+        "ok": ["norm", "07:50", "20:00", "12:10", "", False, False, False],
+        "single": ["need", "07:52", "—", "ขาเดียว", "warn", True, False, False],
+        "autoShort": ["need", "05:36", "13:56", "ขาด 3:40", "warn", True, False, True],    # amber, with the เด็กรถ dashed line too
+        "checked": ["truck", "05:41", "14:53", "ร 344", "truck", False, False, False],
+        "off": ["norm", "07:50", "20:00", "12:10", "", False, False, False],
+        "night": ["norm", "19:50", "08:02+1", "12:12", "", False, False, False],
+        "minor": ["need", "07:50", "19:30", "ขาด 0:20", "warn", True, True, False],
+        "unpaid": ["unpaid", "07:50", "—", "ไม่จ่าย", "strike", False, False, False],
+        "half": ["norm", "07:50", "—", "½", "warn", False, False, False],
+        "penalty": ["norm", "07:50", "17:50", "หัก", "warn", False, False, False],
+        "manual": ["norm", "เพิ่มเอง", "", "อนุมัติ", "ok", False, False, False],
+        "double": ["norm", "06:00", "00:20+1", "ควบกะ", "", False, False, False],
+        "short41": ["need", "07:50", "19:09", "ขาด 0:41", "warn", True, False, False]}
+
+
+@node
+def test_a_truck_day_alone_is_blue_and_waits_only_for_whoever_can_check_it(tmp_path):
+    got = js("""
+      const p = { ...DATA.a, days: DATA.a.days.map((d) => d.date === "2026-11-02" ? { ...d, review: { decision: "approve", label: "อนุมัติ" } } : d) };
+      const d = p.days.find((x) => x.date === "2026-11-02"), one = () => { const c = atCell(p, d, d.date); return [c.st, c.l3, c.wait]; };
+      const owner = one();
+      at.data.truck_can_decide = false;
+      const other = one();
+      at.data.truck_can_decide = true;
+      const drv = atCell({ ...p, truck: { ...p.truck, source: "driver", candidates: [], unchecked: [] } }, d, d.date);
+      // a date in his เด็กรถ days with no day of his (not counted): grey, the rate in grey, nothing waits
+      const gone = atCell({ ...p, truck: { ...p.truck, days: [...p.truck.days, "2026-11-22"] } }, null, "2026-11-22");
+      return { owner, other, drv: [drv.st, drv.l3, drv.wait], gone: [gone.st, gone.l3, gone.tone, gone.wait],
+               label: atCell(p, d, d.date).label, empty: atCell(p, null, "2026-10-29").label };""", tmp_path=tmp_path)
+    assert got["owner"] == ["tauto", "ร 344", True]               # ต้องตัดสิน too (owner, 29 Nov 2026), already paid at 344
+    assert got["other"] == ["truck", "ร 344", False]              # รอเจ้าของตรวจ: not this viewer's to check
+    assert got["drv"] == ["truck", "ร 344", False]
+    assert got["gone"] == ["empty", "ร 344", "muted", False]
+    assert got["label"] == "จ. 02/11: เข้า 05:36 ออก 13:56 · 8:20 ชม. · อนุมัติ · เด็กรถอัตโนมัติ รอตรวจ"
+    assert got["empty"] == "พฤ. 29/10: หยุด / ไม่มีสแกน"
+
+
+# --------------------------------------------------------------------------------------------- the waiting cells
+@node
+def test_the_panel_walks_the_waiting_cells_in_order(tmp_path):
+    got = js("""
+      const rows = [DATA.a, DATA.b], halves = atPages(DATA.start, DATA.end, "half", false);
+      const show = (l) => l.map((x) => `${x.eid} ${x.date}`);
+      const from0 = atWaitList(rows, halves, 0), from1 = atWaitList(rows, halves, 1);
+      const step = (sel, dir, from = 0) => { const x = atStep(atWaitList(rows, halves, from), atRankOf(rows, halves, from, sel), dir); return x && `${x.eid} ${x.date}`; };
+      // 02/11 just decided: no longer listed, and "next" still goes on from where it was
+      const a2 = { ...DATA.a, days: DATA.a.days.map((d) => d.date === "2026-11-02" ? { ...d, review: { decision: "approve" } } : d), truck: { ...DATA.a.truck, unchecked: [], open: 0,
+        candidates: DATA.a.truck.candidates.map((c) => ({ ...c, state: c.state === "auto" ? "checked" : c.state })) } };
+      const after = atStep(atWaitList([a2, DATA.b], halves, 0), atRankOf([a2, DATA.b], halves, 0, { eid: "W1", date: "2026-11-02" }), 1);
+      return { from0: show(from0), from1: show(from1),
+               next: step({ eid: "W1", date: "2026-10-28" }, 1), prev: step({ eid: "W1", date: "2026-10-28" }, -1), wrap: step({ eid: "W2", date: "2026-11-20" }, 1),
+               who: step({ eid: "W2", who: true }, 1), none: step(null, 1), last: step(null, -1), gone: step({ eid: "nobody", date: "2026-11-02" }, 1),
+               after: `${after.eid} ${after.date}`, empty: atStep([], [0, 0, 0], 1),
+               phone: show(atWaitList(rows, atPages(DATA.start, DATA.end, "half", true), 1)) };""", tmp_path=tmp_path)
+    assert got["from0"] == ["W1 2026-10-28", "W1 2026-11-02", "W2 2026-10-26", "W1 2026-11-13", "W2 2026-11-20"]
+    assert got["from1"] == ["W1 2026-11-13", "W2 2026-11-20", "W1 2026-10-28", "W1 2026-11-02", "W2 2026-10-26"]
+    assert (got["next"], got["prev"], got["wrap"]) == ("W1 2026-11-02", "W2 2026-11-20", "W1 2026-10-28")
+    assert got["who"] == "W2 2026-10-26" and got["none"] == "W1 2026-10-28" and got["last"] == "W2 2026-11-20" and got["gone"] == "W1 2026-10-28"
+    assert got["after"] == "W2 2026-10-26" and got["empty"] is None
+    # a phone, from its second week (01/11-05/11): that week first, then the weeks after it, then round to the first
+    assert got["phone"] == ["W1 2026-11-02", "W1 2026-11-13", "W2 2026-11-20", "W1 2026-10-28", "W2 2026-10-26"]
+
+
+@node
+def test_a_visit_opens_on_the_half_with_waiting_cells(tmp_path):
+    got = js("""
+      const halves = atPages(DATA.start, DATA.end, "half", false), weeks = atPages(DATA.start, DATA.end, "half", true);
+      const done = (p, upto) => ({ ...p, days: p.days.map((d) => d.date <= upto && !d.review ? { ...d, review: { decision: "approve" } } : d),
+                                   truck: p.truck && { ...p.truck, unchecked: [], open: 0, candidates: [] } });
+      return { both: atDefaultPage([DATA.a, DATA.b], halves), second: atDefaultPage([done(DATA.a, "2026-11-10"), done(DATA.b, "2026-11-10")], halves),
+               none: atDefaultPage([done(DATA.a, "2026-12-31"), done(DATA.b, "2026-12-31")], halves), early: atDefaultPage([DATA.c], halves),
+               nobody: atDefaultPage([], halves), week: atDefaultPage([done(DATA.a, "2026-11-10")], weeks),
+               first: [atFirstWait(DATA.a), atFirstWait(DATA.b), atFirstWait(DATA.c), atFirstWait(done(DATA.a, "2026-11-12"))] };""", tmp_path=tmp_path)
+    assert (got["both"], got["second"], got["none"], got["early"], got["nobody"]) == (0, 1, 1, 0, 0)
+    assert got["week"] == 3                                             # 11/11-15/11: 13/11 waits
+    assert got["first"] == ["2026-10-28", "2026-10-26", "", "2026-11-13"]
+
+
+# --------------------------------------------------------------------------------------------- the markup
+@node
+def test_the_grid_markup_has_no_buttons_in_cells_and_groups_the_rows(tmp_path):
+    got = js("""
+      const dates = atHalves(DATA.start, DATA.end)[1], sel = { eid: "W1", date: "2026-11-13" };
+      const html = atGridHtml([DATA.a, DATA.b, DATA.c], dates, { kind: "", sel, phone: false, today: "2026-11-20" });
+      const phone = atGridHtml([DATA.a], dates.slice(0, 5), { kind: "", sel: null, phone: true, today: "" });
+      const dim = atRowHtml(DATA.a, dates, { kind: "single", sel: null, phone: false });
+      const cells = html.match(/<button[^>]*class="atc[^"]*"/g) || [];
+      return { cells: cells.length, buttons: (html.match(/<button/g) || []).length, groups: (html.match(/class="atg-grp"/g) || []).map(() => 1).length,
+               groupText: html.match(/<tr class="atg-grp"><th[^>]*>([^<]*) <span>(\\d+ คน)/g),
+               sel: (html.match(/class="atc[^"]*\\bsel\\b[^"]*" data-d="([^"]+)"/) || [])[1], current: (html.match(/aria-current="true"/g) || []).length,
+               dots: (html.match(/class="dot"/g) || []).length, today: /class="atg-d today" title="20\\/11\\/2026"/.test(html), we: (html.match(/atg-d we/g) || []).length,
+               escaped: html.includes("ลามิน &lt;ทดสอบ&gt;") && !html.includes("<ทดสอบ>"), rates: html.includes("SB-PD001 · 390/344"),
+               open: html.includes('<span class="atg-open">ค้าง 3</span>'), sum: html.includes('<td class="atg-sum"><span>โรงงาน 9</span><span>เด็กรถ 1</span><span class="t-warn">หัก 200 ฿</span></td>'),
+               plainSum: html.includes('<td class="atg-sum"><span>2 วัน</span><span>11:19 ชม.</span></td>'),
+               width: (html.match(/style="width:max\\((\\d+)px, 100%\\)"/) || [])[1], phoneSum: phone.includes("atg-sum"),
+               phoneWidth: (phone.match(/style="width:max\\((\\d+)px, 100%\\)"/) || [])[1],
+               dimmed: (dim.match(/ dim/g) || []).length, cellsInRow: (dim.match(/class="atc/g) || []).length };""", tmp_path=tmp_path)
+    assert got["cells"] == 45 and got["buttons"] == 48                # 3 people x 15 days, and one name button each: nothing else
+    assert got["groupText"] == ['<tr class="atg-grp"><th scope="colgroup" class="atg-name">สระบุรี · ผลิต <span>2 คน',
+                                '<tr class="atg-grp"><th scope="colgroup" class="atg-name">แก่งคอย · ผลิต <span>1 คน']
+    assert got["sel"] == "2026-11-13" and got["current"] == 1
+    assert got["dots"] == 2                                           # 13/11 (W1) and 20/11 (W2) wait in this half
+    assert got["today"] and got["we"] == 4                            # 14, 15, 21, 22/11
+    assert got["escaped"] and got["rates"] and got["open"] and got["sum"] and got["plainSum"]
+    assert got["width"] == str(176 + 58 * 15 + 112)
+    assert got["phoneSum"] is False and got["phoneWidth"] == str(80 + 43 * 5)
+    assert got["cellsInRow"] == 15 and got["dimmed"] == 13            # ประเภทธง สแกนขาเดียว: only 14/11 and 15/11 stay bright
+
+
+@node
+def test_the_span_is_remembered_and_never_breaks_without_storage(tmp_path):
+    got = run("""(() => {
+      const none = atSpan();                                         // no localStorage at all (Node): the default
+      at.span = null;
+      globalThis.localStorage = { v: {}, getItem(k) { return this.v[k] || null; }, setItem(k, x) { this.v[k] = x; } };
+      atSetSpan("month");
+      at.span = null;
+      const kept = atSpan();
+      globalThis.localStorage = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
+      at.span = null;
+      const blocked = atSpan();
+      atSetSpan("month");
+      return { none, kept, blocked, after: at.span };
+    })()""", {}, tmp_path)
+    assert got == {"none": "half", "kept": "month", "blocked": "half", "after": "month"}
+
+
+# --------------------------------------------------------------------------------------------- 390/344
+def test_a_second_rate_person_gets_his_plant_day_rate(reads):  # noqa: F811
+    reads["rates"] = {"W1": [{"employee_id": "W1", "daily_rate": "400", "effective_from": "2026-12-01"},
+                             {"employee_id": "W1", "daily_rate": "390", "effective_from": "2026-01-01"}]}
+    got = at.annotate({"ready": True, "month": MONTH, "people": [lamin()], "totals": {}}, TODAY, True)
+    assert got["people"][0]["rate1"] == 390.0                          # the rate in force on the period's last day (25/11)
+    reads["rates"] = None                                              # employee_rates not read: the grid shows "ร 344" alone
+    assert "rate1" not in at.annotate({"ready": True, "month": MONTH, "people": [lamin()], "totals": {}}, TODAY, True)["people"][0]
+    reads["rates"] = {}
+    assert "rate1" not in at.annotate({"ready": True, "month": MONTH, "people": [lamin()], "totals": {}}, TODAY, True)["people"][0]
+
+
+def test_the_daily_rates_never_fail_the_truck_days(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("no table")
+    monkeypatch.setattr(at.supabase, "select_all", boom)
+    assert at._day_rates() is None
+    monkeypatch.setattr(at.supabase, "select_all", lambda table, params: [{"employee_id": "W1", "daily_rate": 390, "effective_from": "2026-01-01"},
+                                                                          {"employee_id": "W2", "daily_rate": 350, "effective_from": "2026-01-01"}])
+    assert sorted(at._day_rates()) == ["W1", "W2"]

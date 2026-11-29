@@ -7,10 +7,17 @@
 // "ใช้ตามข้อเสนอทั้งหมด": the first 3 single scans of a month come with a suggestion (ค่าแรงครึ่งวัน) that is applied only when this button is pressed.
 // Data: /api/attendance (same PIN lock as พนักงาน). Loaded BEFORE app.js: nothing runs at load time; helpers from app.js / board.js / dashboard.js /
 // employees.js are used at call time.
+// Two views of the same month: the grid (default; static/attendance_grid.js -- one row per person, the dates across the top, one panel
+// for the decisions: owner, 29 Nov 2026) and the card list below ("แบบรายการ", kept for now so nothing is lost). Every decision goes
+// through the same functions here whichever view asked for it; atRedraw / atAfter draw the view that is shown.
 
 const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo: null,   // solo: the filters before a one-person visit (#attendance/<month>/emp=<id>)
   keep: new Set(), truckBusy: false,              // keep: cards switched (วันเด็กรถ) since the filters last changed -- they stay in view; truckBusy: a switch on its way
-  truckChain: Promise.resolve() };                // the truck reads and writes, one after another (atTruckQueue)
+  truckChain: Promise.resolve(),                  // the truck reads and writes, one after another (atTruckQueue)
+  // the grid: view grid | list; span half | month (remembered per viewer); anchor: a date of the page shown; sel: the cell (or person)
+  // the panel shows; rowIds: the rows, fixed until the filters change (a row whose last day was just decided stays to be seen);
+  // only: the one person of a #attendance/<month>/emp=<id> visit
+  view: "grid", span: null, anchor: "", sel: null, rowIds: null, only: null };
 
 const AT_DECISIONS = [["approve", "อนุมัติ"], ["half", "ครึ่งวัน"], ["full_penalty", "เต็ม + ใบเตือน + หักเงิน"], ["unpaid", "ไม่จ่าย"]];
 const AT_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
@@ -82,6 +89,7 @@ async function atLoad(month) {
   try {
     const d = await api(`/api/attendance${month ? `?month=${encodeURIComponent(month)}` : ""}`);
     $("hrLockBox").hidden = true;
+    if (!at.data || at.data.month !== d.month) { at.anchor = ""; at.sel = null; at.rowIds = null; }
     at.data = d;
     $("atNeedsV26").hidden = d.ready !== false;
     if (d.ready === false) { at.data = null; return false; }
@@ -100,6 +108,9 @@ async function openAttendance(sub = "") {
   showErr("atError", "");
   at.keep.clear();
   const want = atParseSub(sub);
+  at.rowIds = null; at.anchor = ""; at.sel = null;                // a visit opens on the half with waiting cells (atRenderGrid)
+  at.only = want.emp;
+  if (want.emp) at.view = "grid";
   const ids = ["atShow", "atKind", "atBranch", "atPosition", "atSearch"];
   if (want.emp) {                                 // one person: his card open, every filter off so it shows
     if (!at.solo) at.solo = { was: Object.fromEntries(ids.map((id) => [id, $(id).value])), opened: [] };   // what the page showed before, put back later
@@ -110,11 +121,19 @@ async function openAttendance(sub = "") {
     for (const id of ids) $(id).value = at.solo.was[id];
     at.solo = null;
   }
-  if (!(await atLoad(want.month || $("atMonth").value || ""))) { $("atKpis").replaceChildren(); $("atList").replaceChildren(); $("atSuggest").hidden = true; $("atHistory").hidden = true; return; }
+  if (!(await atLoad(want.month || $("atMonth").value || ""))) {
+    $("atKpis").replaceChildren(); $("atList").replaceChildren(); $("atGrid").replaceChildren(); $("atGridTools").replaceChildren();
+    $("atPanel").hidden = true; $("atSuggest").hidden = true; $("atHistory").hidden = true; return;
+  }
   atFillFilters();
+  const p = want.emp ? at.data.people.find((x) => x.employee_id === want.emp) : null;
+  if (p) {                                        // his first waiting cell, the panel open on it (or on him, when nothing waits)
+    const first = atFirstWait(p);
+    at.sel = first ? { eid: p.employee_id, date: first } : { eid: p.employee_id, who: true };
+    if (first) at.anchor = first;
+  }
   renderAttendance();
-  const card = want.emp ? [...document.querySelectorAll("#atList .atcard")].find((c) => c.dataset.emp === want.emp) : null;
-  if (card) card.scrollIntoView({ block: "start" });
+  if (p) { $("atGrid").scrollIntoView({ block: "start" }); atRevealSel(); }
 }
 
 function atFillFilters() {
@@ -146,6 +165,7 @@ function atTally() {
 function atVisiblePeople() {
   const show = $("atShow").value, kind = $("atKind").value, branch = $("atBranch").value, position = $("atPosition").value;
   const tokens = $("atSearch").value.trim().split(/\s+/).map(empNorm).filter(Boolean);
+  if (at.only) return at.data.people.filter((p) => p.employee_id === at.only);     // #attendance/<month>/emp=<id>: him alone
   return at.data.people
     .filter((p) => !branch || p.branch === branch)
     .filter((p) => !position || p.position === position)
@@ -163,6 +183,16 @@ function atVisiblePeople() {
 }
 
 function renderAttendance() {
+  atRenderTop();
+  const grid = at.view !== "list";
+  $("atList").hidden = grid; $("atGrid").hidden = !grid; $("atGridTools").hidden = !grid;
+  for (const [id, on] of [["atViewGrid", grid], ["atViewList", !grid]]) { $(id).classList.toggle("primary", on); $(id).setAttribute("aria-pressed", String(on)); }
+  if (grid) atRenderGrid(); else atRenderList();
+  renderAtHistory();
+}
+
+// the KPIs and the "half a day" suggestions box: both views
+function atRenderTop() {
   const d = at.data, t = d.totals;
   // an automatic เด็กรถ day not checked yet is ต้องตัดสิน too (owner, 29 Nov 2026: "so im aware") -- already paid at the second rate;
   // a day that is also a flagged day nobody decided is counted once
@@ -181,20 +211,33 @@ function renderAttendance() {
     box.replaceChildren(el("p", { text: `มี ${t.suggested} วันที่เป็นสแกนขาเดียวครั้งที่ 1–${d.free_singles} ของเดือน — ข้อเสนอคือ “ค่าแรงครึ่งวัน” (ครั้งที่ ${d.free_singles + 1} เป็นต้นไปไม่มีข้อเสนอ ต้องเลือกเอง)` }),
       el("button", { class: "btn small primary", type: "button", onclick: atApplySuggestions, text: `ใช้ตามข้อเสนอทั้งหมด (${t.suggested})` }));
   }
-  const rows = atVisiblePeople();
+}
+
+function atRenderList() {
+  $("atPanel").hidden = true;
+  atFitGrid();                                    // a phone: no room kept for the grid's panel
+  const d = at.data, rows = atVisiblePeople();
   fill($("atCount"), `พบ ${rows.length} คน`);
   const expandAll = el("button", { class: "btn small", type: "button", onclick: () => { const all = rows.every((p) => at.open.has(p.employee_id)); for (const p of rows) all ? at.open.delete(p.employee_id) : at.open.add(p.employee_id); renderAttendance(); },
     text: rows.every((p) => at.open.has(p.employee_id)) && rows.length ? "ปิดทั้งหมด" : "เปิดทั้งหมด" });
   $("atCount").append(" ", rows.length ? expandAll : "");
   $("atList").replaceChildren(...(rows.length ? rows.map(atCard) : [el("p", { class: "muted empty", text: d.people.length ? "ไม่มีรายการที่ตรงกับตัวกรอง" : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ อัปโหลดไฟล์จากเครื่องสแกน”" })]));
-  renderAtHistory();
 }
 
 function atCard(p) {
   const open = at.open.has(p.employee_id), c = p.counts;
   const head = el("button", { class: "athead", type: "button", "aria-expanded": String(open), "data-tk": `head|${p.employee_id}`, onclick: () => { open ? at.open.delete(p.employee_id) : at.open.add(p.employee_id); renderAttendance(); } },
     el("span", { class: "atwho" }, el("strong", { text: p.name }), el("span", { class: "muted small", text: ` ${p.code} · ${p.position || "—"} · ${p.branch || "—"}` })),
-    el("span", { class: "atchips" },
+    atChips(p), el("span", { class: "atcaret", text: open ? "▾" : "▸" }));
+  const card = el("div", { class: `card atcard${c.open || atTruckOpen(p) ? " hasopen" : ""}`, "data-emp": p.employee_id }, head);
+  if (open) card.append(atBody(p));
+  return card;
+}
+
+// a person's badges: his flags, what is waiting, his เด็กรถ split, the money taken
+function atChips(p) {
+  const c = p.counts;
+  return el("span", { class: "atchips" },
       c.single ? el("span", { class: "badge warn", text: `สแกนขาเดียว ${c.single}` }) : null,
       c.short > (c.minor || 0) ? el("span", { class: "badge warn", text: `ไม่ครบเวลา ${c.short - (c.minor || 0)}` }) : null,
       c.minor ? el("span", { class: "badge", title: `ขาดไม่เกิน 20 นาที`, text: `ขาดนิดหน่อย ${c.minor}` }) : null,
@@ -205,11 +248,7 @@ function atCard(p) {
       p.truck ? el("span", { class: "badge", title: `วันเด็กรถคิด ${atNum(p.truck.rate2)} บาท (นับตามที่ตัดสินแล้ว เหมือนหน้าคำนวณเงินเดือน)`, text: atTruckSplit(p.truck) }) : null,
       atTruckOpen(p) ? el("span", { class: "badge warn", text: `เด็กรถอัตโนมัติ ${atTruckOpen(p)} วัน รอตรวจ` }) : null,
       p.deduct ? el("span", { class: "badge", text: `หัก ${atMoney(p.deduct)} ฿` }) : null,
-      el("span", { class: "muted small", text: `${c.days} วัน · ${atHM(c.minutes)} ชม.` }),
-      el("span", { class: "atcaret", text: open ? "▾" : "▸" })));
-  const card = el("div", { class: `card atcard${c.open || atTruckOpen(p) ? " hasopen" : ""}`, "data-emp": p.employee_id }, head);
-  if (open) card.append(atBody(p));
-  return card;
+      el("span", { class: "muted small", text: `${c.days} วัน · ${atHM(c.minutes)} ชม.` }));
 }
 
 function atBody(p) {
@@ -231,14 +270,20 @@ function atBody(p) {
     el("div", { class: "atfoot" }, toggle, approveRest, atManualForm(p)));
 }
 
-function atDayRow(p, d) {
-  const dt = new Date(`${d.date}T00:00:00`);
-  const times = d.shifts.length
-    ? d.shifts.map((s) => (s.out ? `${s.in} → ${s.out}${s.next_day ? " (+1 วัน)" : ""}${s.extra ? ` (สแกนกลางกะ ${s.extra})` : ""}` : `${s.in} (สแกนขาเดียว)`)).join("  ·  ")
-    : "ไม่มีสแกน (เพิ่มโดยเจ้าของ)";
-  const status = d.flag === "single" ? el("span", { class: "badge warn", text: d.single_no ? `สแกนขาเดียว ครั้งที่ ${d.single_no}` : "สแกนขาเดียว" })
+// "07:50 → 20:00 (+1 วัน)  ·  ..." -- a day's scans as words
+const atTimesText = (d) => (d.shifts.length
+  ? d.shifts.map((s) => (s.out ? `${s.in} → ${s.out}${s.next_day ? " (+1 วัน)" : ""}${s.extra ? ` (สแกนกลางกะ ${s.extra})` : ""}` : `${s.in} (สแกนขาเดียว)`)).join("  ·  ")
+  : "ไม่มีสแกน (เพิ่มโดยเจ้าของ)");
+
+function atDayStatus(p, d) {
+  return d.flag === "single" ? el("span", { class: "badge warn", text: d.single_no ? `สแกนขาเดียว ครั้งที่ ${d.single_no}` : "สแกนขาเดียว" })
     : d.flag === "short" ? el("span", { class: d.minor ? "badge" : "badge warn", text: `ขาด ${atHM(p.expected - d.minutes)} ชม.${d.minor ? " (นิดหน่อย)" : ""}` })
     : d.flag === "manual" ? el("span", { class: "badge", text: "เพิ่มเอง" }) : el("span", { class: "badge ok", text: "ปกติ" });
+}
+
+function atDayRow(p, d) {
+  const dt = new Date(`${d.date}T00:00:00`);
+  const times = atTimesText(d), status = atDayStatus(p, d);
   const ask = !!(p.truck && atTruckOpen(p) && atTruckDay(p, d.date).state === "auto");            // an automatic เด็กรถ day not checked yet
   return el("tr", { class: ask ? "atneed" : d.review ? "atdone" : d.flag === "ok" ? "" : d.minor ? "atneed atminor" : "atneed" },
     el("td", { class: "nowrap", text: `${AT_DOW[dt.getDay()]} ${beDate(d.date).replace(/ \d{4}$/, "")}` }),
@@ -320,11 +365,11 @@ async function atTruckAnswer(p, body) {
     const left = (p.truck.unchecked || []).map(atDM).join(", ");
     if (!confirm(`${p.name}: เด็กรถอัตโนมัติ ${(p.truck.unchecked || []).length} วัน (${left}) ถูกทั้งหมด?`)) return;
   }
-  const key = atFocusKey();
+  const key = atFocusKey(), was = body.date ? atWaitAt(p, body.date) : false;
   showErr("atError", "");
   at.truckBusy = true;
   at.keep.add(p.employee_id);
-  renderAttendance();
+  atRedraw(p);
   atRefocus(key);
   try {
     const r = await atTruckQueue(() => api(`/api/payroll/truck-day/${p.employee_id}`, { method: "PUT", headers: { "Content-Type": "application/json" },
@@ -334,8 +379,7 @@ async function atTruckAnswer(p, body) {
     if (err.status === 423) showHrLock(); else showErr("atError", err.message);
   } finally {
     at.truckBusy = false;
-    atTally();
-    renderAttendance();
+    atAfter(p, body.date || null, was);          // tallies, draws, and in the grid moves to the next waiting cell when this one is done
     atRefocus(key);
   }
 }
@@ -369,6 +413,8 @@ function atRefocus(key) {
     const n = k ? document.querySelector(`[data-tk="${k}"]`) : null;
     if (n) { n.focus(); return; }
   }
+  const title = document.getElementById("atPanelTitle");    // the grid: the control is gone with the cell the panel moved on from
+  if (title && at.view !== "list") title.focus({ preventScroll: true });
 }
 
 // his block read again after a flag of his is decided (his เด็กรถ / plant split follows it): one person, not the whole month
@@ -390,7 +436,7 @@ function atControls(p, d) {
     const input = el("input", { type: "number", min: "0", step: "1", inputmode: "decimal", placeholder: "หักกี่บาท", value: at.pending[key], class: "atamount", "aria-label": "จำนวนเงินที่หัก",
       oninput: (e) => { at.pending[key] = e.target.value; } });
     wrap.append(input, el("button", { class: "btn small primary", type: "button", onclick: () => atDecide(p, d, "full_penalty", at.pending[key]), text: "บันทึก" }),
-      el("button", { class: "btn small", type: "button", onclick: () => { delete at.pending[key]; renderAttendance(); }, text: "ยกเลิก" }));
+      el("button", { class: "btn small", type: "button", onclick: () => { delete at.pending[key]; atRedraw(); }, text: "ยกเลิก" }));
     setTimeout(() => input.focus(), 0);
   }
   if (d.review) wrap.append(el("button", { class: "btn small", type: "button", onclick: () => atDecide(p, d, "", 0), title: "เอาการตัดสินออก", text: "✕" }));
@@ -399,11 +445,12 @@ function atControls(p, d) {
 
 function atAskPenalty(p, d) {
   at.pending[atKey(p.employee_id, d.date)] = d.review && d.review.decision === "full_penalty" ? String(d.review.deduct_amount) : "";
-  renderAttendance();
+  atRedraw();
 }
 
 async function atDecide(p, d, decision, amount) {
   showErr("atError", "");
+  const was = atWaitAt(p, d.date);
   try {
     const r = await api("/api/attendance/review", { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ employee_id: p.employee_id, work_date: d.date, decision, deduct_amount: amount || 0, manual: d.flag === "manual" }) });
@@ -412,9 +459,8 @@ async function atDecide(p, d, decision, amount) {
     if (!r.review && d.flag === "manual") p.days = p.days.filter((x) => x !== d);        // a day added by hand disappears with its decision
     if (!p.days.length) at.data.people = at.data.people.filter((x) => x !== p);
     if (p.truck) await atTruckRefresh(p);                                                // his เด็กรถ / plant split follows the decision
-    atTally();
-    renderAttendance();
-  } catch (err) { showErr("atError", err.message); }
+    atAfter(p, d.date, was);                                                             // the grid moves on to the next waiting cell
+  } catch (err) { if (err.status === 423) showHrLock(); else showErr("atError", err.message); }
 }
 
 async function atApproveRest(p, days) {
@@ -425,23 +471,25 @@ async function atApproveRest(p, days) {
       const r = await api("/api/attendance/review", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employee_id: p.employee_id, work_date: d.date, decision: "approve" }) });
       d.review = r.review;
     }
-  } catch (err) { showErr("atError", err.message); }
+  } catch (err) { if (err.status === 423) showHrLock(); else showErr("atError", err.message); }
   if (p.truck) await atTruckRefresh(p);                                                  // his เด็กรถ / plant split follows the decisions
-  atTally();
-  renderAttendance();
+  atAfter(p, null, false);
+}
+
+// a day he worked with no scans, added by hand (a full or a half day): the month read again
+async function atAddManual(p, day, decision) {
+  if (!day) return showErr("atError", "เลือกวันที่ก่อน");
+  showErr("atError", "");
+  try {
+    await api("/api/attendance/review", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employee_id: p.employee_id, work_date: day, decision, manual: true }) });
+    await atLoad(at.data.month);
+    renderAttendance();
+  } catch (err) { if (err.status === 423) showHrLock(); else showErr("atError", err.message); }
 }
 
 function atManualForm(p) {
   const date = el("input", { type: "date", min: at.data.start, max: at.data.end, "aria-label": "วันที่ทำงานแต่ไม่มีสแกน" });
-  const add = (decision) => async () => {
-    if (!date.value) return showErr("atError", "เลือกวันที่ก่อน");
-    showErr("atError", "");
-    try {
-      await api("/api/attendance/review", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employee_id: p.employee_id, work_date: date.value, decision, manual: true }) });
-      await atLoad(at.data.month);
-      renderAttendance();
-    } catch (err) { showErr("atError", err.message); }
-  };
+  const add = (decision) => () => atAddManual(p, date.value, decision);
   return el("span", { class: "atmanual" }, el("span", { class: "muted small", text: "ทำงานแต่ไม่มีสแกน:" }), date,
     el("button", { class: "btn small", type: "button", onclick: add("approve"), text: "เพิ่ม เต็มวัน" }), el("button", { class: "btn small", type: "button", onclick: add("half"), text: "เพิ่ม ครึ่งวัน" }));
 }
@@ -476,6 +524,7 @@ async function atUploadFiles(files) {
     }
   }
   note.replaceChildren(...lines);
+  at.rowIds = null;                               // new people may have come with the file
   if (month) {
     if (await atLoad(month)) { atFillFilters(); renderAttendance(); }
   }
@@ -502,6 +551,7 @@ function atShiftMonth(n) {                      // n = -1: the month before (the
 async function atChangeMonth() {
   at.pending = {};
   at.keep.clear();
+  at.rowIds = null; at.anchor = ""; at.sel = null;
   if (await atLoad($("atMonth").value)) { atFillFilters(); renderAttendance(); }
 }
 
@@ -511,11 +561,23 @@ function initAttendance() {
   $("atNext").addEventListener("click", () => atShiftMonth(1));
   $("atUpload").addEventListener("click", () => $("atFile").click());
   $("atFile").addEventListener("change", async (e) => { const files = [...e.target.files]; e.target.value = ""; if (files.length) await atUploadFiles(files); });
-  $("atSearch").addEventListener("input", () => { at.keep.clear(); if (at.data) renderAttendance(); });
+  $("atSearch").addEventListener("input", atFiltersChanged);
   $("atSched").addEventListener("toggle", () => { if ($("atSched").open) atLoadSchedules(); });
   $("atSchedSearch").addEventListener("input", renderSchedules);
   $("atSchedShow").addEventListener("change", renderSchedules);
-  for (const id of ["atShow", "atBranch", "atPosition", "atKind"]) $(id).addEventListener("change", () => { at.keep.clear(); if (at.data) renderAttendance(); });
+  for (const id of ["atShow", "atBranch", "atPosition", "atKind"]) $(id).addEventListener("change", atFiltersChanged);
+  atInitGrid();
+}
+
+// a filter changed: the rows are worked out again (and a one-person visit becomes the whole team under these filters)
+function atFiltersChanged() {
+  at.keep.clear();
+  at.rowIds = null;
+  if (at.only) {
+    at.only = null;
+    try { if (at.data) history.replaceState(null, "", `#attendance/${at.data.month}`); } catch (e) { /* the hash stays: harmless */ }
+  }
+  if (at.data) renderAttendance();
 }
 
 // ------------------------------------------------------------------ the month list

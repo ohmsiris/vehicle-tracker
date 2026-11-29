@@ -470,6 +470,7 @@ def reads(monkeypatch):
     monkeypatch.setattr(at, "_rules", lambda ids=None: (state["rules"], state["has_plant"]))
     monkeypatch.setattr(at, "_spans", lambda: state["emps"])
     monkeypatch.setattr(at, "_drivers", lambda rules, month, today: {})
+    monkeypatch.setattr(at, "_day_rates", lambda: state.get("rates"))
     return state
 
 
