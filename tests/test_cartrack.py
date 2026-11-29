@@ -34,6 +34,13 @@ def test_province_spacing_and_the_name_field_do_not_hide_a_truck_and_last_digits
     assert cartrack.core_plate("สบ 84-4607") == "844607" and cartrack.core_plate("2 ฒข 3727") == "2ฒข3727"
 
 
+def test_a_green_plate_padded_with_a_zero_is_the_same_truck():
+    got = cartrack.summarize([{"registration": "0857588"}, {"registration": "826356"}],
+                             [{"plate_number": "85-7588", "vehicle_number": "1", "branch": "แก่งคอย"},
+                              {"plate_number": "82-6356", "vehicle_number": "6", "branch": "แก่งคอย"}])
+    assert (got["matched"], got["not_here_count"], got["no_gps_count"]) == (2, 0, 0)
+
+
 def test_without_a_key_it_says_where_to_put_it(monkeypatch):
     monkeypatch.setattr(cartrack, "configured", lambda: False)
     with pytest.raises(cartrack.CartrackError) as e:

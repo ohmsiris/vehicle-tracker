@@ -82,7 +82,8 @@ def cores(text) -> list[str]:
     """Every plate-shaped piece of a text, the green-plate form (84-4607) first: in "สบ 84-4607" the province's "สบ 84" is one too,
     so a match tries them all."""
     s = str(text or "")
-    out = [m.group(1) + m.group(2) for m in _NUMBERS.finditer(s)] + [m.group(1) + m.group(2) for m in _LETTERS.finditer(s)]
+    # Cartrack pads a green plate with a 0 and drops the dash: "0857588" is 85-7588 (Kaeng Khoi's 10-wheelers, owner 29 Nov 2026)
+    out = [m.group(1).lstrip("0") + m.group(2) for m in _NUMBERS.finditer(s)] + [m.group(1) + m.group(2) for m in _LETTERS.finditer(s)]
     return list(dict.fromkeys(re.sub(r"[\s.\-]", "", c) for c in out))
 
 
