@@ -243,7 +243,7 @@ def forfeit_src(**tick):
 
 def test_refund_decision_knows_withheld():
     d = pw.refund_decision(WITHHELD, MONTH)
-    assert d == {"kind": "withheld", "month": MONTH, "on": date(2026, 11, 29), "late": False, "note": "โกงน้ำแข็งบริษัท"} and not pw.settled(d)
+    assert d == {"kind": "withheld", "month": MONTH, "on": date(2026, 11, 29), "late": False, "note": "โกงน้ำแข็งบริษัท"} and pw.settled(d)
     later = pw.refund_decision(WITHHELD, "2026-12")
     assert later["kind"] == "withheld" and later["late"] and pw.settled(later)
     assert pw.refund_decision(WITHHELD, "2026-10") is None
@@ -253,16 +253,9 @@ def test_refund_decision_knows_withheld():
 def test_withheld_savings_settle_the_leaver_and_the_reason_is_said():
     before = pw.build(forfeit_src(), MONTH, AFTER)
     assert one(before, "SB-FR081")["money"]["state"] == "miss" and any(u.get("code") == "SB-FR081" for u in before["export"]["fac"]["undone"])
+    # ไม่คืน: off the page and every form at once (owner, 29 Nov 2026: "remove พลอยวรินทร์ from the sheet completely")
     out = pw.build(forfeit_src(**WITHHELD), MONTH, AFTER)
-    p = one(out, "SB-FR081")
-    assert p["cells"]["refund"] == {"state": "ok", "value": 0, "text": "0",
-                                    "note": "ไม่คืน — โกงน้ำแข็งบริษัท (เจ้าของ 29/11/2026) · สะสม 4,000 บาท ตามใบ HQ 09/2026 ไม่คืน อยู่กับบริษัท"}
-    assert p["status"]["detail"] == "ไม่คืน — โกงน้ำแข็งบริษัท (สะสม 4,000 บาท อยู่กับบริษัท)"
-    assert p["refund_by"]["kind"] == "withheld" and p["refund_by"]["note"] == "โกงน้ำแข็งบริษัท" and p["rule"]["savings_refund_note"] == "โกงน้ำแข็งบริษัท"
-    m = p["money"]
-    assert (m["state"], m["income"]["value"], m["deductions"]["value"], m["net"]["value"]) == ("ok", 0, 0, 0)
-    assert (m["save_bf"]["value"], m["save_cf"]["value"], m["save_cf"]["state"], m["save_cf"]["note"]) == (4000, 0, "ok", "ไม่คืน — โกงน้ำแข็งบริษัท")
-    assert m["items"]["refund"]["how"] == "ไม่คืน — โกงน้ำแข็งบริษัท"
+    assert not any(x["code"] == "SB-FR081" for x in out["people"])
     assert not any(u.get("code") == "SB-FR081" for u in out["export"]["fac"]["undone"])
     # the next month: settled like someone paid back -- not listed
     nxt = pw.build(forfeit_src(**WITHHELD), "2026-12", date(2026, 12, 29))

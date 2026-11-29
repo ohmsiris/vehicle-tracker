@@ -463,9 +463,10 @@ def refund_decision(rule: Optional[dict], month: str) -> Optional[dict]:
 
 
 def settled(decision: Optional[dict]) -> bool:
-    """A leaver who owes nothing any more and is not listed (roster): paid back (now or in an earlier payroll), or not paid back in an
-    earlier month (ไม่คืน: in its own month he stays listed, with the decision and its reason, to be changed back)."""
-    return bool(decision and (decision["kind"] == "paid" or (decision["kind"] == "withheld" and decision["late"])))
+    """A leaver who owes nothing any more and is not listed (roster): paid back (now or in an earlier payroll), or not paid back (ไม่คืน)
+    -- off the page and every form at once (owner, 29 Nov 2026, on SB-FR081: "remove พลอยวรินทร์ from the sheet completely ... she's been
+    gone for a couple months now"); the decision and its reason stay in her pay rule."""
+    return bool(decision and decision["kind"] in ("paid", "withheld"))
 
 
 def withheld_words(decision: dict) -> str:
