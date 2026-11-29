@@ -249,8 +249,7 @@ function atTruckEditable(p) {
 
 function atTruckHead(p) {
   const t = p.truck, d = at.data || {}, mine = atTruckEditable(p);
-  const why = t.source === "owner" && d.truck_can_decide && (!d.truck_ready || d.truck_closed)
-    ? (d.truck_closed ? " · งวดนี้ปิดแล้ว แก้ไม่ได้" : " · ยังเลือกไม่ได้ — ต้องรัน schema_v101.sql ก่อน") : "";
+  const why = t.source === "owner" && d.truck_can_decide && !d.truck_ready ? " · ยังเลือกไม่ได้ — ต้องรัน schema_v101.sql ก่อน" : "";
   const settle = mine && !t.settled
     ? el("button", { class: "btn small", type: "button", disabled: at.truckBusy || null, onclick: () => atTruckAnswer(p, { settle: true }),
         text: t.open ? `ที่เหลือ ${t.open} วันไม่ใช่วันเด็กรถ — ยืนยันงวดนี้` : (t.days.length ? "ยืนยันวันเด็กรถงวดนี้" : "ยืนยัน: ไม่มีวันเด็กรถงวดนี้") })

@@ -23,7 +23,7 @@ The owner answers each suggestion: ใช่ adds the date to truck_days[month];
 days, "box" he settled the month in the pay page's box, where what he typed is the whole list (every other day is a plant day). The two
 are kept apart, so typing in the box and clearing it again never loses an answer given here. When no suggestion is left open the month is
 written as settled (truck_days[month], possibly []). The pay page keeps the cell amber while a suggestion is open (payroll.truck_pending).
-Saving: the owner only, like the pay rule (PUT /api/payroll/truck-day/<employee id>, app/main.py); a closed pay month is not changed; the
+Saving: the owner only, like the pay rule (PUT /api/payroll/truck-day/<employee id>, app/main.py); any pay month can be changed (nothing locks); the
 write is made only on the rule as it was read (its updated_at), so two quick answers never lose one.
 """
 from __future__ import annotations
@@ -278,13 +278,7 @@ def annotate(out: dict, today: date, can_decide: bool) -> dict:
             logger.exception("attendance: truck days")
             out["truck_error"] = "โหลดวันเด็กรถไม่สำเร็จ — ลองใหม่อีกครั้ง"
             return out
-        closed = False
-        if mine and can_decide:
-            from app import payroll_close
-            try:
-                closed = payroll_close.is_closed(out["month"])
-            except (supabase.SupabaseError, httpx.HTTPError):  # the answer refuses a closed month anyway (answer)
-                logger.exception("attendance: is the pay month closed")
+        closed = False                     # nothing is ever locked: ปิดงวด was dropped for the export button (owner, 29 Nov 2026)
         for p in mine:
             rule = by_id[p["employee_id"]]
             p["truck"] = block(p, rule, out["month"], drivers.get(rule.get("rides_with")), span_of(out["month"], emps.get(p["employee_id"])))
@@ -416,9 +410,6 @@ def answer(employee_id: str, data: Any, today: date) -> dict:
     eid = _uuid(employee_id)
     values = clean(data)
     month = values["month"]
-    from app import payroll_close
-    if payroll_close.is_closed(month):
-        raise TruckError(f"งวด {payroll.my(month)} ปิดแล้ว — เปิดงวดใหม่ก่อน")
     person, emp = None, None
     for _try in range(TRIES):
         rules, has_plant = _rules([eid])

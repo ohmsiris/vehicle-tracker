@@ -224,7 +224,6 @@ def fake(monkeypatch):
     monkeypatch.setattr(at, "_rules", rules)
     monkeypatch.setattr(at, "_person_month", lambda eid, month: ((state["person"](), state["emp"]) if eid == ME else (None, None)))
     monkeypatch.setattr(at, "_drivers", lambda rules, month, today: state["driver"])
-    monkeypatch.setattr(payroll_close, "is_closed", lambda m: m in state["closed"])
     monkeypatch.setattr(supabase, "update", update)
     monkeypatch.setattr(pw, "forget", lambda: state.__setitem__("forgot", state["forgot"] + 1))
     return state
@@ -256,10 +255,6 @@ def test_two_quick_answers_never_lose_one(fake):
 
 
 def test_what_is_refused(fake):
-    fake["closed"].add(MONTH)
-    with pytest.raises(at.TruckError, match="ปิดแล้ว"):
-        at.answer(ME, {"month": MONTH, "date": "2026-11-02", "truck": True}, TODAY)
-    fake["closed"].clear()
     fake["has_plant"] = False
     with pytest.raises(at.TruckError, match="schema_v101.sql"):
         at.answer(ME, {"month": MONTH, "date": "2026-11-02", "truck": True}, TODAY)
@@ -390,7 +385,6 @@ def reads(monkeypatch):
     monkeypatch.setattr(at, "_rules", lambda ids=None: (state["rules"], state["has_plant"]))
     monkeypatch.setattr(at, "_spans", lambda: state["emps"])
     monkeypatch.setattr(at, "_drivers", lambda rules, month, today: {})
-    monkeypatch.setattr(payroll_close, "is_closed", lambda m: False)
     return state
 
 
