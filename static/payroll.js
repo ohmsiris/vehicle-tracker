@@ -247,12 +247,15 @@ function pwBackBar(view) {
 }
 
 // ------------------------------------------------------------------ the money (owner, 29 Nov 2026), pure helpers (Node tests)
-const PW_FORMS = ["drv", "fac"];                                   // HQ's order: พนักงานขับรถ, then ช่าง+ออฟฟิศ+ฝ่ายผลิต
-const PW_EXPORT_FORM = { drv: "drivers", fac: "workers" };          // the export endpoint's names for the two forms
+// the pay forms per branch (owner, 29 Nov 2026: "dont forget to แยกสาขา" ... "one sheet only required"): สระบุรี's two in HQ's order
+// (พนักงานขับรถ, ช่าง+ออฟฟิศ+ฝ่ายผลิต), then แก่งคอย's one for everyone there
+const PW_FORMS = ["drv", "fac", "kk"];
+const PW_EXPORT_FORM = { drv: "drivers", fac: "workers", kk: "kk" };          // the export endpoint's names for the forms
 const PW_DRIVER_GROUPS = ["DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "DRV-F", "KK-DRV"];     // เบี้ยขยัน is for drivers only (owner, 27 Nov 2026)
 // the inputs drawn as plain columns beside the money: only those the marks do not already show (v9's yellow % / บาทต่อซอง / วันออกรถ)
 const PW_INPUT_COLS = { pct: { label: "% ค่าคอม", short: "% คอม" }, bag_rate: { label: "บาทต่อซอง", short: "บาท/ซอง" },
-  truck: { label: "วันออกรถ", short: "วันออกรถ" }, rate2: { label: "อัตราออกรถ (บาท/วัน)", short: "อัตราออกรถ" } };
+  truck: { label: "วันออกรถ", short: "วันออกรถ" }, rate2: { label: "อัตราออกรถ (บาท/วัน)", short: "อัตราออกรถ" },
+  ot_rate: { label: "บาทต่อชั่วโมง OT", short: "บาท/ชม. OT" } };
 const PW_SUM_KEYS = ["income", "deductions"];                      // drawn a little bolder; รับสุทธิ is bold
 const PW_SEARCH_MS = 180;                                          // a pause in typing before both wide tables are drawn again (a phone)
 
@@ -265,11 +268,13 @@ const pwBaht = (v) => {
   return (whole ? Math.round(n) : n).toLocaleString("en-US", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 });
 };
 
-// which of HQ's forms a person is on: the server's money.form; without it the same rule as app/payroll_money.py form_of
+// which pay form a person is on: the server's money.form; without it the same rule as app/payroll_money.py form_of (แก่งคอย: one
+// form for everyone there, by his branch, else an SB-KK code)
 function pwFormOf(p) {
   const f = p && p.money && p.money.form;
-  if (f === "drv" || f === "fac") return f;
-  const g = (p && p.group) || "";
+  if (PW_FORMS.includes(f)) return f;
+  const g = (p && p.group) || "", b = (p && p.branch) || "";
+  if (b === "แก่งคอย" || (!b && /^SB-KK/i.test((p && p.code) || ""))) return "kk";
   if (g) return PW_DRIVER_GROUPS.includes(g) ? "drv" : "fac";
   return /^SB-PD/i.test((p && p.code) || "") || String((p && p.position) || "").startsWith("พนักงานขับรถ") ? "drv" : "fac";
 }
@@ -521,7 +526,8 @@ function pwPeriodNote(d) {
 // ------------------------------------------------------------------ the downloads and their status (owner, 29 Nov 2026)
 // Under the tiles, one part a form: its status first ("ส่งออกแล้ว dd/mm/yyyy hh:mm โดย ...", or that the figures changed since), then
 // its download -- the owner only, and only once nothing is undone; until then the button says how many items to clear and the list
-// under it names each one (a person: a jump to his row, unfolded; the month before: a link to it). แก่งคอย is set aside: in no list.
+// under it names each one (a person: a jump to his row, unfolded; the month before: a link to it). One part a form: สระบุรี's two, then
+// แก่งคอย's one (its own workbook, one sheet for everyone there).
 function pwExportCard(d) {
   const owner = pwCanEdit();
   const month = PW_MONTH_RE.test(d.month || "") ? d.month : "";
@@ -546,7 +552,7 @@ function pwExportCard(d) {
         v.say ? el("span", { class: "small pw-sub", text: ` · ${v.say}` }) : null),
       owner ? el("button", { class: `btn small${v.enabled ? " primary" : ""}`, type: "button", text: pw_.exporting === f ? "กำลังเตรียมไฟล์…" : v.button,
         disabled: !on, "data-pw-exp": f, "data-ok": v.enabled ? "1" : "0", "data-text": v.button,
-        title: v.enabled ? "แบบคำนวณ สรุป วิธีคิด และสลิปตามแบบ HQ (สระบุรี) · กดแล้วบันทึกว่าส่งออก" : null,
+        title: v.enabled ? `แบบคำนวณ สรุป วิธีคิด และสลิปตามแบบ HQ (${d.forms[f].label || f}) · กดแล้วบันทึกว่าส่งออก` : null,
         onclick: v.enabled ? (e) => pwDownload(f, e.currentTarget) : null }) : v.enabled ? null : el("p", { class: "muted small", text: v.button }),
       list, rest, notes);
   });

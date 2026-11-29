@@ -302,6 +302,11 @@ def test_who_is_on_which_form(tmp_path):
     people = [{"money": {"form": "fac"}, "group": "DRV-A"}, {"group": "DRV-D"}, {"group": "KK-DRV"}, {"group": "DAY", "code": "SB-PD099"},
               {"code": "SB-PD011"}, {"code": "SB-FR081"}, {"position": "พนักงานขับรถสาย"}, {}]
     assert run("DATA.p.map(pwFormOf)", {"p": people}, tmp_path) == ["fac", "drv", "drv", "fac", "drv", "fac", "drv", "fac"]
+    # แก่งคอย: one form for everyone there (owner, 29 Nov 2026: "one sheet only required"), by the branch, else an SB-KK code
+    kk = [{"money": {"form": "kk"}}, {"branch": "แก่งคอย", "group": "KK-DRV"}, {"branch": "แก่งคอย", "group": "KK-PROD", "code": "SB-KK013"},
+          {"branch": "แก่งคอย", "code": "SB-KK060", "position": "เสมียน"}, {"code": "SB-KK001"}, {"branch": "สระบุรี", "code": "SB-KK001", "group": "DRV-A"},
+          {"money": {"form": "zz"}, "branch": "แก่งคอย"}]
+    assert run("DATA.p.map(pwFormOf)", {"p": kk}, tmp_path) == ["kk", "kk", "kk", "kk", "kk", "drv", "kk"]
 
 
 def test_the_totals_row_and_the_export_status(tmp_path):
@@ -430,13 +435,13 @@ def test_the_servers_money_never_shows_a_figure_that_is_not_final(tmp_path):
       }
       return { bad, seen, forms: Object.keys(DATA.d.forms || {}) };
     })()""", {"d": out}, tmp_path)
-    assert got["bad"] == [] and got["seen"]["final"] > 0 and got["forms"] == ["drv", "fac"]
+    assert got["bad"] == [] and got["seen"]["final"] > 0 and got["forms"] == ["drv", "fac", "kk"]
 
 
 def test_the_downloads_are_the_owners_wired_and_nothing_is_closed():
     js = (STATIC / "payroll.js").read_text(encoding="utf-8")
     for needle in ('fetch("/api/payroll/export", { method: "POST"', 'body: JSON.stringify({ month, form: PW_EXPORT_FORM[form], fingerprint: st.fingerprint || "" })',
-                   '"X-App-Token": state.token', 'PW_EXPORT_FORM = { drv: "drivers", fac: "workers" }', "failed.status !== 409",
+                   '"X-App-Token": state.token', 'PW_EXPORT_FORM = { drv: "drivers", fac: "workers", kk: "kk" }', 'PW_FORMS = ["drv", "fac", "kk"]', "failed.status !== 409",
                    'document.addEventListener("visibilitychange", pwOnVisible)', "onclick: () => pwJumpTo(r.id)", "pwExportCard(d),"):
         assert needle in js, needle
     # the owner only: the download buttons sit behind pwCanEdit(), and a button never works while something is undone

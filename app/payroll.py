@@ -235,6 +235,7 @@ SELECTS = {
     # (สะสมยกไป carries over)
     "pay_closings": "month,status,closed_at,closed_by,fingerprint,exports:answer->exports",
     "pay_closing_lines": "month,employee_id,code,form,held,savings,refund,save_bf,save_cf",
+    "pay_forms": "form",                          # schema_v103: the form keys an export may be recorded under (kk: แก่งคอย's one form)
     # exporting a form again keeps the figures exported before whole (pay_closing_archive); no account number is in either table
     "pay_closing_full": "month,status,closed_at,closed_by,fingerprint,totals,open_items,answer,history",
     "pay_closing_archive_lines": "month,employee_id,code,form,branch,pay_group,held,left_before,state,days,wage,commission,bag,ot,trip,bonus,extra,"
@@ -282,6 +283,8 @@ class PayrollConflict(PayrollError):
 # exported, and the export status says the file is to be run first
 ABSENT = "absent"
 NEEDS_CLOSE = "schema_v99.sql"
+NEEDS_KK = "schema_v103.sql"                      # pay_closing_lines.form takes kk (แก่งคอย's one form) once it is in
+NEED_KK_WORDS = f"ต้องรัน {NEEDS_KK} ก่อน — ส่งออกเงินเดือน แก่งคอย ได้หลังรันไฟล์นี้ใน Supabase"
 
 
 # --------------------------------------------------------------------------------------------- small pure helpers
@@ -3625,7 +3628,15 @@ def build(src: dict, month: str, today: date) -> dict:
                                  for pid, r in rules.items() if r} if src.get("truck_plant") == ABSENT else None),
            "hold_ids": {p["id"] for p in people if not p["left_before"] and held(p.get("branch"))}}
     # สะสมยกมา of everyone on the list: one figure for the page, the savings cap and a leaver's คืนสะสม (payroll_money.savings_bf)
-    ctx["save_bf"] = {p["id"]: pm.savings_bf(month, closed_lines.get(p["id"], []), tail.get(p["id"], []), p, failed=ctx["tail_failed"] or ctx["prev_failed"])
+    # the months HQ's sheets of each branch are in: a month of them without a row of his did not pay him (savings_bf, SB-KK061)
+    sheet_months: dict = {}
+    for r in src.get("pay_tail") or []:
+        e = by_id.get(r.get("employee_id")) or by_id.get(by_code.get((r.get("code") or "").upper()))
+        b = (e or {}).get("branch") or ("แก่งคอย" if str(r.get("code") or "").upper().startswith("SB-KK") else "")
+        if b and r.get("month"):
+            sheet_months.setdefault(b, set()).add(str(r["month"]))
+    ctx["save_bf"] = {p["id"]: pm.savings_bf(month, closed_lines.get(p["id"], []), tail.get(p["id"], []), p, failed=ctx["tail_failed"] or ctx["prev_failed"],
+                                             sheets=sheet_months.get(p.get("branch") or "", set()))
                       for p in people}
     # the last day the สระบุรี scans reach: days from เวลาทำงาน are only whole when the file covers the period up to yesterday
     ctx["att_through"] = max((d for pid, ds in scans.items() if (by_id.get(pid) or {}).get("branch") == ATT_BRANCH for d in ds), default=None)
@@ -3673,10 +3684,21 @@ def build(src: dict, month: str, today: date) -> dict:
             "columns": [{"key": k[0], "label": k[1], "short": k[2]} for k in KINDS], "people": rows,
             "advance_unmatched": advance_unmatched(ctx["advance"], rows, employees) if not ctx["hq_done"] else [],
             "decisions": build_decisions(rows, ctx), "failed": list(src.get("failed") or []),
-            # the money: HQ's two forms with their columns and totals, and per form whether it may be exported (export_status)
+            # the money: the pay forms (สระบุรี's two, แก่งคอย's one) with their columns and totals, and per form whether it may be
+            # exported (export_status)
             "money_columns": pm.columns(), "forms": pm.forms(rows),
-            "export": {f: export_status(month, today, f, rows, closings, ctx["hq_done"], hq[f], list(src.get("failed") or []))
+            "export": {f: export_status(month, today, f, rows, closings, ctx["hq_done"], hq[f], list(src.get("failed") or []),
+                                        v103=has_forms(src.get("pay_forms"), f))
                        for f in pm.FORMS}}
+
+
+def has_forms(rows, form: str) -> bool:
+    """May this form's export be recorded (pay_closing_lines.form takes it)? drv / fac always (schema_v99); kk once schema_v103.sql is
+    in -- its pay_forms table lists kk. Not read by the caller (no "pay_forms" in src): taken as there; ABSENT: not there."""
+    from app import payroll_money as pm
+    if form not in pm.NEEDS_V103 or rows is None:
+        return True
+    return isinstance(rows, list) and any(isinstance(r, dict) and r.get("form") == form for r in rows)
 
 
 def hq_months(src: dict, rows: list[dict]) -> dict:
@@ -3690,7 +3712,8 @@ def hq_months(src: dict, rows: list[dict]) -> dict:
             form_by[str(p["id"])] = f
             if p.get("code"):
                 form_by.setdefault((p.get("code") or "").upper(), f)
-    out: dict = {f: set() for f in ("drv", "fac")}
+    from app import payroll_money as pm
+    out: dict = {f: set() for f in pm.FORMS}
     for r in (src.get("pay_tail") or []) + (src.get("pay_prev") or []):
         f = form_by.get(str(r.get("employee_id") or "")) or form_by.get((r.get("code") or "").upper())
         if r.get("month") and f in out:
@@ -3728,7 +3751,7 @@ def exported_forms(closings) -> dict:
     return out
 
 
-def export_status(month: str, today: date, form: str, rows: list[dict], closings, hq_done: int, hq: set, failed: list) -> dict:
+def export_status(month: str, today: date, form: str, rows: list[dict], closings, hq_done: int, hq: set, failed: list, v103: bool = True) -> dict:
     """May the owner download this form of the month as the final file (owner, 29 Nov 2026: "i think it should wait til everything is
     ready? but like i think ปิดงวด sounds like i wont be able to fix anything. I think an export button with status telling me to clear
     undone items first would be more appropriate??")? Pure; the page shows it and POST /api/payroll/export checks the very same answer.
@@ -3741,7 +3764,11 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
     29 Nov 2026: HQ's drivers' sheet in is not the workers' month too): its figures are HQ's, the download is a copy of HQ's month and
     records nothing (hq True, ok True); anyone of it HQ's sheet does not have and whose figures are not final is in notes (the copy
     says so; nothing to clear: the month is HQ's). hq = the months HQ worked out for this form. exported = the latest recorded export
-    of this form (when, by whom, its fingerprint); changed = the figures are not the ones exported any more."""
+    of this form (when, by whom, its fingerprint); changed = the figures are not the ones exported any more. v103 = False: the form
+    is แก่งคอย's and schema_v103.sql is not in (its export cannot be recorded): undone, need schema_v103.sql.
+    The forms are per branch (owner, 29 Nov 2026): an export recorded under drv before แก่งคอย was counted (its people held there) is
+    the สระบุรี drivers' form's own record -- its fingerprint is of the people counted in it, so any other set of people or figures
+    reads "มีการแก้หลังส่งออก"."""
     from app import payroll_money as pm
     label = pm.FORMS[form]
     every = [p for p in rows if p.get("money") and p["money"]["form"] == form]
@@ -3760,6 +3787,9 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
     if closings == ABSENT:
         need = NEEDS_CLOSE
         undone.append({"kind": "schema", "why": f"ต้องรันไฟล์ {NEEDS_CLOSE} ใน Supabase ก่อน"})
+    elif not v103:
+        need = NEEDS_KK
+        undone.append({"kind": "schema", "why": NEED_KK_WORDS})
     end = period_bounds(month)[1]
     if today <= end:
         undone.append({"kind": "period", "why": f"งวดยังไม่จบ (ถึง {dmy(end)})"})
@@ -3903,6 +3933,8 @@ def _read(month: str) -> dict:
                                                                                    "and": f"(doc_date.lte.{e})", "order": "doc_date.asc,id.asc"})),
         # the export record (owner, 29 Nov 2026): every month's exported forms, and their lines before this one (สะสมยกไป carries over)
         ("closings", "สถานะส่งออกเงินเดือน", closing_rows("pay_closings", {"select": SELECTS["pay_closings"], "order": "month.asc"})),
+        # the form keys an export may be recorded under (schema_v103.sql: kk, แก่งคอย's one form); no table yet = ABSENT
+        ("pay_forms", "สถานะส่งออกเงินเดือน", closing_rows("pay_forms", {"select": SELECTS["pay_forms"], "order": "form.asc"})),
         ("closing_lines", "สถานะส่งออกเงินเดือน", closing_rows("pay_closing_lines", {"select": SELECTS["pay_closing_lines"], "month": f"lt.{month}",
                                                                            "order": "month.asc,employee_id.asc"})),
         # the owner's เด็กรถ switches on the timetable (schema_v101.sql, app/attendance_truck.py): no column yet = ABSENT, the

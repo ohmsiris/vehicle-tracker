@@ -21,7 +21,13 @@ LOCK: one export at a time (review, 29 Nov 2026: the two forms' downloads presse
 it back with its own form only -- one record lost). The app is one uvicorn process (Dockerfile), so a process lock is enough; the
 export (app/payroll_export.py) holds it from its readiness check to the record, record() takes it again (re-entrant).
 
-Tables: pay_closings + pay_closing_lines + pay_closing_archive (schema_v99.sql, RLS, backed up -- no schema change). This module and
+FORMS (owner, 29 Nov 2026: "dont forget to แยกสาขา" ... "one sheet only required"): drv / fac are สระบุรี's two, kk แก่งคอย's one.
+pay_closing_lines.form takes kk only once schema_v103.sql is in: until then export_status refuses the kk form ("ต้องรัน schema_v103.sql
+ก่อน"), and should a record be tried anyway the database's CHECK refuses its lines -- before anything of it is written (the lines go
+first, all of the one form) -- and the same words are said. A person has one line a month whichever form key it is under: an export
+of kk moves a แก่งคอย person's line recorded under drv before แก่งคอย was counted (held, information only) to kk.
+
+Tables: pay_closings + pay_closing_lines + pay_closing_archive (schema_v99.sql, RLS, backed up) + pay_forms (schema_v103.sql). This module and
 payroll_rules are the only writers of pay data; app/payroll.py only reads. Nothing stored carries an account number: the pay page never
 reads one.
 """
@@ -37,6 +43,7 @@ from app import payroll_money as pm
 
 CHUNK = 200                                       # lines written per request
 NEED = f"ยังส่งออกไม่ได้ — ต้องรันไฟล์ {pw.NEEDS_CLOSE} ใน Supabase ก่อน"
+CHECK_FAILED = "23514"                            # PostgreSQL: a CHECK refused the row (pay_closing_lines.form without schema_v103.sql)
 LOCK = threading.RLock()                          # one export at a time (see above)
 
 
@@ -101,7 +108,12 @@ def _record(month: str, form: str, out: dict, by: str, now: Optional[datetime]) 
             "answer": {"form": form, "export": old}, "lines": before or []})])
     for i in range(0, len(lines), CHUNK):
         # upsert: someone whose form changed since the other form was exported moves to this one (a person is on one form)
-        supabase.insert("pay_closing_lines", lines[i:i + CHUNK], on_conflict="month,employee_id")
+        try:
+            supabase.insert("pay_closing_lines", lines[i:i + CHUNK], on_conflict="month,employee_id")
+        except supabase.SupabaseError as exc:
+            if form in pm.NEEDS_V103 and CHECK_FAILED in str(exc):
+                raise pw.PayrollError(pw.NEED_KK_WORDS)   # the CHECK of schema_v99 takes drv / fac only: nothing of this record is written
+            raise
     # then this form's lines of people no longer on it go (after the new ones are in: a failure halfway leaves no gap)
     keep = sorted({str(r["employee_id"]) for r in lines})
     gone = {"month": f"eq.{month}", "form": f"eq.{form}"}

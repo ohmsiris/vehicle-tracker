@@ -26,6 +26,11 @@ Carried balances (owner, 29 Nov 2026): สะสมยกมา = the latest EXP
 
 Pure: plain dicts in, plain dicts out, nothing read or written. app/payroll.py build() calls person_money() / hq_money() once a person,
 then forms() for the per-form totals; payroll.export_status() takes undone_people() and fingerprint() per form.
+
+The forms are per BRANCH (owner, 29 Nov 2026: "dont forget to แยกสาขา but Kaeng khoi can you use one template for all" ... "one sheet
+only required"): สระบุรี keeps HQ's two forms -- drv พนักงานขับรถ, fac ช่าง+ออฟฟิศ+ฝ่ายผลิต -- and แก่งคอย is ONE form, kk, for everyone
+there (drivers, production, office), as HQ's own แก่งคอย file is one sheet (employee_pay_months grp kk, "เงินเดือนแก่งคอย <month>.xlsx").
+The keys drv / fac are the ones schema_v99 recorded exports under (pay_closing_lines.form); kk needs schema_v103.sql (NEEDS_V103).
 """
 from __future__ import annotations
 
@@ -46,7 +51,11 @@ RANK = {"na": 0, "ok": 1, "carry": 2, "miss": 3}
 OT_RATE = 40                                      # baht an OT hour when the rule names none (the workbook's กติกา)
 CARD = "ทำบัตร / passport"                         # payroll.loan_kind: the part of the loan the export prints under ทำบัตร
 COMMISSION_GROUPS = ("DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "FAC-COM")
-FORMS = {"drv": "พนักงานขับรถ", "fac": "ช่าง+ออฟฟิศ+ฝ่ายผลิต"}            # HQ's two pay forms, in HQ's order
+# the pay forms, in the page's order: สระบุรี's two (HQ's order), then แก่งคอย's one (owner, 29 Nov 2026: "one sheet only required")
+FORMS = {"drv": "พนักงานขับรถ สระบุรี", "fac": "ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี", "kk": "แก่งคอย"}
+FORM_BRANCH = {"drv": "สระบุรี", "fac": "สระบุรี", "kk": "แก่งคอย"}
+KK = "แก่งคอย"
+NEEDS_V103 = ("kk",)                              # a form key pay_closing_lines takes only once schema_v103.sql is in (v99 allows drv / fac)
 INCOME = ("wage", "commission", "bag", "ot", "trip", "bonus", "extra", "refund")
 DEDUCT = ("savings", "advance", "loan", "common", "penalty", "other", "sso")
 ITEMS = INCOME + DEDUCT
@@ -64,7 +73,9 @@ COLUMN_GROUP = {**{k: "รายได้" for k in INCOME + ("income",)}, **{k:
 PAID_BY = {"bank": "ธนาคาร", "cash": "เงินสด"}
 NO_PAID_BY = "ยังไม่ระบุ"
 # the inputs each form shows beside the money (v9's yellow columns), in v9's order
-FORM_INPUTS = {"drv": ("days", "rate", "sales", "bags", "fuel", "pct", "bag_rate"), "fac": ("days", "truck", "rate", "rate2")}
+FORM_INPUTS = {"drv": ("days", "rate", "sales", "bags", "fuel", "pct", "bag_rate"), "fac": ("days", "truck", "rate", "rate2"),
+               # แก่งคอย: one template for drivers and the rest -- the columns anyone there needs (HQ's own sheet: วัน, OT ชม. or ยอดขาย)
+               "kk": ("days", "rate", "ot", "ot_rate", "sales", "pct", "trip")}
 NEGATIVE = "รับสุทธิติดลบ — ต้องลด/เลื่อนรายการหัก"
 DAYS_SRC = {"route": "ยอดขายรายวัน", "plant": "เวลาทำงาน", "truck": "เวลาทำงาน + วันออกรถ", "driver": "วันของคนขับที่ตาม", "scan": "สแกนนิ้ว (ยังไม่สรุป)"}
 
@@ -103,10 +114,13 @@ def _num(v) -> Optional[float]:
         return None
 
 
-def form_of(group: str, code: str, position: str = "") -> str:
-    """drv | fac: which of HQ's two forms a person is on (learned from HQ's 10/2026 sheets: all 37 on the drivers' form are SB-PD in a
-    driver group -- route drivers and หน้าโรง drivers --, all 70 on the workers' form are SB-FR, เด็กรถ among them). The one rule both
-    the page and the export use, so a person is never on both."""
+def form_of(group: str, code: str, position: str = "", branch: str = "") -> str:
+    """drv | fac | kk: which pay form a person is on. แก่งคอย's people are all on kk, one form (owner, 29 Nov 2026; HQ's own แก่งคอย
+    file is one sheet of 45 in 10/2026: พขร., ผลิต, ช่าง, เด็กรถ, ล้างกระสอบ, เสมียน) -- by his branch, else (no branch) an SB-KK code. สระบุรี's are on HQ's two forms (learned from HQ's 10/2026 sheets: all 37 on the drivers' form are SB-PD in a driver
+    group -- route drivers and หน้าโรง drivers --, all 70 on the workers' form are SB-FR, เด็กรถ among them). The one rule both the page
+    and the export use, so a person is never on two."""
+    if branch == KK or (not branch and str(code or "").upper().startswith("SB-KK")):
+        return "kk"
     if group in pw.DRIVER_GROUPS:
         return "drv"
     if not group and (str(code or "").upper().startswith("SB-PD") or str(position or "").startswith("พนักงานขับรถ")):
@@ -438,13 +452,17 @@ def closed_balance(line: dict) -> tuple[Optional[float], str, str]:
     return v, "carry", f"งวด {pw.my(m)} ส่งออกตอนยอดสะสมยกไปยังไม่ครบ — ใช้ยอดยกมาของงวดนั้น {pw.money(bf)} บวกสะสม หักคืนที่รู้แล้ว ต้องตรวจ"
 
 
-def savings_bf(month: str, closed: list[dict], hq: list[dict], person: dict, failed: bool = False) -> dict:
+def savings_bf(month: str, closed: list[dict], hq: list[dict], person: dict, failed: bool = False, sheets: Optional[set] = None) -> dict:
     """สะสมยกมา of a pay month (owner, 29 Nov 2026): the latest EXPORTED month before it (its สะสมยกไป), else HQ's latest printed balance
     before it (สะสมยกไป on HQ's sheet); on the same month the closed one. {value, state, from closed|hq|None, month, why}.
     ok when that month is the one just before; carry when a month in between, in which he worked, is neither closed nor on an HQ sheet
     (the balance may be short of that month's สะสม), or a later HQ sheet printed no balance for him. Neither: 0, ok -- HQ's sheets
     are the record of every saving before IceBox, and he is on none of them (a new hire). The same value is the page's สะสมยกมา, the
-    savings cap's balance and a leaver's คืนสะสม. failed = HQ's sheets could not be read: not known."""
+    savings cap's balance and a leaver's คืนสะสม. failed = HQ's sheets could not be read: not known.
+    sheets = the pay months HQ's sheets of HIS branch are in (owner, 29 Nov 2026, SB-KK061 เค้ก: home for a month, back, no HQ row for
+    10/2026): a month in between that HQ's sheets of his branch cover and that has no row of his at all did not pay him -- nothing was
+    taken, so the balance carries over unchanged and is final ("ไม่ได้รับเงินเดือนงวด 10/2026 — ยอดเท่าเดิม"). A month that did pay him
+    (a row of his with no balance printed), or one no sheet and no export covers, still leaves it amber."""
     if failed:
         return {"value": None, "state": "miss", "from": None, "month": None, "why": "โหลดใบสรุปเงินเดือน HQ ไม่สำเร็จ: ไม่รู้ยอดสะสม"}
     c = max((r for r in closed or [] if str(r.get("month") or "") < month), key=lambda r: str(r["month"]), default=None)
@@ -464,18 +482,23 @@ def savings_bf(month: str, closed: list[dict], hq: list[dict], person: dict, fai
         src, m, v = "hq", str(h["month"]), round(_num(h.get("savings_balance")) or 0.0, 2)
         said = f"ตามใบ HQ {pw.my(m)}"
     why = said
-    gap, g = [], pw.add_month(m, 1)
+    his = {str(r.get("month") or "") for r in hq or []}
+    gap, unpaid, g = [], [], pw.add_month(m, 1)
     while g < month:
-        if worked_in(person, g):
+        if g in (sheets or ()) and g not in his:
+            unpaid.append(g)                                  # HQ paid his branch that month and not him: nothing was taken
+        elif worked_in(person, g):
             gap.append(g)
         g = pw.add_month(g, 1)
+    if unpaid and not gap:
+        why = f"ไม่ได้รับเงินเดือนงวด {', '.join(pw.my(x) for x in unpaid)} — ยอดเท่าเดิม {said}"
     if gap:
         state, why = "carry", f"งวด {', '.join(pw.my(x) for x in gap)} ยังไม่มียอดสะสมของคนนี้ (ยังไม่ได้ส่งออก หรือสาขาพักไว้) — ยอดยกมา{said}"
     elif src == "hq":
         blank = sorted(str(r["month"]) for r in hq or [] if m < str(r.get("month") or "") < month and r.get("savings_balance") is None)
         if blank:
             state, why = "carry", f"ใบ HQ {pw.my(blank[-1])} ไม่ได้พิมพ์ยอดสะสม — ยอดล่าสุดที่พิมพ์ {pw.money(v)} {said}"
-    return {"value": v, "state": state, "from": src, "month": m, "why": why}
+    return {"value": v, "state": state, "from": src, "month": m, "why": why, **({"unpaid": unpaid} if unpaid else {})}
 
 
 def loan_ledger(loans: Optional[list[dict]], entries: Optional[list[dict]], dues: dict, month: str, end: date) -> Optional[dict]:
@@ -576,7 +599,7 @@ def person_money(p: dict, rule: Optional[dict], ctx: dict) -> dict:
     rule = rule or {}
     cells, group = p["cells"], p.get("group") or ""
     start, end = ctx["start"], ctx["end"]
-    form = form_of(group, p.get("code"), p.get("position"))
+    form = form_of(group, p.get("code"), p.get("position"), p.get("branch") or "")
     bf = ctx.get("bf") or {"value": 0.0, "state": "ok", "from": None, "month": None, "why": ""}
     owe = ctx.get("owe")
     decision = p.get("refund_by")
@@ -605,10 +628,15 @@ def person_money(p: dict, rule: Optional[dict], ctx: dict) -> dict:
                                 src="เจ้าของ")
     items["loan"] = loan_item(cells, p.get("_loan_items") or [], p.get("_prev_card") or 0)
     days_c = cells.get("days") or {}
+    pct = _num(rule.get("commission_pct"))
+    if not pct and group not in COMMISSION_GROUPS and items["commission"]["state"] != "na":
+        pct = _num(p.get("_hq_pct"))                          # the % the commission was worked with (HQ's last sheet's, amber)
     inputs = {"days": _num(days_c.get("value")), "truck": _num((days_c.get("split") or {}).get("truck")), "rate": _num(p.get("rate")), "rate2": rate2,
-              "pct": _num(rule.get("commission_pct")), "bag_rate": _num(rule.get("bag_rate")), "sales": _num((cells.get("sales") or {}).get("value")),
+              "pct": pct, "bag_rate": _num(rule.get("bag_rate")), "sales": _num((cells.get("sales") or {}).get("value")),
               "bags": _num((cells.get("bags") or {}).get("value")), "fuel": _num((cells.get("fuel") or {}).get("value")),
-              "ot": _num((cells.get("ot") or {}).get("value")), "trip": _num((cells.get("trip") or {}).get("value"))}
+              "ot": _num((cells.get("ot") or {}).get("value")), "trip": _num((cells.get("trip") or {}).get("value")),
+              # OT's baht an hour, only for someone whose OT is asked (แก่งคอย)
+              "ot_rate": (_num(rule.get("ot_rate")) or OT_RATE) if items["ot"]["state"] != "na" else None}
     return _finish(p, form, items, bf, owe if owe is not None else None, ctx.get("paid_by"), "icebox", inputs, items["wage"].get("parts") or [])
 
 
@@ -639,7 +667,7 @@ def hq_money(p: dict, own: dict, prev: Optional[dict], paid_by) -> dict:
         bf_v, bf_m = None, None
     bf = {"value": bf_v, "state": "ok" if bf_v is not None else "miss", "from": "hq", "month": bf_m, "why": said if bf_v is not None else "ใบ HQ ไม่ได้พิมพ์ยอดสะสม"}
     owe = {"bf": _num(own.get("loan_before")) or 0.0, "cf": _num(own.get("loan_after")) or 0.0, "state": "ok", "why": ""}
-    out = _finish(p, form_of(p.get("group") or "", p.get("code"), p.get("position")), items, bf, owe, paid_by, "hq",
+    out = _finish(p, form_of(p.get("group") or "", p.get("code"), p.get("position"), p.get("branch") or ""), items, bf, owe, paid_by, "hq",
                   {"days": _num((p["cells"].get("days") or {}).get("value"))}, [])
     if cf is not None:                                        # HQ's own printed สะสมยกไป, not ours
         out["save_cf"] = {"value": cf, "state": "ok", "why": said}
@@ -673,7 +701,7 @@ def _sum(people: list[dict]) -> tuple[dict, dict]:
 
 
 def forms(people: list[dict]) -> dict:
-    """{drv: {...}, fac: {...}}: each of HQ's forms -- its label, the money columns that apply (one someone counted in it has; the
+    """{drv: {...}, fac: {...}, kk: {...}}: each pay form -- its label, its branch, the money columns that apply (one someone counted in it has; the
     balances and totals always), the input columns, the totals of the people counted (a branch set aside is summed apart under
     "hold", information only) with the bank / cash split, and how many are final."""
     out = {}
@@ -694,7 +722,7 @@ def forms(people: list[dict]) -> dict:
             pay[key] = {"label": PAID_BY.get(key, NO_PAID_BY), "people": len(ps), "net": s["net"], "partial": part.get("net", 0)}
         n = {s: sum(1 for p in counted if p["money"]["state"] == s) for s in ("ok", "carry", "miss")}
         hs, hp = _sum(held)
-        out[f] = {"label": label, "columns": cols, "inputs": ins,
+        out[f] = {"label": label, "branch": FORM_BRANCH[f], "columns": cols, "inputs": ins,
                   "totals": {"people": len(counted), **n, "left_before": sum(1 for p in counted if p["status"]["key"] == "left_before"),
                              "sums": sums, "partial": partial, "pay": pay},
                   "hold": {"people": len(held), "sums": hs, "partial": hp}}

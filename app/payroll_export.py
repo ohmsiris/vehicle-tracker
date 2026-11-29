@@ -3,7 +3,18 @@
 29 Nov 2026: "i want this page to have full details (both excels we drafted last night combined ...)"; his answer: an owner-only download
 of the month in the v9 layout, one workbook per HQ form, two buttons, and the slips in HQ's exact layout with the bank accounts).
 
-POST /api/payroll/export {month, form: drivers|workers, fingerprint} (app/main.py, the owner only; export() below). Only a form that
+POST /api/payroll/export {month, form: drivers|workers|kk, fingerprint} (app/main.py, the owner only; export() below).
+
+The forms are per BRANCH (owner, 29 Nov 2026: "dont forget to แยกสาขา but Kaeng khoi can you use one template for all" ... "one sheet
+only required"): สระบุรี's two as before (drivers, workers -- only สระบุรี's people), and แก่งคอย's ONE (kk): everyone there in one
+workbook with one คำนวณ sheet whose columns are the ones anyone at แก่งคอย needs (วันทำงาน / ค่าแรง, OT ชม. / OT, ยอดขาย / % / ค่าคอม,
+ค่าเที่ยว, เบี้ยขยัน; a figure that is not his is "-"). Its layout follows HQ's own แก่งคอย file ("เงินเดือนแก่งคอย <month> 2569.xlsx",
+sheet สรุป -- app/payroll_people_kk.py reads it: code, name, role, วัน / เงิน, OT. / เงิน, เบี้ยขยัน, รวมรับ, รวมจ่าย, คงเหลือ, then สะสม,
+เบิกล่วงหน้า, คืนเงินกู้, ส่วนกลาง, passport, ความผิด, อุปกรณ์/อื่นๆ, ปกส., ค้างเงิน, จ่ายค้าง, ค้างย/ป, สะสมยกไป), people by code as HQ
+lists them; its สรุป, วิธีคิด and slips (HQ's slip, 3 to an A4) as the other two.
+
+ไม่คืน (owner, 29 Nov 2026): HQ's copy never carries the owner's reason for not paying savings back -- anywhere in the workbook it is
+only "ไม่คืน" (for_hq); the reason stays on the pay page and the rule form. Only a form that
 is ready is exported (payroll.export_status: nothing undone, owner 29 Nov 2026) and only the figures the owner saw (the fingerprint of
 his page), and the export is recorded (app/payroll_close.py record: next month's สะสมยกมา starts from it); a month HQ worked out itself
 is downloaded as a copy of HQ's figures and records nothing. The figures are the pay page's own answer, built afresh (payroll.load
@@ -47,9 +58,9 @@ from app import payroll_money as pm
 F = "Sarabun"                                     # the drafts' font
 SF = "AngsanaUPC"                                 # HQ's slip font, all bold (owner, 28 Nov 2026: the slip stays exactly HQ's)
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-FORMS = {"drivers": "drv", "workers": "fac", "drv": "drv", "fac": "fac"}
-TITLE = {"drv": "พนักงานขับรถ", "fac": "ช่าง+ออฟฟิศ+ฝ่ายผลิต"}
-BRANCH = "สระบุรี"                                 # the forms are สระบุรี's: แก่งคอย is set aside (payroll.HOLD_BRANCHES)
+FORMS = {"drivers": "drv", "workers": "fac", "kk": "kk", "kaengkhoi": "kk", "แก่งคอย": "kk", "drv": "drv", "fac": "fac"}
+BAD_FORM = "ฟอร์มไม่ถูกต้อง (drivers, workers หรือ kk)"
+WITHHELD = "ไม่คืน"                               # what HQ's copy says of savings not paid back: never the owner's reason
 PAY_TEXT = {"bank": "โอนธนาคาร", "cash": "เงินสด", None: "ยังไม่ระบุ"}
 THAI_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
 FIRST = 4                                         # คำนวณ: header on row 3, the first person on row 4 (v9)
@@ -238,7 +249,7 @@ def _bags(vals: dict) -> float:
 
 def _text_cols(form: str) -> list[Col]:
     return [Col("ลำดับ", "n", "t", COUNT, total=False), Col("รหัส", "code", "t", total=False), Col("ชื่อ", "name", "t", total=False),
-            Col("ตำแหน่ง" if form == "drv" else "แผนก", "pos", "t", total=False), Col("กลุ่ม", "grp", "t", total=False),
+            Col("แผนก" if form == "fac" else "ตำแหน่ง", "pos", "t", total=False), Col("กลุ่ม", "grp", "t", total=False),
             Col("จ่ายโดย", "pay", "t", total=False)]
 
 
@@ -323,6 +334,71 @@ def worker_cols() -> list[Col]:
     ]
 
 
+def kk_cols(people: list[dict]) -> list[Col]:
+    """แก่งคอย's one form (owner, 29 Nov 2026: "one sheet only required"): one template for drivers, production and office -- the columns
+    anyone at แก่งคอย needs this month, a figure that is not his "-". In the order of HQ's own แก่งคอย sheet (app/payroll_people_kk.py):
+    รหัส ชื่อ ตำแหน่ง · วัน / ค่าแรง · OT ชม. / OT and ยอดขาย / ค่าคอม (HQ's "OT./เงิน": hours or sales, then the money) · ค่าเที่ยว ·
+    เบี้ยขยัน · รวมรับ, รวมหัก, รับสุทธิ (HQ's รวมรับ, รวมจ่าย, คงเหลือ stand before the deductions) · สะสม, เบิกล่วงหน้า, คืนเงินกู้,
+    ส่วนกลาง, passport, ความผิด, อุปกรณ์/อื่นๆ, ปกส. · ค้างเงิน, จ่ายค้าง, ค้างย/ป · สะสมยกไป (with สะสมยกมา before it, as on the other
+    forms). ค่าเที่ยว is its own column (HQ typed it into OT./เงิน; the slip puts it there: รายได้จากเปอร์เซ็นต์ = OT + ค่าคอม + ค่าเที่ยว)."""
+    has = lambda k: any(p["money"]["items"][k]["state"] != "na" for p in people)
+    inputs = lambda p: p["money"].get("inputs") or {}
+    money_in = lambda k, head: Col(head, k, "in", get=(lambda k: lambda p: one(p["money"], k))(k))
+    cols = _text_cols("kk") + [
+        Col("วันทำงาน", "days", "in", COUNT, get=lambda p: cell_of(p, "days")),
+        Col("อัตรา/วัน", "rate", "in", get=lambda p: plain(inputs(p).get("rate")), total=False),
+        Col("ค่าแรง", "wage", "f", formula="={days}*{rate}", calc=lambda v: _v(v, "days") * _v(v, "rate"), expect=_exp("wage"))]
+    income = ["wage"]
+    if has("ot"):
+        cols += [Col("OT ชม.", "ot_hours", "in", COUNT, get=lambda p: cell_of(p, "ot")),
+                 Col("บาท/ชม. OT", "ot_rate", "in", COUNT, get=lambda p: plain(inputs(p).get("ot_rate")), total=False),
+                 Col("OT", "ot", "f", formula="={ot_hours}*{ot_rate}", calc=lambda v: float(_d(_v(v, "ot_hours")) * _d(_v(v, "ot_rate"))),
+                     expect=_exp("ot"))]
+        income.append("ot")
+    if has("commission"):
+        cols += [Col("ยอดขาย", "sales", "in", get=lambda p: cell_of(p, "sales")),
+                 Col("% ค่าคอม", "pct", "in", PCT, get=lambda p: plain(None if (x := inputs(p).get("pct")) is None else round(x / 100, 6)), total=False),
+                 Col("ค่าคอม", "commission", "f", formula="=ROUND({sales}*{pct},0)", calc=lambda v: _round0(_v(v, "sales") * _v(v, "pct")),
+                     expect=_exp("commission"))]
+        income.append("commission")
+    for k, head in (("bag", "ค่าซอง"), ("trip", "ค่าเที่ยว"), ("bonus", "เบี้ยขยัน"), ("extra", "รายได้อื่น")):
+        if has(k):
+            cols.append(money_in(k, head))
+            income.append(k)
+    cols.append(money_in("refund", "คืนสะสม"))
+    income.append("refund")
+    ded = ("savings", "advance", "borrow", "common", "card", "fault", "other", "sso")
+    inc = "+".join("{%s}" % k for k in income)
+    cols += [
+        Col("รวมรับ", "income", "f", formula=f"=ROUND({inc},0)", calc=lambda v: _round0(sum(_v(v, k) for k in income)), expect=_exp("income")),
+        Col("รวมหัก", "deductions", "f", formula="=SUM({savings}:{sso})", expect=_exp("deductions"),
+            calc=lambda v: float(sum(_d(_v(v, k)) for k in ded))),
+        Col("รับสุทธิ", "net", "f", formula="={income}-{deductions}", calc=lambda v: _v(v, "income") - _v(v, "deductions"), expect=_exp("net")),
+        Col("สะสม", "savings", "in", get=lambda p: one(p["money"], "savings")),
+        Col("เบิกล่วงหน้า", "advance", "in", get=lambda p: one(p["money"], "advance")),
+        Col("คืนเงินกู้", "borrow", "in", get=lambda p: loan_part(p["money"], False)),
+        Col("ส่วนกลาง", "common", "in", get=lambda p: one(p["money"], "common")),
+        Col("passport / ทำบัตร", "card", "in", get=lambda p: loan_part(p["money"], True)),
+        Col("ความผิด", "fault", "in", get=lambda p: one(p["money"], "penalty")),
+        Col("อุปกรณ์ / อื่นๆ", "other", "in", get=lambda p: one(p["money"], "other")),
+        Col("ปกส.", "sso", "in", get=lambda p: one(p["money"], "sso")),
+        Col("ค้างยกมา", "owe_bf", "in", get=lambda p: balance(p["money"], "owe_bf")),
+        Col("จ่ายค้าง", "slip_loan", "f", formula="={borrow}+{card}", calc=lambda v: _v(v, "borrow") + _v(v, "card")),
+        Col("ค้างยกไป", "owe_cf", "f", formula="={owe_bf}-{borrow}-{card}", calc=lambda v: _v(v, "owe_bf") - _v(v, "borrow") - _v(v, "card"),
+            expect=_exp("owe_cf")),
+        Col("สะสมยกมา", "save_bf", "in", get=lambda p: balance(p["money"], "save_bf")),
+        Col("สะสมยกไป", "save_cf", "f", formula="={save_bf}+{savings}-{refund}", calc=lambda v: _v(v, "save_bf") + _v(v, "savings") - _v(v, "refund"),
+            expect=_exp("save_cf"))]
+    pct = [k for k in ("ot", "commission", "bag", "trip") if k in income]
+    other = [k for k in ("bonus", "extra", "refund") if k in income]
+    return cols + [
+        Col("รายได้จากเปอร์เซ็นต์ (สลิป)", "slip_pct", "h", formula="=" + ("+".join("{%s}" % k for k in pct) or "0"),
+            calc=lambda v: sum(_v(v, k) for k in pct)),
+        Col("รายได้อื่นๆ (สลิป)", "slip_other", "h", formula="=" + "+".join("{%s}" % k for k in other), calc=lambda v: sum(_v(v, k) for k in other)),
+        Col("รายหักอื่นๆ (สลิป)", "slip_fine", "h", formula="={fault}+{other}", calc=lambda v: _v(v, "fault") + _v(v, "other")),
+    ]
+
+
 # the slip's cells -> the คำนวณ column keys they show (slip.py's SLIPCOL, per form)
 SLIPCOL = {
     "drv": dict(code="code", name="name", pos="pos", days="days", wage="wage", pct="slip_pct", other="slip_other", inc="income", adv="advance",
@@ -331,16 +407,46 @@ SLIPCOL = {
     "fac": dict(code="code", name="name", pos="pos", days="days", wage="wage", pct="otc", other="slip_other", inc="income", adv="advance",
                 common="common", fine="slip_fine", loan="slip_loan", save="savings", sso="sso", ded="deductions", net="net",
                 loanbal="owe_cf", savebal="save_cf"),
+    # แก่งคอย: the same slip; its OT hours on the slip's OT line (a column only when someone there has OT)
+    "kk": dict(code="code", name="name", pos="pos", days="days", wage="wage", pct="slip_pct", other="slip_other", inc="income", adv="advance",
+               common="common", fine="slip_fine", loan="slip_loan", save="savings", sso="sso", ded="deductions", net="net",
+               loanbal="owe_cf", savebal="save_cf", ot="ot_hours"),
 }
 
 
 # --------------------------------------------------------------------------------------------- who is on a form
 def people_of(answer: dict, form: str) -> list[dict]:
-    """The สระบุรี people of one form (a branch set aside is out: the forms are สระบุรี's), in the page's order: by pay group, then
-    code; someone who left before the period (only his savings to pay back) last."""
+    """The people of one form (a branch set aside is out), as HQ's copy of them (for_hq), in the page's order: by pay group, then code
+    -- แก่งคอย by code alone, as HQ's own แก่งคอย sheet lists them --; someone who left before the period (only his savings to pay
+    back) last."""
     order = {g: i for i, g in enumerate(pw.GROUP_ORDER)}
-    mine = [p for p in answer.get("people") or [] if p.get("money") and p["money"]["form"] == form and not p.get("hold")]
-    return sorted(mine, key=lambda p: ((p.get("status") or {}).get("key") == "left_before", order.get(p.get("group") or "", 99), p.get("code") or ""))
+    mine = [for_hq(p) for p in answer.get("people") or [] if p.get("money") and p["money"]["form"] == form and not p.get("hold")]
+    return sorted(mine, key=lambda p: ((p.get("status") or {}).get("key") == "left_before",
+                                       0 if form == "kk" else order.get(p.get("group") or "", 99), p.get("code") or ""))
+
+
+def for_hq(p: dict) -> dict:
+    """The person as HQ's copy may show him (owner, 29 Nov 2026: "the ไม่คืน reason must not be printed on HQ's copy"): savings not paid
+    back say only ไม่คืน -- "ไม่คืน — <the owner's reason>" anywhere in his figures and notes becomes "ไม่คืน", and the reason is in no
+    text of the workbook. Everything else as it is (a copy: the page's answer is not touched)."""
+    m = p.get("money") or {}
+    said = str(((m.get("items") or {}).get("refund") or {}).get("withheld") or "")
+    note = str((p.get("refund_by") or {}).get("note") or "").strip()
+    if not note and said.startswith(WITHHELD + " — "):
+        note = said[len(WITHHELD) + 3:].strip()
+    if not note:
+        return p
+
+    def clean(x):
+        if isinstance(x, str):
+            x = x.replace(f"{WITHHELD} — {note}", WITHHELD).replace(f" — {note}", "")
+            return x.replace(note, "") if len(note) > 1 else x
+        if isinstance(x, dict):
+            return {k: clean(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [clean(v) for v in x]
+        return x
+    return clean(p)
 
 
 def extra_income(people: list[dict]) -> list[str]:
@@ -403,11 +509,13 @@ def _person_texts(p: dict, n: int, form: str) -> dict:
 def _write_calc(wb: Workbook, s: Sheet) -> None:
     K = wb.create_sheet("คำนวณ")
     fit = Fit(3)
-    K["A1"] = f"ตารางคำนวณเงินเดือน {TITLE[s.form]} {BRANCH} · {_period(s)} · {_status_line(s)}"
+    K["A1"] = f"ตารางคำนวณเงินเดือน {pm.FORMS[s.form]} · {_period(s)} · {_status_line(s)}"
     _font(K["A1"], True, 13)
     K["A2"] = ("ช่องสีเหลือง = ข้อมูลที่ระบบดึงมา (แก้ได้) · ช่องอื่นเป็นสูตร · สีเทา = ยังไม่ครบ (ดูหมายเหตุในช่อง) · สีส้ม = รอตรวจ"
-               + (" · ค่าคอม A, B, C = (ยอดขาย − ค่าน้ำมัน) × % · ทวาย ค่าซอง = (ซอง − ค่าน้ำมัน ÷ 140) × บาท/ซอง" if s.form == "drv" else
-                  " · ค่าแรง = (วันทำงาน − วันออกรถ) × อัตรา + วันออกรถ × อัตราออกรถ"))
+               + {"drv": " · ค่าคอม A, B, C = (ยอดขาย − ค่าน้ำมัน) × % · ทวาย ค่าซอง = (ซอง − ค่าน้ำมัน ÷ 140) × บาท/ซอง",
+                  "fac": " · ค่าแรง = (วันทำงาน − วันออกรถ) × อัตรา + วันออกรถ × อัตราออกรถ",
+                  "kk": " · ทุกคนของแก่งคอยในแบบเดียว (ตามใบเงินเดือนแก่งคอยของ HQ) · ช่องที่ไม่ใช่ของคนนั้นเป็น - · ค่าแรง = วันทำงาน × อัตรา"
+                        " · OT = ชม. × บาท/ชม. · ค่าคอม = ยอดขาย × %"}[s.form])
     _font(K["A2"], size=10, italic=True)
     for i, c in enumerate(s.cols, 1):
         c.letter = L(i)
@@ -427,6 +535,10 @@ def _write_calc(wb: Workbook, s: Sheet) -> None:
         refs = {c.key: f"{c.letter}{r}" for c in s.cols}
         vals: dict = {}
         why_net = " · ".join(m.get("missing") or []) or (m["net"].get("why") or "")
+        infos = {c.key: c.get(p) for c in s.cols if c.kind == "in"}
+        # every input's value first: a formula may stand before the inputs it sums (แก่งคอย's รวมหัก, as on HQ's own sheet)
+        vals.update({k: x["value"] for k, x in infos.items()})
+        vals.update({c.key: texts[c.key] for c in s.cols if c.kind == "t"})
         for i, c in enumerate(s.cols, 1):
             bold = c.key in ("income", "net")
             if c.kind == "t":
@@ -435,7 +547,7 @@ def _write_calc(wb: Workbook, s: Sheet) -> None:
                 vals[c.key] = v
                 _font(cell, bold)
             elif c.kind == "in":
-                info = c.get(p)
+                info = infos[c.key]
                 v = info["value"]
                 cell = K.cell(r, i, v)
                 vals[c.key] = v
@@ -553,11 +665,13 @@ def _pay_summary(K, s: Sheet, row: int, last: int) -> None:
             _font(K.cell(row, c))
         rows[said] = row
         row += 1
-    if s.form == "fac":
+    if s.form in ("fac", "kk"):
         prev = date(s.end.year - (s.end.month == 1), (s.end.month - 2) % 12 + 1, 1)
         span = f"11–25/{prev.month:02d}/{prev.year + 543}"
         back = []
-        for label in (f"คืนสำรองค่าใช้จ่าย {span}", f"คืนสำรองค่าน้ำมัน {span}"):
+        # HQ's own lines: the workers' summary sheet's, and the two rows under the people of HQ's แก่งคอย sheet
+        names = (f"คืนสำรองค่าใช้จ่าย {span}", f"คืนสำรองค่าน้ำมัน {span}") if s.form == "fac" else (f"ค่าใช้จ่าย {span}", f"ค่าน้ำมัน จ่ายสด {span}")
+        for label in names:
             K.cell(row, 1, label)
             K.cell(row, 7).fill = INPUT
             K.cell(row, 7).number_format = MONEY
@@ -591,7 +705,7 @@ def _write_summary(wb: Workbook, s: Sheet) -> None:
     S = wb.active
     S.title = "สรุป"
     fit = Fit(3)
-    S["A1"] = f"สรุปเงินเดือน {TITLE[s.form]} {BRANCH} · {_period(s)} · {_status_line(s)}"
+    S["A1"] = f"สรุปเงินเดือน {pm.FORMS[s.form]} · {_period(s)} · {_status_line(s)}"
     _font(S["A1"], True, 13)
     heads = ["รหัส", "ชื่อ", "กลุ่ม", "จ่ายโดย", "วันทำงาน", "รวมรับ", "รวมหัก", "รับสุทธิ", "สถานะ"]
     keys = ["code", "name", "grp", "pay", "days", "income", "deductions", "net"]
@@ -666,7 +780,10 @@ def _write_summary(wb: Workbook, s: Sheet) -> None:
 
 
 # the วิธีคิด line of an item -> the คำนวณ column that holds exactly that figure (else the figure itself is written)
-SAME_COLUMN = {"drv": {"wage": "wage", "commission": "commission", "bag": "bag", "bonus": "bonus", "ot": "ot", "trip": "trip", "extra": "extra",
+SAME_COLUMN = {"kk": {"wage": "wage", "ot": "ot", "commission": "commission", "bag": "bag", "trip": "trip", "bonus": "bonus", "extra": "extra",
+                      "refund": "refund", "savings": "savings", "advance": "advance", "common": "common", "penalty": "fault", "other": "other",
+                      "sso": "sso"},
+               "drv": {"wage": "wage", "commission": "commission", "bag": "bag", "bonus": "bonus", "ot": "ot", "trip": "trip", "extra": "extra",
                        "refund": "refund", "savings": "savings", "advance": "advance", "common": "common", "sso": "sso"},
                "fac": {"wage": "wage", "refund": "refund", "savings": "savings", "advance": "advance", "common": "common", "penalty": "fault",
                        "other": "other", "sso": "sso"}}
@@ -674,7 +791,7 @@ SAME_COLUMN = {"drv": {"wage": "wage", "commission": "commission", "bag": "bag",
 
 def _write_how(wb: Workbook, s: Sheet) -> None:
     W = wb.create_sheet("วิธีคิด")
-    W["A1"] = f"วิธีคิดเงินเดือน {TITLE[s.form]} {BRANCH} · {_period(s)} (ตัวเลขดึงจากแท็บ คำนวณ)"
+    W["A1"] = f"วิธีคิดเงินเดือน {pm.FORMS[s.form]} · {_period(s)} (ตัวเลขดึงจากแท็บ คำนวณ)"
     _font(W["A1"], True, 13)
     q = lambda key, k: f"'คำนวณ'!{s.col(key).letter}{k}"
     t = lambda key, k: f'TEXT({q(key, k)},"#,##0")'
@@ -777,7 +894,8 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
     X = wb.create_sheet("สลิป")
     for i, w in enumerate(SLIP_WIDTHS, 1):
         X.column_dimensions[L(i)].width = w
-    C = {k: s.col(v).letter for k, v in SLIPCOL[s.form].items()}
+    have = {c.key for c in s.cols}
+    C = {k: s.col(v).letter for k, v in SLIPCOL[s.form].items() if v in have}
     month_name = f"{THAI_MONTHS[s.end.month - 1]} {s.end.year + 543}"
     nxt = date(s.end.year + (s.end.month == 12), s.end.month % 12 + 1, 1)          # วันที่จ่าย: the 1st after the period's end
     who = slip_people(s)
@@ -807,7 +925,7 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
         _slip_put(X, top + 2, 4, "รายได้ :", underline="single")
         _slip_put(X, top + 2, 10, "รวมรับ", h="center")
         work = [("วันทำงานจริง", q("days"), "วัน"), ("ลางาน", "-", "วัน"), ("ขาดงาน", "-", "วัน"), ("มาสาย", "-", "นาที"), ("ออกก่อน", "-", "นาที"),
-                ("OT", "-", "ชม.")]
+                ("OT", q("ot") if "ot" in C else "-", "ชม.")]
         for i, (lab, v, u) in enumerate(work):
             rr = top + 3 + i
             _slip_put(X, rr, 1, lab); _slip_put(X, rr, 2, v, h="right", fmt="General"); _slip_put(X, rr, 3, u)
@@ -865,11 +983,11 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
 def sheet(answer: dict, form: str, issued: Optional[dict] = None) -> Sheet:
     form = FORMS.get(str(form or "").strip().lower())
     if not form:
-        raise pw.PayrollError("ฟอร์มไม่ถูกต้อง (drivers หรือ workers)")
+        raise pw.PayrollError(BAD_FORM)
     if not answer.get("ready"):
         raise pw.PayrollError("หน้าคิดเงินยังไม่พร้อม")
     people = people_of(answer, form)
-    cols = driver_cols(extra_income(people)) if form == "drv" else worker_cols()
+    cols = driver_cols(extra_income(people)) if form == "drv" else kk_cols(people) if form == "kk" else worker_cols()
     start, end = date.fromisoformat(answer["start"]), date.fromisoformat(answer["end"])
     return Sheet(form, answer["month"], start, end, issued, cols, people)
 
@@ -901,7 +1019,7 @@ def filename(answer: dict, form: str, issued: Optional[dict] = None) -> str:
     end = date.fromisoformat(answer["end"])
     x = issued or {}
     tail = " (ตามใบ HQ)" if x.get("hq") else "" if x.get("at") else " (ร่าง)"
-    return f"เงินเดือน {TITLE[f]} {BRANCH} {end.month:02d}-{end.year + 543}{tail}.xlsx"
+    return f"เงินเดือน {pm.FORMS[f]} {end.month:02d}-{end.year + 543}{tail}.xlsx"
 
 
 def workbook(answer: dict, form: str, accounts: Optional[dict] = None, issued: Optional[dict] = None) -> bytes:
@@ -939,7 +1057,7 @@ def export(month, form, fingerprint, by: str, today: date, now: Optional[datetim
     from app import payroll_close
     f = FORMS.get(str(form or "").strip().lower())
     if not f:
-        raise pw.PayrollError("ฟอร์มไม่ถูกต้อง (drivers หรือ workers)")
+        raise pw.PayrollError(BAD_FORM)
     month = pw.parse_month(month)
 
     def ready() -> tuple[dict, dict]:

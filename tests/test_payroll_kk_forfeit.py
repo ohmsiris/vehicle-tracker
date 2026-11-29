@@ -120,10 +120,13 @@ def test_someone_the_table_does_not_give_is_red_with_why():
 def test_kaeng_khoi_counts_in_the_forms_and_blocks_the_export_until_final():
     out = pw.build(kk_month(), MONTH, AFTER)
     assert out["summary"]["hold"] == 0 and not any(p["hold"] for p in out["people"])
-    # the drivers' form takes its drivers, the workers' form the rest (payroll_money.form_of)
-    assert one(out, "SB-KK001")["money"]["form"] == "drv" and one(out, "SB-KK013")["money"]["form"] == "fac"
-    assert out["forms"]["drv"]["totals"]["people"] == 1 and out["forms"]["fac"]["totals"]["people"] == 4
-    undone = {u.get("code"): u for u in out["export"]["fac"]["undone"] if u["kind"] == "person"}
+    # แก่งคอย is one form for everyone there, drivers and the rest (owner, 29 Nov 2026: "one sheet only required"; payroll_money.form_of)
+    assert one(out, "SB-KK001")["money"]["form"] == "kk" and one(out, "SB-KK013")["money"]["form"] == "kk"
+    # สระบุรี's forms keep only สระบุรี's people (S1 here)
+    assert {f: v["totals"]["people"] for f, v in out["forms"].items()} == {"drv": 0, "fac": 1, "kk": 4}
+    assert out["forms"]["kk"]["label"] == "แก่งคอย" and out["forms"]["kk"]["branch"] == "แก่งคอย"
+    assert not any(str(u.get("code") or "").startswith("SB-KK") for f in ("drv", "fac") for u in out["export"][f]["undone"])
+    undone = {u.get("code"): u for u in out["export"]["kk"]["undone"] if u["kind"] == "person"}
     assert undone["SB-KK047"]["state"] == "miss" and "ไม่ได้เขียนวันทำงาน" in undone["SB-KK047"]["why"] and "SB-KK090" in undone
 
 
@@ -148,7 +151,7 @@ def test_days_far_over_the_period_are_to_check(days, state):
     assert p["cells"]["days"]["state"] == state
     if state == "carry":
         assert f"มากกว่า 31 วันของงวด {int(days) - 31} วัน — ตรวจกระดาษ" in p["cells"]["days"]["note"]
-        assert p["money"]["items"]["wage"]["state"] == "carry" and any(u.get("code") == "SB-KK013" for u in out["export"]["fac"]["undone"])
+        assert p["money"]["items"]["wage"]["state"] == "carry" and any(u.get("code") == "SB-KK013" for u in out["export"]["kk"]["undone"])
     if state != "miss":
         assert p["cells"]["ot"]["state"] == "ok"                          # only the days are in doubt
 
@@ -283,10 +286,12 @@ def test_a_zero_line_gets_no_slip_and_is_said_on_the_summary():
     assert [p["code"] for p in pe.slip_people(s)] == ["SB-FR001"]
     S = wb["สรุป"]
     text = [str(S.cell(x, y).value or "") for x in range(1, S.max_row + 1) for y in (1, 2)]
-    assert "ไม่ออกสลิป 1 คน (ยอด 0)" in text and any("ไม่คืน — โกงน้ำแข็งบริษัท" in x for x in text)
+    # HQ's copy says ไม่คืน, never the owner's reason (owner, 29 Nov 2026)
+    assert "ไม่ออกสลิป 1 คน (ยอด 0)" in text and "SB-FR081" in text and any(x.endswith(": ไม่คืน") for x in text)
+    assert not any("โกง" in x for x in text)
 
 
-def test_the_exported_form_says_why_the_savings_went_to_zero():
+def test_the_exported_form_says_why_the_savings_went_to_zero_but_never_the_owners_reason():
     # review, 29 Nov 2026: the คำนวณ cell of สะสมยกไป read "ตัวเลขตามหน้าคิดเงิน" only, and the วิธีคิด สะสม line gave save_bf's why
     rf = pm.refund_item({"refund": pw.cell("ok", 0, "0")}, pw.refund_decision(WITHHELD, MONTH), {"value": 4000.0})
     gone = person("g1", "SB-FR081", "DAY", "fac", items(refund=rf), {"days": None}, bf=4000.0, status="left_before")
@@ -298,12 +303,17 @@ def test_the_exported_form_says_why_the_savings_went_to_zero():
     wb, s = pe.build(answer([gone, paid_out]), "fac")
     C = wb["คำนวณ"]
     col = s.col("save_cf").letter
-    for p, why in ((gone, "ไม่คืน — โกงน้ำแข็งบริษัท"), (paid_out, "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)")):
+    # the page keeps the reason (above); HQ's copy says only ไม่คืน (owner, 29 Nov 2026: "the ไม่คืน reason must NOT be printed")
+    for p, why in ((gone, "ไม่คืน"), (paid_out, "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)")):
         c = C[f"{col}{s.rows[p['id']]}"]
-        assert c.value == 0 and c.comment is not None and why in c.comment.text
+        assert c.value == 0 and c.comment is not None and c.comment.text.endswith(why)
     W = wb["วิธีคิด"]
     lines = [[W.cell(r, i).value for i in range(1, 5)] for r in range(1, W.max_row + 1) if W.cell(r, 1).value == "สะสม"]
-    assert [r[3] for r in lines] == ["ไม่คืน — โกงน้ำแข็งบริษัท", "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)"]
+    assert [r[3] for r in lines] == ["ไม่คืน", "คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)"]
+    texts = [str(c.value) for ws in wb for row in ws.iter_rows() for c in row if c.value is not None]
+    texts += [c.comment.text for ws in wb for row in ws.iter_rows() for c in row if c.comment]
+    assert not any("โกง" in t for t in texts) and any("ไม่คืน" in t for t in texts)
+    assert gone["money"]["save_cf"]["note"] == "ไม่คืน — โกงน้ำแข็งบริษัท"                      # the page's own answer is not touched
 
 
 # --------------------------------------------------------------------------------------------- the rule form

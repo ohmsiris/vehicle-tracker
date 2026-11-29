@@ -112,7 +112,7 @@ def test_a_ready_form_and_what_its_button_says():
     out = built()
     st = out["export"]["drv"]
     assert (st["ok"], st["hq"], st["undone"], st["n"], st["people"]) == (True, False, [], 0, 1)
-    assert st["button"] == "ดาวน์โหลด Excel พนักงานขับรถ" and st["say"] == "ยังไม่ได้ส่งออก" and st["exported"] is None and not st["changed"]
+    assert st["button"] == "ดาวน์โหลด Excel พนักงานขับรถ สระบุรี" and st["say"] == "ยังไม่ได้ส่งออก" and st["exported"] is None and not st["changed"]
     assert len(st["fingerprint"]) == 16 and st["fingerprint"] == pm.fingerprint([p for p in out["people"] if p["money"]["form"] == "drv"])
     # the same function, called on its own, gives the same answer (the page and the POST agree)
     assert pw.export_status(MONTH, AFTER, "drv", out["people"], [], 0, {"2026-10"}, []) == st
@@ -124,7 +124,7 @@ def test_the_months_own_blockers_come_first_then_the_people():
     assert [u["kind"] for u in st["undone"]] == ["schema", "period", "failed", "failed", "prev"] and st["need"] == "schema_v99.sql"
     assert [u["why"] for u in st["undone"]] == ["ต้องรันไฟล์ schema_v99.sql ใน Supabase ก่อน", "งวดยังไม่จบ (ถึง 25/11/2026)",
                                                 "โหลดไม่สำเร็จ: เงินกู้ — กดโหลดใหม่", "โหลดไม่สำเร็จ: สแกนนิ้ว — กดโหลดใหม่",
-                                                "ยังไม่ได้ส่งออก (พนักงานขับรถ) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"]      # the page names the month
+                                                "ยังไม่ได้ส่งออก (พนักงานขับรถ สระบุรี) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"]      # the page names the month
     assert st["ok"] is False and st["button"] == "ยังส่งออกไม่ได้ — เคลียร์ 5 รายการก่อน" and st["say"] == "ยังไม่ได้ส่งออก · ยังส่งออกไม่ได้ — เคลียร์ 5 รายการก่อน"
     # the month before exported for the OTHER form only: still a stand-in for this one
     other = [{"month": "2026-10", "status": "closed", "exports": {"fac": {"at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": "x"}}}]
@@ -142,7 +142,7 @@ def test_people_not_final_are_listed_red_first_and_a_held_branch_never(monkeypat
     out = built(s)
     st = out["export"]["fac"]
     # HQ's 10/2026 sheet has the drivers only: the workers' month before is not HQ's (review, 29 Nov 2026: HQ is per form)
-    assert st["undone"][0] == {"kind": "prev", "month": "2026-10", "why": "ยังไม่ได้ส่งออก (ช่าง+ออฟฟิศ+ฝ่ายผลิต) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"}
+    assert st["undone"][0] == {"kind": "prev", "month": "2026-10", "why": "ยังไม่ได้ส่งออก (ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"}
     assert [(u["kind"], u["id"], u["state"]) for u in st["undone"][1:]] == [("person", "W1", "miss"), ("person", "W2", "miss")]
     assert st["undone"][1]["who"] == "W1 ช่าง ก" and "ค่าแรง" in st["undone"][1]["why"] and st["people"] == 2          # K1 (แก่งคอย): in no list
     assert st["button"] == "ยังส่งออกไม่ได้ — เคลียร์ 3 รายการก่อน" and out["export"]["drv"]["ok"] is True
@@ -155,7 +155,7 @@ def test_people_not_final_are_listed_red_first_and_a_held_branch_never(monkeypat
 def test_an_hq_month_is_a_copy_and_records_nothing():
     st = pw.export_status("2026-10", AFTER, "drv", [], [], 37, {"2026-10"}, ["เงินกู้"])
     assert (st["hq"], st["ok"], st["undone"], st["exported"]) == (True, True, [], None)
-    assert st["say"] == "งวด 10/2026 HQ คิดเงินเดือนแล้ว — ไฟล์เป็นสำเนาตามใบ HQ (ไม่บันทึกการส่งออก)" and st["button"] == "ดาวน์โหลด Excel พนักงานขับรถ"
+    assert st["say"] == "งวด 10/2026 HQ คิดเงินเดือนแล้ว — ไฟล์เป็นสำเนาตามใบ HQ (ไม่บันทึกการส่งออก)" and st["button"] == "ดาวน์โหลด Excel พนักงานขับรถ สระบุรี"
 
 
 def test_exported_then_unchanged_changed_or_undone():
@@ -167,7 +167,7 @@ def test_exported_then_unchanged_changed_or_undone():
     assert same["exported"] == {"at": NOW.isoformat(), "at_th": "29/11/2026 16:30", "by": "เจ้าของ", "fingerprint": fp}
     moved = pw.export_status(MONTH, AFTER, "drv", rows, rec("0" * 16), 0, {"2026-10"}, [])
     assert moved["ok"] and moved["changed"] and moved["say"] == "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก ดาวน์โหลดใหม่"
-    assert moved["button"] == "ดาวน์โหลด Excel พนักงานขับรถ"                                   # all clear: enabled again
+    assert moved["button"] == "ดาวน์โหลด Excel พนักงานขับรถ สระบุรี"                                   # all clear: enabled again
     undone = pw.export_status(MONTH, AFTER, "drv", rows, rec("0" * 16), 0, {"2026-10"}, ["เงินกู้"])
     # something undone since: no "ดาวน์โหลดใหม่" while the button is off (review, 29 Nov 2026)
     assert not undone["ok"] and undone["say"] == "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก · ยังส่งออกไม่ได้ — เคลียร์ 1 รายการก่อน"
@@ -242,7 +242,7 @@ def test_exporting_again_archives_the_record_before_it(db):
                                           ("insert", "pay_closings")]
     a = db.archive[0]
     assert (a["month"], a["closed_at"], a["closed_by"], a["fingerprint"], a["reopened_by"]) == (MONTH, NOW.isoformat(), "เจ้าของ", first, "สมชาย")
-    assert a["reopen_note"] == "ส่งออกใหม่ (พนักงานขับรถ)" and a["lines"] == old_lines and a["answer"]["export"]["fingerprint"] == first
+    assert a["reopen_note"] == "ส่งออกใหม่ (พนักงานขับรถ สระบุรี)" and a["lines"] == old_lines and a["answer"]["export"]["fingerprint"] == first
     head = db.heads[MONTH]
     assert head["answer"]["exports"]["drv"]["at"] == LATER.isoformat() and head["answer"]["exports"]["drv"]["by"] == "สมชาย"
     assert head["history"] == [{"form": "drv", "at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": first, "people": 1,
@@ -415,7 +415,7 @@ def test_hq_is_per_form():
     sheet = pe.sheet(built(s), "drv", {"hq": True, "notes": 1})
     assert pe._status_line(sheet) == "สำเนาตามใบ HQ ของงวดนี้ · 1 คนไม่อยู่ในใบ HQ ตัวเลขยังไม่ครบ"
     # per form, the month before: HQ's drivers' sheet of 10/2026 is not the workers' 10/2026
-    assert pw.hq_months({"pay_prev": [prev("D1")], "pay_tail": []}, built(s)["people"]) == {"drv": {"2026-10"}, "fac": set()}
+    assert pw.hq_months({"pay_prev": [prev("D1")], "pay_tail": []}, built(s)["people"]) == {"drv": {"2026-10"}, "fac": set(), "kk": set()}
 
 
 def test_downloading_again_unchanged_writes_nothing(db):

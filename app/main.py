@@ -2899,7 +2899,8 @@ def api_payroll_truck_day(employee_id: str, body: dict = Body(...), x_app_token:
 
 @app.post("/api/payroll/export")
 def api_payroll_export(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
-    """One form of the pay month as the final Excel workbook in the v9 layout (form = drivers | workers), the slips with the bank
+    """One form of the pay month as the final Excel workbook in the v9 layout (form = drivers | workers -- สระบุรี's two -- | kk, แก่งคอย's
+    one for everyone there; owner 29 Nov 2026: "one sheet only required"), the slips with the bank
     accounts, AND the record that it was exported (owner, 29 Nov 2026: "an export button with status telling me to clear undone items
     first"): the owner only -- the one place an account number leaves the database. {month, form, fingerprint}: only a form with
     nothing undone, and only the figures his page showed (payroll.export_status) -- else 409 {detail, export: the form's status now}.

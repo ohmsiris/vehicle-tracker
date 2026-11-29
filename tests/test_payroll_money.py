@@ -382,15 +382,19 @@ def test_someone_who_left_before_has_only_his_refund():
     assert triple(m) == (2500, 0, 2500) and m["save_cf"]["value"] == 0 and m["form"] == "fac"
 
 
-def test_the_form_follows_hqs_two_sheets():
-    """HQ 10/2026: all 37 on the drivers' sheet are SB-PD in a driver group; all 70 on the workers' sheet are SB-FR (เด็กรถ among them)."""
+def test_the_form_follows_hqs_sheets():
+    """HQ 10/2026: all 37 on the drivers' sheet are SB-PD in a driver group; all 70 on the workers' sheet are SB-FR (เด็กรถ among them);
+    แก่งคอย's one sheet has everyone there (owner, 29 Nov 2026: "one sheet only required")."""
     for g in ("DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "DRV-F", "KK-DRV"):
         assert pm.form_of(g, "SB-PD001") == "drv"
     for g in ("DAY", "FAC-COM", "KK-PROD"):
         assert pm.form_of(g, "SB-FR020") == "fac"
     assert pm.form_of("DAY", "SB-PD099") == "fac"                       # a rule says how he is paid: a DAY person is on the workers' form
     assert pm.form_of("", "SB-PD046") == "drv" and pm.form_of("", "SB-FR081") == "fac"         # leavers with no rule: by the code
-    assert pm.form_of("", "SB-KK001", "พนักงานขับรถสาย") == "drv"
+    assert pm.form_of("", "SB-KK001", "พนักงานขับรถสาย") == "kk"                # no branch: an SB-KK code is แก่งคอย's
+    for g, code, pos in (("KK-DRV", "SB-KK001", "พนักงานขับรถสาย"), ("KK-PROD", "SB-KK013", "ผลิต"), ("", "SB-KK060", "เสมียน"), ("DAY", "X1", "")):
+        assert pm.form_of(g, code, pos, "แก่งคอย") == "kk"                          # every one of แก่งคอย, whatever he does
+    assert pm.form_of("DRV-A", "SB-PD001", "", "สระบุรี") == "drv" and pm.form_of("DAY", "SB-FR020", "", "สระบุรี") == "fac"
 
 
 def test_hq_paying_someone_after_his_last_day_shows_hqs_row_and_says_so():
@@ -432,13 +436,14 @@ def test_the_answer_carries_each_persons_money_and_the_forms():
     assert d1["money"]["save_bf"] == {"value": 21300.0, "state": "ok", "why": "ตามใบ HQ 10/2026", "from": "hq", "month": "2026-10"}
     assert w1["money"]["paid_by"] == "cash" and w1["money"]["items"]["wage"]["state"] == "miss"             # no scans yet: not final
     f = out["forms"]
-    assert f["drv"]["label"] == "พนักงานขับรถ" and f["fac"]["label"] == "ช่าง+ออฟฟิศ+ฝ่ายผลิต"
+    assert f["drv"]["label"] == "พนักงานขับรถ สระบุรี" and f["fac"]["label"] == "ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี" and f["kk"]["label"] == "แก่งคอย"
+    assert f["kk"]["totals"]["people"] == 0 and f["kk"]["branch"] == "แก่งคอย"
     assert "bonus" in f["drv"]["columns"] and "bonus" not in f["fac"]["columns"] and "net" in f["fac"]["columns"]
     assert f["drv"]["totals"]["people"] == 1 and f["drv"]["totals"]["sums"]["income"] == 12470
     assert f["fac"]["totals"]["partial"]["net"] == 1 and f["fac"]["totals"]["pay"]["cash"]["people"] == 1
     assert [c["key"] for c in out["money_columns"]][:3] == ["wage", "commission", "bag"] and out["money_columns"][-1]["group"] == "จ่าย"
     ex = out["export"]
-    assert set(ex) == {"drv", "fac"} and len(ex["drv"]["fingerprint"]) == 16 and ex["drv"]["fingerprint"] != ex["fac"]["fingerprint"]
+    assert set(ex) == {"drv", "fac", "kk"} and len(ex["drv"]["fingerprint"]) == 16 and ex["drv"]["fingerprint"] != ex["fac"]["fingerprint"]
     assert not any(k in out for k in ("closing", "can_close", "close_check", "fingerprint"))          # no ปิดงวด any more
     # ended, 10/2026 is HQ's, nothing failed: only the people are undone -- D1's advance is a stand-in (amber), W1 has no days (red)
     assert ex["drv"]["ok"] is False and [(u["id"], u["state"]) for u in ex["drv"]["undone"]] == [("D1", "carry")] and "เบิกล่วงหน้า" in ex["drv"]["undone"][0]["why"]
@@ -461,13 +466,13 @@ def test_a_held_branch_is_out_of_the_totals_and_the_fingerprint(monkeypatch):
     s["rules"].append(rule("K1"))
     s["rates"].append(rate("K1"))
     out = pw.build(s, MONTH, TODAY)
-    assert one(out, "K1")["hold"] and one(out, "K1")["money"]["form"] == "fac"
-    assert out["forms"]["fac"]["totals"]["people"] == 0 and out["forms"]["fac"]["hold"]["people"] == 1
-    assert all(u.get("id") != "K1" for f in ("drv", "fac") for u in out["export"][f]["undone"]) and out["export"]["fac"]["people"] == 0
+    assert one(out, "K1")["hold"] and one(out, "K1")["money"]["form"] == "kk"
+    assert out["forms"]["kk"]["totals"]["people"] == 0 and out["forms"]["kk"]["hold"]["people"] == 1
+    assert all(u.get("id") != "K1" for f in pm.FORMS for u in out["export"][f]["undone"]) and out["export"]["kk"]["people"] == 0
     k1 = one(out, "K1")
     form = lambda f: pm.fingerprint([p for p in out["people"] if p["money"]["form"] == f])          # noqa: E731
     k1["money"]["items"]["wage"]["value"] = 1.0                       # whatever a held person's figures say, the form's do not move
-    assert form("fac") == out["export"]["fac"]["fingerprint"]
+    assert form("kk") == out["export"]["kk"]["fingerprint"]
     one(out, "D1")["money"]["net"]["value"] = 1.0
     assert form("drv") != out["export"]["drv"]["fingerprint"]
 
