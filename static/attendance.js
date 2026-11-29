@@ -16,8 +16,10 @@ const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo:
   truckChain: Promise.resolve(),                  // the truck reads and writes, one after another (atTruckQueue)
   // the grid: view grid | list; span half | month (remembered per viewer); anchor: a date of the page shown; sel: the cell (or person)
   // the panel shows; rowIds: the rows, fixed until the filters change (a row whose last day was just decided stays to be seen);
-  // only: the one person of a #attendance/<month>/emp=<id> visit
-  view: "grid", span: null, anchor: "", sel: null, rowIds: null, only: null };
+  // only: the one person of a #attendance/<month>/emp=<id> visit (onlyName: { id, name }, said when he has no day in a month);
+  // also: the person "ดูแบบรายการของคนนี้" opened, kept in the list whatever its filters say, until they change; calmUntil: the panel's
+  // buttons wait until then after it moved on by itself (atCalm); panelH: the room kept under the grid (atReserve); narrow: atNarrow
+  view: "grid", span: null, anchor: "", sel: null, rowIds: null, only: null, onlyName: null, also: null, calmUntil: 0, panelH: 0, narrow: false };
 
 const AT_DECISIONS = [["approve", "อนุมัติ"], ["half", "ครึ่งวัน"], ["full_penalty", "เต็ม + ใบเตือน + หักเงิน"], ["unpaid", "ไม่จ่าย"]];
 const AT_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
@@ -108,9 +110,9 @@ async function openAttendance(sub = "") {
   showErr("atError", "");
   at.keep.clear();
   const want = atParseSub(sub);
-  at.rowIds = null; at.anchor = ""; at.sel = null;                // a visit opens on the half with waiting cells (atRenderGrid)
+  at.rowIds = null; at.anchor = ""; at.sel = null; at.also = null;  // a visit opens on the half with waiting cells (atRenderGrid)
   at.only = want.emp;
-  if (want.emp) at.view = "grid";
+  at.view = "grid";                                                 // every visit opens on the grid; แบบรายการ is for this visit only
   const ids = ["atShow", "atKind", "atBranch", "atPosition", "atSearch"];
   if (want.emp) {                                 // one person: his card open, every filter off so it shows
     if (!at.solo) at.solo = { was: Object.fromEntries(ids.map((id) => [id, $(id).value])), opened: [] };   // what the page showed before, put back later
@@ -127,13 +129,15 @@ async function openAttendance(sub = "") {
   }
   atFillFilters();
   const p = want.emp ? at.data.people.find((x) => x.employee_id === want.emp) : null;
+  if (p) at.onlyName = { id: p.employee_id, name: p.name };      // said if another month has no day of his
   if (p) {                                        // his first waiting cell, the panel open on it (or on him, when nothing waits)
     const first = atFirstWait(p);
     at.sel = first ? { eid: p.employee_id, date: first } : { eid: p.employee_id, who: true };
     if (first) at.anchor = first;
   }
   renderAttendance();
-  if (p) { $("atGrid").scrollIntoView({ block: "start" }); atRevealSel(); }
+  // the bar over the grid at the top, under the top bar (its scroll-margin-top, app.css): the halves and the dates row both in view
+  if (p) { $("atGridTools").scrollIntoView({ block: "start" }); atRevealSel(); }
 }
 
 function atFillFilters() {
@@ -167,10 +171,11 @@ function atVisiblePeople() {
   const tokens = $("atSearch").value.trim().split(/\s+/).map(empNorm).filter(Boolean);
   if (at.only) return at.data.people.filter((p) => p.employee_id === at.only);     // #attendance/<month>/emp=<id>: him alone
   return at.data.people
-    .filter((p) => !branch || p.branch === branch)
-    .filter((p) => !position || p.position === position)
-    .filter((p) => !tokens.length || tokens.every((t) => empNorm([p.name, p.code, p.position, p.branch].join("|")).includes(t)))
+    .filter((p) => p.employee_id === at.also || (
+      (!branch || p.branch === branch) && (!position || p.position === position)
+      && (!tokens.length || tokens.every((t) => empNorm([p.name, p.code, p.position, p.branch].join("|")).includes(t)))))
     .filter((p) => {
+      if (p.employee_id === at.also) return true;                    // opened from the grid's person panel (ดูแบบรายการของคนนี้)
       if (at.keep.has(p.employee_id) && (!kind || kind === "truck")) return true;     // just switched: stays in view to see it, or undo it
       if (kind === "truck") return !!p.truck && (show !== "open" || atTruckOpen(p) > 0);
       if (!kind && atTruckOpen(p) > 0) return true;                    // an automatic เด็กรถ day not checked yet: ต้องตัดสิน like a flagged day
@@ -186,6 +191,7 @@ function renderAttendance() {
   atRenderTop();
   const grid = at.view !== "list";
   $("atList").hidden = grid; $("atGrid").hidden = !grid; $("atGridTools").hidden = !grid;
+  if (grid) $("atList").replaceChildren();        // no hidden cards left behind for atRefocus to find (review, 29 Nov 2026)
   for (const [id, on] of [["atViewGrid", grid], ["atViewList", !grid]]) { $(id).classList.toggle("primary", on); $(id).setAttribute("aria-pressed", String(on)); }
   if (grid) atRenderGrid(); else atRenderList();
   renderAtHistory();
@@ -218,10 +224,11 @@ function atRenderList() {
   atFitGrid();                                    // a phone: no room kept for the grid's panel
   const d = at.data, rows = atVisiblePeople();
   fill($("atCount"), `พบ ${rows.length} คน`);
+  atSoloNote();
   const expandAll = el("button", { class: "btn small", type: "button", onclick: () => { const all = rows.every((p) => at.open.has(p.employee_id)); for (const p of rows) all ? at.open.delete(p.employee_id) : at.open.add(p.employee_id); renderAttendance(); },
     text: rows.every((p) => at.open.has(p.employee_id)) && rows.length ? "ปิดทั้งหมด" : "เปิดทั้งหมด" });
   $("atCount").append(" ", rows.length ? expandAll : "");
-  $("atList").replaceChildren(...(rows.length ? rows.map(atCard) : [el("p", { class: "muted empty", text: d.people.length ? "ไม่มีรายการที่ตรงกับตัวกรอง" : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ อัปโหลดไฟล์จากเครื่องสแกน”" })]));
+  $("atList").replaceChildren(...(rows.length ? rows.map(atCard) : [at.only ? atNoRows() : el("p", { class: "muted empty", text: d.people.length ? "ไม่มีรายการที่ตรงกับตัวกรอง" : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ อัปโหลดไฟล์จากเครื่องสแกน”" })]));
 }
 
 function atCard(p) {
@@ -360,7 +367,7 @@ function atTruckControls(p, d) {
 // one switch at a time: a second tap waits for the first reply (two at once could each write over the other; the server also writes
 // only on the rule it read). Nothing here decides the day's attendance flag.
 async function atTruckAnswer(p, body) {
-  if (at.truckBusy) return;
+  if (at.truckBusy || atCalm()) return;
   if (body.confirm) {
     const left = (p.truck.unchecked || []).map(atDM).join(", ");
     if (!confirm(`${p.name}: เด็กรถอัตโนมัติ ${(p.truck.unchecked || []).length} วัน (${left}) ถูกทั้งหมด?`)) return;
@@ -410,7 +417,8 @@ function atRefocus(key) {
   if (!key || typeof document === "undefined") return;
   const [, eid, date] = key.split("|");
   for (const k of [key, date ? `sw|${eid}|${date}` : "", `head|${eid}`]) {
-    const n = k ? document.querySelector(`[data-tk="${k}"]`) : null;
+    // only a control that is drawn: one in a hidden view takes no focus, and the next choice is tried (review, 29 Nov 2026)
+    const n = k ? [...document.querySelectorAll(`[data-tk="${k}"]`)].find((x) => x.getClientRects().length) : null;
     if (n) { n.focus(); return; }
   }
   const title = document.getElementById("atPanelTitle");    // the grid: the control is gone with the cell the panel moved on from
@@ -444,11 +452,13 @@ function atControls(p, d) {
 }
 
 function atAskPenalty(p, d) {
+  if (atCalm()) return;
   at.pending[atKey(p.employee_id, d.date)] = d.review && d.review.decision === "full_penalty" ? String(d.review.deduct_amount) : "";
   atRedraw();
 }
 
 async function atDecide(p, d, decision, amount) {
+  if (atCalm()) return;                           // the panel has just moved on by itself: a second tap is not for this cell
   showErr("atError", "");
   const was = atWaitAt(p, d.date);
   try {
@@ -551,7 +561,7 @@ function atShiftMonth(n) {                      // n = -1: the month before (the
 async function atChangeMonth() {
   at.pending = {};
   at.keep.clear();
-  at.rowIds = null; at.anchor = ""; at.sel = null;
+  at.rowIds = null; at.anchor = ""; at.sel = null; at.also = null;   // a one-person visit stays on him: atSoloNote says so, with the way back
   if (await atLoad($("atMonth").value)) { atFillFilters(); renderAttendance(); }
 }
 
@@ -573,6 +583,7 @@ function initAttendance() {
 function atFiltersChanged() {
   at.keep.clear();
   at.rowIds = null;
+  at.also = null;
   if (at.only) {
     at.only = null;
     try { if (at.data) history.replaceState(null, "", `#attendance/${at.data.month}`); } catch (e) { /* the hash stays: harmless */ }

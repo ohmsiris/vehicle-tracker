@@ -49,7 +49,7 @@
   --flag-bg: #3a3012;  --flag-line: #8a6d17;
   --hr: #b896f2;  --hr-soft: #2a2240;  --hr-line: #57458a;
   --truck: #7fb2ee;  --truck-soft: #1a2a3e;  --truck-line: #3b5f8c;
-  --empty: #14161b;
+  --empty: #272b34;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-md: 0 6px 20px rgba(0, 0, 0, .45);
   --ring: 0 0 0 3px rgba(107, 140, 255, .28);
@@ -1322,10 +1322,19 @@ input[type=date]::-webkit-calendar-picker-indicator:hover, input[type=month]::-w
 .atlg-sw.s-tauto { background: var(--truck-soft); border: 1.5px dashed var(--truck); }
 .atlg-sw.s-truck { background: var(--truck-soft); border-color: var(--truck-line); }
 .atlg-sw.s-empty { background: var(--empty); }
+.atlg-sw.s-minor { background: var(--surface); box-shadow: inset 3px 0 0 var(--warn-line); }
 .atlg-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
 
-.atgridwrap { overflow: auto; max-height: calc(100vh - var(--topbar-h) - 120px); min-height: 200px; border: 1px solid var(--line); border-radius: var(--radius-sm);
-  background: var(--surface); overscroll-behavior: contain; }
+/* position + z-index: a layer of its own, so the sticky corner cells (z-index 5) never draw over the top bar (z-index 5, earlier in the
+   page); the wheel goes on to the page at the grid's ends (atOnWheel brings it up first); scroll-padding: a cell the keyboard goes to
+   is scrolled clear of the sticky dates + group row (70) and the name / รวม columns */
+.atgridwrap { position: relative; z-index: 0; overflow: auto; max-height: calc(100vh - var(--topbar-h) - 120px); min-height: 200px; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: var(--surface); overscroll-behavior-x: contain; scroll-padding: 70px 96px 0 156px; }
+#atGridTools { scroll-margin-top: calc(var(--topbar-h) + 8px); }
+/* the page itself: a focused cell or button clear of the top bar and of the panel sticky at the bottom (--at-panel-h: atFitGrid) */
+html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-h) + 8px); scroll-padding-bottom: calc(var(--at-panel-h, 0px) + 12px); }
+.atskip:not(:focus) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.atskip:focus { margin: 0 0 8px; }
 .atgrid { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 12px; }
 .atgrid th, .atgrid td { padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background-clip: padding-box; }
 .atgrid thead th { position: sticky; top: 0; z-index: 3; height: 44px; background: var(--surface-2); font-weight: 600; text-align: center; color: var(--text-2); }
@@ -1359,20 +1368,23 @@ input[type=date]::-webkit-calendar-picker-indicator:hover, input[type=month]::-w
 .atc { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 52px; padding: 2px 1px; margin: 0;
   border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 11.5px; line-height: 1.28; font-variant-numeric: tabular-nums; cursor: pointer; }
 .atc span { display: block; max-width: 100%; min-height: 1.28em; overflow: hidden; white-space: nowrap; }
+.atc .nx { font-size: .8em; font-weight: 600; color: var(--text-2); }
 .atc .l3 { font-weight: 650; }
 .atc:hover { filter: brightness(.97); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .atc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .atc.sel { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: inset 0 0 0 4px var(--accent-soft); }
-.atc.s-empty, .atc.s-unpaid { background: var(--empty); color: var(--muted); }
+.atc.s-empty, .atc.s-unpaid { background: var(--empty); color: var(--text-2); }
 .atc.s-unpaid .l3 { text-decoration: line-through; }
 .atc.s-need { background: var(--warn-soft); }
-.atc.s-need.s-minor { background: var(--surface); box-shadow: inset 3px 0 0 var(--warn-line); }
+/* slightly short: a bar of its own (not a box-shadow, which the hover and the selection outline take over) */
+.atc.s-need.s-minor { background: var(--surface); }
+.atc.s-need.s-minor::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--warn-line); }
 .atc.s-tauto, .atc.s-tline { border: 1.5px dashed var(--truck); }
 .atc.s-tauto, .atc.s-truck { background: var(--truck-soft); }
 .atc .t-ok { color: var(--ok); }
 .atc .t-warn { color: var(--warn); }
 .atc .t-truck { color: var(--truck); }
-.atc .t-muted, .atc .t-strike { color: var(--muted); }
+.atc .t-muted, .atc .t-strike { color: var(--text-2); }
 .atc .dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); }
 .atc.dim { opacity: .35; }
 .atc.dim.sel { opacity: 1; }
@@ -1401,7 +1413,8 @@ input[type=date]::-webkit-calendar-picker-indicator:hover, input[type=month]::-w
   .atgrid .atg-who { padding: 3px 6px 3px 9px; }
   .atgrid .atg-who strong { font-size: 12px; }
   .atgrid .atg-grp th.atg-name { padding: 0 8px; }
-  .atc { font-size: 11px; }
+  .atc { font-size: 10.5px; padding: 2px 0; }
+  .atgridwrap { scroll-padding: 70px 0 0 76px; }
   .atpanel { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; max-height: 62vh; border-radius: 16px 16px 0 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
   .atpanel.idle { padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); }
 }

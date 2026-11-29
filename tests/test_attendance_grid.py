@@ -195,7 +195,8 @@ def test_the_grid_markup_has_no_buttons_in_cells_and_groups_the_rows(tmp_path):
                plainSum: html.includes('<td class="atg-sum"><span>2 วัน</span><span>11:19 ชม.</span></td>'),
                width: (html.match(/style="width:max\\((\\d+)px, 100%\\)"/) || [])[1], phoneSum: phone.includes("atg-sum"),
                phoneWidth: (phone.match(/style="width:max\\((\\d+)px, 100%\\)"/) || [])[1],
-               dimmed: (dim.match(/ dim/g) || []).length, cellsInRow: (dim.match(/class="atc/g) || []).length };""", tmp_path=tmp_path)
+               dimmed: (dim.match(/ dim/g) || []).length, cellsInRow: (dim.match(/class="atc/g) || []).length,
+               dayCols: (html.match(/<col span="\\d+"[^>]*>/) || [])[0] };""", tmp_path=tmp_path)
     assert got["cells"] == 45 and got["buttons"] == 48                # 3 people x 15 days, and one name button each: nothing else
     assert got["groupText"] == ['<tr class="atg-grp"><th scope="colgroup" class="atg-name">สระบุรี · ผลิต <span>2 คน',
                                 '<tr class="atg-grp"><th scope="colgroup" class="atg-name">แก่งคอย · ผลิต <span>1 คน']
@@ -203,8 +204,9 @@ def test_the_grid_markup_has_no_buttons_in_cells_and_groups_the_rows(tmp_path):
     assert got["dots"] == 2                                           # 13/11 (W1) and 20/11 (W2) wait in this half
     assert got["today"] and got["we"] == 4                            # 14, 15, 21, 22/11
     assert got["escaped"] and got["rates"] and got["open"] and got["sum"] and got["plainSum"]
-    assert got["width"] == str(176 + 58 * 15 + 112)
-    assert got["phoneSum"] is False and got["phoneWidth"] == str(80 + 43 * 5)
+    assert got["width"] == str(156 + 48 * 15 + 96)                   # the least: the days share what is left of the window
+    assert got["phoneSum"] is False and got["phoneWidth"] == str(76 + 40 * 5)
+    assert got["dayCols"] == '<col span="15">'                         # no width of their own
     assert got["cellsInRow"] == 15 and got["dimmed"] == 13            # ประเภทธง สแกนขาเดียว: only 14/11 and 15/11 stay bright
 
 
@@ -246,3 +248,103 @@ def test_the_daily_rates_never_fail_the_truck_days(monkeypatch):
     monkeypatch.setattr(at.supabase, "select_all", lambda table, params: [{"employee_id": "W1", "daily_rate": 390, "effective_from": "2026-01-01"},
                                                                           {"employee_id": "W2", "daily_rate": 350, "effective_from": "2026-01-01"}])
     assert sorted(at._day_rates()) == ["W1", "W2"]
+
+
+# --------------------------------------------------------------------------------------------- review fixes (29 Nov 2026)
+@node
+def test_a_flag_kind_limits_the_walk_the_counts_and_the_half_a_visit_opens_on(tmp_path):
+    got = js("""
+      const rows = [DATA.a, DATA.b], halves = atPages(DATA.start, DATA.end, "half", false), show = (l) => l.map((x) => `${x.eid} ${x.date}`);
+      const step = (sel, kind) => { const x = atStep(atWaitList(rows, halves, 0, kind), atRankOf(rows, halves, 0, sel), 1); return x && `${x.eid} ${x.date}`; };
+      return { single: show(atWaitList(rows, halves, 0, "single")), short: show(atWaitList(rows, halves, 0, "short")),
+               truck: show(atWaitList(rows, halves, 0, "truck")), double: show(atWaitList(rows, halves, 0, "double")),
+               // approving W1's 28/10 with สแกนขาเดียว chosen: on to W2's 26/10 (the next single scan), not to W1's 02/11 (a faded ขาด cell)
+               next: step({ eid: "W1", date: "2026-10-28" }, "single"), plain: step({ eid: "W1", date: "2026-10-28" }, ""),
+               page: [atDefaultPage([DATA.b], halves, "short"), atDefaultPage([DATA.b], halves, "single"), atDefaultPage([DATA.b], halves, "double")] };""",
+             tmp_path=tmp_path)
+    assert got["single"] == ["W1 2026-10-28", "W2 2026-10-26"]
+    assert got["short"] == ["W1 2026-11-02", "W1 2026-11-13", "W2 2026-11-20"]
+    assert got["truck"] == ["W1 2026-11-02"]                           # the automatic เด็กรถ day
+    assert got["double"] == []
+    assert got["next"] == "W2 2026-10-26" and got["plain"] == "W1 2026-11-02"
+    assert got["page"] == [1, 0, 1]                                    # his short day is in the second half; no ควบกะ waits: the latest half
+
+
+@node
+def test_a_short_day_says_minus_where_the_column_is_narrow_and_the_next_day_mark_is_small(tmp_path):
+    got = js("""
+      const dates = atHalves(DATA.start, DATA.end)[1], cell = (narrow) => atRowHtml(DATA.b, dates, { kind: "", sel: null, phone: false, narrow });
+      const big = { ...DATA.b, days: [{ ...DATA.b.days[1], minutes: 59 }] };
+      return { wide: /ขาด 0:41/.test(cell(false)), narrow: /−0:41/.test(cell(true)) && !/>ขาด 0:41</.test(cell(true)),
+               label: /aria-label="[^"]*ขาด 0:41 ชม\\. รอตัดสิน/.test(cell(true)),
+               ten: /−11:01/.test(atRowHtml(big, dates, { kind: "", sel: null, phone: false, narrow: false })),
+               night: /19:50<\\/span><span>08:02<small class="nx">\\+1<\\/small><\\/span>/.test(atRowHtml(DATA.a, dates, { kind: "", sel: null, phone: false })),
+               l3s: [atCell(DATA.b, DATA.b.days[1], "2026-11-20").l3s, atCell(DATA.a, atDayMap(DATA.a)["2026-10-28"], "2026-10-28").l3s] };""", tmp_path=tmp_path)
+    assert got["wide"] and got["narrow"] and got["label"]               # the words are still said to a screen reader
+    assert got["ten"]                                                   # "ขาด 11:01" never fits a cell: "−11:01"
+    assert got["night"]
+    assert got["l3s"] == ["−0:41", ""]
+
+
+@node
+def test_the_columns_the_wheel_the_panel_room_and_the_arrow_keys(tmp_path):
+    got = js("""
+      return {
+        narrow: [atNarrow(1123, 16, false), atNarrow(1049, 16, false), atNarrow(1400, 31, false), atNarrow(2000, 31, false), atNarrow(2000, 5, true)],
+        reserve: [atReserve(0, 180, false), atReserve(260, 180, false), atReserve(260, 60, true), atReserve(undefined, 0, true)],
+        wheel: [atWheelSplit(100, 500, 2000), atWheelSplit(100, 40, 2000), atWheelSplit(100, 500, 30), atWheelSplit(100, 0, 2000),
+                atWheelSplit(-100, 500, 2000), atWheelSplit(100, 500, 0)],
+        arrow: [atArrow("ArrowRight", 0, -1, 3, 15), atArrow("ArrowRight", 0, 14, 3, 15), atArrow("ArrowLeft", 1, 0, 3, 15), atArrow("ArrowLeft", 1, -1, 3, 15),
+                atArrow("ArrowUp", 0, 4, 3, 15), atArrow("ArrowDown", 1, 4, 3, 15), atArrow("ArrowDown", 2, 4, 3, 15), atArrow("Enter", 0, 0, 3, 15)] };""",
+             tmp_path=tmp_path)
+    # 1440 with the menu open (about 1,123 pixels): 54 a day, the words; 1366 (about 1,049): 49 a day, "−3:11"; a phone: always short
+    assert got["narrow"] == [False, True, True, False, True]
+    assert got["reserve"] == [180, 260, 60, 0]                         # stepping between cells never shrinks it; idle starts again
+    assert got["wheel"] == [{"page": 100, "grid": 0}, {"page": 40, "grid": 60}, {"page": 30, "grid": 70}, None, None, None]
+    assert got["arrow"] == [[0, 0], None, [1, -1], None, None, [2, 4], None, None]
+
+
+@node
+def test_a_one_person_visit_with_no_day_says_so_and_offers_the_way_back(tmp_path):
+    got = js("""
+      globalThis.el = (tag, props = {}, ...kids) => ({ tag, props, kids: kids.filter((k) => k != null) });
+      const count = { items: [], append(...x) { this.items.push(...x); } };
+      globalThis.$ = (id) => (id === "atCount" ? count : { value: "open" });
+      at.data = { ...at.data, month: "2026-11", people: [DATA.a, DATA.b] };
+      const text = (n) => (typeof n === "string" ? n : (n.props.text || "") + n.kids.map(text).join(""));
+      at.only = "W9"; at.onlyName = { id: "W9", name: "สมศรี" };
+      const none = atNoRows();
+      atSoloNote();
+      const noteNone = count.items.map(text).join("");
+      count.items = []; at.onlyName = null;
+      const nameless = text(atNoRows());
+      at.only = "W2";
+      atSoloNote();
+      const here = count.items.map(text).join(""), link = count.items.find((x) => x.tag === "a");
+      at.only = null;
+      return { none: text(none), noteNone, nameless, here, href: link.props.href, plain: text(atNoRows()) };""", tmp_path=tmp_path)
+    assert got["none"] == "สมศรี ไม่มีเวลาทำงานในงวดนี้ (26/10/2026 – 25/11/2026) แสดงทุกคน"
+    assert got["noteNone"] == " · แสดงทุกคน"                          # the grid (or list) says why, once
+    assert got["nameless"].startswith("คนนี้ ไม่มีเวลาทำงานในงวดนี้")
+    assert got["here"] == " · แสดงเฉพาะ สมชาย แสดงทุกคน" and got["href"] == "#attendance/2026-11"
+    assert got["plain"] == "ไม่มีวันที่ค้างตัดสิน — เลือก “ทุกคนที่มีเวลาทำงาน” เพื่อดูทั้งหมด"
+
+
+@node
+def test_the_list_opened_from_the_grid_keeps_its_person_and_a_tap_just_after_a_move_is_ignored(tmp_path):
+    got = js("""
+      const F = { atShow: { value: "open" }, atKind: { value: "" }, atBranch: { value: "" }, atPosition: { value: "" }, atSearch: { value: "" } };
+      globalThis.$ = (id) => F[id];
+      const done = { ...DATA.c, employee_id: "W4" };                         // nothing waits: "เฉพาะที่ยังต้องตัดสิน" leaves him out
+      at.data = { ...at.data, people: [DATA.b, done] };
+      const before = atVisiblePeople().map((p) => p.employee_id);
+      at.also = "W4";
+      const kept = atVisiblePeople().map((p) => p.employee_id);
+      F.atBranch.value = "สระบุรี";
+      const branch = atVisiblePeople().map((p) => p.employee_id);           // asked for by name: shown whatever the filters say
+      at.calmUntil = Date.now() + 10000;
+      const calm = atCalm();
+      at.calmUntil = Date.now() - 1;
+      return { before, kept, branch, calm, after: atCalm() };""", tmp_path=tmp_path)
+    assert got["before"] == ["W2"] and got["kept"] == ["W2", "W4"] and got["branch"] == ["W2", "W4"]
+    assert got["calm"] is True and got["after"] is False

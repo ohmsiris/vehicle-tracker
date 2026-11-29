@@ -71,7 +71,7 @@ function atCell(p, d, date) {
   const tAuto = !!d && atTruckEditable(p) && x.state === "auto";
   const flagOpen = !!d && atIsFlag(d) && !d.review;
   const rate = p.truck ? `ร ${atNum(p.truck.rate2)}` : "";
-  const c = { date, wait: flagOpen || tAuto, flagOpen, tAuto, minor: !!(flagOpen && d.minor), l1: "", l2: "", l3: "", tone: "" };
+  const c = { date, wait: flagOpen || tAuto, flagOpen, tAuto, minor: !!(flagOpen && d.minor), l1: "", l2: "", l3: "", l3s: "", tone: "" };
   const when = `${atDow(date)} ${atDM(date)}`;
   if (!d) {
     return { ...c, st: "empty", l3: x.on ? rate : "", tone: x.on ? "muted" : "",
@@ -82,7 +82,9 @@ function atCell(p, d, date) {
   else { c.l1 = first.in; c.l2 = last.out ? `${last.out}${last.next_day ? "+1" : ""}` : "—"; }
   const truck = x.on && r !== "unpaid";
   if (r === "unpaid") Object.assign(c, { l3: AT_SHORT.unpaid, tone: "strike" });
-  else if (flagOpen) Object.assign(c, { l3: d.flag === "single" ? "ขาเดียว" : `ขาด ${atHM(Math.max(0, p.expected - d.minutes))}`, tone: "warn" });
+  else if (flagOpen && d.flag === "single") Object.assign(c, { l3: "ขาเดียว", tone: "warn" });
+  // a short day: "ขาด 3:11", or "−3:11" where a column is too narrow for the words (a phone, a laptop with the menu open: atNarrow)
+  else if (flagOpen) { const gap = atHM(Math.max(0, p.expected - d.minutes)); Object.assign(c, { l3: `ขาด ${gap}`, l3s: `−${gap}`, tone: "warn" }); }
   else if (r === "half" || r === "full_penalty") Object.assign(c, { l3: AT_SHORT[r], tone: "warn" });
   else if (truck) Object.assign(c, { l3: rate, tone: "truck" });
   else if (r === "approve") Object.assign(c, { l3: AT_SHORT.approve, tone: "ok" });
@@ -113,12 +115,15 @@ function atFirstWait(p) {
 // ------------------------------------------------------------------ the waiting cells, in the order the panel walks them (pure)
 // From the page shown on: its rows top to bottom, each left to right; then the pages after it, then the ones before. rank = [page
 // counted from the one shown, row, date] -- a cell just decided is no longer listed, and its rank still says where "next" is.
-function atWaitList(rows, pages, from) {
+// With a ประเภทธง chosen (kind), only the cells of that kind -- the bright ones; the dimmed cells are not walked to nor counted (review,
+// 29 Nov 2026: "สแกนขาเดียว" chosen, approving one moved the panel to a faded ขาด cell).
+const atWaitsAt = (p, d, date, kind) => !!d && atCell(p, d, date).wait && atKindMatch(p, d, date, kind);
+function atWaitList(rows, pages, from, kind = "") {
   const out = [], n = pages.length;
   rows.forEach((p, ri) => {
     const m = atDayMap(p);
     pages.forEach((g, pi) => g.dates.forEach((date, di) => {
-      if (m[date] && atCell(p, m[date], date).wait) out.push({ eid: p.employee_id, date, rank: [(pi - from + n) % n, ri, di] });
+      if (atWaitsAt(p, m[date], date, kind)) out.push({ eid: p.employee_id, date, rank: [(pi - from + n) % n, ri, di] });
     }));
   });
   return out.sort((a, b) => atCmp(a.rank, b.rank));
@@ -145,16 +150,51 @@ function atStep(list, rank, dir) {
 }
 
 // the page a visit opens on: the first with a waiting cell, else the latest with any day, else the first
-function atDefaultPage(rows, pages) {
+function atDefaultPage(rows, pages, kind = "") {
   const maps = rows.map((p) => [p, atDayMap(p)]);
-  const i = pages.findIndex((g) => maps.some(([p, m]) => g.dates.some((date) => m[date] && atCell(p, m[date], date).wait)));
+  const i = pages.findIndex((g) => maps.some(([p, m]) => g.dates.some((date) => atWaitsAt(p, m[date], date, kind))));
   if (i >= 0) return i;
   for (let j = pages.length - 1; j >= 0; j--) if (maps.some(([, m]) => pages[j].dates.some((date) => m[date]))) return j;
   return 0;
 }
 
+// ------------------------------------------------------------------ sizes, the wheel, the arrows (pure)
+// The name and รวม columns are fixed; the days share what is left, never under `day` pixels (review, 29 Nov 2026: with the menu open a
+// 1366 / 1440 laptop has about 1,050 / 1,120 pixels -- 1,034 / 1,108 once the rows scroll -- and fixed 58-pixel days pushed the last
+// days under รวม): 156 + 16 x 48 + 96 = 1,020. A phone: the names and at most 6 days of at least 40 pixels -- 76 + 6 x 40 = 316,
+// inside a 360-pixel screen's 334.
+const AT_W = { name: 156, day: 48, sum: 96, pname: 76, pday: 40 };
+const AT_FULL_DAY = 54;                    // a day column this wide shows "ขาด 3:11"; narrower, "−3:11"
+// whether the day columns are too narrow for the words, from the room the grid has (pixels inside its frame) and the days shown
+function atNarrow(avail, n, phone) {
+  if (phone) return true;
+  const room = Math.max(avail, AT_W.name + AT_W.sum + AT_W.day * n) - AT_W.name - AT_W.sum;
+  return room / Math.max(1, n) < AT_FULL_DAY;
+}
+
+// the room kept for the panel under the grid: what it needs now, and while it shows days, never less than it has needed (stepping from
+// cell to cell does not make the grid jump up and down; review, 29 Nov 2026) -- idle or hidden, what it needs now
+const atReserve = (prev, h, idle) => (idle ? h : Math.max(prev || 0, h));
+
+// The mouse wheel over the grid, down: the page goes first, until the grid's top reaches the top bar, and only then the rows inside it --
+// so the grid comes fully into view above the panel instead of its rows scrolling away under it (review, 29 Nov 2026). gap: how far
+// the grid's top is below the top bar; room: how far the page can still go down. { page, grid } pixels, or null: the browser's own.
+function atWheelSplit(dy, gap, room) {
+  if (!(dy > 0) || gap <= 1 || room <= 1) return null;
+  const page = Math.min(dy, gap, room);
+  return { page, grid: dy - page };
+}
+
+// the arrow keys between the cells (an extra: Tab and Enter work as well) -- ci -1 is the name; [row, column] or null at an edge
+function atArrow(key, ri, ci, nRows, nCols) {
+  if (key === "ArrowLeft") return ci >= 0 ? [ri, ci - 1] : null;
+  if (key === "ArrowRight") return ci < nCols - 1 ? [ri, ci + 1] : null;
+  if (key === "ArrowUp") return ri > 0 ? [ri - 1, ci] : null;
+  if (key === "ArrowDown") return ri < nRows - 1 ? [ri + 1, ci] : null;
+  return null;
+}
+
 // ------------------------------------------------------------------ the markup (pure: strings, one innerHTML for the whole grid)
-const AT_W = { name: 176, day: 58, sum: 112, pname: 80, pday: 43 };          // a phone: 80 + 6 x 43 = 338 of 343 pixels
 
 // "390/344" by a second-rate name (his plant-day rate when the server has it, app/attendance_truck.py annotate)
 const atRates = (p) => (p.truck ? (p.rate1 ? `${atNum(p.rate1)}/${atNum(p.truck.rate2)}` : `ร ${atNum(p.truck.rate2)}`) : "");
@@ -170,8 +210,10 @@ function atSumLines(p) {
 function atCellHtml(p, d, date, opt) {
   const c = atCell(p, d, date), sel = !!(opt.sel && opt.sel.eid === p.employee_id && opt.sel.date === date);
   const cls = `atc s-${c.st}${c.flagOpen && c.tAuto ? " s-tline" : ""}${c.minor ? " s-minor" : ""}${atKindMatch(p, d, date, opt.kind) ? "" : " dim"}${sel ? " sel" : ""}`;
+  const l3 = c.l3s && (opt.narrow || c.l3.length > 8) ? c.l3s : c.l3;                  // "ขาด 10:41" never fits: "−10:41"
+  const l2 = c.l2.endsWith("+1") ? `${atEsc(c.l2.slice(0, -2))}<small class="nx">+1</small>` : atEsc(c.l2);
   return `<td><button type="button" class="${cls}" data-d="${date}" aria-label="${atEsc(c.label)}"${sel ? ' aria-current="true"' : ""}>`
-    + `<span>${atEsc(c.l1)}</span><span>${atEsc(c.l2)}</span><span class="l3${c.tone ? ` t-${c.tone}` : ""}">${atEsc(c.l3)}</span>`
+    + `<span>${atEsc(c.l1)}</span><span>${l2}</span><span class="l3${c.tone ? ` t-${c.tone}` : ""}">${atEsc(l3)}</span>`
     + `${c.wait ? '<i class="dot" aria-hidden="true"></i>' : ""}</button></td>`;
 }
 
@@ -197,7 +239,8 @@ function atGridHtml(rows, dates, opt) {
     const mon = i === 0 || dd === "01" ? `<small>/${date.slice(5, 7)}</small>` : "";
     return `<th scope="col" class="${cls}" title="${atDMY(date)}"><span>${atDow(date)}</span><b>${+dd}${mon}</b></th>`;
   }).join("");
-  const cols = `<colgroup><col style="width:${w.name}px"><col span="${dates.length}" style="width:${w.day}px">${opt.phone ? "" : `<col style="width:${w.sum}px">`}</colgroup>`;
+  // the days have no width of their own: they share what the name and รวม leave (the table is never narrower than `width`)
+  const cols = `<colgroup><col style="width:${w.name}px"><col span="${dates.length}">${opt.phone ? "" : `<col style="width:${w.sum}px">`}</colgroup>`;
   let body = "", group = null;
   for (let i = 0; i < rows.length; i++) {
     const p = rows[i], g = `${p.branch || "—"} · ${p.position || "—"}`;
@@ -237,11 +280,16 @@ function atGridRows() {
 }
 
 const atCurPages = () => atPages(at.data.start, at.data.end, atSpan(), atIsPhone());
+const atKindNow = () => $("atKind").value;
 // the page shown: the one with the anchor date; a visit with no anchor opens on atDefaultPage
 function atCurPage(pages, rows) {
-  if (!at.anchor || !pages.some((g) => g.dates.includes(at.anchor))) at.anchor = pages[atDefaultPage(rows, pages)].dates[0];
+  if (!at.anchor || !pages.some((g) => g.dates.includes(at.anchor))) at.anchor = pages[atDefaultPage(rows, pages, atKindNow())].dates[0];
   return atPageOf(pages, at.anchor);
 }
+const atTopbarH = () => (typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--topbar-h")) : 0) || 58;
+
+// the day columns too narrow for "ขาด 3:11" in the room the grid has now (its frame and a scroll bar taken off)
+const atNarrowNow = (n) => atNarrow(($("atGrid").clientWidth || 0) - 18, n, atIsPhone());
 
 function atTodayIso() {
   const d = new Date();
@@ -250,19 +298,17 @@ function atTodayIso() {
 
 function atRenderGrid() {
   const box = $("atGrid"), rows = atGridRows(), pages = atCurPages(), pi = atCurPage(pages, rows), page = pages[pi];
-  const solo = at.only ? at.data.people.find((p) => p.employee_id === at.only) : null;
   fill($("atCount"), `พบ ${rows.length} คน`);
-  if (solo) $("atCount").append(` · แสดงเฉพาะ ${solo.name} `, el("a", { href: `#attendance/${at.data.month}`, text: "แสดงทุกคน" }));
+  atSoloNote();
   atRenderTools(pages, pi, rows);
   if (!rows.length) {
-    const t = at.data.people.length ? ($("atShow").value === "open" ? "ไม่มีวันที่ค้างตัดสิน — เลือก “ทุกคนที่มีเวลาทำงาน” เพื่อดูทั้งหมด" : "ไม่มีรายการที่ตรงกับตัวกรอง")
-      : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ อัปโหลดไฟล์จากเครื่องสแกน”";
-    box.replaceChildren(el("p", { class: "muted empty", text: t }));
+    box.replaceChildren(atNoRows());
     atRenderPanel();
     return;
   }
   const old = box.querySelector(".atgridwrap"), keep = old ? { top: old.scrollTop, left: old.scrollLeft, page: old.dataset.page } : null;
-  const opt = { kind: $("atKind").value, sel: at.sel, phone: atIsPhone(), today: atTodayIso() };
+  at.narrow = atNarrowNow(page.dates.length);
+  const opt = { kind: atKindNow(), sel: at.sel, phone: atIsPhone(), today: atTodayIso(), narrow: at.narrow };
   box.innerHTML = `<div class="atgridwrap" data-page="${atEsc(page.label)}">${atGridHtml(rows, page.dates, opt)}</div>`;
   const wrap = box.firstElementChild;
   if (keep) { wrap.scrollTop = keep.top; if (keep.page === page.label) wrap.scrollLeft = keep.left; }
@@ -273,11 +319,11 @@ function atRenderGrid() {
 function atGridRow(p) {
   const tr = [...$("atGrid").querySelectorAll("tr[data-e]")].find((r) => r.dataset.e === p.employee_id);
   if (!tr) return;
-  if (!at.data.people.includes(p)) { tr.remove(); return; }          // his only day, added by hand, taken back
+  if (!at.data.people.includes(p)) { atRenderGrid(); return; }     // his only day, added by hand, taken back: the group's count too
   const pages = atCurPages(), page = pages[atCurPage(pages, atGridRows())];
   const a = document.activeElement, focusD = a && tr.contains(a) ? a.dataset.d || (a.dataset.who ? "who" : "") : "";
   const t = document.createElement("tbody");
-  t.innerHTML = atRowHtml(p, page.dates, { kind: $("atKind").value, sel: at.sel, phone: atIsPhone() });
+  t.innerHTML = atRowHtml(p, page.dates, { kind: atKindNow(), sel: at.sel, phone: atIsPhone(), narrow: at.narrow });
   const row = t.firstElementChild;
   tr.replaceWith(row);
   if (focusD) { const n = row.querySelector(focusD === "who" ? "[data-who]" : `[data-d="${focusD}"]`); if (n) n.focus({ preventScroll: true }); }
@@ -287,7 +333,7 @@ function atGridRow(p) {
 function atRenderTools(pages, pi, rows) {
   const span = atSpan(), phone = atIsPhone(), cur = pages[pi];
   const halves = atHalves(at.data.start, at.data.end), waits = halves.map(() => 0);
-  for (const x of atWaitList(rows, halves.map((dates) => ({ dates })), 0)) waits[x.rank[0]] += 1;
+  for (const x of atWaitList(rows, halves.map((dates) => ({ dates })), 0, atKindNow())) waits[x.rank[0]] += 1;
   // the bar is drawn anew by each of its buttons: the keyboard focus comes back to the same button (k)
   const go = (k, fn) => () => { fn(); atRenderGrid(); const n = $("atGridTools").querySelector(`[data-k="${k}"]`); if (n && !n.disabled) n.focus(); };
   const turn = (n) => go(n < 0 ? "prev" : "next", () => { at.anchor = pages[pi + n].dates[0]; });
@@ -300,9 +346,12 @@ function atRenderTools(pages, pi, rows) {
     return el("button", { class: `btn small${on ? " primary" : ""}`, type: "button", "data-k": `half${i}`, "aria-pressed": String(on), onclick: half(i) },
       atRangeLabel(h), waits[i] ? el("span", { class: "atseg-n", text: ` · ค้าง ${waits[i]}` }) : null);
   });
+  // back to halves: the half of the cell picked, else the one a visit opens on (review, 29 Nov 2026: not always the first half)
   const month = el("button", { class: `btn small${span === "month" ? " primary" : ""}`, type: "button", "data-k": "month", "aria-pressed": String(span === "month"),
-    onclick: go("month", () => atSetSpan(span === "month" ? "half" : "month")), text: "ทั้งเดือน" });
-  $("atGridTools").replaceChildren(el("div", { class: "atgtools" },
+    onclick: go("month", () => { const to = span === "month" ? "half" : "month"; atSetSpan(to); if (to === "half") at.anchor = (at.sel && at.sel.date) || ""; }), text: "ทั้งเดือน" });
+  // the keyboard's way past the 1,600 cells of a half: straight to the panel (shown only while it has the focus)
+  const skip = rows.length ? el("button", { class: "btn small atskip", type: "button", onclick: () => atFocusPanel(false), text: "ข้ามตาราง ไปที่แผงตัดสิน" }) : null;
+  $("atGridTools").replaceChildren(...(skip ? [skip] : []), el("div", { class: "atgtools" },
     // desktop: ‹ 26/10–10/11 | 11/11–25/11 › ทั้งเดือน -- a phone: the halves, then ‹ the week shown ›
     phone ? el("div", { class: "atseg", role: "group", "aria-label": "ครึ่งเดือนที่แสดง" }, ...halfBtns, month) : el("div", { class: "atseg", role: "group", "aria-label": "ช่วงวันที่ที่แสดง" }, prev, ...halfBtns, next),
     phone ? el("div", { class: "atseg", role: "group", "aria-label": "สัปดาห์ที่แสดง" }, prev, el("span", { class: "small atweek", text: `แสดง ${cur.label}` }), next) : month,
@@ -312,7 +361,7 @@ function atRenderTools(pages, pi, rows) {
 function atLegend() {
   const item = (cls, text) => el("span", { class: "atlg" }, el("i", { class: `atlg-sw ${cls}`, "aria-hidden": "true" }), text);
   return el("div", { class: "atlegend" },
-    item("s-need", "ต้องตัดสิน"), item("s-tauto", "เด็กรถอัตโนมัติ รอตรวจ"), item("s-truck", "วันเด็กรถ"), item("s-empty", "หยุด / ไม่มีสแกน / ไม่จ่าย"),
+    item("s-need", "ต้องตัดสิน"), item("s-minor", "ขาดไม่เกิน 20 นาที"), item("s-tauto", "เด็กรถอัตโนมัติ รอตรวจ"), item("s-truck", "วันเด็กรถ"), item("s-empty", "หยุด / ไม่มีสแกน / ไม่จ่าย"),
     el("span", { class: "atlg" }, el("i", { class: "atlg-dot", "aria-hidden": "true" }), "ยังรออยู่"),
     el("span", { class: "atlg muted", text: "½ ครึ่งวัน · หัก = เต็ม + ใบเตือน + หักเงิน · +1 ออกวันถัดไป" }));
 }
@@ -324,24 +373,61 @@ function atWaitAt(p, date) {
   return !!d && atCell(p, d, date).wait;
 }
 
+// the rows' empty grid (or list): why, and for a one-person visit whose person has no day in the period, who and the way back
+function atNoRows() {
+  if (at.only) {
+    const who = (at.onlyName && at.onlyName.id === at.only && at.onlyName.name) || "คนนี้";
+    return el("p", { class: "muted empty" }, `${who} ไม่มีเวลาทำงานในงวดนี้ (${atDMY(at.data.start)} – ${atDMY(at.data.end)}) `, atEveryoneLink());
+  }
+  return el("p", { class: "muted empty", text: at.data.people.length ? ($("atShow").value === "open" ? "ไม่มีวันที่ค้างตัดสิน — เลือก “ทุกคนที่มีเวลาทำงาน” เพื่อดูทั้งหมด" : "ไม่มีรายการที่ตรงกับตัวกรอง")
+    : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ อัปโหลดไฟล์จากเครื่องสแกน”" });
+}
+
+// "แสดงทุกคน": the month without the one-person filter (the filters as they were before it: openAttendance)
+function atEveryoneLink() {
+  const href = `#attendance/${at.data.month}`;
+  return el("a", { href, text: "แสดงทุกคน", onclick: (e) => { if (location.hash === href) { e.preventDefault(); openAttendance(at.data.month); } } });
+}
+
+// the count line of a one-person visit, in both views: whom it shows (or that he has no day this period), and the way back to everyone
+// (review, 29 Nov 2026: someone with no scans opened an empty page with no way back)
+function atSoloNote() {
+  if (!at.only || !at.data) return;
+  const p = at.data.people.find((x) => x.employee_id === at.only);
+  $("atCount").append(p ? ` · แสดงเฉพาะ ${p.name} ` : " · ", atEveryoneLink());           // no day of his: atNoRows says so below
+}
+
+// the keyboard focus into the panel: its title, else its first button (keep: the page does not scroll for it)
+function atFocusPanel(keep = true) {
+  const box = $("atPanel");
+  if (box.hidden) return;
+  const t = $("atPanelTitle") || box.querySelector("button:not([disabled])");
+  if (t) t.focus({ preventScroll: keep });
+}
+
 function atRenderPanel() {
   const box = $("atPanel");
   if (at.view === "list" || !at.data) { box.hidden = true; return; }
   const s = at.sel, p = s ? at.data.people.find((x) => x.employee_id === s.eid) : null;
   if (s && !p) at.sel = null;
-  const rows = atGridRows(), pages = atCurPages(), waits = atWaitList(rows, pages, atCurPage(pages, rows)).length;
+  // the panel is drawn anew: a button of it that had the keyboard focus is gone -- the focus stays in the panel (its title) instead of
+  // dropping to the top of the page, 1,600 cells away (review, 29 Nov 2026)
+  const had = typeof document !== "undefined" && box.contains(document.activeElement);
+  const kind = atKindNow(), rows = atGridRows(), pages = atCurPages(), waits = atWaitList(rows, pages, atCurPage(pages, rows), kind).length;
   box.hidden = !at.sel && !rows.length;                    // nobody in the grid: nothing to say under it
   if (box.hidden) { atFitGrid(); return; }
+  const of = kind ? ` (เฉพาะ${$("atKind").selectedOptions[0].text})` : "";
   if (!at.sel) {
     box.className = "card atpanel idle";
     box.replaceChildren(el("div", { class: "atp-idle" },
-      el("span", { class: "small", text: waits ? `กดช่องในตารางเพื่อดูและตัดสิน · ค้าง ${waits} ช่อง` : "ไม่มีช่องที่ค้างตัดสินในรายชื่อนี้ — กดช่องใดก็ได้เพื่อดูรายละเอียด" }),
+      el("span", { class: "small", text: waits ? `กดช่องในตารางเพื่อดูและตัดสิน · ค้าง ${waits} ช่อง${of}` : `ไม่มีช่องที่ค้างตัดสินในรายชื่อนี้${of} — กดช่องใดก็ได้เพื่อดูรายละเอียด` }),
       waits ? el("button", { class: "btn small primary", type: "button", onclick: () => atGo(1), text: "ไปช่องแรกที่ค้าง ›" }) : null));
   } else {
     box.className = "card atpanel";
-    box.replaceChildren(...(at.sel.date ? atDayPanel(p, at.sel.date) : atWhoPanel(p)), atPanelNav(waits));
+    box.replaceChildren(...(at.sel.date ? atDayPanel(p, at.sel.date) : atWhoPanel(p)), atPanelNav(waits, of));
   }
   atFitGrid();
+  if (had && !box.contains(document.activeElement)) atFocusPanel();
 }
 
 function atPanelHead(p, title, sub) {
@@ -377,7 +463,9 @@ function atDayPanel(p, date) {
 function atWhoPanel(p) {
   const openDays = p.days.filter((d) => atIsFlag(d) && !d.review);
   const head = atPanelHead(p, el("span", { text: p.name }), ` ${p.code} · ${p.position || "—"} · ${p.branch || "—"}${p.truck ? ` · ${atRates(p)}` : ""}`);
-  const list = el("button", { class: "btn small", type: "button", onclick: () => { at.view = "list"; at.open.add(p.employee_id); renderAttendance(); atScrollCard(p.employee_id); },
+  // his card in the list -- shown there even if the list's filters would leave him out now (his last waiting day just decided: review,
+  // 29 Nov 2026), until a filter changes
+  const list = el("button", { class: "btn small", type: "button", onclick: () => { at.view = "list"; at.also = p.employee_id; at.open.add(p.employee_id); renderAttendance(); atScrollCard(p.employee_id); },
     text: "ดูแบบรายการของคนนี้" });
   return [head, el("div", { class: "atp-facts" }, atChips(p)), el("p", { class: "muted small atp-note", text: atShiftText(p) }), p.truck ? atTruckHead(p) : null,
     el("div", { class: "atp-row" }, openDays.length ? el("button", { class: "btn small primary", type: "button", onclick: () => atApproveRest(p, openDays),
@@ -385,10 +473,10 @@ function atWhoPanel(p) {
     el("div", { class: "atp-row" }, atManualForm(p))].filter(Boolean);
 }
 
-function atPanelNav(waits) {
+function atPanelNav(waits, of = "") {
   return el("div", { class: "atp-nav" },
     el("button", { class: "btn small", type: "button", disabled: !waits, onclick: () => atGo(-1), text: "‹ ก่อนหน้า" }),
-    el("span", { class: waits ? "small warn-text" : "small muted", text: waits ? `ค้าง ${waits} ช่อง` : "ครบแล้ว — ไม่มีช่องที่ค้าง" }),
+    el("span", { class: waits ? "small warn-text" : "small muted", text: waits ? `ค้าง ${waits} ช่อง${of}` : `ครบแล้ว — ไม่มีช่องที่ค้าง${of}` }),
     el("button", { class: "btn small", type: "button", disabled: !waits, onclick: () => atGo(1), text: "ถัดไป ›" }));
 }
 
@@ -397,12 +485,41 @@ function atScrollCard(eid) {
   if (card) card.scrollIntoView({ block: "start" });
 }
 
-// the grid keeps out from under the panel: its own height is what the window has left (desktop: the panel is sticky at the bottom;
-// a phone: the panel is a sheet over the page)
+// the grid keeps out from under the panel: its own height is what the window has left once its top reaches the top bar (desktop: the
+// panel is sticky at the bottom, and the wheel brings the grid up to there first -- atOnWheel; a phone: the panel is a sheet over the
+// page). --at-panel-h: the page's scroll padding (app.css), so a cell the keyboard goes to is scrolled clear of the panel.
 function atFitGrid() {
   const wrap = $("atGrid").querySelector(".atgridwrap"), panel = $("atPanel"), h = panel.hidden ? 0 : panel.offsetHeight;
+  at.panelH = atReserve(at.panelH, h, panel.hidden || panel.classList.contains("idle"));
   $("attendanceView").style.paddingBottom = atIsPhone() && h ? `${h + 12}px` : "";
-  if (wrap) wrap.style.maxHeight = `max(300px, calc(100vh - var(--topbar-h) - ${h + 28}px))`;
+  document.documentElement.style.setProperty("--at-panel-h", `${h}px`);
+  if (wrap) wrap.style.maxHeight = `max(300px, calc(100vh - var(--topbar-h) - ${at.panelH + 28}px))`;
+}
+
+// the wheel over the grid (desktop): the page first, the rows after (atWheelSplit)
+function atOnWheel(e) {
+  if (e.ctrlKey || atIsPhone() || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  const wrap = e.target.closest && e.target.closest(".atgridwrap");
+  if (!wrap || wrap.scrollHeight <= wrap.clientHeight + 1) return;          // rows that all fit: the page scrolls as it always does
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * window.innerHeight : e.deltaY;
+  const s = atWheelSplit(dy, wrap.getBoundingClientRect().top - atTopbarH(), document.documentElement.scrollHeight - window.innerHeight - window.scrollY);
+  if (!s) return;
+  e.preventDefault();
+  window.scrollBy(0, s.page);
+  if (s.grid) wrap.scrollTop += s.grid;
+}
+
+// the arrow keys between the cells and the names (atArrow): one handler for the whole grid
+function atOnArrow(e) {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !e.key.startsWith("Arrow")) return;
+  const b = e.target.closest && e.target.closest("button"), tr = b && b.closest("tr[data-e]");
+  if (!tr) return;
+  const rows = [...$("atGrid").querySelectorAll("tr[data-e]")], cells = [...tr.querySelectorAll("button.atc")];
+  const to = atArrow(e.key, rows.indexOf(tr), b.dataset.d ? cells.indexOf(b) : -1, rows.length, cells.length);
+  if (!to) return;
+  e.preventDefault();
+  const r = rows[to[0]], n = to[1] < 0 ? r.querySelector("button[data-who]") : r.querySelectorAll("button.atc")[to[1]];
+  if (n) n.focus();
 }
 
 // ------------------------------------------------------------------ picking, moving, closing
@@ -451,7 +568,7 @@ function atSelect(eid, date, opt = {}) {
 // ‹ ก่อนหน้า / ถัดไป ›: the waiting cells in order, round the end (atWaitList)
 function atGo(dir) {
   const rows = atGridRows(), pages = atCurPages(), from = atCurPage(pages, rows);
-  const next = atStep(atWaitList(rows, pages, from), atRankOf(rows, pages, from, at.sel), dir);
+  const next = atStep(atWaitList(rows, pages, from, atKindNow()), atRankOf(rows, pages, from, at.sel), dir);
   if (next) atSelect(next.eid, next.date, { focus: true });
   else atRenderPanel();
 }
@@ -465,14 +582,21 @@ function atClosePanel() {
 }
 
 // after an answer about p: the shown view drawn again (the grid: his row, the counts and the panel -- not the whole grid)
-function atRedraw(p) {
+// reveal: the picked cell kept in view (a taller panel -- the amount field -- may have covered it)
+function atRedraw(p, reveal = true) {
   if (at.view === "list") return renderAttendance();
   atRenderTop();
   if (p) atGridRow(p);
   const rows = atGridRows(), pages = atCurPages();
   atRenderTools(pages, atCurPage(pages, rows), rows);
   atRenderPanel();
+  if (reveal && at.sel) atRevealSel();
 }
+
+// A moment after the panel moved on by itself, its buttons do nothing: a quick double tap on อนุมัติ would otherwise decide the next
+// cell, unseen, its อนุมัติ being in the same place (review, 29 Nov 2026). atDecide / atAskPenalty / atTruckAnswer ask atCalm.
+const AT_CALM_MS = 450;
+const atCalm = () => Date.now() < (at.calmUntil || 0);
 
 // after a decision or a switch about p's `date`: counted again; in the grid, a cell that was waiting and is done now hands the panel
 // to the next waiting cell (owner, 29 Nov 2026: no shortcuts to learn -- it moves by itself)
@@ -480,8 +604,10 @@ function atAfter(p, date, was) {
   atTally();
   const s = at.sel;
   if (at.view !== "list" && was && s && s.date === date && s.eid === p.employee_id && !atWaitAt(p, date)) {
-    atRedraw(p);
+    atRedraw(p, false);
+    const before = at.sel;
     atGo(1);
+    if (at.sel !== before) at.calmUntil = Date.now() + AT_CALM_MS;
     return;
   }
   atRedraw(p);
@@ -500,11 +626,24 @@ function atInitGrid() {
     if (b.dataset.d) atSelect(tr.dataset.e, b.dataset.d, { focus: true });
     else if (b.dataset.who) atSelect(tr.dataset.e, null, { focus: true });
   });
+  $("atGrid").addEventListener("keydown", atOnArrow);
+  $("atGrid").addEventListener("wheel", atOnWheel, { passive: false });
   $("atPanel").addEventListener("keydown", (e) => { if (e.key === "Escape" && at.sel) atClosePanel(); });
   $("atViewGrid").addEventListener("click", () => atSetView("grid"));
   $("atViewList").addEventListener("click", () => atSetView("list"));
+  const shown = () => at.data && at.view !== "list" && !$("attendanceView").hidden;
   if (window.matchMedia) {
-    const mq = window.matchMedia(AT_PHONE), redraw = () => { if (at.data && at.view !== "list" && !$("attendanceView").hidden) atRenderGrid(); };
+    const mq = window.matchMedia(AT_PHONE), redraw = () => { if (shown()) atRenderGrid(); };
     if (mq.addEventListener) mq.addEventListener("change", redraw); else if (mq.addListener) mq.addListener(redraw);
   }
+  // a wider or narrower window: the grid's height again, and its cells again when "ขาด 3:11" / "−3:11" changes (atNarrow)
+  let wait = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(wait);
+    wait = setTimeout(() => {
+      if (!shown()) return;
+      const pages = atCurPages(), page = pages[atCurPage(pages, atGridRows())];
+      if (page && atNarrowNow(page.dates.length) !== at.narrow) atRenderGrid(); else atFitGrid();
+    }, 150);
+  });
 }
