@@ -2979,6 +2979,8 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
         # (a month of 0 days has no trips to pay: SB-KK047, 11/2026, left without working -- owner 29 Nov 2026)
         # a driver (or someone HQ paid ค่าเที่ยว last) with the cell blank: 0, to be looked at -- a driver never has a month of no trips
         cells["trip"] = cell("carry", 0, "0", " · ".join([said, "ช่องค่าเที่ยวว่าง — ตรวจกระดาษ", *doubt]))
+    elif (w["trip"] is None or w["trip"] <= 0) and cells["trip"]["state"] != "na" and w["days"] == 0:
+        cells["trip"] = cell(state, 0, "0", " · ".join([said, "ไม่ได้ทำงานงวดนี้ — ไม่มีค่าเที่ยว", *doubt]))
     if w["trip"] is not None and w["trip"] > 0:
         st, notes = mark("trip", state, [said, *doubt])
         trips = ctx.get("trips")

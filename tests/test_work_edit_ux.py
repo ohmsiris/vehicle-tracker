@@ -354,6 +354,6 @@ def test_a_month_of_no_work_needs_no_trip_money():
     from app import payroll as pw
     row = {"code": "SB-KK047", "name": "นายอาธง", "days": 0.0, "ot": None, "trip": None, "note": "", "unsure": False, "clash": "",
            "short": "เอกสาร 340", "page": 7, "edited": True}
-    cells = {"days": pw.NA, "ot": pw.NA, "trip": pw.cell("ok", 0, "0")}
+    cells = {"days": pw.NA, "ot": pw.NA, "trip": pw.cell("miss", None, "", "ยังไม่มีค่าเที่ยว")}
     pw.apply_work(cells, row, date(2026, 10, 26), date(2026, 11, 25), {}, {"full_name": "อาธง"})
-    assert cells["days"]["state"] == "ok" and cells["trip"]["state"] == "ok"
+    assert cells["days"]["state"] == "ok" and (cells["trip"]["state"], cells["trip"]["value"]) == ("ok", 0)
