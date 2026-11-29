@@ -518,6 +518,11 @@ def test_the_day_row_offers_the_two_buttons_only_to_who_may_answer(tmp_path):
       const owner = { open: words(atTruckControls(p, day("2026-11-02"))), flagged: words(atTruckControls(p, day("2026-11-02", "short"))),
                       done: words(atTruckControls(p, day("2026-11-03"))), count: atTruckOpen(p),
                       chip: words(atTruckChip(p, day("2026-11-02"))), truck: words(atTruckChip(p, day("2026-11-03"))), head: words(atTruckHead(p)) };
+      at.allDays.add("W1");
+      const plainAll = atTruckControls(p, day("2026-11-10"));
+      at.truckPick.add("W1");
+      const plainPick = words(atTruckControls(p, day("2026-11-10")));
+      at.truckPick.delete("W1"); at.allDays.delete("W1");
       at.truckBusy = true;
       const busy = atTruckControls(p, day("2026-11-02")).kids.every((b) => b.disabled === true);
       at.truckBusy = false;
@@ -526,7 +531,7 @@ def test_the_day_row_offers_the_two_buttons_only_to_who_may_answer(tmp_path):
       const other = { buttons: atTruckControls(p, day("2026-11-02")), chip: words(atTruckChip(p, day("2026-11-03"))), count: atTruckOpen(p),
                       head: words(atTruckHead(p)) };
       at.data = { truck_can_decide: true, truck_ready: false };
-      ({ owner, busy, waits, other, before: atTruckOpen(p) })""", {"t": BLOCK}, tmp_path)
+      ({ owner, busy, waits, other, before: atTruckOpen(p), plainAll, plainPick })""", {"t": BLOCK}, tmp_path)
     o = got["owner"]
     assert o["open"] == ["ใช่ เด็กรถ", "ไม่ใช่"] and o["flagged"] == ["ใช่ เด็กรถ (อนุมัติเต็มวัน)", "ไม่ใช่"] and o["done"] == ["ไม่ใช่เด็กรถ"]
     assert o["chip"] == ["น่าจะเป็นวันเด็กรถ? เข้า 05:36 ออก 13:56 (8:20 ชม.)", "เข้าเร็วกว่าปกติ 2:15 ชม. (ปกติ 07:51) · ขาดกะ 3:40 ชม."]
@@ -538,3 +543,5 @@ def test_the_day_row_offers_the_two_buttons_only_to_who_may_answer(tmp_path):
     assert other["buttons"] is None and other["chip"] == ["เด็กรถ 344"] and other["count"] == 0
     assert other["head"][0].startswith("วันเด็กรถ (344): รอเจ้าของเลือก 1 วัน") and len(other["head"]) == 1
     assert got["before"] == 0                                                  # before schema_v101.sql: nothing can be answered
+    # an ordinary day gets no เป็นวันเด็กรถ button, even with every day shown -- only after เลือกวันเด็กรถเอง (owner, 29 Nov 2026: เชน)
+    assert got["plainAll"] is None and got["plainPick"] == ["เป็นวันเด็กรถ"]

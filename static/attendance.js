@@ -9,7 +9,7 @@
 // employees.js are used at call time.
 
 const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo: null,   // solo: the filters before a one-person visit (#attendance/<month>/emp=<id>)
-  keep: new Set(), truckBusy: false };            // keep: cards answered (วันเด็กรถ) since the filters last changed -- they stay in view; truckBusy: an answer on its way
+  keep: new Set(), truckBusy: false, truckPick: new Set() };   // truckPick: cards where the owner asked to mark rides by hand            // keep: cards answered (วันเด็กรถ) since the filters last changed -- they stay in view; truckBusy: an answer on its way
 
 const AT_DECISIONS = [["approve", "อนุมัติ"], ["half", "ครึ่งวัน"], ["full_penalty", "เต็ม + ใบเตือน + หักเงิน"], ["unpaid", "ไม่จ่าย"]];
 const AT_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
@@ -217,8 +217,11 @@ function atBody(p) {
     text: all ? "แสดงเฉพาะวันที่ติดธง" : `ดูเวลาทุกวัน (${p.days.length} วัน${hidden ? `, ซ่อนอยู่ ${hidden}` : ""})` });
   const openDays = p.days.filter((d) => atIsFlag(d) && !d.review);
   const approveRest = openDays.length ? el("button", { class: "btn small", type: "button", onclick: () => atApproveRest(p, openDays), text: `อนุมัติที่ค้างทั้งหมดของคนนี้ (${openDays.length})` }) : null;
+  const pick = atTruckEditable(p) ? el("button", { class: "btn small", type: "button",
+    onclick: () => { if (at.truckPick.has(p.employee_id)) at.truckPick.delete(p.employee_id); else { at.truckPick.add(p.employee_id); at.allDays.add(p.employee_id); } renderAttendance(); },
+    text: at.truckPick.has(p.employee_id) ? "เลิกเลือกวันเด็กรถเอง" : "เลือกวันเด็กรถเอง" }) : null;
   return el("div", { class: "atbody" }, el("p", { class: "muted small atshift", text: atShiftText(p) }), p.truck ? atTruckHead(p) : null, table,
-    el("div", { class: "atfoot" }, toggle, approveRest, atManualForm(p)));
+    el("div", { class: "atfoot" }, toggle, pick, approveRest, atManualForm(p)));
 }
 
 function atDayRow(p, d) {
@@ -275,7 +278,7 @@ function atTruckChip(p, d) {
 
 function atTruckControls(p, d) {
   if (!atTruckEditable(p)) return null;
-  const x = atTruckDay(p, d.date), all = at.allDays.has(p.employee_id);
+  const x = atTruckDay(p, d.date), pick = at.truckPick.has(p.employee_id);
   const btn = (text, truck, primary) => el("button", { class: `btn small${primary ? " primary" : ""}`, type: "button", disabled: at.truckBusy || null,
     title: truck && atIsFlag(d) && !d.review ? "วันนี้ยังไม่ได้ตัดสิน: กดแล้วอนุมัติเต็มวันให้ด้วย (วันเด็กรถจ่ายเต็มวันที่อัตราที่สอง)" : null,
     onclick: () => atTruckAnswer(p, { date: d.date, truck }, d), text });
@@ -283,8 +286,9 @@ function atTruckControls(p, d) {
   if (x.cand && !x.cand.answer) return el("div", { class: "atbtns" }, btn(yes, true, true), btn("ไม่ใช่", false));
   if (x.truck) return el("div", { class: "atbtns" }, btn("ไม่ใช่เด็กรถ", false));
   if (x.cand) return el("div", { class: "atbtns" }, btn("เปลี่ยนเป็นเด็กรถ", true));
-  // any other counted day (seen with ดูเวลาทุกวัน): a ride the scans do not show
-  return all && d.shifts.length && !(d.review && d.review.decision === "unpaid") ? el("div", { class: "atbtns" }, btn("เป็นวันเด็กรถ", true)) : null;
+  // any other counted day: a ride the scans do not show -- only after "เลือกวันเด็กรถเอง" on this card, never a button on every row
+  // (owner, 29 Nov 2026, on เชน's card full of เป็นวันเด็กรถ: "do i have to choose")
+  return pick && d.shifts.length && !(d.review && d.review.decision === "unpaid") ? el("div", { class: "atbtns" }, btn("เป็นวันเด็กรถ", true)) : null;
 }
 
 // one answer at a time: a second tap waits for the first reply (two at once could each write over the other; the server also writes
