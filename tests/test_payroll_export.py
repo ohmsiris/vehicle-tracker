@@ -107,6 +107,7 @@ def test_the_tabs_and_columns_of_each_form():
         h = heads(K)
         assert all(x in h for x in want)
         assert h.index("คืนสะสม") == h.index("รวมรับ") - 1                            # คืนสะสม is in รวมรับ (owner, 29 Nov 2026)
+        assert h[:4] == ["ลำดับ", "รหัส", "ชื่อ", "หมายเหตุ"]                             # HQ's remarks right after the name
         for x in ("สะสมยกมา", "สะสมยกไป", "ค้างยกมา", "ค้างยกไป", "รับสุทธิ"):
             assert x in h
         hidden = [c for c in h if c and "(สลิป)" in c]
@@ -121,10 +122,11 @@ def test_the_formulas_show_the_pages_own_figures():
     assert s.fixed == []                                                                 # every formula gives the page's number
     K = wb["คำนวณ"]
     r = s.rows["d1"]
-    assert at(K, r, "ค่าคอม").value == f'=ROUND(IF(OR(E{r}="DRV-A",E{r}="DRV-B",E{r}="DRV-C"),MAX(0,H{r}-J{r}),H{r})*L{r},0)'
-    assert at(K, r, "ค่าซอง").value == f'=IF(E{r}="DRV-D",MAX(0,ROUNDDOWN(I{r}-J{r}/140,0)),I{r})*M{r}'
+    # หมายเหตุ is D, right after the name (owner, 29 Nov 2026): the figures start at H
+    assert at(K, r, "ค่าคอม").value == f'=ROUND(IF(OR(F{r}="DRV-A",F{r}="DRV-B",F{r}="DRV-C"),MAX(0,I{r}-K{r}),I{r})*M{r},0)'
+    assert at(K, r, "ค่าซอง").value == f'=IF(F{r}="DRV-D",MAX(0,ROUNDDOWN(J{r}-K{r}/140,0)),J{r})*N{r}'
     assert at(K, r, "% ค่าคอม").value == 0.02 and at(K, r, "% ค่าคอม").number_format == "0.0%"
-    assert at(K, r, "ค่าแรง").value == f"=G{r}*K{r}"
+    assert at(K, r, "ค่าแรง").value == f"=H{r}*L{r}"
     assert s.values["d1"]["net"] == 8119 and s.values["d3"]["commission"] == 2603 and s.values["d3"]["bag"] == 1482
     two = s.rows["d2"]
     assert at(K, two, "ค่าแรง").value == "=9*350+8*400" and s.values["d2"]["wage"] == 6350
@@ -135,16 +137,21 @@ def test_the_formulas_show_the_pages_own_figures():
     assert at(K, d3, "รวมรับ").value.startswith("=ROUND(") and at(K, d3, "รับสุทธิ").value.startswith("=")
     t = max(s.rows.values()) + 1                                                         # the totals row
     assert K.cell(t, 1).value.startswith("รวม") and at(K, t, "รับสุทธิ").value.startswith("=SUM(")
-    # the payment summary of HQ's summary sheet
+    assert f"A{t}:G{t}" in {str(m) for m in K.merged_cells.ranges}                       # รวม across the 7 text columns
+    assert at(K, t, "วันทำงาน").value.startswith("=SUM(")                                 # the first figure is summed
+    # the payment summary of HQ's summary sheet: labels in A, counts in E, amounts in G
     texts = [K.cell(x, 1).value for x in range(t + 1, K.max_row + 1)]
     assert "โอนธนาคาร" in texts and "รับเงินสด" in texts and "รวมทั้งหมด" in texts
-    bank = next(x for x in range(t + 1, K.max_row + 1) if K.cell(x, 1).value == "โอนธนาคาร")
-    assert K.cell(bank, 7).value.startswith("=SUMIF(F")
+    net, pay = s.col("net").letter, s.col("pay").letter
+    bank = t + 1 + texts.index("โอนธนาคาร")
+    assert K.cell(bank, 7).value == f'=SUMIF({pay}4:{pay}{t - 1},"โอนธนาคาร",{net}4:{net}{t - 1})'
+    assert K.cell(bank, 5).value.startswith("=COUNTIF(")
+    assert pay == "G"                                                                     # จ่ายโดย moved from F with หมายเหตุ at D
 
     wb, s = pe.build(answer(workers()), "fac")
     K = wb["คำนวณ"]
     r = s.rows["f2"]
-    assert at(K, r, "ค่าแรง").value == f"=(G{r}-H{r})*I{r}+H{r}*J{r}" and s.values["f2"]["wage"] == 9910
+    assert at(K, r, "ค่าแรง").value == f"=(H{r}-I{r})*J{r}+I{r}*K{r}" and s.values["f2"]["wage"] == 9910
     texts = [str(K.cell(x, 1).value or "") for x in range(1, K.max_row + 1)]
     assert any(x.startswith("คืนสำรองค่าใช้จ่าย 11–25/11/2569") for x in texts) and "เงินสดที่ต้องเบิก (รับเงินสด + คืนสำรอง)" in texts
 
@@ -208,7 +215,7 @@ def test_slips_three_to_a_page_in_hqs_layout():
     assert X.print_area == "'สลิป'!$A$1:$J$112" and X.page_setup.orientation == "portrait" and X.page_setup.scale == 100
     assert X["B1"].value == "บริษัท สระบุรีวารีเทพ จำกัด" and X["B1"].font.name == "AngsanaUPC" and X["B1"].font.b
     assert X["B2"].value == "พฤศจิกายน 2569" and X["J4"].value == "01/12/2569"
-    assert X["B3"].value == "='คำนวณ'!B4" and X["E14"].value == "=_xlfn.BAHTTEXT('คำนวณ'!Y4)"
+    assert X["B3"].value == "='คำนวณ'!B4" and X["E14"].value == "=_xlfn.BAHTTEXT('คำนวณ'!Z4)"
     assert [X.column_dimensions[c].width for c in "ABCDEFGHIJ"] == pe.SLIP_WIDTHS
 
 

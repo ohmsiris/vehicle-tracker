@@ -21,12 +21,12 @@ def wb_and_sheet(people, form, accounts=None, petty=None):
 
 
 def table(ws):
-    """The rows of a paper between its header (row 2) and its รวม row: [(ที่, code, name, position, amount)]."""
+    """The rows of a paper between its header (row 2) and its รวม row: [(ที่, code, name, หมายเหตุ, position, amount)]."""
     out = []
     for r in range(3, ws.max_row + 1):
         if ws.cell(r, 1).value == "รวม":
             break
-        out.append(tuple(ws.cell(r, c).value for c in range(1, 6)))
+        out.append(tuple(ws.cell(r, c).value for c in range(1, 7)))
     return out
 
 
@@ -52,13 +52,13 @@ def test_hqs_remarks_in_one_place():
     f = {p["id"]: p for p in workers()}
     # a leaver whose savings are paid back this pay: HQ's "ออกคืนสะสม01/12/69"
     assert pe.remarks(f["f5"], paid_on) == [("ออกคืนสะสม 01/12/69", False)]
-    assert pe.remark_text(pe.remarks(f["f5"], paid_on)) == "-ออกคืนสะสม 01/12/69"
+    assert pe.remark_line(pe.remarks(f["f5"], paid_on)) == "ออกคืนสะสม 01/12/69"
     # savings owed but not ticked yet (not final): nothing said
     assert pe.remarks(f["f4"], paid_on) == [] and pe.remarks(f["f1"], paid_on) == []
     # left in the period, with savings paid back, and the owner withheld เบี้ยขยัน (red, as HQ's sign sheet)
     p = no_bonus(resigned(person("x", "SB-PD099", "DRV-F", "drv", items(wage=1000, refund=2500), {"days": 3, "rate": 400})))
     assert pe.remarks(p, paid_on) == [("ลาออก 20/11/69", False), ("ออกคืนสะสม 01/12/69", False), ("ไม่ให้เบี้ยขยัน", True)]
-    assert pe.remark_text(pe.remarks(p, paid_on)) == "-ลาออก 20/11/69-ออกคืนสะสม 01/12/69-ไม่ให้เบี้ยขยัน"
+    assert pe.remark_line(pe.remarks(p, paid_on)) == "ลาออก 20/11/69 · ออกคืนสะสม 01/12/69 · ไม่ให้เบี้ยขยัน"
     assert pe.last_day(p) == date(2026, 11, 20) and pe.last_day(f["f1"]) is None
     p["status"]["detail"] = ""                                                  # no last day said: the remark alone
     assert pe.remarks(p, paid_on)[0] == ("ลาออก", False)
@@ -77,27 +77,29 @@ def test_the_workers_cash_list_is_hqs():
     assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "รับสด", "เซ็นรับสลิป"]
     X, K = wb["รับสด"], wb["คำนวณ"]
     assert X["A1"].value == "บจ. สระบุรีวารีเทพ  รับเงินสด ฝ่ายผลิต เดือน พฤศจิกายน 2569" and X["A1"].font.b
-    assert [X.cell(2, c).value for c in range(1, 7)] == ["ที่", "scan no.", "รายชื่อ", "แผนก", "จำนวนเงิน", "ลงชื่อพนักงาน"]
+    assert [X.cell(2, c).value for c in range(1, 8)] == ["ที่", "scan no.", "รายชื่อ", "หมายเหตุ", "แผนก", "จำนวนเงิน", "ลงชื่อพนักงาน"]
     rows = table(X)
     net = s.col("net").letter
     # only the people paid in cash; ที่ is his number on the whole form (FR001 is paid by bank: no 1; FR081 is not said: no 4)
     assert [(r[0], r[1]) for r in rows] == [(2, "SB-FR034"), (3, "SB-FR076"), (5, "SB-FR095"), (6, None), (7, None)]
-    assert rows[0][4] == f"='คำนวณ'!{net}{s.rows['f2']}" and rows[2][4] == f"='คำนวณ'!{net}{s.rows['f5']}"
-    assert rows[1][4] is None                                                    # not final: empty, on สรุป's ยังไม่ออกสลิป
-    assert rows[2][2] == "คน ทดสอบ-ออกคืนสะสม 01/12/69" and rows[0][3] == "เด็กรถ"          # HQ's remark in the name
+    assert rows[0][5] == f"='คำนวณ'!{net}{s.rows['f2']}" and rows[2][5] == f"='คำนวณ'!{net}{s.rows['f5']}"
+    assert rows[1][5] is None                                                    # not final: empty, on สรุป's ยังไม่ออกสลิป
+    # HQ's remark in หมายเหตุ right after the name (owner, 29 Nov 2026), the name plain
+    assert rows[2][2] == "คน ทดสอบ" and rows[2][3] == "ออกคืนสะสม 01/12/69" and rows[0][3] is None and rows[0][4] == "เด็กรถ"
     # the petty cash paid back: the payment summary's own cells, with their labels (11-25 of the pay month)
-    for (_n, _c, label, _pos, amount), (want, row) in zip(rows[3:], s.back):
-        assert label == want and amount == f"='คำนวณ'!G{row}" and K.cell(row, 1).value == want
+    for (_n, _c, label, note, _pos, amount), (want, row) in zip(rows[3:], s.back):
+        assert label == want and note is None and amount == f"='คำนวณ'!G{row}" and K.cell(row, 1).value == want
     assert [x[0] for x in s.back] == ["คืนสำรองค่าใช้จ่าย 11–25/11/2569", "คืนสำรองค่าน้ำมัน 11–25/11/2569"]
     assert [K.cell(r, 7).value for _l, r in s.back] == [108772.0, 43800.0]
     t = total_row(X)
-    assert X.cell(t, 5).value == f"=SUM(E3:E{t - 1})" and t - 1 == 2 + len(rows)          # people + the two pay-back rows
+    assert X.cell(t, 6).value == f"=SUM(F3:F{t - 1})" and t - 1 == 2 + len(rows)          # people + the two pay-back rows
     # under the table (not printed): who is not on it and why
     below = [str(X.cell(r, 1).value or "") for r in range(t + 1, X.max_row + 1)]
     assert any("SB-FR076" in x and "ยังไม่ครบ" in x for x in below) and any("SB-FR081" in x and "ยังไม่ระบุ" in x for x in below)
-    assert X.print_area == f"'รับสด'!$A$1:$F${t}"
+    assert X.print_area == f"'รับสด'!$A$1:$G${t}"
+    assert f"A{t}:E{t}" in {str(m) for m in X.merged_cells.ranges}                 # รวม across ที่ .. แผนก
     # the money format: whole baht with thousands, as HQ's
-    assert X.cell(3, 5).number_format == pe.LIST_MONEY and X.cell(t, 5).number_format == pe.LIST_TOTAL
+    assert X.cell(3, 6).number_format == pe.LIST_MONEY and X.cell(t, 6).number_format == pe.LIST_TOTAL
 
 
 def test_the_papers_print_like_hqs():
@@ -108,11 +110,12 @@ def test_the_papers_print_like_hqs():
         assert X.sheet_properties.pageSetUpPr.fitToPage and X.page_setup.fitToWidth == 1 and X.page_setup.fitToHeight == 0
         assert X.print_title_rows == "$1:$2" and not X.sheet_view.showGridLines and not X.print_options.gridLines
         assert X["C3"].font.name == "AngsanaUPC" and X["C3"].font.b and X["C3"].font.sz == 16 and X["C3"].alignment.shrink_to_fit
-        assert X["E3"].font.name == "Arial" and X["E3"].font.b and X["E3"].alignment.horizontal == "right"
+        assert X["D3"].font.name == "AngsanaUPC" and X["D3"].alignment.shrink_to_fit          # หมายเหตุ
+        assert X["F3"].font.name == "Arial" and X["F3"].font.b and X["F3"].alignment.horizontal == "right"
         b = X["C3"].border
         assert b.left.style == "thin" and b.top.style == "medium"                 # the header's line
-        assert X["A2"].border.left.style == "medium" and X["F2"].border.right.style == "medium"
-        assert [X.column_dimensions[c].width for c in "ABCDEF"] == pe.LIST_WIDTHS
+        assert X["A2"].border.left.style == "medium" and X["G2"].border.right.style == "medium" and X["F2"].border.right.style == "thin"
+        assert [X.column_dimensions[c].width for c in "ABCDEFG"] == pe.LIST_WIDTHS
         assert "หน้า &P / &N" in X.oddFooter.right.text and "ร่าง" in X.oddFooter.left.text
 
 
@@ -124,23 +127,25 @@ def test_the_drivers_sign_sheet_is_hqs():
     assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "เซ็นรับสลิป"]                # nobody paid in cash: no รับสด
     X = wb["เซ็นรับสลิป"]
     assert X["A1"].value == "ใบเซ็นต์รับสลิปจัดส่ง บจ. สระบุรีวารีเทพ" and X["A1"].font.color.rgb.endswith("0000FF") and X["A1"].font.b
-    assert [X.cell(2, c).value for c in range(1, 7)] == ["ที่", "scan no.", "รายชื่อ", None, "จำนวนเงิน", "ลงชื่อ"]
+    assert [X.cell(2, c).value for c in range(1, 8)] == ["ที่", "scan no.", "รายชื่อ", "หมายเหตุ", None, "จำนวนเงิน", "ลงชื่อ"]
     rows = table(X)
     net = s.col("net").letter
     assert [r[1] for r in rows] == ["SB-PD002", "SB-PD001", "SB-PD011", "SB-PD050"] and [r[0] for r in rows] == [1, 2, 3, 4]
-    assert rows[1][2] == "ทวาย กำจันทร์-ไม่ให้เบี้ยขยัน" and X["C4"].font.color.rgb.endswith(pe.RED)          # red, as HQ's
-    assert X["C3"].font.color is None or not str(X["C3"].font.color.rgb).endswith(pe.RED)
-    assert rows[1][4] == f"='คำนวณ'!{net}{s.rows['d1']}" and rows[0][4] == f"='คำนวณ'!{net}{s.rows['d3']}"
-    assert rows[3][4] is None                                                    # SB-PD050 not final: a row with an empty amount
-    assert rows[0][3] == "พนักงานขับรถสาย"
+    # the remark in หมายเหตุ, red as HQ's; the name plain
+    assert rows[1][2] == "ทวาย กำจันทร์" and rows[1][3] == "ไม่ให้เบี้ยขยัน" and X["D4"].font.color.rgb.endswith(pe.RED)
+    assert X["C4"].font.color is None or not str(X["C4"].font.color.rgb).endswith(pe.RED)
+    assert rows[0][3] is None and (X["D3"].font.color is None or not str(X["D3"].font.color.rgb).endswith(pe.RED))
+    assert rows[1][5] == f"='คำนวณ'!{net}{s.rows['d1']}" and rows[0][5] == f"='คำนวณ'!{net}{s.rows['d3']}"
+    assert rows[3][5] is None                                                    # SB-PD050 not final: a row with an empty amount
+    assert rows[0][4] == "พนักงานขับรถสาย"
     t = total_row(X)
-    assert X.cell(t, 5).value == "=SUM(E3:E6)"
+    assert X.cell(t, 6).value == "=SUM(F3:F6)"
     # the same remark on คำนวณ's หมายเหตุ (red) and on the slip's top line
     K = wb["คำนวณ"]
     h = [c.value for c in K[3]]
     note = K.cell(s.rows["d1"], h.index("หมายเหตุ") + 1)
     assert note.value == "ไม่ให้เบี้ยขยัน" and note.font.color.rgb.endswith(pe.RED)
-    assert h.index("หมายเหตุ") < min(i for i, x in enumerate(h) if x and "(สลิป)" in x)        # before the slip's hidden columns
+    assert h.index("หมายเหตุ") == h.index("ชื่อ") + 1                                  # right after the name (owner, 29 Nov 2026)
     S = wb["สลิป"]
     tops = [S.cell(r, 7).value for r in range(1, S.max_row + 1, pe.SLIP)]
     assert tops.count("หมายเหตุ: ไม่ให้เบี้ยขยัน") == 1
@@ -178,7 +183,7 @@ def test_a_leaver_paid_back_in_the_period_and_the_kk_lists():
     sign = table(wb["เซ็นรับสลิป"])
     # the leaver whose savings are not paid back (ไม่คืน, all 0) is on no list; the one who left in the period says so
     assert [r[1] for r in sign] == ["SB-KK001", "SB-KK004", "SB-KK060"]
-    assert sign[0][2] == "สายัณห์-ลาออก 15/11/69-ออกคืนสะสม 01/12/69"
+    assert sign[0][2] == "สายัณห์" and sign[0][3] == "ลาออก 15/11/69 · ออกคืนสะสม 01/12/69"
     assert wb["เซ็นรับสลิป"]["A1"].value == "ใบเซ็นต์รับสลิป บจ. สระบุรีวารีเทพ แก่งคอย เดือน พฤศจิกายน 2569"
     K = wb["คำนวณ"]
     h = [c.value for c in K[3]]
@@ -199,7 +204,7 @@ def test_an_empty_form_has_only_the_lists_it_needs():
     assert pe.papers("drv", []) == [] and pe.papers("fac", []) == [("รับสด", "cash")] and pe.papers("kk", []) == [("รับสด แก่งคอย", "cash")]
     wb, s = wb_and_sheet([], "fac")
     X = wb["รับสด"]
-    assert [r[2] for r in table(X)] == [x[0] for x in s.back] and X.cell(total_row(X), 5).value == "=SUM(E3:E4)"
+    assert [r[2] for r in table(X)] == [x[0] for x in s.back] and X.cell(total_row(X), 6).value == "=SUM(F3:F4)"
     # the pay-back rows alone (nobody paid in cash this month) still total
     one = [person("b1", "SB-FR001", "DAY", "fac", items(wage=1000), {"days": 1.0, "truck": None, "rate": 1000.0, "rate2": None},
                   parts=[part(1, 1000, "2026-10-26", "2026-10-26")])]
@@ -215,9 +220,9 @@ def test_a_driver_with_a_net_of_0_keeps_his_row_with_a_blank_amount():
     wb, s = wb_and_sheet([zero], "drv")
     X = wb["เซ็นรับสลิป"]
     rows = table(X)
-    assert [(r[0], r[1]) for r in rows] == [(1, "SB-PD077")] and rows[0][4] == f"='คำนวณ'!{s.col('net').letter}{s.rows['z1']}"
-    assert X["E3"].number_format.split(";")[2] == '""' and pe.LIST_TOTAL.split(";")[2] == '"-"'
-    assert X.cell(total_row(X), 5).number_format == pe.LIST_TOTAL
+    assert [(r[0], r[1]) for r in rows] == [(1, "SB-PD077")] and rows[0][5] == f"='คำนวณ'!{s.col('net').letter}{s.rows['z1']}"
+    assert X["F3"].number_format.split(";")[2] == '""' and pe.LIST_TOTAL.split(";")[2] == '"-"'
+    assert X.cell(total_row(X), 6).number_format == pe.LIST_TOTAL
 
 
 def test_the_sign_sheet_has_room_to_sign():

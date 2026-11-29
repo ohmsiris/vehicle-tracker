@@ -87,10 +87,11 @@ def test_kaeng_khoi_is_one_workbook_with_one_sheet_in_hqs_kk_order():
     K = wb["คำนวณ"]
     h = heads(K)
     seen = [x for x in h if x and "(สลิป)" not in x]
-    assert seen == ["ลำดับ", "รหัส", "ชื่อ", "ตำแหน่ง", "กลุ่ม", "จ่ายโดย", "วันทำงาน", "อัตรา/วัน", "ค่าแรง", "OT ชม.", "บาท/ชม. OT", "OT",
-                    "ยอดขาย", "% ค่าคอม", "ค่าคอม", "ค่าเที่ยว", "เบี้ยขยัน", "คืนสะสม", "รวมรับ", "รวมหัก", "รับสุทธิ",
+    # HQ's remarks (หมายเหตุ) right after the name (owner, 29 Nov 2026)
+    assert seen == ["ลำดับ", "รหัส", "ชื่อ", "หมายเหตุ", "ตำแหน่ง", "กลุ่ม", "จ่ายโดย", "วันทำงาน", "อัตรา/วัน", "ค่าแรง", "OT ชม.", "บาท/ชม. OT",
+                    "OT", "ยอดขาย", "% ค่าคอม", "ค่าคอม", "ค่าเที่ยว", "เบี้ยขยัน", "คืนสะสม", "รวมรับ", "รวมหัก", "รับสุทธิ",
                     "สะสม", "เบิกล่วงหน้า", "คืนเงินกู้", "ส่วนกลาง", "passport / ทำบัตร", "ความผิด", "อุปกรณ์ / อื่นๆ", "ปกส.",
-                    "ค้างยกมา", "จ่ายค้าง", "ค้างยกไป", "สะสมยกมา", "สะสมยกไป", "หมายเหตุ"]
+                    "ค้างยกมา", "จ่ายค้าง", "ค้างยกไป", "สะสมยกมา", "สะสมยกไป"]
     hidden = [x for x in h if x and "(สลิป)" in x]
     assert hidden and all(K.column_dimensions[K.cell(3, h.index(x) + 1).column_letter].hidden for x in hidden)
     # people by code, as HQ's แก่งคอย sheet lists them; the leaver (savings only) last
