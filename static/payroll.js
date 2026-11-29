@@ -1064,7 +1064,8 @@ function pwTruckOn(p, month) {
 // the วันออกรถ box's other place (owner, 29 Nov 2026): the timetable shows his days with the suggested เด็กรถ days, answered there
 // with one tap each -- the same dates as this box
 function pwTruckPick(p, month) {
-  const to = pwGoHref({ to: "attendance", emp: p && p.id }, month);
+  if (!p || p.branch !== "สระบุรี") return null;          // the branch whose days come from the timetable (payroll.ATT_BRANCH)
+  const to = pwGoHref({ to: "attendance", emp: p.id }, month);
   return to ? el("a", { class: "pw-go-a small", href: to.href, text: "หรือเลือกในหน้าเวลาทำงาน →", onclick: () => pwRemember(month, p, to.href) }) : null;
 }
 

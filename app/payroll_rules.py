@@ -202,9 +202,10 @@ def _missing_column(exc: Exception) -> bool:
 
 def box_plant(eid: str, t: dict) -> Optional[dict]:
     """The timetable's answers (employee_pay_rules.truck_plant, schema_v101.sql, app/attendance_truck.py) after the box set or forgot a
-    month: the dates typed in the box are the whole month's ("all": every other day is a plant day, so the timetable's suggestions are
-    answered); forgotten, "all" goes with it (the timetable's own ไม่ใช่ answers stay). None = nothing to write, or no column yet."""
-    from app import supabase
+    month: the dates typed in the box are the whole month's (its "box" mark: every other day is a plant day, so the timetable's
+    suggestions are answered); forgotten, only the mark goes -- the timetable's own ไม่ใช่ answers stay (review, 29 Nov 2026).
+    None = nothing to write, or no column yet."""
+    from app import attendance_truck, supabase
     try:
         rows = supabase.select("employee_pay_rules", {"select": "employee_id,truck_plant", "employee_id": f"eq.{eid}", "limit": "1"})
     except supabase.SupabaseError as exc:
@@ -212,12 +213,9 @@ def box_plant(eid: str, t: dict) -> Optional[dict]:
             return None
         raise
     had = (rows or [{}])[0].get("truck_plant") if rows else None
-    months = dict(had) if isinstance(had, dict) else {}
-    if t["days"] is None:
-        if months.get(t["month"]) == "all":
-            months.pop(t["month"])
-    else:
-        months[t["month"]] = "all"
+    if t["days"] is None and not (isinstance(had, dict) and t["month"] in had):
+        return None                                           # forgotten, and never answered: nothing to take back
+    months = attendance_truck.with_box({"truck_plant": had}, t["month"], t["days"] is not None)
     return months if months != (had or {}) else None
 
 

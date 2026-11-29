@@ -1817,10 +1817,10 @@ def truck_pending(p: dict, rule: Optional[dict], ctx: dict) -> Optional[list[dat
     could not be read (schema_v101.sql not run, a failed read): the cell then reads as before."""
     plant = ctx.get("truck_plant")
     person = (ctx.get("attendance") or {}).get(p["id"])
-    if plant is None or not person:
+    if plant is None or not person or p.get("first") is None:
         return None
     from app import attendance_truck                         # it imports this module: taken here, once both are loaded
-    return attendance_truck.open_dates(person, {**(rule or {}), "truck_plant": plant.get(p["id"])}, ctx["month"])
+    return attendance_truck.open_dates(person, {**(rule or {}), "truck_plant": plant.get(p["id"])}, ctx["month"], (p["first"], p["last"]))
 
 
 def truck_marks(rule: Optional[dict], month: str) -> Optional[list[date]]:
@@ -1876,8 +1876,12 @@ def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], 
     split = {"plant": round(att["total"] - truck, 2), "truck": truck}
     said = (f"ออกรถ {', '.join(dm(d) for d in good)} ({money(rate2)}) ตามที่เจ้าของใส่" if good
             else "ไม่มีวันออกรถ (เจ้าของยืนยัน)" if not marks else "")
-    wrong = f"{', '.join(dm(d) for d in bad)} ไม่ใช่วันทำงานที่นับ — ไม่นับเป็นวันออกรถ ต้องตรวจ" if bad else ""
-    notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong, f"{ask} — {TIMETABLE}" if ask else ""]
+    waits = [d for d in bad if d in set(att.get("open") or [])]      # a flagged day not decided yet: it counts once it is (review, 29 Nov 2026)
+    lost = [d for d in bad if d not in waits]
+    wrong = f"{', '.join(dm(d) for d in lost)} ไม่ใช่วันทำงานที่นับ — ไม่นับเป็นวันออกรถ ต้องตรวจ" if lost else ""
+    wait = f"{', '.join(dm(d) for d in waits)} ยังไม่ได้ตัดสินวันนี้ในหน้าเวลาทำงาน — ตัดสินแล้วจึงนับเป็นวันออกรถ" if waits else ""
+    notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong, wait,
+             f"{ask} — {TIMETABLE}" if ask else ""]
     state = "carry" if (bad or ask) and c["state"] == "ok" else c["state"]
     # split_by: the rule form keeps its วันออกรถ box for a split it made itself -- a เด็กรถ whose driver gives no split this month
     # (route ended, early) lost the box once his dates were saved, a driver's split looking the same (review, 29 Nov 2026)

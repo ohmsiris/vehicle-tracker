@@ -170,6 +170,7 @@ USUAL_MIN_SHIFTS = 8         # a usual start needs at least this many shifts in 
 USUAL_SHARE = 0.75           # ... and this share of them starting within USUAL_SPREAD minutes of each other
 USUAL_SPREAD = 90
 USUAL_DAYS = 45              # how far back the usual start is learned
+EDGE_DAYS = 10               # the complete days this far before the period kept with a person (edge_starts: app/attendance_truck.py)
 # when there are no earlier weeks to learn from: the start the role is known to have (owner, 27 Nov 2026: Saraburi's หน้าโรง drivers start in the
 # early morning, about 04:00 - 05:30, and leave in the afternoon or evening)
 ROLE_START = {("สระบุรี", "พนักงานขับรถหน้าโรง"): 5 * 60,     # Kaeng Khoi's หน้าโรง hours are not known yet: they keep the old rule
@@ -404,12 +405,27 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
         if usual is None:
             usual = role_start(e.get("branch"), e.get("position"))
         month_punches = sorted(p for p in mine if p.date() >= start - timedelta(days=1))
-        if morning is not None and custom is None:
-            shifts = pair_shifts(month_punches, target, usual_start=morning)
-        elif custom is not None and target == 12 * 60:     # a 12-hour worker's crew is known (the roster): no plain reading overrules it
-            shifts = pair_shifts(month_punches, target, usual_start=usual)
-        else:
-            shifts = pair_month(month_punches, target, usual)
+
+        def pair(stamps: list[datetime]) -> list[dict]:
+            if morning is not None and custom is None:
+                return pair_shifts(stamps, target, usual_start=morning)
+            if custom is not None and target == 12 * 60:   # a 12-hour worker's crew is known (the roster): no plain reading overrules it
+                return pair_shifts(stamps, target, usual_start=usual)
+            return pair_month(stamps, target, usual)
+        shifts = pair(month_punches)
+        # the complete days just outside the period (EDGE_DAYS before it, the scans loaded after it): the start of the days around a day
+        # at the month's ends (app/attendance_truck.py candidates, review 29 Nov 2026) -- [[date, first scan], ...]
+        edge: dict[date, list[dict]] = {}
+        early = sorted(p for p in mine if start - timedelta(days=EDGE_DAYS + 1) <= p.date() < start)
+        for s in (pair(early) if early else []):
+            day = work_day(s["in"], usual)
+            if start - timedelta(days=EDGE_DAYS) <= day < start:
+                edge.setdefault(day, []).append(s)
+        for s in shifts:
+            day = work_day(s["in"], usual)
+            if day > end:
+                edge.setdefault(day, []).append(s)
+        edge_starts = [[day.isoformat(), _hhmm(min(s["in"] for s in got))] for day, got in sorted(edge.items()) if all(s["out"] for s in got)]
         for s in shifts:
             if not s["out"] and usual is not None and s["in"].date() <= start and is_exit(s["in"], usual, target)                     and (s["in"] - timedelta(minutes=target)).date() < start:
                 continue        # the exit of the last shift before this pay month (its IN is in the earlier file): not a day of this month
@@ -443,7 +459,7 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                                   "minor": sum(1 for d in days if d["minor"]), "double": sum(1 for d in days if d["double"]),
                                   "open": sum(d["review"] is None for d in flagged), "decided": sum(d["review"] is not None for d in flagged),
                                   "minutes": sum(d["minutes"] for d in days), "ot_minutes": sum(d["ot_minutes"] for d in days)},
-                       "deduct": round(sum(d["review"]["deduct_amount"] for d in days if d["review"]), 2), "days": days})
+                       "deduct": round(sum(d["review"]["deduct_amount"] for d in days if d["review"]), 2), "days": days, "edge_starts": edge_starts})
     people.sort(key=lambda p: (p["branch"], p["position"], p["code"]))
     totals = {"people": len(people), "days": sum(p["counts"]["days"] for p in people), "single": sum(p["counts"]["single"] for p in people),
               "short": sum(p["counts"]["short"] for p in people), "open": sum(p["counts"]["open"] for p in people),
@@ -608,6 +624,13 @@ def apply_suggestions(month: str) -> dict:
     _require()
     month = parse_month(month)
     data = _load_month(month)
+    # a second-rate worker's truck day, or a day that may be one, keeps no "half a day" suggestion: it is a whole day at the second
+    # rate (app/attendance_truck.py annotate, review 29 Nov 2026). Not known = nothing applied, rather than half a day on a ride.
+    from app import attendance_truck
+    data["ready"] = True
+    attendance_truck.annotate(data, employees.today_th(), False)
+    if data.get("truck_error"):
+        raise InvalidAttendance(f"{data['truck_error']} (ข้อเสนอครึ่งวันต้องเว้นวันเด็กรถ)")
     now = datetime.now(employees.BANGKOK).isoformat()
     rows = [{"employee_id": p["employee_id"], "work_date": d["date"], "decision": d["suggest"], "deduct_amount": 0, "note": f"สแกนขาเดียวครั้งที่ {d['single_no']} ของเดือน",
              "manual": False, "decided_at": now} for p in data["people"] for d in p["days"] if d["suggest"] and not d["review"]]

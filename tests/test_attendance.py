@@ -198,7 +198,8 @@ def test_a_file_that_is_not_the_machine_report_is_refused_in_thai(monkeypatch):
 # ------------------------------------------------------------------ the database
 class Fake:
     def __init__(self):
-        self.t = {"employees": [emp(E1, "SB-FR001")], "attendance_punches": [], "attendance_reviews": [], "attendance_uploads": []}
+        self.t = {"employees": [emp(E1, "SB-FR001")], "attendance_punches": [], "attendance_reviews": [], "attendance_uploads": [],
+                  "employee_pay_rules": []}                     # read by apply_suggestions (a truck day keeps no half day: attendance_truck)
 
     def _eq(self, rows, params):
         eq = {k: v[3:] for k, v in (params or {}).items() if isinstance(v, str) and v.startswith("eq.")}

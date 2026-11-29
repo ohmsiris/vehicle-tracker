@@ -844,6 +844,16 @@ def api_attendance(month: str = "", x_app_token: str = Header(default=""), token
     return _hr_call(x_hr_pin, attendance_truck.get_month, month, mgr.today_th(), owner)
 
 
+@app.get("/api/attendance/truck/{employee_id}")
+def api_attendance_truck(employee_id: str, month: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""),
+                         x_hr_pin: str = Header(default="")) -> dict:
+    """One second-rate worker's วันเด็กรถ block, read again after a flag of his is decided (instead of the whole month): same lock as
+    GET /api/attendance. app/attendance_truck.py person_block."""
+    from app import attendance_truck, mgr
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, _pw_call, attendance_truck.person_block, employee_id, month, mgr.today_th())
+
+
 @app.post("/api/attendance/upload")
 def api_attendance_upload(file: UploadFile = File(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)
