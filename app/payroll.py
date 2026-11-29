@@ -2945,9 +2945,14 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
     is carry (review, 29 Nov 2026). A row of kk_row (a driver's trip sheet first, owner 29 Nov 2026) says where it is from (said), the
     fields the summary writes otherwise (cross: that cell amber with both figures) and its other notes (extra: (text, amber))."""
     said = w.get("said") or f"ตามบันทึกการทำงาน ({w['short']} หน้า {w['page']})"
-    other = bool(p and w.get("name") and not w.get("by_name") and not same_person(w["name"], p.get("full_name"), p.get("nickname")))
+    # the name on the paper is not his registered one: a doubt -- until the owner has checked or fixed his row on either paper (owner,
+    # 29 Nov 2026: "already fixed but it doesnt update again" -- SB-KK022 "วิน เตีย" = เตี้ย(วิน), SB-KK029 "นส่ายเมี่ยววิน" = หล่ายเมียววิน)
+    looked = any(bool((x or {}).get("edited")) for x in (w, w.get("sheet"), w.get("table")))
+    other = bool(p and w.get("name") and not w.get("by_name") and not looked
+                 and not same_person(w["name"], p.get("full_name"), p.get("nickname")))
     doubt = [x for x in ("อ่านไม่ชัด ดูกระดาษ" if w["unsure"] else "", f"ไม่ตรง: {w['clash']}" if w["clash"] else "",
-                         f"ชื่อในกระดาษ: {w.get('name')}" if other else "", *(t for t, amber in w.get("extra") or [] if amber)) if x]
+                         f"ชื่อในกระดาษ: {w.get('name')} ไม่ตรงกับชื่อในระบบ {p.get('full_name')} — กด ถูกแล้ว ในหน้าตรวจเอกสาร ถ้าเป็นคนเดียวกัน"
+                         if other else "", *(t for t, amber in w.get("extra") or [] if amber)) if x]
     said = " · ".join([said, *(t for t, amber in w.get("extra") or [] if not amber)])
     cross = w.get("cross") or {}
 

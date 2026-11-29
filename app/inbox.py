@@ -590,6 +590,7 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
         pw = _optional("payroll")
         if pw is not None and hasattr(pw, "work_pages_view"):
             out["work_pages"] = pw.work_pages_view(out["preview"], row.get("branches"), row.get("half"))
+            out["work_names"] = work_names(out["work_pages"])
         hr_mod = _optional("inbox_hr")
         if hr_mod is not None:
             out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())
@@ -1128,3 +1129,23 @@ def checks(month: str, branch: str = "") -> dict:
         return {"available": False, "checks": [], "note": "ชุดตรวจความถูกต้องยังไม่พร้อม"}
     out = mod.run(month, branch) or {}
     return {"available": True, "checks": list(out.get("checks") or []), "note": out.get("note") or ""}
+
+
+def work_names(pages: dict) -> dict:
+    """The registered name of every staff code the work rows were matched to (owner, 29 Nov 2026, on a badly read "นส่ายเมี่ยววิน":
+    "can i know who this person is like proper name ... if its gonna be registered properly"): {code: "ชื่อ (ชื่อเล่น)"}. One read of
+    employees; a failed read gives {} (the page then shows the code alone)."""
+    codes = sorted({c for p in (pages or {}).values() for c in list(p.get("codes") or []) + list((p.get("added") or {}).values()) if c})
+    if not codes:
+        return {}
+    try:
+        rows = supabase.select("employees", {"select": "code,prefix,full_name,nickname,status", "code": "in.(" + ",".join(codes) + ")"})
+    except Exception:                                      # the names are a help, never a reason to fail the page
+        return {}
+    out = {}
+    for r in rows or []:
+        from app import employees
+        name = employees.display_name(r.get("prefix"), r.get("full_name") or "")
+        nick = (r.get("nickname") or "").strip()
+        out[r["code"]] = name + (f" ({nick})" if nick and nick not in name else "") + (" · ลาออกแล้ว" if r.get("status") == "resigned" else "")
+    return out

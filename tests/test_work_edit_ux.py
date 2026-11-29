@@ -329,3 +329,20 @@ def test_a_copy_saved_once_is_on_both_papers_and_the_pay_page_forgets(db, engine
     with pytest.raises(inbox.Forbidden):
         inbox.save_edits(FID, {"edits": {}, "added": [], "work": {"7": {"edits": {"1": {"days": 24}}, "added": []}}}, see_pay=False,
                          version=out["edits_version"])
+
+
+def test_a_name_misread_stops_being_a_doubt_once_the_owner_checked_his_row():
+    """Owner, 29 Nov 2026: "already fixed but it doesnt update again" -- the paper's misread name kept the row amber after he fixed it."""
+    from datetime import date
+    from app import payroll as pw
+    person = {"full_name": "หล่ายเมียววิน", "nickname": None}
+    row = {"code": "SB-KK029", "name": "นส่ายเมี่ยววิน", "days": 27.0, "ot": None, "trip": 7600.0, "note": "", "unsure": False,
+           "clash": "", "short": "เอกสาร 340", "page": 22}
+    def run(w):
+        cells = {"days": pw.NA, "ot": pw.NA, "trip": pw.cell("ok", 0, "0")}
+        pw.apply_work(cells, w, date(2026, 10, 26), date(2026, 11, 25), {}, person)
+        return cells["days"]
+    first = run(dict(row))
+    assert first["state"] == "carry" and "ไม่ตรงกับชื่อในระบบ หล่ายเมียววิน" in first["note"]
+    assert run({**row, "edited": True})["state"] == "ok"
+    assert run({**row, "table": {"edited": True}})["state"] == "ok"

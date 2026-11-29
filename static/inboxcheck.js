@@ -1233,7 +1233,11 @@ function ickWorkRowEl(pg, wp, v0) {
     else boxes[f] = inp(f, { inputmode: "decimal", "aria-label": ICK_WORK_LABEL[f], class: "num" });       // every figure a plain number box
   }
   // the staff code the pay page matched the row to ("016" on a แก่งคอย sheet = SB-KK016), until the code is retyped
-  const who = v.code && v.code !== ickWorkNorm("code", v.v.code) ? el("span", { class: "ick-wk-who small muted", text: `= ${v.code}` }) : null;
+  // with the registered name (owner, 29 Nov 2026: "can i know who this person is like proper name the read is bad"): always shown once
+  // matched, so a badly read name can be checked against who will really be paid
+  const known = v.code ? (((ick.f || {}).work_names || {})[v.code] || "") : "";
+  const who = v.code && (known || v.code !== ickWorkNorm("code", v.v.code))
+    ? el("span", { class: "ick-wk-who small muted", text: `= ${v.code}${known ? ` ${known}` : " (ไม่พบในรายชื่อพนักงาน)"}` }) : null;
   const flagText = el("span", {});
   const flag = !v.added ? el("span", { class: "ick-flag" }, flagText) : null;
   // ถูกแล้ว on every row the reader gave, in the row's own last column (owner, 29 Nov 2026: it was off-screen, the row scrolled sideways)
