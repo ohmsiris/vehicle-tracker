@@ -147,8 +147,10 @@ const pwTruckSay = (list) => (Array.isArray(list) ? list : []).filter((d) => /^\
 const pwHasMonth = (map, month) => !!map && typeof map === "object" && Object.prototype.hasOwnProperty.call(map, month);
 
 // What the pay page sends when the pay rule form is saved: only what changed. A box left empty is null; a number that is no number
-// is sent as typed, so the server says what is wrong with it. truck_days = { month, text, none } of the วันออกรถ box (owner, 29 Nov
-// 2026): typed days set the month, "ไม่มีวันออกรถ" with the box empty settles it with none, an emptied box forgets the month.
+// is sent as typed, so the server says what is wrong with it. truck_days = { month, text, none, shown } of the วันออกรถ box (owner, 29 Nov
+// 2026): typed days set the month, "ไม่มีวันออกรถ" with the box empty settles it with none, an emptied box forgets the month. shown = the
+// days the box was filled with from the timetable's own count (a month it counts by itself, pwTruckFill): left as they were, nothing is
+// sent -- the month stays automatic (review, 29 Nov 2026: the box showed only part of the list, and a day added there dropped the rest).
 function pwRuleChanges(rule, v) {
   const r = rule || {}, out = {};
   const was = (x) => (x == null || x === "" ? null : Number(x));
@@ -165,7 +167,12 @@ function pwRuleChanges(rule, v) {
   if (t && PW_MONTH_RE.test(t.month || "")) {
     const has = pwHasMonth(r.truck_days, t.month), was = has ? pwTruckSay(r.truck_days[t.month]) : null;
     const text = String(t.text == null ? "" : t.text).trim();
-    if (text) { if (text !== was) out.truck_days = { month: t.month, days: text }; }
+    if (typeof t.shown === "string") {              // a month the timetable counts by itself: only a change made in the box is sent
+      if (text) { if (text !== t.shown) out.truck_days = { month: t.month, days: text }; }
+      else if (t.none) out.truck_days = { month: t.month, days: "" };
+      else if (has && t.shown !== "") out.truck_days = { month: t.month, clear: true };   // emptied: the timetable's own count again
+    }
+    else if (text) { if (text !== was) out.truck_days = { month: t.month, days: text }; }
     else if (t.none) { if (was !== "") out.truck_days = { month: t.month, days: "" }; }
     else if (has) out.truck_days = { month: t.month, clear: true };
   }
@@ -1068,9 +1075,18 @@ function pwTruckPick(p, month) {
   const to = pwGoHref({ to: "attendance", emp: p.id }, month);
   const a = ((p.cells || {}).days || {}).truck_auto || null;
   const said = a && !a.whole ? `หน้าเวลาทำงานนับวันเด็กรถให้: ${a.days.length ? pwTruckSay(a.days) : "ไม่มี"}${a.auto.length ? ` (อัตโนมัติ ${a.auto.length})` : ""}`
-    + " · ใส่ในช่องนี้ = ใช้ตามที่ใส่ทั้งหมด" : "";
+    + " · แก้ในช่องนี้ = ใช้ตามที่ใส่ทั้งหมด · ลบให้ว่าง = กลับไปนับอัตโนมัติ" : "";
   const link = to ? el("a", { class: "pw-go-a small", href: to.href, text: "หรือเปิด/ปิดในหน้าเวลาทำงาน →", onclick: () => pwRemember(month, p, to.href) }) : null;
   return said ? el("span", {}, el("small", { class: "muted", text: said }), " ", link) : link;
+}
+
+// what the วันออกรถ box is filled with: a month the timetable counts by itself (cells.days.truck_auto, not settled in the box) shows every
+// เด็กรถ day it counts, so a day added here keeps the others (the box saved is the whole list); else what was typed. { text, none, shown }
+function pwTruckFill(p, month) {
+  const r = (p && p.rule) || {}, a = (((p && p.cells) || {}).days || {}).truck_auto || null;
+  if (a && !a.whole) { const text = pwTruckSay(a.listed || a.days); return { text, none: false, shown: text }; }
+  const has = pwHasMonth(r.truck_days, month), text = has ? pwTruckSay(r.truck_days[month]) : "";
+  return { text, none: has && text === "", shown: null };
 }
 
 // กติกาคิดเงินของคนนี้: group, commission, baht per ซอง, เบี้ยขยัน, the second rate, the driver a เด็กรถ rides with, ปกส., หักสะสม (how
@@ -1083,7 +1099,7 @@ function pwRuleBox(p) {
   // งดเบี้ยขยัน of this month: drivers only, once schema_v99.sql is in
   const offOn = !!(month && pwHasV99(d) && PW_DRIVER_GROUPS.includes(r.pay_group || p.group || ""));
   const offHas = offOn && pwHasMonth(r.bonus_off, month);
-  const tdHas = truckOn && pwHasMonth(r.truck_days, month), tdSay = tdHas ? pwTruckSay(r.truck_days[month]) : "";
+  const fillT = truckOn ? pwTruckFill(p, month) : { text: "", none: false, shown: null };
   const people = ((pw_.data || {}).people || []).filter(Boolean);
   const drivers = people.filter((x) => x.id !== p.id && !pwGone(x) && (PW_ROUTE_GROUPS.includes(x.group) || x.position === "พนักงานขับรถสาย"))
     .sort((a, b) => String(a.code || "").localeCompare(String(b.code || "")));
@@ -1104,9 +1120,9 @@ function pwRuleBox(p) {
   const bonus = el("input", { name: "bonus", type: "checkbox" });
   bonus.checked = !!r.bonus;
   const none = el("input", { name: "truck_none", type: "checkbox" });
-  none.checked = tdHas && tdSay === "";
+  none.checked = fillT.none;
   const trucks = truckOn ? [el("label", { class: "pw-rule-f" }, el("span", { text: `วันออกรถ (${pwN(r.rate2)}) งวดนี้` }),
-    el("input", { name: "truck_days", type: "text", inputmode: "numeric", autocomplete: "off", value: tdSay, placeholder: "เช่น 2, 3, 4" }),
+    el("input", { name: "truck_days", type: "text", inputmode: "numeric", autocomplete: "off", value: fillT.text, placeholder: "เช่น 2, 3, 4" }),
     el("small", { class: "muted", text: `วันที่ในงวด ${pwDmy(d.start)} - ${pwDmy(d.end)} · คั่นด้วย , หรือใส่ 2-4` })),
     el("label", { class: "pw-rule-f pw-rule-c" }, none, el("span", { text: "ไม่มีวันออกรถ" })), pwTruckPick(p, month)] : [];
   const off = el("input", { name: "bonus_off", type: "checkbox" });
@@ -1133,7 +1149,7 @@ function pwRuleBox(p) {
     const f = form.elements;
     const body = pwRuleChanges(p.rule, { pay_group: f.pay_group.value, commission_pct: f.commission_pct.value, bag_rate: f.bag_rate.value, bonus: f.bonus.checked,
       rate2: f.rate2.value, rides_with: f.rides_with.value, sso: f.sso.value, savings_amount: f.savings_amount.value, savings_cap: f.savings_cap.value,
-      truck_days: truckOn ? { month, text: f.truck_days.value, none: f.truck_none.checked } : undefined,
+      truck_days: truckOn ? { month, text: f.truck_days.value, none: f.truck_none.checked, shown: fillT.shown } : undefined,
       bonus_off: offOn ? { month, off: f.bonus_off.checked, why: f.bonus_why.value } : undefined });
     if (!Object.keys(body).length) { fill(msg, "ไม่มีอะไรเปลี่ยน"); return; }
     save.disabled = true;

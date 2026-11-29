@@ -1255,17 +1255,18 @@ dialog.lndialog { max-width: 720px; width: calc(100vw - 32px); }
 .atfoot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .atmanual { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 .atbtns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-/* วันเด็กรถ on the timetable (owner, 29 Nov 2026): the suggestion under a day's status, and the card's line of what is open */
+/* วันเด็กรถ on the timetable (owner, 29 Nov 2026): a day's tag and why it was detected under its status, and the card's line */
 .attruckask { margin-top: 4px; line-height: 1.4; }
 .attruckline { margin: 2px 0 8px; }
 .attruckask .badge + .badge { margin-left: 4px; }
 /* the เด็กรถ switch on every day of a second-rate worker (owner, 29 Nov 2026: one system, an off switch for the detected days) */
-.atswitch { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 8px 2px 4px; border: 1px solid var(--line-strong); border-radius: 999px;
+.atswitch { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 8px 2px 4px; border: 1px solid var(--muted); border-radius: 999px;
   background: var(--surface); color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
 .atswitch:hover { background: var(--surface-2); }
 .atswitch:focus-visible { outline: none; box-shadow: var(--ring); }
-.atswitch:disabled { opacity: .55; cursor: wait; }
-.atswitch-track { position: relative; width: 28px; height: 16px; border-radius: 999px; background: var(--line-strong); transition: background .15s; flex: none; }
+/* while a switch is on its way: aria-disabled (it keeps the keyboard focus), not disabled */
+.atswitch[aria-disabled="true"], .atbtns .btn[aria-disabled="true"], .attruckline .btn[aria-disabled="true"] { opacity: .55; cursor: wait; }
+.atswitch-track { position: relative; width: 28px; height: 16px; border-radius: 999px; background: var(--muted); transition: background .15s; flex: none; }
 .atswitch-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-sm); transition: transform .15s; }
 .atswitch.on { border-color: var(--ok); color: var(--ok); font-weight: 600; }
 .atswitch.on .atswitch-track { background: var(--ok); }

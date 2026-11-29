@@ -1843,6 +1843,12 @@ def owner_truck_map(att: dict, marks: list[date], first: date, last: date) -> tu
     return good, bad, {d: min(worth[d], 1.0) for d in good}
 
 
+def unpaid_days(att: dict) -> set[date]:
+    """The days of his attendance month decided ไม่จ่าย: a truck date on one of them is paid nothing either way -- not a date to check
+    (review, 29 Nov 2026: a day confirmed as เด็กรถ, then decided ไม่จ่าย, kept the cell amber and the export blocked)."""
+    return {x["day"] for x in att.get("days") or [] if x.get("kind") == "unpaid"}
+
+
 def split_dated(dated: list[tuple], truck: dict) -> list[tuple]:
     """His counted dates with the truck-only part of each date taken out as kind "truck" (truck = {date: worth on the truck}); what is
     left of a date (the rest of a ควบกะ) stays as it was."""
@@ -1861,7 +1867,8 @@ def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], 
     """The days cell of someone with a second rate whose days no driver splits (owner, 29 Nov 2026: SB-FR034, SB-FR076, SB-FR080 ride
     with no one driver -- "ต้องแยกวันออกรถ (344)" stayed amber for ever). His truck-only dates (marks): split = {plant, truck}, truck =
     those of the dates that are counted days of his attendance month (a half day counts its half; a ควบกะ day one truck day, the rest of
-    it plant). A date that is no counted day is named and keeps the cell amber; one whose flag is not decided yet says it counts once it is.
+    it plant). A date that is no counted day is named and keeps the cell amber; one whose flag is not decided yet says it counts once it is;
+    one decided ไม่จ่าย is only said (nothing is paid that day at either rate).
     auto (truck_auto) = the timetable knows his days: marks are its เด็กรถ days -- detected by themselves, switched there -- and the month
     is always known (none detected, none switched = no truck day). The automatic days are named with where to change them; those the owner
     has not looked at yet are said (ยังไม่ได้ตรวจ) but never keep the cell amber: the money is the same (owner, 29 Nov 2026). Without auto,
@@ -1894,17 +1901,20 @@ def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], 
     if off:                                                   # found by the scans, switched off by the owner: said, so it is seen
         said += f" · ตรวจพบ {', '.join(dm(d) for d in off)} แต่เจ้าของปิดไว้ (ไม่ใช่วันเด็กรถ) — {AUTO_FIX}"
     waits = [d for d in bad if d in set(att.get("open") or [])]      # a flagged day not decided yet: it counts once it is (review, 29 Nov 2026)
-    lost = [d for d in bad if d not in waits]
+    nopay = [d for d in bad if d in unpaid_days(att)]               # decided ไม่จ่าย: nothing to pay at either rate, nothing to check
+    lost = [d for d in bad if d not in waits and d not in nopay]
     wrong = f"{', '.join(dm(d) for d in lost)} ไม่ใช่วันทำงานที่นับ — ไม่นับเป็นวันออกรถ ต้องตรวจ" if lost else ""
     wait = f"{', '.join(dm(d) for d in waits)} ยังไม่ได้ตัดสินวันนี้ในหน้าเวลาทำงาน — ตัดสินแล้วจึงนับเป็นวันออกรถ" if waits else ""
-    notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong, wait]
-    state = "carry" if bad and c["state"] == "ok" else c["state"]
+    unpaid = f"{', '.join(dm(d) for d in nopay)} ตัดสินไม่จ่าย — ไม่นับเป็นวันออกรถ" if nopay else ""
+    notes = [f"โรงงาน {num(split['plant'])} วัน · ออกรถ {num(truck)} วัน ({money(rate2)})", c["note"], said, wrong, wait, unpaid]
+    state = "carry" if (lost or waits) and c["state"] == "ok" else c["state"]
     # split_by: the rule form keeps its วันออกรถ box for a split it made itself -- a เด็กรถ whose driver gives no split this month
     # (route ended, early) lost the box once his dates were saved, a driver's split looking the same (review, 29 Nov 2026)
     out = {**cell(state, c["value"], c["text"], " · ".join(x for x in notes if x)), "split": split, "split_by": "owner"}
     if auto is not None:                                      # the box's hint on the pay page: what the timetable counts by itself
+        # listed: every เด็กรถ date of the month, counted or not yet -- what the box is filled with, so a day added there keeps the rest
         out["truck_auto"] = {"days": [x.isoformat() for x in good], "auto": [x.isoformat() for x in auto_days], "unchecked": [x.isoformat() for x in todo],
-                             "whole": bool(auto.get("whole"))}
+                             "listed": [x.isoformat() for x in marks], "whole": bool(auto.get("whole"))}
     return out
 
 

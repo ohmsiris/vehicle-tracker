@@ -399,7 +399,7 @@ def test_the_pay_page_counts_the_detected_days_by_themselves():
     c = days(out)
     assert (c["state"], c["split"]) == ("ok", {"plant": 29, "truck": 2})
     assert "ออกรถ 02/11, 03/11 (344) — ตรวจพบอัตโนมัติ 2 วัน (ยังไม่ได้ตรวจ) แก้ได้ที่หน้าเวลาทำงาน" in c["note"]
-    assert c["truck_auto"] == {"days": [D2, D3], "auto": [D2, D3], "unchecked": [D2, D3], "whole": False}
+    assert c["truck_auto"] == {"days": [D2, D3], "auto": [D2, D3], "unchecked": [D2, D3], "listed": [D2, D3], "whole": False}
     assert {"to": "attendance", "emp": "W1"} in one(out, "W1")["go"]["days"]
     assert "ต้องแยกวันออกรถ" not in c["note"] and "ยังไม่ได้เลือก" not in c["note"]
     # one checked on the timetable (ถูกแล้ว 02/11), 03/11 still automatic
@@ -478,8 +478,8 @@ def test_the_timetable_carries_each_second_rate_persons_truck_days(reads):
     out = {"ready": True, "month": MONTH, "people": [first, other], "totals": {"people": 2}}
     got = at.annotate(out, TODAY, True)
     t = got["people"][0]["truck"]
-    assert set(t) == {"rate2", "source", "driver", "days", "auto", "unchecked", "off", "not_counted", "undecided", "truck", "plant", "whole",
-                      "candidates", "open", "waiting"}
+    assert set(t) == {"rate2", "source", "driver", "days", "auto", "unchecked", "off", "not_counted", "undecided", "unpaid", "truck", "plant",
+                      "whole", "candidates", "open", "waiting"}
     assert (t["source"], t["days"], t["truck"], t["open"], t["unchecked"], t["rate2"]) == ("owner", [D2, D3, D4], 3, 2, [D3, D4], 344)
     assert set(t["candidates"][0]) == {"date", "in", "out", "minutes", "usual", "early", "short", "single", "state"}
     assert states(t) == ["checked", "auto", "auto"]
@@ -495,7 +495,7 @@ def test_who_cannot_switch_is_not_counted_open_and_the_box_settles_before_v101(r
     reads["has_plant"] = False                                                 # the box settled 2026-11 before schema_v101.sql
     got = at.annotate({"ready": True, "month": MONTH, "people": [lamin()], "totals": {}}, TODAY, True)
     t = got["people"][0]["truck"]
-    assert (t["open"], t["days"], t["whole"], states(t), got["truck_ready"], got["totals"]["truck_open"]) == (0, [D2], True, ["checked", "off", "off"], False, 0)
+    assert (t["open"], t["days"], t["whole"], states(t), got["truck_ready"], got["totals"]["truck_open"]) == (0, [D2], True, ["box", "off", "off"], False, 0)
 
 
 def test_only_saraburi_and_only_his_own_days(reads):
@@ -606,6 +606,7 @@ def test_every_day_has_one_switch_and_only_the_owner_gets_it(tmp_path):
     got = run("""
       var el = (tag, attrs, ...kids) => ({ tag, text: (attrs || {}).text || "", disabled: (attrs || {}).disabled || null, role: (attrs || {}).role || null,
                                           checked: (attrs || {})["aria-checked"] || null, title: (attrs || {}).title || null, cls: (attrs || {}).class || "",
+                                          busy: (attrs || {})["aria-disabled"] || null, tk: (attrs || {})["data-tk"] || null,
                                           kids: kids.flat().filter((k) => (k && typeof k === "object") || (typeof k === "string" && k.trim())) });
       const words = (n) => (typeof n === "string" ? [n] : n ? [n.text, ...n.kids.flatMap(words)].filter(Boolean) : []);
       const sw = (n) => { const s = n.kids.find((k) => k.role === "switch"); return s ? [s.checked, s.title, s.cls] : null; };
@@ -618,16 +619,21 @@ def test_every_day_has_one_switch_and_only_the_owner_gets_it(tmp_path):
                       added: atTruckControls(p, { date: "2026-11-11", flag: "manual", shifts: [], review: { decision: "approve" } }),
                       count: atTruckOpen(p), head: words(atTruckHead(p)),
                       tags: ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-10", "2026-11-11"].map((x) => words(atTruckChip(p, day(x)))) };
+      const keys = atTruckControls(p, day("2026-11-02")).kids.map((b) => [b.tk, b.busy, b.disabled]);
       at.truckBusy = true;
-      const busy = atTruckControls(p, day("2026-11-02")).kids.every((b) => b.disabled === true);
+      const busy = atTruckControls(p, day("2026-11-02")).kids.map((b) => [b.tk, b.busy, b.disabled]);
       at.truckBusy = false;
       const waits = words(atTruckChip({ ...p, truck: { ...p.truck, undecided: ["2026-11-03"] } }, day("2026-11-03", "short")));
       const boxed = words(atTruckChip({ ...p, truck: { ...p.truck, whole: true } }, day("2026-11-04")));
+      // a month the pay page's box settled: a detected day it lists is "ตามช่องวันออกรถ", not "อัตโนมัติ · ถูกแล้ว" (review, 29 Nov 2026)
+      const pBox = { ...p, truck: { ...p.truck, whole: true, auto: [], unchecked: [], open: 0,
+                                    candidates: p.truck.candidates.map((c) => ({ ...c, state: c.state === "off" ? "off" : "box" })) } };
+      const boxOn = { tag: words(atTruckChip(pBox, day("2026-11-02"))), sw: sw(atTruckControls(pBox, day("2026-11-02"))), state: atTruckDay(pBox, "2026-11-02").state };
       at.data = { truck_can_decide: false, truck_ready: true };
       const other = { buttons: atTruckControls(p, day("2026-11-02")), chip: words(atTruckChip(p, day("2026-11-10"))), auto: words(atTruckChip(p, day("2026-11-02"))),
                       count: atTruckOpen(p), head: words(atTruckHead(p)) };
       at.data = { truck_can_decide: true, truck_ready: false };
-      ({ owner, busy, waits, boxed, other, before: atTruckOpen(p) })""", {"t": BLOCK}, tmp_path)
+      ({ owner, keys, busy, waits, boxed, boxOn, other, before: atTruckOpen(p) })""", {"t": BLOCK}, tmp_path)
     o = got["owner"]
     assert o["auto"] == {"sw": ["true", "ตรวจพบอัตโนมัติ — เปิดอยู่ กดเพื่อปิด", "atswitch on"], "words": ["เด็กรถ", "ถูกแล้ว"]}
     assert o["checked"] == {"sw": ["true", "ตรวจพบอัตโนมัติ (ถูกแล้ว) — กดเพื่อปิด", "atswitch on"], "words": ["เด็กรถ"]}
@@ -640,7 +646,11 @@ def test_every_day_has_one_switch_and_only_the_owner_gets_it(tmp_path):
                          ["อัตโนมัติ · ถูกแล้ว", "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม."],
                          ["ปิดเอง", "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม."], [], []]
     assert o["head"][-2:] == ["เด็กรถอัตโนมัติถูกทั้งหมด (1)", "เอา 12/11 ออกจากวันเด็กรถ"]
-    assert got["busy"] is True
+    assert got["keys"] == [[f"sw|W1|{D2}", None, None], [f"ok|W1|{D2}", None, None]]
+    # while a switch is on its way: aria-disabled, not disabled -- the control keeps the keyboard focus (review, 29 Nov 2026)
+    assert got["busy"] == [[f"sw|W1|{D2}", "true", None], [f"ok|W1|{D2}", "true", None]]
+    assert got["boxOn"] == {"tag": ["ตามช่องวันออกรถ", "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม."],
+                            "sw": ["true", "ตามช่องวันออกรถในหน้าคำนวณเงินเดือน — กดเพื่อปิด", "atswitch on"], "state": "box"}
     assert got["waits"][-1] == "ยังไม่ได้ตัดสินวันนี้ — ยังไม่นับ (อนุมัติ = นับเต็มวันที่ 344)"
     assert got["boxed"][0] == "ปิด · ตามช่องวันออกรถ"
     x = got["other"]
@@ -660,5 +670,91 @@ def test_the_pay_pages_box_says_what_the_timetable_counts(tmp_path):
          box: words(pwTruckPick(p({ days: ["2026-11-02"], auto: [], unchecked: [], whole: true }), "2026-11")),
          old: words(pwTruckPick(p(null), "2026-11")), kk: pwTruckPick({ ...p(null), branch: "แก่งคอย" }, "2026-11") })""", {}, tmp_path)
     link = "หรือเปิด/ปิดในหน้าเวลาทำงาน →"
-    assert got == {"auto": ["หน้าเวลาทำงานนับวันเด็กรถให้: 2, 3 (อัตโนมัติ 1) · ใส่ในช่องนี้ = ใช้ตามที่ใส่ทั้งหมด", link],
-                   "none": ["หน้าเวลาทำงานนับวันเด็กรถให้: ไม่มี · ใส่ในช่องนี้ = ใช้ตามที่ใส่ทั้งหมด", link], "box": [link], "old": [link], "kk": None}
+    hint = " · แก้ในช่องนี้ = ใช้ตามที่ใส่ทั้งหมด · ลบให้ว่าง = กลับไปนับอัตโนมัติ"
+    assert got == {"auto": [f"หน้าเวลาทำงานนับวันเด็กรถให้: 2, 3 (อัตโนมัติ 1){hint}", link],
+                   "none": [f"หน้าเวลาทำงานนับวันเด็กรถให้: ไม่มี{hint}", link], "box": [link], "old": [link], "kk": None}
+
+
+# --------------------------------------------------------------------------------------------- review fixes (29 Nov 2026)
+def test_a_confirmed_day_later_decided_unpaid_is_said_and_never_blocks():
+    """Review, 29 Nov 2026: เด็กรถอัตโนมัติถูกทั้งหมด, then one of those days decided ไม่จ่าย -- the day is paid nothing at either rate,
+    so the cell stays final (it was "ไม่ใช่วันทำงานที่นับ ... ต้องตรวจ", amber, and the export blocked)."""
+    from app import payroll_money as pm
+    reviews = [decided("W1", N(11, 2), "unpaid"), decided("W1", N(11, 3), "approve")]
+    person_ = one(pw.build(rider([], reviews=reviews, truck_days={MONTH: [D2, D3]}), MONTH, TODAY), "W1")
+    c = person_["cells"]["days"]
+    assert (c["state"], c["split"]["truck"]) == ("ok", 1)
+    assert "02/11 ตัดสินไม่จ่าย — ไม่นับเป็นวันออกรถ" in c["note"] and "ต้องตรวจ" not in c["note"]
+    base = one(pw.build(rider([], truck_days={MONTH: [D2, D3]}), MONTH, TODAY), "W1")         # the same man, both days approved
+    assert pm.undone_people([person_]) == pm.undone_people([base])                               # nothing more is waiting
+    assert "ออกรถ" not in pm.undone_people([person_])[0]["why"]
+    # a typed date that is no day of his at all is still a date to check
+    c = days(pw.build(rider([], reviews=reviews, special={**RIDES, N(11, 12): None}, truck_days={MONTH: [D3, "2026-11-12"]}), MONTH, TODAY))
+    assert c["state"] == "carry" and "12/11 ไม่ใช่วันทำงานที่นับ — ไม่นับเป็นวันออกรถ ต้องตรวจ" in c["note"]
+    # the timetable says the same: unpaid, not "not counted" (no drop button for it)
+    p = person(LAMIN, [decided("W1", N(11, 2), "unpaid"), decided("W1", N(11, 3), "approve"), decided("W1", N(11, 4), "approve")])
+    t = at.block(p, {"rate2": 344, "truck_days": {MONTH: [D2, D3, D4]}}, MONTH)
+    assert (t["unpaid"], t["not_counted"], t["undecided"], t["truck"]) == ([D2], [], [], 2)
+
+
+def test_the_box_is_filled_with_every_day_the_timetable_counts():
+    """Review, 29 Nov 2026: the box showed truck_days only (checked and hand days) while saving it replaces the whole list -- 02/11
+    still waiting for its flag is in the list the box is filled with, though it is not counted yet."""
+    c = days(pw.build(rider([], reviews=[decided("W1", N(11, 3), "approve")]), MONTH, TODAY))
+    assert (c["truck_auto"]["days"], c["truck_auto"]["listed"]) == ([D3], [D2, D3])
+
+
+def test_a_switch_answers_with_the_days_half_day_suggestions(fake):
+    """Review, 29 Nov 2026: a เด็กรถ day takes no "half a day" suggestion; a detected single scan switched off takes it again -- the
+    page learns it from the answer, so "ใช้ตามข้อเสนอทั้งหมด (N)" counts what the server applies."""
+    fake["person"] = lambda: person({N(11, 2): ("05:10",), N(11, 9): ("07:50",), N(11, 16): None, N(11, 8): None, N(11, 10): None, N(11, 3): None})
+    got = at.person_block(ME, MONTH, TODAY)
+    assert (got["suggest"][D2], got["suggest"]["2026-11-09"]) == (None, "half")
+    got = at.answer(ME, {"month": MONTH, "date": D2, "truck": False}, TODAY)
+    assert got["suggest"][D2] == "half" and got["truck"]["days"] == []
+    got = at.answer(ME, {"month": MONTH, "date": D2, "truck": True}, TODAY)
+    assert got["suggest"][D2] is None and got["suggest"]["2026-11-09"] == "half"
+    assert at.suggestions({"days": [{"date": D2, "suggest": "half"}]}, None) == {D2: "half"}
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_page_counts_a_day_once_and_takes_the_servers_answer(tmp_path):
+    got = run("""
+      at.data = { truck_can_decide: true, truck_ready: true, truck_closed: false };
+      const t = { source: "owner", open: 2, unchecked: ["2026-11-02", "2026-11-03"] };
+      const p = (review) => ({ truck: t, days: [{ date: "2026-11-02", flag: "short", review }, { date: "2026-11-03", flag: "ok", review: null }] });
+      const extra = [atTruckExtra(p(null)), atTruckExtra(p({ decision: "approve" })), atTruckOpen(p(null))];
+      const q = { truck: t, days: [{ date: "2026-11-02", suggest: "half" }, { date: "2026-11-09", suggest: "half" }, { date: "2026-11-03", suggest: null }] };
+      atTruckTake(q, { truck: { days: ["2026-11-02"] }, suggest: { "2026-11-02": null, "2026-11-03": "half" } });
+      const took = [q.truck.days, q.days.map((d) => d.suggest)];
+      atTruckTake(q, { truck: null });
+      const gone = "truck" in q;
+      at.data = { truck_can_decide: false, truck_ready: true };
+      const other = atTruckExtra(p(null));
+      ({ extra, took, gone, other,
+         long: atTruckWhy({ in: "04:29", out: "17:56", minutes: 807, early: 202, short: 0 }, 720),
+         plain: atTruckWhy({ in: "04:29", out: "17:56", minutes: 807, early: 202, short: 0 }),
+         unpaid: atTruckLine({ ...DATA.t, unchecked: [], unpaid: ["2026-11-05"] }) })""", {"t": BLOCK}, tmp_path)
+    assert got["extra"] == [1, 2, 2]               # 02/11 is ค้าง as a flagged day already: counted once
+    assert got["took"] == [[D2], [None, "half", "half"]] and got["gone"] is False and got["other"] == 0
+    assert got["long"] == "เข้า 04:29 ออก 17:56 · เข้าเร็วกว่าปกติ 3:22 ชม. · ทำ 13:27 ชม. ไม่ขาดกะ (อาจไม่ใช่วันเด็กรถ)"
+    assert got["plain"] == "เข้า 04:29 ออก 17:56 · เข้าเร็วกว่าปกติ 3:22 ชม."
+    assert got["unpaid"] == "วันเด็กรถ (344): 02/11, 03/11, 10/11 · 05/11 ตัดสินไม่จ่าย (ไม่นับเป็นวันเด็กรถ)"
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_pay_pages_box_sends_only_what_was_changed_in_it(tmp_path):
+    got = run("""
+      const r = { truck_days: { "2026-11": ["2026-11-02"] } }, none = {}, old = { truck_days: { "2026-11": [] } };
+      const ch = (rule, text, nn, shown) => pwRuleChanges(rule, { truck_days: { month: "2026-11", text, none: nn, shown } });
+      const p = (rule, a) => ({ rule, cells: { days: a ? { truck_auto: a } : {} } });
+      ({ same: ch(r, "2, 3, 4", false, "2, 3, 4"), added: ch(r, "2, 3, 4, 5", false, "2, 3, 4"), emptied: ch(r, "", false, "2, 3, 4"),
+         noneTicked: ch(none, "", true, ""), legacy: ch(old, "", false, ""), notStored: ch(none, "", false, "2, 3"),
+         typedMonth: ch(r, "2", false, null),
+         fillAuto: pwTruckFill(p(old, { days: ["2026-11-03"], listed: ["2026-11-02", "2026-11-03"], auto: ["2026-11-03"], unchecked: [], whole: false }), "2026-11"),
+         fillBox: pwTruckFill(p(old, { days: [], listed: [], auto: [], unchecked: [], whole: true }), "2026-11"),
+         fillTyped: pwTruckFill(p({ truck_days: { "2026-11": ["2026-11-05"] } }, null), "2026-11") })""", {}, tmp_path)
+    assert got == {"same": {}, "added": {"truck_days": {"month": MONTH, "days": "2, 3, 4, 5"}}, "emptied": {"truck_days": {"month": MONTH, "clear": True}},
+                   "noneTicked": {"truck_days": {"month": MONTH, "days": ""}}, "legacy": {}, "notStored": {}, "typedMonth": {},
+                   "fillAuto": {"text": "2, 3", "none": False, "shown": "2, 3"}, "fillBox": {"text": "", "none": True, "shown": None},
+                   "fillTyped": {"text": "5", "none": False, "shown": None}}

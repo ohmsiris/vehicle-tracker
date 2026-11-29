@@ -201,9 +201,9 @@ def _missing_column(exc: Exception) -> bool:
 
 
 def box_plant(eid: str, t: dict) -> Optional[dict]:
-    """The timetable's answers (employee_pay_rules.truck_plant, schema_v101.sql, app/attendance_truck.py) after the box set or forgot a
-    month: the dates typed in the box are the whole month's (its "box" mark: every other day is a plant day, so the timetable's
-    suggestions are answered); forgotten, only the mark goes -- the timetable's own ไม่ใช่ answers stay (review, 29 Nov 2026).
+    """The timetable's switches (employee_pay_rules.truck_plant, schema_v101.sql, app/attendance_truck.py) after the box set or forgot a
+    month: the dates typed in the box are the whole month's (its "box" mark: every other day is a plant day, the days the timetable
+    detects included); forgotten, only the mark goes -- the detected days switched off there stay off (review, 29 Nov 2026).
     None = nothing to write, or no column yet."""
     from app import attendance_truck, supabase
     try:

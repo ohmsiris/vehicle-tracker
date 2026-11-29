@@ -31,7 +31,9 @@ at the second rate all the same, and never a blocker on the pay page (its note s
   on   the date into "yes", out of "no" (a detected day switched back on is then checked, not รอตรวจ again);
   off  the date out of "yes"; into "no" only when it is detected (a day he only switched on goes back to nothing stored);
   ถูกแล้ว / confirm  the detected days still รอตรวจ into "yes" (one date, or all of his) -- never the attendance flag's own decision.
-truck_days[month] is dropped when "yes" is empty outside the box, so the pay page's box shows only what was typed or switched on.
+truck_days[month] is dropped when "yes" is empty outside the box (the pay page fills its box with the whole effective list, not
+truck_days, while the month is automatic). A เด็กรถ date whose day was decided ไม่จ่าย is paid nothing at either rate: said, never a
+date to check (review, 29 Nov 2026: a confirmed day later decided ไม่จ่าย blocked the export).
 Saving: the owner only, like the pay rule (PUT /api/payroll/truck-day/<employee id>, app/main.py); any pay month can be changed (nothing locks); the
 write is made only on the rule as it was read (its updated_at), so two quick taps never lose one.
 """
@@ -199,8 +201,8 @@ def span_of(month: str, emp: Optional[dict]) -> tuple[date, date]:
 def block(person: dict, rule: dict, month: str, driver: Optional[dict] = None, span: Optional[tuple[date, date]] = None) -> dict:
     """What the timetable shows of one second-rate person for the month (pure): {rate2, source driver|owner, driver, days [เด็กรถ dates],
     auto [detected, on], unchecked [auto, รอตรวจ], off [detected, off], not_counted [his dates that are no counted day], undecided [his
-    dates whose flag is not decided yet: they count once it is], truck, plant, whole, candidates [+ state auto|checked|off], open (=
-    unchecked), waiting}."""
+    dates whose flag is not decided yet: they count once it is], unpaid [his dates decided ไม่จ่าย: nothing to check], truck, plant,
+    whole, candidates [+ state auto|checked|box|off], open (= unchecked), waiting}."""
     first, last = span or attendance.month_range(month)
     att = payroll.count_attendance(person, first, last) or {"total": 0.0, "days": [], "open": []}
     rate2 = payroll._f(rule.get("rate2"))
@@ -208,17 +210,20 @@ def block(person: dict, rule: dict, month: str, driver: Optional[dict] = None, s
         dated = payroll.truck_dates(att, driver, first, last)
         truck = round(sum(w for _d, w in dated), 2)
         return {"rate2": rate2, "source": "driver", "driver": driver.get("who") or "", "days": [d.isoformat() for d, _w in dated], "auto": [],
-                "unchecked": [], "off": [], "not_counted": [], "undecided": [], "truck": truck, "plant": round(att["total"] - truck, 2), "whole": False,
+                "unchecked": [], "off": [], "not_counted": [], "undecided": [], "unpaid": [], "truck": truck, "plant": round(att["total"] - truck, 2), "whole": False,
                 "candidates": [], "open": 0, "waiting": len(att["open"])}
     cands = candidates(person, (first, last))
     eff = effective([c["date"] for c in cands], rule, month)
     on, todo = set(eff["days"]), set(eff["unchecked"])
     good, bad, by_day = payroll.owner_truck_map(att, [date.fromisoformat(x) for x in eff["days"]], first, last)
-    waits = set(att["open"])
+    waits, nopay = set(att["open"]), payroll.unpaid_days(att)
     truck = round(sum(by_day.values()), 2)
-    cands = [{**c, "state": "off" if c["date"] not in on else "auto" if c["date"] in todo else "checked"} for c in cands]
+    # state: off (not a เด็กรถ day), box (on because the pay page's box lists it: the box is the whole list), auto (on by itself, รอตรวจ),
+    # checked (ถูกแล้ว, or switched back on)
+    cands = [{**c, "state": "off" if c["date"] not in on else "box" if eff["whole"] else "auto" if c["date"] in todo else "checked"} for c in cands]
     return {"rate2": rate2, "source": "owner", "driver": "", "days": eff["days"], "auto": eff["auto"], "unchecked": eff["unchecked"], "off": eff["off"],
-            "not_counted": [d.isoformat() for d in bad if d not in waits], "undecided": [d.isoformat() for d in bad if d in waits],
+            "not_counted": [d.isoformat() for d in bad if d not in waits and d not in nopay], "undecided": [d.isoformat() for d in bad if d in waits],
+            "unpaid": [d.isoformat() for d in bad if d in nopay],
             "truck": truck, "plant": round(att["total"] - truck, 2), "whole": eff["whole"], "candidates": cands, "open": len(eff["unchecked"]),
             "waiting": len(att["open"])}
 
@@ -227,6 +232,14 @@ def held_dates(t: dict) -> set[str]:
     """The days of a block that must not take the timetable's bulk "half a day" suggestion: its เด็กรถ days (a whole day at the second
     rate) -- a detected day switched off is a plant day like any other."""
     return set(t["days"])
+
+
+def suggestions(person: dict, t: Optional[dict]) -> dict:
+    """{date: the day's "half a day" suggestion or None} of one person after his เด็กรถ days took theirs away (as annotate does): sent
+    with a switch's answer, so the page's "ใช้ตามข้อเสนอทั้งหมด (N)" counts what the server would apply (review, 29 Nov 2026: a day
+    switched on kept its suggestion on the page, a detected one switched off got one the page never showed)."""
+    held = held_dates(t) if t else set()
+    return {d["date"]: (None if d["date"] in held else d.get("suggest")) for d in person.get("days") or []}
 
 
 # --------------------------------------------------------------------------------------------- reading
@@ -349,7 +362,7 @@ def _uuid(employee_id: Any) -> str:
 
 def person_block(employee_id: str, month: str, today: date) -> dict:
     """GET /api/attendance/truck/<employee id>?month=: one person's truck block as it is now -- the timetable asks for it after a flag of
-    his is decided (his เด็กรถ / plant split follows the decision), instead of reading the whole month again. {employee_id, truck | None}."""
+    his is decided (his เด็กรถ / plant split follows the decision), instead of reading the whole month again. {employee_id, truck | None, suggest}."""
     eid = _uuid(employee_id)
     try:
         month = payroll.parse_month(month)
@@ -362,7 +375,8 @@ def person_block(employee_id: str, month: str, today: date) -> dict:
         return {"employee_id": eid, "truck": None}
     rule = rule if has_plant else box_only(rule)
     driver = _drivers([rule], month, today).get(rule.get("rides_with")) if rule.get("rides_with") else None
-    return {"employee_id": eid, "truck": block(person, rule, month, driver, span_of(month, emp))}
+    t = block(person, rule, month, driver, span_of(month, emp))
+    return {"employee_id": eid, "truck": t, "suggest": suggestions(person, t)}
 
 
 # --------------------------------------------------------------------------------------------- the owner's switch
@@ -426,7 +440,8 @@ def apply(rule: dict, values: dict, detected) -> dict:
 
 def answer(employee_id: str, data: Any, today: date) -> dict:
     """PUT /api/payroll/truck-day/<employee id>: the owner's switch on one day (on / off / ถูกแล้ว), or "confirm": all his automatic days
-    are right -> the person's truck block as it is now. The attendance flag of the day is never decided here."""
+    are right -> {employee_id, truck: the person's block as it is now, suggest: his days' "half a day" suggestions now (suggestions)}.
+    The attendance flag of the day is never decided here."""
     eid = _uuid(employee_id)
     values = clean(data)
     month = values["month"]
@@ -459,4 +474,5 @@ def answer(employee_id: str, data: Any, today: date) -> dict:
             break
     else:
         raise TruckConflict("วันเด็กรถของคนนี้ถูกแก้พร้อมกันจากที่อื่น — โหลดหน้าใหม่แล้วลองอีกครั้ง")
-    return {"employee_id": eid, "truck": block(person, new, month, None, span_of(month, emp))}
+    t = block(person, new, month, None, span_of(month, emp))
+    return {"employee_id": eid, "truck": t, "suggest": suggestions(person, t)}

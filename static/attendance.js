@@ -9,7 +9,8 @@
 // employees.js are used at call time.
 
 const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo: null,   // solo: the filters before a one-person visit (#attendance/<month>/emp=<id>)
-  keep: new Set(), truckBusy: false };            // keep: cards switched (วันเด็กรถ) since the filters last changed -- they stay in view; truckBusy: a switch on its way
+  keep: new Set(), truckBusy: false,              // keep: cards switched (วันเด็กรถ) since the filters last changed -- they stay in view; truckBusy: a switch on its way
+  truckChain: Promise.resolve() };                // the truck reads and writes, one after another (atTruckQueue)
 
 const AT_DECISIONS = [["approve", "อนุมัติ"], ["half", "ครึ่งวัน"], ["full_penalty", "เต็ม + ใบเตือน + หักเงิน"], ["unpaid", "ไม่จ่าย"]];
 const AT_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
@@ -29,13 +30,22 @@ const atDM = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 // the automatic days this viewer can check (counted, badged and kept in the default view only then: someone who cannot switch them, or
 // before schema_v101.sql, sees them as "รอเจ้าของตรวจ")
 const atTruckOpen = (p) => (p && p.truck && atTruckEditable(p) ? p.truck.open || 0 : 0);
-// why a day was taken as a ride: "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม."
-function atTruckWhy(c) {
-  return [`เข้า ${c.in}${c.out ? ` ออก ${c.out}` : " (สแกนขาเดียว)"}`, c.early ? `เข้าเร็วกว่าปกติ ${atHM(c.early)} ชม.` : "",
-    c.short ? `ขาดกะ ${atHM(c.short)} ชม.` : ""].filter(Boolean).join(" · ");
+// of those, the days not already ค้าง as a flagged day nobody decided: a day is counted once among ค้างตัดสิน, however many things it
+// waits for (review, 29 Nov 2026: an early ride is usually a short day too, and one row read "ค้าง 2")
+function atTruckExtra(p) {
+  if (!atTruckOpen(p)) return 0;
+  const open = new Set((p.days || []).filter((d) => atIsFlag(d) && !d.review).map((d) => d.date));
+  return (p.truck.unchecked || []).filter((x) => !open.has(x)).length;
 }
-// one day of a second-rate person: { on: a เด็กรถ day, cand: the detected day or null, state: auto | checked | off | hand (on by the
-// owner's switch alone) | "" }
+// why a day was taken as a ride: "เข้า 05:36 ออก 13:56 · เข้าเร็วกว่าปกติ 2:07 ชม. · ขาดกะ 3:40 ชม."; an early start that still worked his
+// whole shift says so (review, 29 Nov 2026: แทะมิน 25/11 04:29 - 17:56 and เชน 02/11 04:48 - 19:43 were taken by themselves)
+function atTruckWhy(c, expected) {
+  const long = c.minutes && !c.short && expected && c.minutes >= expected ? `ทำ ${atHM(c.minutes)} ชม. ไม่ขาดกะ (อาจไม่ใช่วันเด็กรถ)` : "";
+  return [`เข้า ${c.in}${c.out ? ` ออก ${c.out}` : " (สแกนขาเดียว)"}`, c.early ? `เข้าเร็วกว่าปกติ ${atHM(c.early)} ชม.` : "",
+    c.short ? `ขาดกะ ${atHM(c.short)} ชม.` : "", long].filter(Boolean).join(" · ");
+}
+// one day of a second-rate person: { on: a เด็กรถ day, cand: the detected day or null, state: auto | checked | box (on: the pay page's
+// box lists it) | off | hand (on by the owner's switch alone) | "" }
 function atTruckDay(p, date) {
   const t = p && p.truck;
   if (!t) return { on: false, cand: null, state: "" };
@@ -55,7 +65,8 @@ function atTruckLine(t, mine = true) {
   const box = t.whole ? " · ตามช่องวันออกรถในหน้าคำนวณเงินเดือน (ที่ใส่ไว้คือทั้งหมด)" : "";
   // his dates that do not count (yet): said whatever else there is
   const also = (t.undecided && t.undecided.length ? ` · ${t.undecided.map(atDM).join(", ")} ยังไม่ได้ตัดสินวันนี้ (อนุมัติ = นับเต็มวันที่ ${rate})` : "")
-    + (t.not_counted && t.not_counted.length ? ` · ${t.not_counted.map(atDM).join(", ")} ไม่ใช่วันทำงานที่นับ ต้องตรวจ` : "");
+    + (t.not_counted && t.not_counted.length ? ` · ${t.not_counted.map(atDM).join(", ")} ไม่ใช่วันทำงานที่นับ ต้องตรวจ` : "")
+    + (t.unpaid && t.unpaid.length ? ` · ${t.unpaid.map(atDM).join(", ")} ตัดสินไม่จ่าย (ไม่นับเป็นวันเด็กรถ)` : "");
   return `วันเด็กรถ (${rate}): ${t.days.length ? t.days.map(atDM).join(", ") : "ไม่มี"}${todo}${box}${also}`;
 }
 
@@ -153,13 +164,14 @@ function atVisiblePeople() {
 
 function renderAttendance() {
   const d = at.data, t = d.totals;
+  // an automatic เด็กรถ day not checked yet is ต้องตัดสิน too (owner, 29 Nov 2026: "so im aware") -- already paid at the second rate;
+  // a day that is also a flagged day nobody decided is counted once
+  const tn = d.people.reduce((s, p) => s + atTruckOpen(p), 0), open = t.open + d.people.reduce((s, p) => s + atTruckExtra(p), 0);
   $("atKpis").replaceChildren(
     kpi("คนที่มีเวลาทำงาน", String(t.people), [`${t.days} วันทำงาน`]),
     kpi("สแกนขาเดียว", String(t.single), "วันที่สแกนไม่ครบคู่เข้า–ออก", t.single ? "warn" : ""),
     kpi("ทำงานไม่ครบเวลา", String(t.short), "ฝ่ายผลิต: สระบุรี < 11:50 ชม. · แก่งคอย < 8:50 ชม.", t.short ? "warn" : ""),
-    // an automatic เด็กรถ day not checked yet is ต้องตัดสิน too (owner, 29 Nov 2026: "so im aware") -- already paid at the second rate
-    kpi("ค้างตัดสิน", String(t.open + (t.truck_open || 0)), t.open + (t.truck_open || 0)
-      ? (t.truck_open ? `ต้องให้คุณตัดสิน — รวมเด็กรถอัตโนมัติรอตรวจ ${t.truck_open} วัน` : "ต้องให้คุณตัดสิน") : "ครบแล้ว", t.open + (t.truck_open || 0) ? "bad" : "ok"),
+    kpi("ค้างตัดสิน", String(open), open ? (tn ? `ต้องให้คุณตัดสิน — รวมเด็กรถอัตโนมัติรอตรวจ ${tn} วัน` : "ต้องให้คุณตัดสิน") : "ครบแล้ว", open ? "bad" : "ok"),
     kpi("ตัดสินแล้ว", String(t.decided), "วันที่ติดธง"));
   if (t.ot_minutes) $("atKpis").append(kpi("โอที (แก่งคอย)", `${atHM(t.ot_minutes)} ชม.`, "ส่วนที่ทำเกินกะ 9 ชม."));
   if (d.truck_error) $("atKpis").append(kpi("วันเด็กรถ", "—", d.truck_error, "bad"));
@@ -180,15 +192,15 @@ function renderAttendance() {
 
 function atCard(p) {
   const open = at.open.has(p.employee_id), c = p.counts;
-  const head = el("button", { class: "athead", type: "button", "aria-expanded": String(open), onclick: () => { open ? at.open.delete(p.employee_id) : at.open.add(p.employee_id); renderAttendance(); } },
+  const head = el("button", { class: "athead", type: "button", "aria-expanded": String(open), "data-tk": `head|${p.employee_id}`, onclick: () => { open ? at.open.delete(p.employee_id) : at.open.add(p.employee_id); renderAttendance(); } },
     el("span", { class: "atwho" }, el("strong", { text: p.name }), el("span", { class: "muted small", text: ` ${p.code} · ${p.position || "—"} · ${p.branch || "—"}` })),
     el("span", { class: "atchips" },
       c.single ? el("span", { class: "badge warn", text: `สแกนขาเดียว ${c.single}` }) : null,
       c.short > (c.minor || 0) ? el("span", { class: "badge warn", text: `ไม่ครบเวลา ${c.short - (c.minor || 0)}` }) : null,
       c.minor ? el("span", { class: "badge", title: `ขาดไม่เกิน 20 นาที`, text: `ขาดนิดหน่อย ${c.minor}` }) : null,
       c.double ? el("span", { class: "badge", title: "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า", text: `ควบกะ ${c.double}` }) : null,
-      c.open + atTruckOpen(p) ? el("span", { class: "badge urgent", title: atTruckOpen(p) ? `รวมเด็กรถอัตโนมัติรอตรวจ ${atTruckOpen(p)} วัน` : null,
-        text: `ค้าง ${c.open + atTruckOpen(p)}` }) : (c.decided ? el("span", { class: "badge ok", text: "ตัดสินครบ" }) : null),
+      c.open + atTruckExtra(p) ? el("span", { class: "badge urgent", title: atTruckOpen(p) ? `รวมเด็กรถอัตโนมัติรอตรวจ ${atTruckOpen(p)} วัน` : null,
+        text: `ค้าง ${c.open + atTruckExtra(p)}` }) : (c.decided ? el("span", { class: "badge ok", text: "ตัดสินครบ" }) : null),
       c.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(c.ot_minutes)} ชม.` }) : null,
       p.truck ? el("span", { class: "badge", title: `วันเด็กรถคิด ${atNum(p.truck.rate2)} บาท (นับตามที่ตัดสินแล้ว เหมือนหน้าคำนวณเงินเดือน)`, text: atTruckSplit(p.truck) }) : null,
       atTruckOpen(p) ? el("span", { class: "badge warn", text: `เด็กรถอัตโนมัติ ${atTruckOpen(p)} วัน รอตรวจ` }) : null,
@@ -249,10 +261,10 @@ function atTruckHead(p) {
   const t = p.truck, d = at.data || {}, mine = atTruckEditable(p);
   const why = t.source === "owner" && d.truck_can_decide && !d.truck_ready ? " · ยังเปิด/ปิดไม่ได้ — ต้องรัน schema_v101.sql ก่อน" : "";
   const todo = mine ? (t.unchecked || []).length : 0;
-  const all = todo ? el("button", { class: "btn small", type: "button", disabled: at.truckBusy || null, onclick: () => atTruckAnswer(p, { confirm: true }),
+  const all = todo ? el("button", { class: "btn small", type: "button", ...atTruckBusy(`all|${p.employee_id}`), onclick: () => atTruckAnswer(p, { confirm: true }),
     title: "ทุกวันที่ตรวจพบอัตโนมัติของคนนี้ถูกแล้ว — ยังเปิดอยู่ตามเดิม (ไม่ได้ตัดสินธงของวันนั้น)", text: `เด็กรถอัตโนมัติถูกทั้งหมด (${todo})` }) : null;
   // a date of his that is no counted day (its day was taken away): it has no row of its own, so it is switched off here
-  const drop = mine ? (t.not_counted || []).map((x) => el("button", { class: "btn small", type: "button", disabled: at.truckBusy || null,
+  const drop = mine ? (t.not_counted || []).map((x) => el("button", { class: "btn small", type: "button", ...atTruckBusy(`drop|${p.employee_id}|${x}`),
     onclick: () => atTruckAnswer(p, { date: x, truck: false }), text: `เอา ${atDM(x)} ออกจากวันเด็กรถ` })) : [];
   const btns = [all, ...drop].filter(Boolean);
   return el("p", { class: `small attruckline${todo ? " warn-text" : " muted"}` }, atTruckLine(t, mine) + why, ...btns.flatMap((b) => [" ", b]));
@@ -265,21 +277,29 @@ function atTruckChip(p, d) {
   const on = !mine && x.on ? el("span", { class: "badge ok", title: x.state === "hand" ? "เจ้าของเลือกเอง" : "ตรวจพบอัตโนมัติ", text: `เด็กรถ ${rate}` }) : null;
   const tag = x.state === "auto" ? el("span", { class: "badge warn", title: `ตรวจพบจากเวลาสแกน — นับเป็นวันเด็กรถ (${rate}) แล้ว รอตรวจ`, text: "อัตโนมัติ" })
     : x.state === "checked" ? el("span", { class: "badge ok", title: "ตรวจพบอัตโนมัติ และตรวจแล้ว", text: "อัตโนมัติ · ถูกแล้ว" })
+    : x.state === "box" ? el("span", { class: "badge ok", title: "ใส่ไว้ในช่องวันออกรถของหน้าคำนวณเงินเดือน (ที่ใส่ไว้คือทั้งหมด)", text: "ตามช่องวันออกรถ" })
     : x.state === "off" ? el("span", { class: "badge", title: "ตรวจพบอัตโนมัติ แต่ไม่นับเป็นวันเด็กรถ", text: t.whole ? "ปิด · ตามช่องวันออกรถ" : "ปิดเอง" })
     : null;
   const wait = x.on && (t.undecided || []).includes(d.date)
     ? el("div", { class: "small warn-text", text: `ยังไม่ได้ตัดสินวันนี้ — ยังไม่นับ (อนุมัติ = นับเต็มวันที่ ${rate})` }) : null;
   if (!on && !tag && !wait) return null;
-  return el("div", { class: "small attruckask" }, on, tag, x.cand ? el("div", { class: "muted", text: atTruckWhy(x.cand) }) : null, wait);
+  return el("div", { class: "small attruckask" }, on, tag, x.cand ? el("div", { class: "muted", text: atTruckWhy(x.cand, p.expected) }) : null, wait);
 }
 
 // the เด็กรถ switch: one per day, on = paid at the second rate that day (a day with no scans or ไม่จ่าย gets none unless it is on)
 function atTruckSwitch(p, d, x) {
   const title = x.state === "auto" ? "ตรวจพบอัตโนมัติ — เปิดอยู่ กดเพื่อปิด" : x.state === "checked" ? "ตรวจพบอัตโนมัติ (ถูกแล้ว) — กดเพื่อปิด"
+    : x.state === "box" ? "ตามช่องวันออกรถในหน้าคำนวณเงินเดือน — กดเพื่อปิด"
     : x.state === "off" ? "ตรวจพบอัตโนมัติ แต่ปิดอยู่ — กดเพื่อเปิด" : x.on ? "เลือกเอง — กดเพื่อปิด" : "กดเพื่อนับวันนี้เป็นวันเด็กรถ";
   return el("button", { class: `atswitch${x.on ? " on" : ""}`, type: "button", role: "switch", "aria-checked": x.on ? "true" : "false",
-    "aria-label": `เด็กรถ ${atDM(d.date)}`, title, disabled: at.truckBusy || null, onclick: () => atTruckAnswer(p, { date: d.date, truck: !x.on }) },
+    "aria-label": `เด็กรถ ${atDM(d.date)}`, title, ...atTruckBusy(`sw|${p.employee_id}|${d.date}`), onclick: () => atTruckAnswer(p, { date: d.date, truck: !x.on }) },
     el("span", { class: "atswitch-track", "aria-hidden": "true" }), el("span", { text: "เด็กรถ" }));
+}
+
+// a truck control's key (the keyboard focus comes back to it once the page is drawn again, atRefocus) and, while a switch is on its
+// way, aria-disabled rather than disabled: a disabled button loses the focus (review, 29 Nov 2026) -- a tap then is ignored (atTruckAnswer)
+function atTruckBusy(key) {
+  return { "data-tk": key, "aria-disabled": at.truckBusy ? "true" : null };
 }
 
 function atTruckControls(p, d) {
@@ -287,7 +307,7 @@ function atTruckControls(p, d) {
   const x = atTruckDay(p, d.date);
   if (!x.on && !x.cand && !(d.shifts.length && !(d.review && d.review.decision === "unpaid"))) return null;
   // ถูกแล้ว: an automatic day stays on and is no longer รอตรวจ -- the day's own flag (อนุมัติ / ครึ่งวัน ...) is not decided by it
-  const ok = x.state === "auto" ? el("button", { class: "btn small", type: "button", disabled: at.truckBusy || null,
+  const ok = x.state === "auto" ? el("button", { class: "btn small", type: "button", ...atTruckBusy(`ok|${p.employee_id}|${d.date}`),
     title: "เด็กรถวันนี้ถูกแล้ว — ยังเปิดอยู่ (ธงของวันนี้ยังต้องตัดสินแยก)", onclick: () => atTruckAnswer(p, { date: d.date, truck: true }), text: "ถูกแล้ว" }) : null;
   return el("div", { class: "atbtns" }, atTruckSwitch(p, d, x), ok);
 }
@@ -300,28 +320,61 @@ async function atTruckAnswer(p, body) {
     const left = (p.truck.unchecked || []).map(atDM).join(", ");
     if (!confirm(`${p.name}: เด็กรถอัตโนมัติ ${(p.truck.unchecked || []).length} วัน (${left}) ถูกทั้งหมด?`)) return;
   }
+  const key = atFocusKey();
   showErr("atError", "");
   at.truckBusy = true;
   at.keep.add(p.employee_id);
   renderAttendance();
+  atRefocus(key);
   try {
-    const r = await api(`/api/payroll/truck-day/${p.employee_id}`, { method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ month: at.data.month, ...body }) });
-    p.truck = r.truck;
+    const r = await atTruckQueue(() => api(`/api/payroll/truck-day/${p.employee_id}`, { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ month: at.data.month, ...body }) }));
+    atTruckTake(p, r);
   } catch (err) {
     if (err.status === 423) showHrLock(); else showErr("atError", err.message);
   } finally {
     at.truckBusy = false;
     atTally();
     renderAttendance();
+    atRefocus(key);
+  }
+}
+
+// one truck read or write at a time, in the order asked: a decision's read-again (atTruckRefresh) waits for a switch still on its way,
+// so the answer taken last is always the newest (review, 29 Nov 2026: a switch's late answer drew the block from before a decision)
+function atTruckQueue(fn) {
+  const run = at.truckChain.then(fn, fn);
+  at.truckChain = run.then(() => {}, () => {});
+  return run;
+}
+
+// a server answer about one person (a switch, or his block read again): his block, and his days' "half a day" suggestions as the
+// server has them now -- a เด็กรถ day takes none, a detected day switched off may take one again (app/attendance_truck.py suggestions)
+function atTruckTake(p, r) {
+  if (r.truck) p.truck = r.truck; else delete p.truck;
+  const s = r.suggest;
+  if (s && typeof s === "object") for (const d of p.days || []) if (Object.prototype.hasOwnProperty.call(s, d.date)) d.suggest = s[d.date];
+}
+
+// the truck control that had the keyboard focus, found again once the cards are drawn anew: the same control, else that day's switch
+// (a ถูกแล้ว that is gone), else his card's head
+function atFocusKey() {
+  const a = typeof document !== "undefined" ? document.activeElement : null;
+  return (a && a.dataset && a.dataset.tk) || "";
+}
+function atRefocus(key) {
+  if (!key || typeof document === "undefined") return;
+  const [, eid, date] = key.split("|");
+  for (const k of [key, date ? `sw|${eid}|${date}` : "", `head|${eid}`]) {
+    const n = k ? document.querySelector(`[data-tk="${k}"]`) : null;
+    if (n) { n.focus(); return; }
   }
 }
 
 // his block read again after a flag of his is decided (his เด็กรถ / plant split follows it): one person, not the whole month
 async function atTruckRefresh(p) {
   try {
-    const r = await api(`/api/attendance/truck/${p.employee_id}?month=${encodeURIComponent(at.data.month)}`);
-    if (r.truck) p.truck = r.truck; else delete p.truck;
+    atTruckTake(p, await atTruckQueue(() => api(`/api/attendance/truck/${p.employee_id}?month=${encodeURIComponent(at.data.month)}`)));
   } catch (err) { showErr("atError", err.message); }
 }
 
