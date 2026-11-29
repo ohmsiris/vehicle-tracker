@@ -131,9 +131,9 @@ TABLES: dict[str, str] = {
     "foh_photos": "id.asc",
     "foh_points": "key.asc",
     "foh_staff": "id.asc",
-    "pay_closings": "month.asc",                          # ปิดงวด (schema_v99, owner 29 Nov 2026)
+    "pay_closings": "month.asc",                          # the pay forms exported (schema_v99, owner 29 Nov 2026)
     "pay_closing_lines": "month.asc,employee_id.asc",
-    "pay_closing_archive": "id.asc",                       # a closed month's figures as they were, kept when it is reopened
+    "pay_closing_archive": "id.asc",                       # a form's exported figures as they were, kept when it is exported again
 }
 # the tables whose rows point at a file in Storage (storage_path, byte_size): bill photos and purchase-bill photos
 FILE_TABLES = ("event_attachments", "purchase_attachments")

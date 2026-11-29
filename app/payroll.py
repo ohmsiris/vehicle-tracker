@@ -7,7 +7,9 @@ the calculation and for every person, does IceBox already have this month's own 
 latest pay sheet, the driver's days for his helper, a loan instalment on schedule but not yet marked "หักแล้ว" -- (carry), or nothing
 to go on (miss)? It WRITES NOTHING: every function here only reads. The money itself (owner, 29 Nov 2026: "i want this page to have full
 details") is worked out from these cells by app/payroll_money.py -- each person's ค่าแรง ... รับสุทธิ, HQ's two forms with their totals,
-the carried สะสม / ค้าง -- and a month the owner closed (ปิดงวด, app/payroll_close.py) is served from the figures stored then.
+the carried สะสม / ค้าง. Nothing is ever locked: the page always works the month out from the latest data, and each form is exported
+(the owner's download, app/payroll_export.py) only once nothing of it is undone (export_status); the export records that form's figures
+(app/payroll_close.py), and next month's สะสมยกมา starts from them.
 
 Three things the answer never does: call a missing answer "not needed" (a kind of input whose papers are not in carries a `note`
 saying it is not known yet), promise a green tick that no upload can give (a kind IceBox cannot hold yet says so in `later`), or count
@@ -53,7 +55,7 @@ import logging
 import re
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from typing import Callable, Optional
 
@@ -109,7 +111,7 @@ RULES_GENERAL = [
     "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย",
     "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง",
     "คืนสะสม: เจ้าของกด คืนในงวดนี้ = จ่ายยอดสะสมยกมาทั้งหมดในงวดนี้ และงวดนั้นไม่หักสะสม (สะสมยกไป 0)"
-    " · สะสมยกมา = สะสมยกไปของงวดที่ปิดแล้วล่าสุด ถ้ายังไม่มี ใช้ยอดในใบ HQ ล่าสุด · ค้างยกมา / ค้างยกไป ตามตารางเงินกู้",
+    " · สะสมยกมา = สะสมยกไปของงวดที่ส่งออกแล้วล่าสุด ถ้ายังไม่มี ใช้ยอดในใบ HQ ล่าสุด · ค้างยกมา / ค้างยกไป ตามตารางเงินกู้",
     # owner, 28 Nov 2026 (count_attendance)
     "วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ครบกะ / อนุมัติ / เพิ่มเอง = 1 วัน · ครึ่งวัน = 0.5 · ไม่จ่าย = 0 · ค่าแรงเต็ม + หักเงิน = 1 วัน"
     " (เงินที่หักลงช่อง เงินขาด / ความผิด) · ควบกะ = 2 วัน · วันที่ยังไม่ได้ตัดสิน ยังไม่นับ",
@@ -212,12 +214,12 @@ SELECTS = {
     "employee_rates": "id,employee_id,daily_rate,effective_from,kind,review,review_note",
     "pay_prev": "month,code,employee_id,parts,deductions,refund,flags,sales:details->sales,savings_balance:details->savings_balance,"
                 "loan_before:details->loan_before,loan_after:details->loan_after",
-    # ปิดงวด (schema_v99.sql, owner 29 Nov 2026): which months are closed, and the closed months' own lines (สะสมยกไป carries over)
-    "pay_closings": "month,status,closed_at,closed_by,reopened_at,reopened_by,reopen_note,fingerprint",
-    "pay_closing_answer": "month,status,closed_at,closed_by,fingerprint,answer",
-    "pay_closing_lines": "month,employee_id,code,held,savings,refund,save_bf,save_cf",
-    # reopening keeps the closed figures whole (pay_closing_archive, review 29 Nov 2026); no account number is in either table
-    "pay_closing_full": "month,closed_at,closed_by,fingerprint,totals,open_items,answer",
+    # ส่งออกแล้ว (schema_v99.sql's tables, owner 29 Nov 2026): which forms of which months were exported, and those figures' lines
+    # (สะสมยกไป carries over)
+    "pay_closings": "month,status,closed_at,closed_by,fingerprint,exports:answer->exports",
+    "pay_closing_lines": "month,employee_id,code,form,held,savings,refund,save_bf,save_cf",
+    # exporting a form again keeps the figures exported before whole (pay_closing_archive); no account number is in either table
+    "pay_closing_full": "month,status,closed_at,closed_by,fingerprint,totals,open_items,answer,history",
     "pay_closing_archive_lines": "month,employee_id,code,form,branch,pay_group,held,left_before,state,days,wage,commission,bag,ot,trip,bonus,extra,"
                                  "refund,income,savings,advance,loan,loan_card,common,penalty,other,sso,deductions,net,save_bf,save_cf,owe_bf,owe_cf,paid_by",
     "pay_old": "month,code,employee_id,refund,flags,savings_balance:details->savings_balance,bag:parts->bag,other:parts->other",
@@ -250,11 +252,16 @@ class PayrollError(ValueError):
 
 
 class PayrollConflict(PayrollError):
-    """Refused because the figures changed since the page was read (409): ปิดงวด of figures the owner did not see."""
+    """Refused with 409: an export of figures the owner did not see (they changed since his page was read), or of a form that is not
+    ready. status = the form's export_status as it is now (the page shows its undone list)."""
+
+    def __init__(self, message: str, status: Optional[dict] = None):
+        super().__init__(message)
+        self.status = status
 
 
-# ปิดงวด (owner, 29 Nov 2026): what the closings read gives when schema_v99.sql has not been run (no table): nothing is closed, and
-# the button says the file is to be run first
+# the export record (owner, 29 Nov 2026): what the closings read gives when schema_v99.sql has not been run (no table): nothing was
+# exported, and the export status says the file is to be run first
 ABSENT = "absent"
 NEEDS_CLOSE = "schema_v99.sql"
 
@@ -557,7 +564,7 @@ def loan_cell(items: list[dict], prev_card: float = 0) -> dict:
             text = " · ".join(x for x in (f"{money(i['amount'])} ตามตาราง" if i["amount"] > 0 else "งวดนี้ไม่มีตามตาราง",
                                           f"ค้างจากเดือนก่อน {money(i['overdue'])}" if i["overdue"] > 0 else "") if x) + ' — ยังไม่ได้กด "หักแล้ว"'
         elif i["amount"] and not i.get("recorded"):
-            text = f"{money(i['amount'])} ตามตาราง (บันทึกหักให้เองเมื่อปิดงวด)"
+            text = f"{money(i['amount'])} ตามตาราง (บันทึกหักให้เองวันที่ 26)"
         else:
             text = f"{money(i['amount'])} หักแล้ว"
         notes.append((f"{kind}: " if kind else "") + text)
@@ -2324,10 +2331,10 @@ def refund_cell(owed: dict, short: bool = False, decision: Optional[dict] = None
     """Savings to pay back to someone who left. short = a person leaving in this very period (the balance is last month's, as printed).
     decision = the owner's tick (refund_decision): paid back in this payroll (the amount, money paid out like any refund) or already
     paid back (0) -- either is settled, green."""
-    # said: HQ's own note -- or, from a closed month, why its figure is only a stand-in (payroll_money.closed_balance)
+    # said: HQ's own note -- or, from an exported month, why its figure is only a stand-in (payroll_money.closed_balance)
     said = (f" · {owed['said']}" if owed.get("from") == "closed" else f" · HQ หมายเหตุ: {owed['said']}") if owed.get("said") else ""
-    # the balance: HQ's latest printed one, or a closed month's own สะสมยกไป when that is later (ปิดงวด, owner 29 Nov 2026)
-    where = f"งวด {my(owed['month'])} ที่ปิดแล้ว" if owed.get("from") == "closed" else f"ใบ HQ {my(owed['month'])}"
+    # the balance: HQ's latest printed one, or an exported month's own สะสมยกไป when that is later (owner, 29 Nov 2026)
+    where = f"งวด {my(owed['month'])} ที่ส่งออกแล้ว" if owed.get("from") == "closed" else f"ใบ HQ {my(owed['month'])}"
     if decision:
         by = f"เจ้าของ {dmy(decision['on'])}" if decision.get("on") else "เจ้าของ"
         if decision["kind"] == "pay":
@@ -2346,8 +2353,8 @@ def savings_rule_cell(rule: Optional[dict], bf: Optional[dict], ctx: dict) -> Op
     """สะสม as the owner set it for this person (owner, 29 Nov 2026: "no place for me to set หักสะสม how much til it reaches how much";
     SB-FR112, a new hire on no HQ sheet). None when he has not (HQ's sheet goes on deciding). savings_amount baht a pay month, until
     the savings reach savings_cap: what is taken is min(amount, cap - balance), balance = his สะสมยกมา (bf = payroll_money.savings_bf:
-    the latest CLOSED month's สะสมยกไป, else HQ's latest printed balance; 0 when there is neither) -- the very figure the page shows as
-    สะสมยกมา (ปิดงวด, owner 29 Nov 2026). Never below 0; 0 = set to take nothing. The note names where the balance is from; a balance
+    the latest EXPORTED month's สะสมยกไป, else HQ's latest printed balance; 0 when there is neither) -- the very figure the page shows as
+    สะสมยกมา (owner, 29 Nov 2026). Never below 0; 0 = set to take nothing. The note names where the balance is from; a balance
     that is only a stand-in (a month in between neither closed nor on an HQ sheet) makes the figure amber."""
     amount = (rule or {}).get("savings_amount")
     if amount is None:
@@ -2362,7 +2369,7 @@ def savings_rule_cell(rule: Optional[dict], bf: Optional[dict], ctx: dict) -> Op
     if ctx["prev_failed"] or ctx.get("tail_failed") or (bf is not None and bf.get("value") is None):
         return cell("miss", note=f"{per} จนครบ {money(cap)} · โหลดใบสรุปเงินเดือน HQ ไม่สำเร็จ: ไม่รู้ยอดสะสม")
     if bf and bf.get("from"):
-        where = f"ตามงวด {my(bf['month'])} ที่ปิดแล้ว" if bf["from"] == "closed" else f"ตามใบ HQ {my(bf['month'])}"
+        where = f"ตามงวด {my(bf['month'])} ที่ส่งออกแล้ว" if bf["from"] == "closed" else f"ตามใบ HQ {my(bf['month'])}"
         balance, have = round(_f(bf["value"]), 2), f"สะสมแล้ว {money(bf['value'])} {where}"
     else:
         balance, have = 0.0, "ยังไม่มียอดสะสมในใบ HQ: นับจาก 0"
@@ -2683,7 +2690,7 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
             state, words = "warn", f"ต้องดู {len(due)} รายการ {money(sum(i['amount'] for i in due))} บาท" + (f" (บันทึกแล้ว {len(done)})" if done else "")
         elif auto or done:
             state, words = "ok", " · ".join(x for x in (
-                f"ตามตาราง {len(auto)} รายการ {money(sum(i['amount'] for i in auto))} บาท — บันทึกว่าหักให้เองเมื่อปิดงวด (วันที่ 26)" if auto else "",
+                f"ตามตาราง {len(auto)} รายการ {money(sum(i['amount'] for i in auto))} บาท — บันทึกว่าหักให้เองวันที่ 26" if auto else "",
                 f"บันทึกแล้ว {len(done)} รายการ {money(sum(i['amount'] for i in done))} บาท" if done else "") if x)
         else:
             state, words = "info", "เดือนนี้ไม่มีงวดที่ต้องหัก"
@@ -2805,17 +2812,19 @@ def build(src: dict, month: str, today: date) -> dict:
         if pid:
             tail.setdefault(pid, []).append(r)
     owed = {pid: o for pid, rows in tail.items() if (o := savings_owed(rows))}
-    # ปิดงวด (owner, 29 Nov 2026): the closed months before this one, and their lines per person. A closed month's สะสมยกไป is the
-    # savings balance from then on -- a leaver's owed savings too, once it is later than HQ's last printed one (someone paid back in a
-    # closed month is owed nothing and is not listed again). The line of someone whose branch was set aside (แก่งคอย) is information
-    # only -- the owner never confirmed it (it is in no count, no fingerprint) -- so it is never read back as a balance: HQ's own sheet
-    # keeps those (review, 29 Nov 2026).
+    # ส่งออกแล้ว (owner, 29 Nov 2026: "an export button with status telling me to clear undone items first"): the figures of each form
+    # as they were exported, months before this one, per person. An exported month's สะสมยกไป is the savings balance from then on -- a
+    # leaver's owed savings too, once it is later than HQ's last printed one (someone paid back in an exported month is owed nothing
+    # and is not listed again). Only the lines of a form whose export is recorded count (a line is written before its record). The
+    # line of someone whose branch was set aside (แก่งคอย) is information only -- it is in no count, no fingerprint -- so it is never
+    # read back as a balance: HQ's own sheet keeps those (review, 29 Nov 2026).
     closings = src.get("closings", [])
-    closed_months = {h.get("month") for h in closings if h.get("status") == "closed"} if isinstance(closings, list) else set()
+    exports = exported_forms(closings)
     closed_lines: dict = {}
     for r in src.get("closing_lines") or [] if isinstance(src.get("closing_lines"), list) else []:
         pid = r.get("employee_id") or by_code.get((r.get("code") or "").upper())
-        if pid and not r.get("held") and r.get("month") in closed_months and str(r["month"]) < month:
+        done = exports.get(r.get("month")) or {}
+        if pid and not r.get("held") and (r.get("form") in done or (not r.get("form") and done)) and str(r["month"]) < month:
             closed_lines.setdefault(pid, []).append(r)
     for pid, got in closed_lines.items():
         c = max(got, key=lambda r: str(r["month"]))
@@ -2933,9 +2942,10 @@ def build(src: dict, month: str, today: date) -> dict:
             "columns": [{"key": k[0], "label": k[1], "short": k[2]} for k in KINDS], "people": rows,
             "advance_unmatched": advance_unmatched(ctx["advance"], rows, employees) if not ctx["hq_done"] else [],
             "decisions": build_decisions(rows, ctx), "failed": list(src.get("failed") or []),
-            # the money: HQ's two forms with their columns and totals, what the ปิดงวด confirm lists, the figures' fingerprint
-            "money_columns": pm.columns(), "forms": pm.forms(rows), "close_check": pm.close_check(rows), "fingerprint": pm.fingerprint(rows),
-            "closing": None, "can_close": can_close(month, today, closings, ctx["hq_done"], hq_months(src), list(src.get("failed") or []))}
+            # the money: HQ's two forms with their columns and totals, and per form whether it may be exported (export_status)
+            "money_columns": pm.columns(), "forms": pm.forms(rows),
+            "export": {f: export_status(month, today, f, rows, closings, ctx["hq_done"], hq_months(src), list(src.get("failed") or []))
+                       for f in pm.FORMS}}
 
 
 def hq_months(src: dict) -> set:
@@ -2943,28 +2953,90 @@ def hq_months(src: dict) -> set:
     return {str(r.get("month")) for r in (src.get("pay_tail") or []) + (src.get("pay_prev") or []) if r.get("month")}
 
 
-def can_close(month: str, today: date, closings, hq_done: int, hq: set, failed: list) -> dict:
-    """May the owner press ปิดงวด for this month (owner, 29 Nov 2026)? {ok, why[, need]}. Not before schema_v99.sql is run, not before the
-    period has ended, not a month HQ already worked out, not twice, not while the month before is neither closed nor HQ's (the chain of
-    balances must be unbroken: this month's สะสมยกมา is that month's ยกไป), and not on figures with a source that could not be read."""
+TH = timezone(timedelta(hours=7))
+
+
+def dmy_hm(at) -> str:
+    """An ISO time (UTC or with its offset) as Thai time, DD/MM/YYYY HH:MM ("" when it is not one)."""
+    try:
+        x = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    x = (x if x.tzinfo else x.replace(tzinfo=timezone.utc)).astimezone(TH)
+    return f"{x.day:02d}/{x.month:02d}/{x.year} {x.hour:02d}:{x.minute:02d}"
+
+
+def exported_forms(closings) -> dict:
+    """{month: {form: {at, by, fingerprint, people}}}: each form's latest recorded export (pay_closings, app/payroll_close.py). A row
+    with status closed is a month with an export; its forms are answer.exports (a row from before 29 Nov 2026's change, without them,
+    counts for both forms, with its one fingerprint). Not a list (not read, no table): nothing exported."""
+    out: dict = {}
+    for h in closings if isinstance(closings, list) else []:
+        if not isinstance(h, dict) or h.get("status") != "closed" or not h.get("month"):
+            continue
+        ex = h.get("exports")
+        if isinstance(ex, dict) and ex:
+            out[h["month"]] = {f: dict(v) for f, v in ex.items() if isinstance(v, dict)}
+        else:
+            one = {"at": h.get("closed_at"), "by": h.get("closed_by") or "", "fingerprint": h.get("fingerprint") or ""}
+            out[h["month"]] = {f: dict(one) for f in ("drv", "fac")}
+    return out
+
+
+def export_status(month: str, today: date, form: str, rows: list[dict], closings, hq_done: int, hq: set, failed: list) -> dict:
+    """May the owner download this form of the month as the final file (owner, 29 Nov 2026: "i think it should wait til everything is
+    ready? but like i think ปิดงวด sounds like i wont be able to fix anything. I think an export button with status telling me to clear
+    undone items first would be more appropriate??")? Pure; the page shows it and POST /api/payroll/export checks the very same answer.
+    {form, label, hq, ok, fingerprint, undone: [...], n, exported, changed, button, say[, need]}.
+    undone, in the order to clear them: the month's own blockers -- the period has not ended, a source could not be read, the month
+    before is neither exported (this form) nor HQ's (its สะสมยกไป is this month's สะสมยกมา: a stand-in until then) -- then every person
+    of the form counted (แก่งคอย, set aside, is in no list, no total and no export) whose figures are not final: รับสุทธิติดลบ, not
+    final, a stand-in. Ready = nothing undone. A month HQ worked out itself: its figures are HQ's, the download is a copy of HQ's month
+    and records nothing (hq True, ok True). exported = the latest recorded export of this form (when, by whom, its fingerprint);
+    changed = the figures are not the ones exported any more."""
+    from app import payroll_money as pm
+    label = pm.FORMS[form]
+    mine = [p for p in rows if p.get("money") and p["money"]["form"] == form and not p.get("hold")]
+    fp = pm.fingerprint(mine)
+    base = {"form": form, "label": label, "fingerprint": fp, "people": len(mine)}
+    if hq_done:
+        return {**base, "hq": True, "ok": True, "undone": [], "n": 0, "exported": None, "changed": False,
+                "button": f"ดาวน์โหลด Excel {label}", "say": f"งวด {my(month)} HQ คิดเงินเดือนแล้ว — ไฟล์เป็นสำเนาตามใบ HQ (ไม่บันทึกการส่งออก)"}
+    undone: list[dict] = []
+    need = None
     if closings == ABSENT:
-        return {"ok": False, "why": f"ต้องรันไฟล์ {NEEDS_CLOSE} ก่อน", "need": NEEDS_CLOSE}
-    if not isinstance(closings, list):
-        return {"ok": False, "why": "โหลดสถานะปิดงวดไม่สำเร็จ"}
+        need = NEEDS_CLOSE
+        undone.append({"kind": "schema", "why": f"ต้องรันไฟล์ {NEEDS_CLOSE} ใน Supabase ก่อน"})
     end = period_bounds(month)[1]
     if today <= end:
-        return {"ok": False, "why": f"งวดยังไม่จบ (ถึง {dmy(end)})"}
-    if hq_done:
-        return {"ok": False, "why": f"งวด {my(month)} HQ คิดเงินเดือนแล้ว — ไม่ต้องปิดงวด"}
-    closed = {h.get("month") for h in closings if h.get("status") == "closed"}
-    if month in closed:
-        return {"ok": False, "why": "ปิดงวดแล้ว"}
+        undone.append({"kind": "period", "why": f"งวดยังไม่จบ (ถึง {dmy(end)})"})
+    for f in failed or []:
+        undone.append({"kind": "failed", "why": f"โหลดไม่สำเร็จ: {f} — กดโหลดใหม่"})
+    exports = exported_forms(closings)
     before = add_month(month, -1)
-    if before not in closed and before not in hq:
-        return {"ok": False, "why": f"ต้องปิดงวด {my(before)} ก่อน (ยอดสะสมยกมาของงวดนี้ คือยอดยกไปของงวดนั้น)"}
-    if failed:
-        return {"ok": False, "why": "โหลดข้อมูลไม่สำเร็จ: " + ", ".join(failed) + " — โหลดใหม่ก่อนปิดงวด"}
-    return {"ok": True, "why": ""}
+    if before not in hq and form not in (exports.get(before) or {}):
+        undone.append({"kind": "prev", "month": before,
+                       "why": f"งวด {my(before)} ยังไม่ได้ส่งออก ({label}) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"})
+    undone += pm.undone_people(mine)
+    had = (exports.get(month) or {}).get(form)
+    exported = None
+    if had:
+        exported = {"at": had.get("at"), "at_th": dmy_hm(had.get("at")), "by": had.get("by") or "", "fingerprint": had.get("fingerprint") or ""}
+    changed = bool(exported and exported["fingerprint"] != fp)
+    ok = not undone
+    n = len(undone)
+    if exported:
+        say = f"ส่งออกแล้ว {exported['at_th']}".strip()
+        say += " — มีการแก้หลังส่งออก ดาวน์โหลดใหม่" if changed else (f" โดย {exported['by']}" if exported["by"] else "")
+    else:
+        say = "ยังไม่ได้ส่งออก"
+    if not ok:
+        say += f" · ยังส่งออกไม่ได้ — เคลียร์ {n:,} รายการก่อน"
+    out = {**base, "hq": False, "ok": ok, "undone": undone, "n": n, "exported": exported, "changed": changed,
+           "button": f"ดาวน์โหลด Excel {label}" if ok else f"ยังส่งออกไม่ได้ — เคลียร์ {n:,} รายการก่อน", "say": say}
+    if need:
+        out["need"] = need
+    return out
 
 
 # --------------------------------------------------------------------------------------------- the database (reads only)
@@ -3016,7 +3088,7 @@ def _read(month: str) -> dict:
         return []
 
     def closing_rows(table: str, params: dict) -> Callable[[], object]:
-        """ปิดงวด's tables (schema_v99.sql): no table yet = ABSENT (nothing is closed; the button says to run the file)."""
+        """The export record's tables (schema_v99.sql): no table yet = ABSENT (nothing exported; the status says to run the file)."""
         def run():
             try:
                 return supabase.select_all(table, params)
@@ -3064,9 +3136,9 @@ def _read(month: str) -> dict:
                                                                                      "status": f"in.({','.join(ADVANCE_READ)})", "order": "uploaded_at.desc,id.asc"})),
         ("penalties", "ใบเตือน", lambda: supabase.select_all("employee_documents", {"select": SELECTS["employee_documents"], "doc_type": "eq.warning", "doc_date": f"gte.{s}",
                                                                                    "and": f"(doc_date.lte.{e})", "order": "doc_date.asc,id.asc"})),
-        # ปิดงวด (owner, 29 Nov 2026): every month's status, and the closed months' lines before this one (สะสมยกไป carries over)
-        ("closings", "สถานะปิดงวด", closing_rows("pay_closings", {"select": SELECTS["pay_closings"], "order": "month.asc"})),
-        ("closing_lines", "สถานะปิดงวด", closing_rows("pay_closing_lines", {"select": SELECTS["pay_closing_lines"], "month": f"lt.{month}",
+        # the export record (owner, 29 Nov 2026): every month's exported forms, and their lines before this one (สะสมยกไป carries over)
+        ("closings", "สถานะส่งออกเงินเดือน", closing_rows("pay_closings", {"select": SELECTS["pay_closings"], "order": "month.asc"})),
+        ("closing_lines", "สถานะส่งออกเงินเดือน", closing_rows("pay_closing_lines", {"select": SELECTS["pay_closing_lines"], "month": f"lt.{month}",
                                                                            "order": "month.asc,employee_id.asc"})),
     ]
 
@@ -3111,31 +3183,6 @@ def forget() -> None:
         _answers.clear()
 
 
-def closed_answer(month: str) -> Optional[dict]:
-    """The stored row of a closed month (pay_closings, status closed): {month, status, closed_at, closed_by, fingerprint, answer}."""
-    from app import supabase
-    rows = supabase.select("pay_closings", {"select": SELECTS["pay_closing_answer"], "month": f"eq.{month}", "status": "eq.closed", "limit": "1"})
-    return rows[0] if rows else None
-
-
-def closing_of(row: dict) -> dict:
-    """What the page's ปิดงวดแล้ว banner says: when, by whom, the figures' fingerprint."""
-    at = str(row.get("closed_at") or "")
-    return {"closed_on": at[:10] or None, "closed_at": at or None, "by": row.get("closed_by") or "", "fingerprint": row.get("fingerprint") or ""}
-
-
-def served(month: str, today: date, row: Optional[dict]) -> dict:
-    """A closed month's answer as the page gets it (owner, 29 Nov 2026): the figures stored when he pressed ปิดงวด, every person's money
-    marked "closed", the banner, and no ปิดงวด button (reopening is its own). The frame (months on offer, ended) is today's."""
-    if not row or not isinstance(row.get("answer"), dict):
-        raise PayrollError("อ่านงวดที่ปิดแล้วไม่สำเร็จ ลองใหม่อีกครั้ง")
-    out = {**row["answer"], **frame(month, today), "closing": closing_of(row), "can_close": {"ok": False, "why": "ปิดงวดแล้ว"}, "failed": []}
-    for p in out.get("people") or []:
-        if isinstance(p.get("money"), dict):
-            p["money"]["source"] = "closed"
-    return out
-
-
 def stamp(out: dict) -> str:
     """16 hex of a whole answer: the page sends back the stamp it shows when it reads again on returning to the tab, and an answer that
     is the same comes back as {"same": true} -- a few bytes, not the 2 MB month, so it may read again on EVERY return (owner, 29 Nov
@@ -3174,9 +3221,7 @@ def load(month: str, today: date, fresh: bool = False) -> dict:
         if hit and time.time() < hit[0] and (not fresh or hit is not seen):          # another request read it while this one waited
             return hit[1]
         src = _read(month)
-        closed = next((h for h in src.get("closings") or [] if isinstance(h, dict) and h.get("month") == month and h.get("status") == "closed"), None)             if isinstance(src.get("closings"), list) else None
-        # a closed month is served from the figures stored when the owner pressed ปิดงวด, never rebuilt (app/payroll_close.py)
-        out = served(month, today, closed_answer(month)) if closed else build(src, month, today)
+        out = build(src, month, today)                        # always the latest data: nothing is locked (owner, 29 Nov 2026)
         out["stamp"] = stamp(out)
         with _guard:
             if len(_answers) > 40:

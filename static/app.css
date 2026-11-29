@@ -2951,30 +2951,21 @@ button.pw-go-a { text-decoration: none; font-weight: 600; }
 .pw-table .pw-mt tr.sum th, .pw-table .pw-mt tr.sum td { border-bottom: 1px solid var(--line-strong); font-weight: 700; }
 .pw-bal { margin: 5px 0 0; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .pw-bal b { font-weight: 650; }
-.pw-rule-shut { margin: 10px 0 0; }
 
-/* ปิดงวด, the closed banner and the two downloads (under the tiles) */
-.pw-close { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -4px 0 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.pw-close.done { border-color: var(--ok); background: var(--ok-soft); }
-.pw-close-say { flex: 1 1 280px; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
-.pw-close-dl { display: flex; flex-wrap: wrap; gap: 8px; }
-dialog.pw-dialog { max-width: 860px; width: calc(100vw - 32px); }
-.pw-dlg-sum { overflow-x: auto; margin: 12px 0 8px; }
-.pw-dlg-sum table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
-.pw-dlg-sum th, .pw-dlg-sum td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-.pw-dlg-sum th { background: var(--surface-2); font-size: 12.5px; font-weight: 650; color: var(--text-2); }
-.pw-dlg-sum .r { text-align: right; }
-.pw-dlg-sum td.part { color: var(--muted); font-style: italic; }
-.pw-dlg-part { margin-top: 12px; }
-.pw-dlg-part h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; font-size: 14px; }
-.pw-dlg-part > p { margin: 0 0 6px; }
-.pw-dlg-bad { color: var(--bad); }
-.pw-dlg-who { max-height: 220px; }
-.pw-dlg-note { display: grid; gap: 4px; }
-.pw-dlg-note textarea { width: 100%; box-sizing: border-box; font: inherit; }
+/* the two downloads and their status, one part a form (under the tiles): what is undone is listed under a download that waits */
+.pw-export { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 10px; margin: -4px 0 16px; }
+.pw-exp { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.pw-exp.ok { border-color: var(--ok); background: var(--ok-soft); }
+.pw-exp.carry { border-color: var(--warn-line); background: var(--warn-soft); }
+.pw-exp.miss { border-color: var(--bad); }
+.pw-exp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; line-height: 1.5; overflow-wrap: anywhere; }
+.pw-exp .pw-exp-list { width: 100%; max-height: 260px; }
+.pw-exp-who { font-weight: 600; }
+.pw-exp-more { width: 100%; }
+.pw-exp-more > summary { cursor: pointer; color: var(--text-2); padding: 2px 0; }
 @media (max-width: 760px) {
   .pw-form .pw-table .pw-c-code { width: 136px; min-width: 136px; max-width: 136px; }
-  .pw-close > .btn, .pw-close-dl, .pw-close-dl .btn { flex: 1 1 100%; }
+  .pw-exp > .btn { align-self: stretch; }
   .pw-table .pw-mt th { width: auto; }
   .pw-form-h { font-size: 14px; }
 }

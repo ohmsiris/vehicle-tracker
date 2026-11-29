@@ -488,7 +488,7 @@ def test_loans_come_from_the_schedule_and_the_card_column_is_never_carried_too()
     out = pw.build(s, MONTH, TODAY)
     a = one(out, "A")["cells"]
     # on the schedule: recorded by itself when the pay month closes -- nobody presses หักแล้ว (owner, 28 Nov 2026)
-    assert a["loan"] == {"state": "ok", "value": 1500, "text": "1,500", "note": "ทำบัตร / passport: 1,500 ตามตาราง (บันทึกหักให้เองเมื่อปิดงวด)"}
+    assert a["loan"] == {"state": "ok", "value": 1500, "text": "1,500", "note": "ทำบัตร / passport: 1,500 ตามตาราง (บันทึกหักให้เองวันที่ 26)"}
     assert [k for k, c in a.items() if c["value"] == 1500] == ["loan"]                        # last month's ทำบัตร IS this loan: one place only
     assert "card" not in pw.KEYS
     assert one(out, "B")["cells"]["loan"] == {"state": "ok", "value": 1500, "text": "1,500", "note": "1,500 หักแล้ว"}
@@ -501,7 +501,7 @@ def test_loans_come_from_the_schedule_and_the_card_column_is_never_carried_too()
     k = kind(out, "loan")
     assert (k["need"], k["ok"], k["carry"], k["miss"], k["state"]) == (4, 3, 0, 1, "bad")      # scheduled instalments are ok: recorded by themselves at the close (28 Nov 2026)
     f = file(out, "loans_mark")
-    assert f["state"] == "warn" and f["summary"] == "ตามตาราง 2 รายการ 3,000 บาท — บันทึกว่าหักให้เองเมื่อปิดงวด (วันที่ 26) · บันทึกแล้ว 1 รายการ 1,500 บาท · ผ่อนไม่ตายตัว 1 รายการ ต้องใส่ยอดเอง"
+    assert f["state"] == "warn" and f["summary"] == "ตามตาราง 2 รายการ 3,000 บาท — บันทึกว่าหักให้เองวันที่ 26 · บันทึกแล้ว 1 รายการ 1,500 บาท · ผ่อนไม่ตายตัว 1 รายการ ต้องใส่ยอดเอง"
 
 
 def test_an_instalment_still_unmarked_from_an_earlier_month_is_said():
@@ -800,7 +800,7 @@ def test_the_rules_are_shown_as_the_workbook_writes_them():
     assert g[2] == "เบี้ยขยัน 1,000 บาท: เฉพาะพนักงานขับรถ เมื่อมาทำงานครบ 31 วันของงวด และไม่ถูกงด"
     assert "กลุ่ม A, B, C" in g[3] and "หักค่าน้ำมันรถออกจากยอดขายก่อนคิดค่าคอม" in g[3] and "จำนวนซอง − ค่าน้ำมัน ÷ 140" in g[3]
     assert g[4].startswith("พนักงานผลิตที่ออกรถด้วย (2 อัตรา): ") and "วันออกรถอย่างเดียวจ่ายอัตราที่สอง" in g[4] and "OT สระบุรี" in g[5] and "ไม่รวมในเงินเดือน" in g[5]
-    assert g[6] == "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย" and "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง" == g[7] and g[8].startswith("คืนสะสม: เจ้าของกด คืนในงวดนี้") and "สะสมยกไปของงวดที่ปิดแล้วล่าสุด" in g[8]
+    assert g[6] == "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย" and "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง" == g[7] and g[8].startswith("คืนสะสม: เจ้าของกด คืนในงวดนี้") and "สะสมยกไปของงวดที่ส่งออกแล้วล่าสุด" in g[8]
     assert g[9].startswith("วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ") and "ควบกะ = 2 วัน" in g[9] and "ครึ่งวัน = 0.5" in g[9]
     assert g[10].startswith("แก่งคอยพักไว้ก่อน")
     assert [x["group"] for x in r["groups"]] == ["DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "DRV-F", "FAC-COM", "DAY", "KK-DRV", "KK-PROD"]
@@ -962,7 +962,7 @@ def test_the_loans_to_do_leaves_out_a_branch_on_hold():
     entries = [paid("A", "2026-10"), paid("K", "2026-10", 500), paid("K2", "2026-10", 2000)]
     out = pw.build(src(employees=people, rules=[rule(p["id"]) for p in people], loans=loans, loan_entries=entries), MONTH, TODAY)
     f, k = file(out, "loans_mark"), kind(out, "loan")
-    assert (f["state"], f["summary"]) == ("ok", "ตามตาราง 1 รายการ 1,500 บาท — บันทึกว่าหักให้เองเมื่อปิดงวด (วันที่ 26) · แก่งคอยพักไว้ก่อน 2 รายการ 500 บาท")
+    assert (f["state"], f["summary"]) == ("ok", "ตามตาราง 1 รายการ 1,500 บาท — บันทึกว่าหักให้เองวันที่ 26 · แก่งคอยพักไว้ก่อน 2 รายการ 500 บาท")
     assert (k["need"], k["carry"], k["miss"], k["hold"]) == (1, 0, 0, 2)
 
 

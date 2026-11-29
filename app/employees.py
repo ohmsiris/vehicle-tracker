@@ -32,7 +32,7 @@ CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-_/.]{1,23}$")
 # (table, column) that point at employees.id -- a later feature adds its table here, so "delete" refuses while anything is attached
 REFERENCED_BY: list[tuple[str, str]] = [
     # someone with a closed pay month can only be ลาออก, never deleted (schema_v99.sql). Named here, not by app/payroll_close.py: that
-    # module is only imported when the owner presses ปิดงวด, so a fresh process would not know the table (review, 29 Nov 2026)
+    # module is only imported when the owner exports a pay form, so a fresh process would not know the table (review, 29 Nov 2026)
     ("pay_closing_lines", "employee_id"),
 ]
 

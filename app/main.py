@@ -2842,7 +2842,7 @@ def _pw_call(fn, *args, **kwargs):
         raise HTTPException(503, "ระบบยังไม่พร้อม")
     try:
         return fn(*args, **kwargs)
-    except payroll.PayrollConflict as exc:                   # ปิดงวด of figures that changed since the page was read
+    except payroll.PayrollConflict as exc:                   # an export of figures that changed since the page was read
         raise HTTPException(409, str(exc))
     except payroll.PayrollError as exc:
         raise HTTPException(400, str(exc))
@@ -2870,33 +2870,28 @@ def api_payroll_rule_save(employee_id: str, body: dict = Body(...), x_app_token:
     return _pw_call(payroll_rules.save, employee_id, body, mgr.today_th())
 
 
-@app.post("/api/payroll/close")
-def api_payroll_close(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
-    """ปิดงวด (owner, 29 Nov 2026): the owner only. {month, fingerprint} -- the figures he confirmed; changed since: 409. app/payroll_close.py."""
-    from app import mgr, payroll_close
-    _check_owner(x_app_token, token)
-    return _pw_call(payroll_close.close, body.get("month"), body.get("fingerprint"), _who(x_app_token or token), mgr.today_th())
-
-
-@app.post("/api/payroll/reopen")
-def api_payroll_reopen(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
-    """เปิดงวดใหม่ (owner, 29 Nov 2026): the owner only. {month, note}. app/payroll_close.py."""
-    from app import mgr, payroll_close
-    _check_owner(x_app_token, token)
-    return _pw_call(payroll_close.reopen, body.get("month"), body.get("note"), _who(x_app_token or token), mgr.today_th())
-
-
-@app.get("/api/payroll/export")
-@app.get("/api/payroll/export.xlsx")
-def api_payroll_export(month: str = Query(default=""), form: str = Query(default=""), x_app_token: str = Header(default=""),
-                       token: str = Query(default="")) -> Response:
-    """The pay month as an Excel workbook in the v9 layout, one per HQ form (form=drivers|workers), the slips with the bank accounts
-    (owner, 29 Nov 2026): the owner only -- the one place an account number leaves the database. app/payroll_export.py."""
+@app.post("/api/payroll/export")
+def api_payroll_export(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
+    """One form of the pay month as the final Excel workbook in the v9 layout (form = drivers | workers), the slips with the bank
+    accounts, AND the record that it was exported (owner, 29 Nov 2026: "an export button with status telling me to clear undone items
+    first"): the owner only -- the one place an account number leaves the database. {month, form, fingerprint}: only a form with
+    nothing undone, and only the figures his page showed (payroll.export_status) -- else 409 {detail, export: the form's status now}.
+    A month HQ worked out itself: a copy of HQ's figures, nothing recorded. A POST: the record is a write. app/payroll_export.py."""
     from urllib.parse import quote
-    from app import mgr, payroll_export
+    from app import mgr, payroll, payroll_export
     _check_owner(x_app_token, token)
-    body, name = _pw_call(payroll_export.download, month, form, mgr.today_th())
-    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename=\"payroll.xlsx\"; filename*=UTF-8''{quote(name)}",
+
+    def run():
+        try:
+            return payroll_export.export(body.get("month"), body.get("form"), body.get("fingerprint"), _who(x_app_token or token), mgr.today_th())
+        except payroll.PayrollConflict as exc:
+            return exc
+
+    got = _pw_call(run)
+    if isinstance(got, payroll.PayrollConflict):
+        return JSONResponse(status_code=409, content={"detail": str(got), "export": got.status}, headers={"Cache-Control": "no-store"})
+    data, name, _status = got
+    return Response(content=data, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename=\"payroll.xlsx\"; filename*=UTF-8''{quote(name)}",
                                                             "Cache-Control": "no-store"})
 
 

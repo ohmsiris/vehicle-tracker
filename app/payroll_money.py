@@ -21,11 +21,11 @@ The formulas were checked against HQ's own October 2569 sheets (pay month 2026-1
     สำรองขับ day breaks it); งดเบี้ยขยัน is the owner's tick per month (HQ withheld SB-PD028 and SB-PD049 in 10/2026);
   * a month that pays the savings back takes no สะสม, and สะสมยกไป is then 0 (design, owner to confirm).
 
-Carried balances (ปิดงวด, owner 29 Nov 2026): สะสมยกมา = the latest CLOSED month's สะสมยกไป, else HQ's latest printed balance (savings_bf);
+Carried balances (owner, 29 Nov 2026): สะสมยกมา = the latest EXPORTED month's สะสมยกไป, else HQ's latest printed balance (savings_bf);
 ค้างยกมา / ค้างยกไป come from the loans ledger itself, never a stored copy (loan_ledger).
 
 Pure: plain dicts in, plain dicts out, nothing read or written. app/payroll.py build() calls person_money() / hq_money() once a person,
-then forms() for the per-form totals, close_check() and fingerprint().
+then forms() for the per-form totals; payroll.export_status() takes undone_people() and fingerprint() per form.
 """
 from __future__ import annotations
 
@@ -355,7 +355,7 @@ def deduct_item(key: str, cells: dict) -> dict:
 
 def taken(i: dict) -> Optional[Decimal]:
     """What one loan takes from this month's pay: what is recorded for this pay month, else what the schedule asks (payroll.loan_dues
-    amount; None = ผ่อนไม่ตายตัว, to be typed). The recorded figure first: once ปิดงวด / the 26th job has recorded the instalment, a loan
+    amount; None = ผ่อนไม่ตายตัว, to be typed). The recorded figure first: once the export / the 26th job has recorded the instalment, a loan
     that is behind reads 0 still due -- the deduction is the recorded one, the same figure as before it was recorded."""
     if dec(i.get("recorded")) > 0:
         return dec(i["recorded"])
@@ -391,25 +391,26 @@ def worked_in(person: dict, month: str) -> bool:
 
 
 def closed_balance(line: dict) -> tuple[Optional[float], str, str]:
-    """A closed month's สะสมยกไป for one person (pay_closing_lines): (value, state, why). Stored = final. A month may be closed with
+    """An exported month's สะสมยกไป for one person (pay_closing_lines, "closed" in the code): (value, state, why). Stored = final. A form
+    is exported only once all its figures are final (payroll.export_status); a month closed before that rule (29 Nov 2026) may have been closed with
     people not final (the owner sees them in the confirm), and their สะสมยกไป is then stored empty -- a leaver still waiting for the
     คืนสะสม tick, a สะสม not known. That is never a 0 (review, 29 Nov 2026: 6 leavers' 23,000 baht would have read 0, final, and they
     would have dropped off the page): what came in that month (save_bf) + its สะสม - its คืนสะสม where known (an unticked refund was
     not paid in that payroll), amber, to be checked; nothing known: None, miss."""
     m = str(line.get("month") or "")
-    said = f"ตามงวด {pw.my(m)} ที่ปิดแล้ว"
+    said = f"ตามงวด {pw.my(m)} ที่ส่งออกแล้ว"
     v = _num(line.get("save_cf"))
     if v is not None:
         return round(v, 2), "ok", said
     bf = _num(line.get("save_bf"))
     if bf is None:
-        return None, "miss", f"งวด {pw.my(m)} ปิดตอนยอดสะสมยังไม่ครบ — ไม่รู้ยอดสะสม"
+        return None, "miss", f"งวด {pw.my(m)} ส่งออกตอนยอดสะสมยังไม่ครบ — ไม่รู้ยอดสะสม"
     v = round(bf + (_num(line.get("savings")) or 0.0) - (_num(line.get("refund")) or 0.0), 2)
-    return v, "carry", f"งวด {pw.my(m)} ปิดตอนยอดสะสมยกไปยังไม่ครบ — ใช้ยอดยกมาของงวดนั้น {pw.money(bf)} บวกสะสม หักคืนที่รู้แล้ว ต้องตรวจ"
+    return v, "carry", f"งวด {pw.my(m)} ส่งออกตอนยอดสะสมยกไปยังไม่ครบ — ใช้ยอดยกมาของงวดนั้น {pw.money(bf)} บวกสะสม หักคืนที่รู้แล้ว ต้องตรวจ"
 
 
 def savings_bf(month: str, closed: list[dict], hq: list[dict], person: dict, failed: bool = False) -> dict:
-    """สะสมยกมา of a pay month (owner, 29 Nov 2026): the latest CLOSED month before it (its สะสมยกไป), else HQ's latest printed balance
+    """สะสมยกมา of a pay month (owner, 29 Nov 2026): the latest EXPORTED month before it (its สะสมยกไป), else HQ's latest printed balance
     before it (สะสมยกไป on HQ's sheet); on the same month the closed one. {value, state, from closed|hq|None, month, why}.
     ok when that month is the one just before; carry when a month in between, in which he worked, is neither closed nor on an HQ sheet
     (the balance may be short of that month's สะสม), or a later HQ sheet printed no balance for him. Neither: 0, ok -- HQ's sheets
@@ -440,7 +441,7 @@ def savings_bf(month: str, closed: list[dict], hq: list[dict], person: dict, fai
             gap.append(g)
         g = pw.add_month(g, 1)
     if gap:
-        state, why = "carry", f"งวด {', '.join(pw.my(x) for x in gap)} ยังไม่มียอดสะสมของคนนี้ (ยังไม่ปิดงวด หรือสาขาพักไว้) — ยอดยกมา{said}"
+        state, why = "carry", f"งวด {', '.join(pw.my(x) for x in gap)} ยังไม่มียอดสะสมของคนนี้ (ยังไม่ได้ส่งออก หรือสาขาพักไว้) — ยอดยกมา{said}"
     elif src == "hq":
         blank = sorted(str(r["month"]) for r in hq or [] if m < str(r.get("month") or "") < month and r.get("savings_balance") is None)
         if blank:
@@ -679,25 +680,27 @@ def _reasons(m: dict, state: str) -> str:
     return " · ".join(m["items"][k]["why"] or LABELS[k] for k in ITEMS if m["items"][k]["state"] == "carry")       # each why names its input
 
 
-def close_check(people: list[dict]) -> dict:
-    """What the ปิดงวด confirm lists: {miss, carry, negative}: each [{id, who, form, why}] -- the people counted (a branch set aside is
-    information, not part of the month's figures) whose รับสุทธิ is not final, amber, or below 0."""
-    out = {"miss": [], "carry": [], "negative": []}
+def undone_people(people: list[dict]) -> list[dict]:
+    """The people of a form whose figures are not final yet, as the export's status lists them (payroll.export_status): red first
+    (รับสุทธิติดลบ, then not final), then amber (a stand-in), each by code. [{kind: person, id, code, who, state: negative|miss|carry,
+    why}]. A branch set aside (แก่งคอย) is in no list: the caller leaves it out."""
+    rank = {"negative": 0, "miss": 1, "carry": 2}
+    out = []
     for p in people:
         m = p.get("money")
         if not m or p.get("hold") or m["state"] == "ok":
             continue
-        row = {"id": p["id"], "who": f"{p.get('code') or ''} {p.get('name') or ''}".strip(), "form": m["form"], "why": _reasons(m, m["state"])}
-        if m["net"].get("why") == NEGATIVE:
-            out["negative"].append(row)
-        else:
-            out["miss" if m["state"] == "miss" else "carry"].append(row)
-    return out
+        state = "negative" if m["net"].get("why") == NEGATIVE else "miss" if m["state"] == "miss" else "carry"
+        why = NEGATIVE if state == "negative" else _reasons(m, m["state"])
+        out.append({"kind": "person", "id": p["id"], "code": p.get("code") or "", "who": f"{p.get('code') or ''} {p.get('name') or ''}".strip(),
+                    "state": state, "why": why or ("ยังไม่ครบ" if state == "miss" else "ใช้ค่าแทน")})
+    return sorted(out, key=lambda r: (rank[r["state"]], r["code"], str(r["id"])))
 
 
 def fingerprint(people: list[dict]) -> str:
-    """16 hex of the month's figures as the page shows them (every person counted: his form, each money value and state): ปิดงวด stores
-    only the figures the owner confirmed -- a figure that changed after his page was read is refused (409)."""
+    """16 hex of the figures as the page shows them (every person counted: his form, each money value and state), of one form's people
+    for its export: only the figures the owner saw are exported and recorded -- a figure that changed after his page was read is
+    refused (409), and a recorded export whose fingerprint is not today's says the figures changed since."""
     rows = []
     for p in sorted((x for x in people if x.get("money") and not x.get("hold")), key=lambda x: str(x["id"])):
         m = p["money"]
@@ -711,7 +714,7 @@ LINE_KEYS = ITEMS + ("income", "deductions", "net") + BALANCES
 
 
 def closing_lines(month: str, people: list[dict]) -> list[dict]:
-    """The rows of pay_closing_lines (schema_v99.sql) for a month being closed: one a person, every money figure (None where not final),
+    """The rows of pay_closing_lines (schema_v99.sql) of the people of a form being exported: one a person, every money figure (None where not final),
     his form, whether he was set aside or had left before. No account number: the answer never carries one."""
     out = []
     for p in people:

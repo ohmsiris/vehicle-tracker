@@ -254,7 +254,7 @@ def test_the_refund_cell_has_its_buttons_and_the_rule_form_its_new_boxes():
 
 
 # ------------------------------------------------------------------ the money (owner, 29 Nov 2026: "full details ... so i know the
-# สะสมคงยกมา ยกไป too"): HQ's two forms as wide tables, ปิดงวด, the Excel downloads. The page's pure helpers.
+# สะสมคงยกมา ยกไป too"): HQ's two forms as wide tables, the Excel downloads and their status. The page's pure helpers.
 def test_a_money_figure_is_never_shown_as_final_when_it_is_not(tmp_path):
     items = [{"value": 9936.0, "state": "ok", "how": "27 วัน × 368", "why": "", "partial": None},
              {"value": 350.0, "state": "carry", "why": "ส่วนกลาง: อ่านไม่ชัด", "partial": None},
@@ -304,19 +304,37 @@ def test_who_is_on_which_form(tmp_path):
     assert run("DATA.p.map(pwFormOf)", {"p": people}, tmp_path) == ["fac", "drv", "drv", "fac", "drv", "fac", "drv", "fac"]
 
 
-def test_the_totals_row_and_the_close_confirm(tmp_path):
+def test_the_totals_row_and_the_export_status(tmp_path):
     t = {"sums": {"net": 551361.0, "income": 721877.0, "savings": 11500.0}, "partial": {"net": 9, "income": 9}}
-    check = {"miss": [{"id": str(i), "who": f"SB-FR{i:03d}", "form": "fac", "why": "x"} for i in range(12)],
-             "carry": [{"id": "c", "who": "SB-FR003", "form": "fac", "why": "ส่วนกลาง"}], "negative": [{"id": "n", "who": "SB-PD011", "form": "drv", "why": "ติดลบ"}]}
+    undone = [{"kind": "period", "why": "งวดยังไม่จบ (ถึง 25/11/2026)"}, {"kind": "prev", "month": "2026-10", "why": "งวด 10/2026 ยังไม่ได้ส่งออก"}]
+    undone += [{"kind": "person", "id": f"id{i}", "code": f"SB-FR{i:03d}", "who": f"SB-FR{i:03d} ชื่อ", "state": "miss" if i < 8 else "carry", "why": "x"}
+               for i in range(12)]
+    st = {"form": "fac", "label": "ช่าง+ออฟฟิศ+ฝ่ายผลิต", "ok": False, "hq": False, "undone": undone, "n": 14,
+          "button": "ยังส่งออกไม่ได้ — เคลียร์ 14 รายการก่อน", "say": "ยังไม่ได้ส่งออก · ยังส่งออกไม่ได้ — เคลียร์ 14 รายการก่อน"}
+    ready = {"label": "พนักงานขับรถ", "ok": True, "hq": False, "undone": [], "button": "ดาวน์โหลด Excel พนักงานขับรถ", "say": "ยังไม่ได้ส่งออก", "exported": None}
+    done = {**ready, "exported": {"at_th": "29/11/2026 16:30", "by": "เจ้าของ"}, "say": "ส่งออกแล้ว 29/11/2026 16:30 โดย เจ้าของ"}
+    moved = {**done, "changed": True, "say": "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก ดาวน์โหลดใหม่"}
+    hq = {"label": "พนักงานขับรถ", "ok": True, "hq": True, "undone": [], "button": "ดาวน์โหลด Excel พนักงานขับรถ", "say": "งวด 10/2026 HQ คิดเงินเดือนแล้ว"}
     got = run("""({ net: pwTotalsText(DATA.t, "net"), sav: pwTotalsText(DATA.t, "savings"), none: pwTotalsText(DATA.t, "paid_by"),
-                    list: pwCloseList(DATA.c), five: pwCloseList(DATA.c, 5), empty: pwCloseList(null) })""", {"t": t, "c": check}, tmp_path)
+                    wait: pwExportView(DATA.st), five: pwExportView(DATA.st, 5), ready: pwExportView(DATA.ready), done: pwExportView(DATA.done),
+                    moved: pwExportView(DATA.moved), hq: pwExportView(DATA.hq), empty: pwExportView(null),
+                    lying: pwExportView({ ok: true, undone: [{ kind: "period", why: "x" }] }) })""",
+              {"t": t, "st": st, "ready": ready, "done": done, "moved": moved, "hq": hq}, tmp_path)
     assert got["net"] == {"text": "551,361", "cls": "part", "title": "รวมเฉพาะส่วนที่รู้แล้ว — ยังไม่ครบ 9 คน"}
     assert got["sav"] == {"text": "11,500", "cls": "", "title": None} and got["none"]["cls"] == "na"
-    # red first (below 0, then not final), then amber; ten of each and how many more
-    assert [r["who"] for r in got["list"]["red"]["rows"]][:2] == ["SB-PD011", "SB-FR000"]
-    assert got["list"]["red"]["n"] == 13 and len(got["list"]["red"]["rows"]) == 10 and got["list"]["red"]["more"] == 3
-    assert got["list"]["yellow"] == {"rows": [check["carry"][0]], "more": 0, "n": 1}
-    assert got["five"]["red"]["more"] == 8 and got["empty"] == {"red": {"rows": [], "more": 0, "n": 0}, "yellow": {"rows": [], "more": 0, "n": 0}}
+    # not ready: the button is off and says how many; the month's own items first, a person's row carries his id for the jump
+    w = got["wait"]
+    assert (w["enabled"], w["n"], w["tone"], w["button"]) == (False, 14, "miss", "ยังส่งออกไม่ได้ — เคลียร์ 14 รายการก่อน")
+    assert w["rows"][0] == {"kind": "period", "id": None, "who": "", "month": None, "why": "งวดยังไม่จบ (ถึง 25/11/2026)", "tone": "miss"}
+    assert w["rows"][1]["month"] == "2026-10" and w["rows"][2]["id"] == "id0" and w["rows"][2]["tone"] == "miss"
+    assert len(w["rows"]) == 10 and w["more"] == 4 and got["five"]["more"] == 9
+    assert [r["tone"] for r in got["five"]["rows"]] == ["miss"] * 5
+    # ready / exported / changed since / HQ's month: the button is on
+    assert (got["ready"]["enabled"], got["ready"]["tone"], got["ready"]["button"]) == (True, "info", "ดาวน์โหลด Excel พนักงานขับรถ")
+    assert (got["done"]["enabled"], got["done"]["tone"], got["done"]["say"]) == (True, "ok", "ส่งออกแล้ว 29/11/2026 16:30 โดย เจ้าของ")
+    assert (got["moved"]["enabled"], got["moved"]["tone"]) == (True, "carry") and got["moved"]["say"].endswith("ดาวน์โหลดใหม่")
+    assert (got["hq"]["enabled"], got["hq"]["tone"]) == (True, "info")
+    assert got["empty"]["enabled"] is False and got["lying"]["enabled"] is False          # never enabled with something undone
 
 
 def test_the_balances_are_spelled_out(tmp_path):
@@ -410,17 +428,38 @@ def test_the_servers_money_never_shows_a_figure_that_is_not_final(tmp_path):
     assert got["bad"] == [] and got["seen"]["final"] > 0 and got["forms"] == ["drv", "fac"]
 
 
-def test_close_reopen_and_the_downloads_are_the_owners_and_wired():
+def test_the_downloads_are_the_owners_wired_and_nothing_is_closed():
     js = (STATIC / "payroll.js").read_text(encoding="utf-8")
-    for needle in ('api("/api/payroll/close", jsonOpts("POST", { month, fingerprint: d.fingerprint }))', 'api("/api/payroll/reopen", jsonOpts("POST", { month, note:',
-                   "/api/payroll/export?month=${month}&form=${PW_EXPORT_FORM[form]}", '"X-App-Token": state.token', 'PW_EXPORT_FORM = { drv: "drivers", fac: "workers" }',
-                   "ดาวน์โหลด Excel ${d.forms[f].label || f}", "ปิดงวดแล้ว ${pwDmy(c.closed_on || c.closed_at)", '"เปิดงวดใหม่"',
-                   'document.addEventListener("visibilitychange", pwOnVisible)', "e.status === 409"):
+    for needle in ('fetch("/api/payroll/export", { method: "POST"', 'body: JSON.stringify({ month, form: PW_EXPORT_FORM[form], fingerprint: st.fingerprint || "" })',
+                   '"X-App-Token": state.token', 'PW_EXPORT_FORM = { drv: "drivers", fac: "workers" }', "err.status === 409",
+                   'document.addEventListener("visibilitychange", pwOnVisible)', "onclick: () => pwJumpTo(r.id)", "pwExportCard(d),"):
         assert needle in js, needle
-    # the owner only: the downloads and the buttons sit behind pwCanEdit(); a closed month hides the rule form and the refund buttons
-    card = js[js.index("function pwCloseCard("):js.index("function pwDialog(")]
-    assert "const owner = pwCanEdit();" in card and "const dl = owner ?" in card and "if (!month || (!c && !owner)" in card
-    assert 'owner ? el("button", { class: "btn small", type: "button", text: "เปิดงวดใหม่"' in card
-    assert "|| pwClosed()) return null;" in js and 'if (pwClosed()) return el("p", { class: "muted small pw-rule-shut"' in js
+    # the owner only: the download buttons sit behind pwCanEdit(), and a button never works while something is undone
+    card = js[js.index("function pwExportCard("):js.index("function pwJumpTo(")]
+    assert "const owner = pwCanEdit();" in card and 'owner ? el("button"' in card and "disabled: !v.enabled" in card
+    assert "onclick: v.enabled ?" in card
+    # no close, no reopen, nothing locked: none of it is left on the page
+    for gone in ("/api/payroll/close", "/api/payroll/reopen", "pwCloseDialog", "pwReopenDialog", "pwClosed", "can_close", "close_check", "d.closing"):
+        assert gone not in js, gone
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    pay = html[html.index('id="payrollView"'):]
+    pay = pay[:pay.index("</section>")]
+    for text in (js, pay, (STATIC / "app.css").read_text(encoding="utf-8")):
+        assert "ปิดงวด" not in text and "เปิดงวด" not in text
     css = (STATIC / "app.css").read_text(encoding="utf-8")
     assert ".pw-table tfoot td { position: sticky; bottom: 0;" in css and ".pw-table thead tr.pw-hc th { top: 28px; }" in css
+
+
+def test_no_close_wording_in_what_the_server_says():
+    """Every string the pay modules and their routes can show or send (not their docstrings, which keep the owner's own words)."""
+    import ast
+    app = STATIC.parent / "app"
+    bad = []
+    for name in ("payroll.py", "payroll_money.py", "payroll_export.py", "payroll_close.py", "payroll_rules.py", "main.py"):
+        tree = ast.parse((app / name).read_text(encoding="utf-8"))
+        docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef))
+                and n.body and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs and ("ปิดงวด" in n.value or "เปิดงวด" in n.value):
+                bad.append((name, n.lineno, n.value[:60]))
+    assert bad == []

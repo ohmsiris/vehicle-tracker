@@ -3,8 +3,11 @@
 29 Nov 2026: "i want this page to have full details (both excels we drafted last night combined ...)"; his answer: an owner-only download
 of the month in the v9 layout, one workbook per HQ form, two buttons, and the slips in HQ's exact layout with the bank accounts).
 
-GET /api/payroll/export?month=YYYY-MM&form=drivers|workers (app/main.py, the owner only). The figures are the pay page's own answer
-(payroll.load: the stored figures of a closed month, else built fresh) -- nothing is worked out again here except what a formula of the
+POST /api/payroll/export {month, form: drivers|workers, fingerprint} (app/main.py, the owner only; export() below). Only a form that
+is ready is exported (payroll.export_status: nothing undone, owner 29 Nov 2026) and only the figures the owner saw (the fingerprint of
+his page), and the export is recorded (app/payroll_close.py record: next month's สะสมยกมา starts from it); a month HQ worked out itself
+is downloaded as a copy of HQ's figures and records nothing. The figures are the pay page's own answer, built afresh (payroll.load
+fresh) -- nothing is worked out again here except what a formula of the
 sheet shows, and each such formula is checked against the page's figure before it is written (a formula that would show another number
 is replaced by the page's number, with a note): the workbook can never disagree with the page.
 
@@ -20,15 +23,15 @@ only the part that is known; such a person gets no slip. Amber (to check) keeps 
 
 Column widths are worked out here from the text each cell will show (fit.py of the drafts ran LibreOffice; the server has none).
 
-bank_account: accounts() is the ONLY reader of it in the app, called only by the owner's download (the pay page, its cache and the closed
-month's stored answer never carry it). Nothing here logs or returns it anywhere but the slip cell.
+bank_account: accounts() is the ONLY reader of it in the app, called only by the owner's download (the pay page, its cache and the
+export record never carry it). Nothing here logs or returns it anywhere but the slip cell.
 """
 from __future__ import annotations
 
 import io
 import math
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Optional
 
@@ -352,7 +355,7 @@ class Sheet:
     month: str
     start: date
     end: date
-    closed: Optional[str]                         # closed_on (ISO) or None = a draft
+    issued: Optional[dict]                        # {at, by}: the exported file; {hq: True}: a copy of HQ's month; None = a draft
     cols: list
     people: list
     rows: dict = field(default_factory=dict)      # person id -> its คำนวณ row
@@ -364,9 +367,14 @@ class Sheet:
 
 
 def _status_line(s: Sheet) -> str:
-    if s.closed:
-        return f"ปิดงวดแล้ว {be(date.fromisoformat(s.closed[:10]))}"
-    return "ร่าง — ยังไม่ปิดงวด (ตัวเลขอาจเปลี่ยน)"
+    x = s.issued or {}
+    if x.get("hq"):
+        return "สำเนาตามใบ HQ ของงวดนี้"
+    if x.get("at"):
+        at = datetime.fromisoformat(str(x["at"]).replace("Z", "+00:00"))
+        at = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(pw.TH)
+        return f"ส่งออก {be(at.date())} {at.hour:02d}:{at.minute:02d}" + (f" โดย {x['by']}" if x.get("by") else "")
+    return "ร่าง — ยังไม่ส่งออก (ตัวเลขอาจเปลี่ยน)"
 
 
 def _period(s: Sheet) -> str:
@@ -825,7 +833,7 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
 
 
 # --------------------------------------------------------------------------------------------- the whole workbook
-def sheet(answer: dict, form: str) -> Sheet:
+def sheet(answer: dict, form: str, issued: Optional[dict] = None) -> Sheet:
     form = FORMS.get(str(form or "").strip().lower())
     if not form:
         raise pw.PayrollError("ฟอร์มไม่ถูกต้อง (drivers หรือ workers)")
@@ -834,14 +842,13 @@ def sheet(answer: dict, form: str) -> Sheet:
     people = people_of(answer, form)
     cols = driver_cols(extra_income(people)) if form == "drv" else worker_cols()
     start, end = date.fromisoformat(answer["start"]), date.fromisoformat(answer["end"])
-    closed = (answer.get("closing") or {}).get("closed_on")
-    return Sheet(form, answer["month"], start, end, closed, cols, people)
+    return Sheet(form, answer["month"], start, end, issued, cols, people)
 
 
-def build(answer: dict, form: str, accounts: Optional[dict] = None) -> tuple[Workbook, Sheet]:
+def build(answer: dict, form: str, accounts: Optional[dict] = None, issued: Optional[dict] = None) -> tuple[Workbook, Sheet]:
     """The workbook of one form of a pay month from the pay page's answer. accounts = {employee id: bank account}, the owner's download
-    only (None: the slips leave เลขที่บัญชี blank)."""
-    s = sheet(answer, form)
+    only (None: the slips leave เลขที่บัญชี blank). issued: what the file is (Sheet.issued), said on its first rows."""
+    s = sheet(answer, form, issued)
     wb = Workbook()
     _write_calc(wb, s)                                        # first: the other tabs refer to its rows
     _write_summary(wb, s)
@@ -859,16 +866,17 @@ def build(answer: dict, form: str, accounts: Optional[dict] = None) -> tuple[Wor
     return wb, s
 
 
-def filename(answer: dict, form: str) -> str:
-    """เงินเดือน พนักงานขับรถ สระบุรี 11-2569.xlsx; a month not closed yet says (ร่าง)."""
+def filename(answer: dict, form: str, issued: Optional[dict] = None) -> str:
+    """เงินเดือน พนักงานขับรถ สระบุรี 11-2569.xlsx: the exported file; a copy of HQ's month says (ตามใบ HQ), a draft (ร่าง)."""
     f = FORMS[str(form).strip().lower()]
     end = date.fromisoformat(answer["end"])
-    draft = "" if (answer.get("closing") or {}).get("closed_on") else " (ร่าง)"
-    return f"เงินเดือน {TITLE[f]} {BRANCH} {end.month:02d}-{end.year + 543}{draft}.xlsx"
+    x = issued or {}
+    tail = " (ตามใบ HQ)" if x.get("hq") else "" if x.get("at") else " (ร่าง)"
+    return f"เงินเดือน {TITLE[f]} {BRANCH} {end.month:02d}-{end.year + 543}{tail}.xlsx"
 
 
-def workbook(answer: dict, form: str, accounts: Optional[dict] = None) -> bytes:
-    wb, _s = build(answer, form, accounts)
+def workbook(answer: dict, form: str, accounts: Optional[dict] = None, issued: Optional[dict] = None) -> bytes:
+    wb, _s = build(answer, form, accounts, issued)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -888,12 +896,45 @@ def accounts() -> dict:
     return {str(r["employee_id"]): str(r["bank_account"]).strip() for r in rows if str(r.get("bank_account") or "").strip()}
 
 
-def download(month: str, form: str, today: date) -> tuple[bytes, str]:
-    """GET /api/payroll/export (the owner only, app/main.py): (the workbook, its file name). The month as the page shows it now: a closed
-    month's stored figures, else built afresh (never a cached answer)."""
-    if str(form or "").strip().lower() not in FORMS:
+CHANGED = "ตัวเลขเปลี่ยนตั้งแต่เปิดหน้า — ดูหน้าที่โหลดใหม่แล้วกดดาวน์โหลดอีกครั้ง"
+
+
+def export(month, form, fingerprint, by: str, today: date, now: Optional[datetime] = None) -> tuple[bytes, str, dict]:
+    """POST /api/payroll/export (the owner only, app/main.py): (the workbook, its file name, the form's export status as it now is).
+    The month is built afresh. A month HQ worked out: a copy of HQ's figures, nothing recorded. Otherwise the form must be ready
+    (payroll.export_status) and its figures the ones the owner saw (fingerprint) -- else PayrollConflict (409) with the status, so the
+    page shows what is undone. Then this month's loan instalments are recorded (loans.apply_month: the same, idempotent entries the 26th
+    job writes), the month is built again on them and checked again, the export is recorded (app/payroll_close.py record) and the
+    workbook written from those very figures."""
+    from app import loans as loan_rules
+    from app import payroll_close
+    f = FORMS.get(str(form or "").strip().lower())
+    if not f:
         raise pw.PayrollError("ฟอร์มไม่ถูกต้อง (drivers หรือ workers)")
-    answer = pw.load(month, today, fresh=True)
-    if not answer.get("ready"):
-        raise pw.PayrollError("หน้าคิดเงินยังไม่พร้อม")
-    return workbook(answer, form, accounts()), filename(answer, form)
+    month = pw.parse_month(month)
+
+    def ready() -> tuple[dict, dict]:
+        answer = pw.load(month, today, fresh=True)
+        if not answer.get("ready"):
+            raise pw.PayrollError("หน้าคิดเงินยังไม่พร้อม")
+        st = answer["export"][f]
+        if st["hq"]:
+            return answer, st
+        if not st["ok"]:
+            raise pw.PayrollConflict(st["button"], st)
+        if not fingerprint or str(fingerprint) != st["fingerprint"]:
+            raise pw.PayrollConflict(CHANGED, st)
+        return answer, st
+
+    answer, st = ready()
+    if st["hq"]:
+        issued = {"hq": True}
+        return workbook(answer, f, accounts(), issued), filename(answer, f, issued), st
+    if loan_rules.has_v23():
+        loan_rules.apply_month(month, note=f"หักเงินเดือน {month} (บันทึกเมื่อส่งออก)")
+    answer, st = ready()                                      # on the recorded instalments: the same figures
+    entry = payroll_close.record(month, f, answer, by, now)
+    issued = {"at": entry["at"], "by": entry["by"]}
+    done = {**st, "exported": {"at": entry["at"], "at_th": pw.dmy_hm(entry["at"]), "by": entry["by"], "fingerprint": entry["fingerprint"]},
+            "changed": False, "say": f"ส่งออกแล้ว {pw.dmy_hm(entry['at'])}" + (f" โดย {entry['by']}" if entry["by"] else "")}
+    return workbook(answer, f, accounts(), issued), filename(answer, f, issued), done

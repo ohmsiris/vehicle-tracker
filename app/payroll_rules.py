@@ -148,17 +148,6 @@ def _bonus_off(value: Any) -> dict:
     return {"month": month, "why": payroll._norm(why)[:WHY_MAX] if value["off"] else None}
 
 
-def months_of(values: dict) -> list[str]:
-    """The pay months a change is about (a tick or dates of one month): such a change is refused for a closed month."""
-    out = []
-    if values.get("savings_refund_month"):
-        out.append(values["savings_refund_month"])
-    for key in ("truck_days", "bonus_off"):
-        if isinstance(values.get(key), dict) and values[key].get("month"):
-            out.append(values[key]["month"])
-    return sorted(set(out))
-
-
 def clean(data: Any, employee_id: str) -> dict:
     """The fields to write, checked. Pure. Raises RuleError for an unknown field, a wrong value, or nothing to change."""
     if not isinstance(data, dict) or not data:
@@ -233,14 +222,11 @@ def save(employee_id: str, data: Any, today: date) -> dict:
     first). A changed ปกส. says it was the owner's (sso_source), so the สปส.1-10 list is never named for it; emptied = HQ's sheet
     again. The tick keeps the day it was made (savings_refund_on); the truck-only dates of one month leave the other months as they
     are. The pay page's answers are forgotten, so the next read shows the change. -> the rule as saved (its whitelisted columns)."""
-    from app import payroll_close, supabase
+    from app import supabase
     eid = _uuid(employee_id, "รหัสพนักงาน")
     values = clean(data, eid)
-    # a month that is closed (ปิดงวด, owner 29 Nov 2026) keeps its figures: its own tick / dates are not changed until it is reopened.
-    # The general fields of the rule stay editable -- they change the open months only.
-    for m in months_of(values):
-        if payroll_close.is_closed(m):
-            raise RuleError(f"งวด {payroll.my(m)} ปิดแล้ว — เปิดงวดใหม่ก่อน")
+    # nothing is ever locked (owner, 29 Nov 2026: "ปิดงวด sounds like i wont be able to fix anything"): a month already exported can
+    # still be fixed -- the pay page then says its figures changed since the export, and the file is downloaded again
     if not supabase.select("employees", {"select": "id", "id": f"eq.{eid}", "limit": "1"}):
         raise RuleError("ไม่พบพนักงานคนนี้")
     if values.get("rides_with") and not supabase.select("employees", {"select": "id", "id": f"eq.{values['rides_with']}", "limit": "1"}):

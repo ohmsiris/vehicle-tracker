@@ -1,37 +1,50 @@
-"""ปิดงวด (app/payroll_close.py, owner 29 Nov 2026): the owner closes a pay month -- its figures are stored and served from then on, the
-next month's สะสมยกมา comes from it -- and may reopen it. A fake database only: never the live one."""
+"""ส่งออกแล้ว (owner, 29 Nov 2026: "i think it should wait til everything is ready? ... I think an export button with status telling me to
+clear undone items first would be more appropriate??"): no close, no reopen -- each form's download says first whether it may be
+exported (payroll.export_status, one pure answer the page and the POST share), the POST records the figures exported
+(app/payroll_close.py), next month's สะสมยกมา starts from them, and exporting again keeps the earlier record in the archive. A fake
+database only: never the live one."""
 from datetime import date, datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import loans, payroll as pw, payroll_close as pc, payroll_rules as pr, supabase, users
-from tests.test_payroll import END, MONTH, START, drove, route_src
+from app import loans, payroll as pw, payroll_close as pc, payroll_export as pe, payroll_money as pm, payroll_rules as pr, supabase, users
+from tests.test_payroll import ADVANCE_IN, END, MONTH, START, drove, emp, prev, rate, route_src, rule
 from tests.test_payroll_links import ME, FakeDb
 
 AFTER = date(2026, 11, 29)                         # the period 26/10 - 25/11/2026 has ended
-NOW = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)          # 16:30 Thai time
+LATER = datetime(2026, 11, 30, 1, 5, tzinfo=timezone.utc)         # 08:05 Thai time
+ACCOUNT = "999-9-99999-9"
+
+
+def hq_tail(code, balance, month="2026-10"):
+    return {"month": month, "code": code, "employee_id": code, "refund": 0, "flags": [], "savings_balance": balance, "bag": None, "other": None}
+
+
+def ready_src(money=1000):
+    """D1, a route driver every figure of whom is final in 11/2026 (10/2026 is HQ's: สะสม 21,300 + 500 this month)."""
+    return route_src(drove("D1", START, END, money=money), docs=ADVANCE_IN, pay_prev=[prev("D1", {"savings": 500})], pay_tail=[hq_tail("D1", 21300)])
 
 
 class Db:
-    """pay_closings / pay_closing_lines in memory; every write recorded in order."""
+    """pay_closings / pay_closing_lines / pay_closing_archive in memory, with PostgREST's filters as payroll_close uses them; every write
+    recorded in order."""
 
-    def __init__(self, heads=None, missing=False):
-        self.heads = {h["month"]: dict(h) for h in heads or []}
-        self.lines, self.writes, self.missing, self.archive = [], [], missing, []
+    def __init__(self):
+        self.heads, self.lines, self.archive, self.writes = {}, [], [], []
+
+    @staticmethod
+    def _match(row, params):
+        return all(str(row.get(k)) == v.removeprefix("eq.") for k, v in params.items() if k in ("month", "form", "status"))
 
     def select(self, table, params=None):
-        if self.missing:
-            raise supabase.SupabaseError('select pay_closings failed: HTTP 404 {"code":"PGRST205"}')
         assert table == "pay_closings" and "bank" not in params["select"]
-        h = self.heads.get(params["month"].removeprefix("eq."))
-        if h and params.get("status") and params["status"] != f"eq.{h['status']}":
-            return []
-        return [dict(h)] if h else []
+        return [dict(h) for h in self.heads.values() if self._match(h, params)]
 
     def select_all(self, table, params=None):
         assert table == "pay_closing_lines" and "bank" not in params["select"]
-        return [dict(r) for r in self.lines if f"eq.{r['month']}" == params["month"]]
+        return [dict(r) for r in self.lines if self._match(r, params)]
 
     def insert(self, table, rows, on_conflict=None, ignore_duplicates=False):
         self.writes.append(("insert", table, len(rows)))
@@ -42,17 +55,18 @@ class Db:
             for r in rows:
                 self.heads[r["month"]] = dict(r)
         else:
-            self.lines += rows
+            assert table == "pay_closing_lines" and on_conflict == "month,employee_id"
+            for r in rows:
+                self.lines = [x for x in self.lines if (x["month"], x["employee_id"]) != (r["month"], r["employee_id"])] + [dict(r)]
         return rows
 
     def delete(self, table, match):
-        self.writes.append(("delete", table, match))
-        self.lines = [r for r in self.lines if f"eq.{r['month']}" != match["month"]]
+        assert table == "pay_closing_lines"
+        self.writes.append(("delete", table, dict(match)))
+        self.lines = [r for r in self.lines if not self._match(r, match)]
 
     def update(self, table, match, values):
-        self.writes.append(("update", table, values.get("status")))
-        self.heads[match["month"].removeprefix("eq.")].update(values)
-        return [values]
+        raise AssertionError("nothing is updated: a record is replaced whole")
 
 
 @pytest.fixture
@@ -60,123 +74,228 @@ def db(monkeypatch):
     d = Db()
     for name in ("select", "select_all", "insert", "delete", "update"):
         monkeypatch.setattr(supabase, name, getattr(d, name))
-    s = route_src(drove("D1", START, END))
-    monkeypatch.setattr(pw, "_read", lambda month: {**s, "closings": [{"month": m, "status": h["status"]} for m, h in d.heads.items()],
-                                                    "closing_lines": []})
+    d.src = {"base": ready_src()}
+
+    def read(month):
+        s = {**d.src["base"], "failed": []}
+        s["closings"] = [{"month": h["month"], "status": h["status"], "closed_at": h["closed_at"], "closed_by": h["closed_by"], "fingerprint": h["fingerprint"],
+                          "exports": (h.get("answer") or {}).get("exports")} for h in d.heads.values()]
+        s["closing_lines"] = [dict(r) for r in d.lines if r["month"] < month]
+        return s
+    monkeypatch.setattr(pw, "_read", read)
+    monkeypatch.setattr(pw, "has_v93", lambda: True)
     monkeypatch.setattr(loans, "has_v23", lambda: False)
-    forgot = []
-    monkeypatch.setattr(pw, "forget", lambda: forgot.append(1))
-    d.forgot = forgot
-    return d
+    monkeypatch.setattr(pe, "accounts", lambda: {"D1": ACCOUNT})
+    pw._answers.clear()
+    yield d
+    pw._answers.clear()
 
 
-def fp(month=MONTH, today=AFTER):
-    return pw.build(pw._read(month), month, today)["fingerprint"]
+def status(month=MONTH, today=AFTER, form="drv"):
+    return pw.build(pw._read(month), month, today)["export"][form]
 
 
-def test_closing_stores_the_lines_then_the_closed_row_and_serves_it(db):
-    out = pc.close(MONTH, fp(), "เจ้าของ", AFTER, now=NOW)
-    assert [w[:2] for w in db.writes] == [("delete", "pay_closing_lines"), ("insert", "pay_closing_lines"), ("insert", "pay_closings")]   # the row last
-    head = db.heads[MONTH]
-    assert head["status"] == "closed" and head["closed_by"] == "เจ้าของ" and head["fingerprint"] == out["fingerprint"] and db.forgot
-    assert db.lines[0]["employee_id"] == "D1" and db.lines[0]["form"] == "drv" and db.lines[0]["month"] == MONTH
-    assert set(head["totals"]) == {"drv", "fac"} and set(head["open_items"]) == {"miss", "carry", "negative"}
-    assert out["closing"] == {"closed_on": "2026-11-29", "closed_at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": out["fingerprint"]}
-    assert out["can_close"] == {"ok": False, "why": "ปิดงวดแล้ว"} and out["people"][0]["money"]["source"] == "closed"
-    assert "bank_account" not in repr(head)
+# --------------------------------------------------------------------------------------------- the readiness (pure)
+def built(s=None, month=MONTH, today=AFTER):
+    s = s or ready_src()
+    return pw.build({**s, "closings": s.get("closings", []), "closing_lines": s.get("closing_lines", [])}, month, today)
 
 
-def test_closing_is_refused_when_it_may_not_be(db, monkeypatch):
-    with pytest.raises(pw.PayrollError, match="งวดยังไม่จบ"):
-        pc.close(MONTH, "x", "เจ้าของ", date(2026, 11, 25))
-    with pytest.raises(pw.PayrollConflict, match="ตัวเลขเปลี่ยน"):              # the figures changed since his page was read: 409
-        pc.close(MONTH, "0000000000000000", "เจ้าของ", AFTER)
-    assert db.writes == []
-    with pytest.raises(pw.PayrollError, match="ต้องปิดงวด 11/2026 ก่อน"):      # the month before is neither closed nor HQ's
-        pc.close("2026-12", "x", "เจ้าของ", date(2026, 12, 29))
-    pc.close(MONTH, fp(), "เจ้าของ", AFTER)
-    with pytest.raises(pw.PayrollError, match="ปิดแล้ว"):
-        pc.close(MONTH, fp(), "เจ้าของ", AFTER)
+def test_a_ready_form_and_what_its_button_says():
+    out = built()
+    st = out["export"]["drv"]
+    assert (st["ok"], st["hq"], st["undone"], st["n"], st["people"]) == (True, False, [], 0, 1)
+    assert st["button"] == "ดาวน์โหลด Excel พนักงานขับรถ" and st["say"] == "ยังไม่ได้ส่งออก" and st["exported"] is None and not st["changed"]
+    assert len(st["fingerprint"]) == 16 and st["fingerprint"] == pm.fingerprint([p for p in out["people"] if p["money"]["form"] == "drv"])
+    # the same function, called on its own, gives the same answer (the page and the POST agree)
+    assert pw.export_status(MONTH, AFTER, "drv", out["people"], [], 0, {"2026-10"}, []) == st
 
 
-def test_the_months_instalments_are_recorded_and_the_figures_checked_again(db, monkeypatch):
+def test_the_months_own_blockers_come_first_then_the_people():
+    rows = built()["people"]
+    st = pw.export_status(MONTH, date(2026, 11, 25), "drv", rows, pw.ABSENT, 0, set(), ["เงินกู้", "สแกนนิ้ว"])
+    assert [u["kind"] for u in st["undone"]] == ["schema", "period", "failed", "failed", "prev"] and st["need"] == "schema_v99.sql"
+    assert [u["why"] for u in st["undone"]] == ["ต้องรันไฟล์ schema_v99.sql ใน Supabase ก่อน", "งวดยังไม่จบ (ถึง 25/11/2026)",
+                                                "โหลดไม่สำเร็จ: เงินกู้ — กดโหลดใหม่", "โหลดไม่สำเร็จ: สแกนนิ้ว — กดโหลดใหม่",
+                                                "งวด 10/2026 ยังไม่ได้ส่งออก (พนักงานขับรถ) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"]
+    assert st["ok"] is False and st["button"] == "ยังส่งออกไม่ได้ — เคลียร์ 5 รายการก่อน" and st["say"] == "ยังไม่ได้ส่งออก · ยังส่งออกไม่ได้ — เคลียร์ 5 รายการก่อน"
+    # the month before exported for the OTHER form only: still a stand-in for this one
+    other = [{"month": "2026-10", "status": "closed", "exports": {"fac": {"at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": "x"}}}]
+    assert [u["kind"] for u in pw.export_status(MONTH, AFTER, "drv", rows, other, 0, set(), [])["undone"]] == ["prev"]
+    assert pw.export_status(MONTH, AFTER, "fac", [], other, 0, set(), [])["ok"] is True
+
+
+def test_people_not_final_are_listed_red_first_and_a_held_branch_never():
+    s = ready_src()
+    s["employees"] += [emp("W1", "ช่าง ก"), emp("W2", "ช่าง ข"), emp("K1", "คน แก่งคอย", branch="แก่งคอย")]
+    s["rules"] += [rule("W1"), rule("W2"), rule("K1")]
+    s["rates"] += [rate("W1"), rate("W2"), rate("K1")]
+    s["punches"] = []
+    out = built(s)
+    st = out["export"]["fac"]
+    assert [(u["kind"], u["id"], u["state"]) for u in st["undone"]] == [("person", "W1", "miss"), ("person", "W2", "miss")]
+    assert st["undone"][0]["who"] == "W1 ช่าง ก" and "ค่าแรง" in st["undone"][0]["why"] and st["people"] == 2          # K1 (แก่งคอย): in no list
+    assert st["button"] == "ยังส่งออกไม่ได้ — เคลียร์ 2 รายการก่อน" and out["export"]["drv"]["ok"] is True
+    # the order: below 0, then not final, then a stand-in
+    ppl = [{"id": i, "code": c, "name": "", "hold": False, "money": {"state": s_, "net": {"why": w}, "missing": ["x"], "items": {k: {"state": "na", "why": ""} for k in pm.ITEMS}}}
+           for i, c, s_, w in (("a", "C3", "carry", ""), ("b", "C2", "miss", ""), ("c", "C9", "miss", pm.NEGATIVE), ("d", "C1", "ok", ""))]
+    assert [(r["id"], r["state"]) for r in pm.undone_people(ppl)] == [("c", "negative"), ("b", "miss"), ("a", "carry")]
+
+
+def test_an_hq_month_is_a_copy_and_records_nothing():
+    st = pw.export_status("2026-10", AFTER, "drv", [], [], 37, {"2026-10"}, ["เงินกู้"])
+    assert (st["hq"], st["ok"], st["undone"], st["exported"]) == (True, True, [], None)
+    assert st["say"] == "งวด 10/2026 HQ คิดเงินเดือนแล้ว — ไฟล์เป็นสำเนาตามใบ HQ (ไม่บันทึกการส่งออก)" and st["button"] == "ดาวน์โหลด Excel พนักงานขับรถ"
+
+
+def test_exported_then_unchanged_changed_or_undone():
+    rows = built()["people"]
+    fp = built()["export"]["drv"]["fingerprint"]
+    rec = lambda f: [{"month": MONTH, "status": "closed", "exports": {"drv": {"at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": f}}}]   # noqa: E731
+    same = pw.export_status(MONTH, AFTER, "drv", rows, rec(fp), 0, {"2026-10"}, [])
+    assert same["ok"] and not same["changed"] and same["say"] == "ส่งออกแล้ว 29/11/2026 16:30 โดย เจ้าของ"
+    assert same["exported"] == {"at": NOW.isoformat(), "at_th": "29/11/2026 16:30", "by": "เจ้าของ", "fingerprint": fp}
+    moved = pw.export_status(MONTH, AFTER, "drv", rows, rec("0" * 16), 0, {"2026-10"}, [])
+    assert moved["ok"] and moved["changed"] and moved["say"] == "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก ดาวน์โหลดใหม่"
+    assert moved["button"] == "ดาวน์โหลด Excel พนักงานขับรถ"                                   # all clear: enabled again
+    undone = pw.export_status(MONTH, AFTER, "drv", rows, rec("0" * 16), 0, {"2026-10"}, ["เงินกู้"])
+    assert not undone["ok"] and undone["say"].endswith("มีการแก้หลังส่งออก ดาวน์โหลดใหม่ · ยังส่งออกไม่ได้ — เคลียร์ 1 รายการก่อน")
+    # a row from before the change (no exports) counts for both forms
+    old = [{"month": MONTH, "status": "closed", "closed_at": NOW.isoformat(), "closed_by": "เจ้าของ", "fingerprint": "abc"}]
+    assert set(pw.exported_forms(old)[MONTH]) == {"drv", "fac"} and pw.exported_forms(pw.ABSENT) == {} and pw.exported_forms(None) == {}
+    assert pw.dmy_hm("2026-11-29T17:30:00Z") == "30/11/2026 00:30" and pw.dmy_hm("x") == ""
+
+
+# --------------------------------------------------------------------------------------------- the export and its record
+def test_the_export_records_the_lines_then_the_row_and_gives_the_final_file(db, monkeypatch):
     done = []
     monkeypatch.setattr(loans, "has_v23", lambda: True)
     monkeypatch.setattr(loans, "apply_month", lambda month, note="": done.append((month, note)) or {"recorded": 0})
-    pc.close(MONTH, fp(), "เจ้าของ", AFTER)
-    assert done == [(MONTH, "หักเงินเดือน 2026-11 (บันทึกเมื่อปิดงวด)")]
+    fp = status()["fingerprint"]
+    body, name, st = pe.export(MONTH, "drivers", fp, "เจ้าของ", AFTER, now=NOW)
+    assert name == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569.xlsx" and body[:2] == b"PK"                  # no "(ร่าง)": the final file
+    assert done == [(MONTH, "หักเงินเดือน 2026-11 (บันทึกเมื่อส่งออก)")]
+    assert [w[:2] for w in db.writes] == [("delete", "pay_closing_lines"), ("insert", "pay_closing_lines"), ("insert", "pay_closings")]   # the row last
+    assert db.writes[0][2] == {"month": f"eq.{MONTH}", "form": "eq.drv"}                          # only this form's lines go
+    head = db.heads[MONTH]
+    assert head["status"] == "closed" and head["closed_by"] == "เจ้าของ" and head["fingerprint"] == fp
+    assert head["answer"] == {"exports": {"drv": {"at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": fp, "people": 1}}}
+    assert set(head["totals"]) == {"drv"} and head["open_items"] == {"drv": []} and head["history"] == []
+    assert [(r["employee_id"], r["form"], r["save_cf"]) for r in db.lines] == [("D1", "drv", 21800.0)]
+    assert ACCOUNT not in repr(db.heads) + repr(db.lines) and "bank_account" not in repr(head)
+    assert st["exported"]["at_th"] == "29/11/2026 16:30" and st["say"] == "ส่งออกแล้ว 29/11/2026 16:30 โดย เจ้าของ"
+    # the page now says so, and the other form is untouched
+    after = pw.load(MONTH, AFTER, fresh=True)["export"]
+    assert after["drv"]["exported"]["by"] == "เจ้าของ" and not after["drv"]["changed"] and after["fac"]["exported"] is None
 
 
-def test_a_missing_schema_says_which_file_to_run(monkeypatch):
-    d = Db(missing=True)
-    monkeypatch.setattr(supabase, "select", d.select)
-    with pytest.raises(pw.PayrollError, match="schema_v99.sql"):
-        pc.close(MONTH, "x", "เจ้าของ", AFTER)
-    assert pc.is_closed(MONTH) is False
-
-
-def test_reopen_only_from_the_newest_end(db):
-    pc.close(MONTH, fp(), "เจ้าของ", AFTER)
-    db.heads["2026-12"] = {"month": "2026-12", "status": "closed", "history": []}
-    with pytest.raises(pw.PayrollError, match="ต้องเปิดงวด 12/2026 ก่อน"):
-        pc.reopen(MONTH, "", "เจ้าของ", AFTER)
-    del db.heads["2026-12"]
-    first = {**db.heads[MONTH]}
-    first_lines = [dict(r) for r in db.lines]
-    db.writes.clear()
-    got = pc.reopen(MONTH, "  แก้เบิกของ SB-PD001 ", "เจ้าของ", AFTER, now=NOW)
-    # the closed figures are kept whole before the row changes (review, 29 Nov 2026: closing again replaces the row and its lines)
-    assert [w[:2] for w in db.writes] == [("insert", "pay_closing_archive"), ("update", "pay_closings")]
-    a = db.archive[0]
-    assert a["month"] == MONTH and a["closed_by"] == "เจ้าของ" and a["fingerprint"] == first["fingerprint"] and a["reopen_note"] == "แก้เบิกของ SB-PD001"
-    assert a["answer"] == first["answer"] and a["totals"] == first["totals"] and a["lines"] == first_lines and "bank_account" not in repr(a)
-    h = db.heads[MONTH]
-    assert got["status"] == "reopened" and h["status"] == "reopened" and h["reopen_note"] == "แก้เบิกของ SB-PD001" and h["reopened_by"] == "เจ้าของ"
-    assert h["history"][-1]["reopened_at"] == NOW.isoformat() and db.lines                     # the lines stay (ignored from now on)
-    with pytest.raises(pw.PayrollError, match="ยังไม่ได้ปิด"):
-        pc.reopen(MONTH, "", "เจ้าของ", AFTER)
-    # closed again: the old lines go, the history keeps the pair
-    pc.close(MONTH, fp(), "เจ้าของ", AFTER)
-    assert db.heads[MONTH]["status"] == "closed" and len(db.heads[MONTH]["history"]) == 1 and db.heads[MONTH]["reopened_at"] is None
-    assert len(db.lines) == 1
-
-
-def test_a_closed_month_is_served_from_what_was_stored(db, monkeypatch):
-    pc.close(MONTH, fp(), "เจ้าของ", AFTER, now=NOW)
-    monkeypatch.setattr(pw, "has_v93", lambda: True)
-    built = []
-    real = pw.build
-    monkeypatch.setattr(pw, "build", lambda *a: built.append(1) or real(*a))
-    monkeypatch.setattr(supabase, "select", lambda table, params=None: [{**db.heads[MONTH]}] if table == "pay_closings" else [])
-    pw._answers.clear()
-    out = pw.load(MONTH, date(2026, 12, 3), fresh=True)
-    assert built == [] and out["closing"]["by"] == "เจ้าของ" and out["can_close"]["ok"] is False and out["months"][0] == "2026-12"
-    assert out["people"][0]["money"]["source"] == "closed" and out["failed"] == []
-    pw._answers.clear()
-
-
-def test_the_endpoints_are_the_owners_only(db, monkeypatch):
-    from app import main
-    object.__setattr__(main.settings, "app_token", "secret")
-    monkeypatch.setattr(main.supabase, "configured", lambda: True)
-    monkeypatch.setattr(users, "session_user", lambda t: {"id": 1, "name": "ก", "username": "a1", "menus": ["payroll"]} if t == "u_pay" else None)
-    monkeypatch.setattr(users, "is_owner_user", lambda u: False)
-    from app import mgr
-    monkeypatch.setattr(mgr, "today_th", lambda: AFTER)
-    c = TestClient(main.app)
-    body = {"month": MONTH, "fingerprint": fp()}
-    for path in ("/api/payroll/close", "/api/payroll/reopen"):
-        assert c.post(path, json=body, headers={"X-App-Token": "u_pay"}).status_code == 403
+def test_not_ready_or_stale_is_refused_and_nothing_is_written(db):
+    with pytest.raises(pw.PayrollConflict, match="ตัวเลขเปลี่ยน") as got:
+        pe.export(MONTH, "drivers", "0" * 16, "เจ้าของ", AFTER)
+    assert got.value.status["ok"] is True                                       # ready, but not the figures he saw
+    db.src["base"] = ready_src()
+    db.src["base"]["docs"] = []                                                 # the mid-month advance list not in: D1's advance is a stand-in
+    with pytest.raises(pw.PayrollConflict, match="ยังส่งออกไม่ได้ — เคลียร์ 1 รายการก่อน") as got:
+        pe.export(MONTH, "drivers", status()["fingerprint"], "เจ้าของ", AFTER)
+    assert [(u["id"], u["state"]) for u in got.value.status["undone"]] == [("D1", "carry")]
+    with pytest.raises(pw.PayrollError, match="ฟอร์มไม่ถูกต้อง"):
+        pe.export(MONTH, "everyone", "x", "เจ้าของ", AFTER)
     assert db.writes == []
-    assert c.post("/api/payroll/close", json={**body, "fingerprint": "nope"}, headers={"X-App-Token": "secret"}).status_code == 409
-    ok = c.post("/api/payroll/close", json=body, headers={"X-App-Token": "secret"})
-    assert ok.status_code == 200 and ok.json()["closing"]["by"] == "เจ้าของ"
-    again = c.post("/api/payroll/close", json=body, headers={"X-App-Token": "secret"})
-    assert again.status_code == 400 and "ปิดแล้ว" in again.json()["detail"]
-    assert c.post("/api/payroll/reopen", json={"month": MONTH, "note": "x"}, headers={"X-App-Token": "secret"}).status_code == 200
 
 
-# --------------------------------------------------------------------------------------------- the rule form and a closed month
+def test_next_months_savings_start_from_the_exported_figures(db):
+    pe.export(MONTH, "drivers", status()["fingerprint"], "เจ้าของ", AFTER, now=NOW)
+    dec = pw.build(pw._read("2026-12"), "2026-12", date(2026, 12, 29))
+    bf = next(p for p in dec["people"] if p["code"] == "D1")["money"]["save_bf"]
+    assert (bf["value"], bf["state"], bf["from"], bf["month"], bf["why"]) == (21800.0, "ok", "closed", MONTH, "ตามงวด 11/2026 ที่ส่งออกแล้ว")
+    assert not [u for u in dec["export"]["drv"]["undone"] if u["kind"] == "prev"]                # 11/2026 exported: no stand-in
+    assert [u["kind"] for u in dec["export"]["fac"]["undone"]][-1] == "prev"                     # ... for the drivers' form only
+    # lines of a form whose record is not there are never read (a line is written before its record)
+    db.heads[MONTH]["answer"] = {"exports": {"fac": {"at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": "x"}}}
+    bf = next(p for p in pw.build(pw._read("2026-12"), "2026-12", date(2026, 12, 29))["people"] if p["code"] == "D1")["money"]["save_bf"]
+    assert (bf["value"], bf["from"], bf["state"]) == (21300.0, "hq", "carry")
+
+
+def test_exporting_again_archives_the_record_before_it(db):
+    first = status()["fingerprint"]
+    pe.export(MONTH, "drivers", first, "เจ้าของ", AFTER, now=NOW)
+    old_lines = [dict(r) for r in db.lines]
+    db.src["base"] = ready_src(money=1200)                                     # a fix after the export: the figures changed
+    st = status()
+    assert st["changed"] and st["ok"] and st["say"] == "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก ดาวน์โหลดใหม่"
+    db.writes.clear()
+    pe.export(MONTH, "drivers", st["fingerprint"], "สมชาย", AFTER, now=LATER)
+    assert [w[:2] for w in db.writes] == [("insert", "pay_closing_archive"), ("delete", "pay_closing_lines"), ("insert", "pay_closing_lines"),
+                                          ("insert", "pay_closings")]
+    a = db.archive[0]
+    assert (a["month"], a["closed_at"], a["closed_by"], a["fingerprint"], a["reopened_by"]) == (MONTH, NOW.isoformat(), "เจ้าของ", first, "สมชาย")
+    assert a["reopen_note"] == "ส่งออกใหม่ (พนักงานขับรถ)" and a["lines"] == old_lines and a["answer"]["export"]["fingerprint"] == first
+    head = db.heads[MONTH]
+    assert head["answer"]["exports"]["drv"]["at"] == LATER.isoformat() and head["answer"]["exports"]["drv"]["by"] == "สมชาย"
+    assert head["history"] == [{"form": "drv", "at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": first, "people": 1,
+                                "replaced_at": LATER.isoformat(), "replaced_by": "สมชาย"}]
+    assert len(db.lines) == 1 and db.lines[0]["income"] != old_lines[0]["income"]
+    assert status()["say"] == "ส่งออกแล้ว 30/11/2026 08:05 โดย สมชาย" and not status()["changed"]
+
+
+def test_a_second_form_keeps_the_first_ones_record(db):
+    db.src["base"]["employees"] = db.src["base"]["employees"] + [emp("W1", "ช่าง ก")]
+    db.src["base"]["rules"] = db.src["base"]["rules"] + [rule("W1")]
+    db.src["base"]["rates"] = db.src["base"]["rates"] + [rate("W1")]
+    pe.export(MONTH, "drivers", status()["fingerprint"], "เจ้าของ", AFTER, now=NOW)
+    fac = status(form="fac")
+    assert not fac["ok"] and [u["id"] for u in fac["undone"]] == ["W1"]          # W1 has no days: the workers' form waits ...
+    with pytest.raises(pw.PayrollConflict):
+        pe.export(MONTH, "workers", fac["fingerprint"], "เจ้าของ", AFTER)
+    assert set(db.heads[MONTH]["answer"]["exports"]) == {"drv"}                  # ... and the drivers' record is kept as it was
+    # once he is final, the workers' form is recorded beside the drivers' (one row a month, the lines of each form)
+    out = pw.build(pw._read(MONTH), MONTH, AFTER)
+    out["export"]["fac"] = {**out["export"]["fac"], "ok": True, "undone": [], "n": 0}
+    pc.record(MONTH, "fac", out, "เจ้าของ", now=LATER)
+    head = db.heads[MONTH]
+    assert set(head["answer"]["exports"]) == {"drv", "fac"} and set(head["totals"]) == {"drv", "fac"} and db.archive == []
+    assert {(r["employee_id"], r["form"]) for r in db.lines} == {("D1", "drv"), ("W1", "fac")}
+    with pytest.raises(pw.PayrollError):                                       # never a form that is not ready
+        pc.record(MONTH, "fac", pw.build(pw._read(MONTH), MONTH, AFTER), "เจ้าของ")
+
+
+def test_an_hq_month_downloads_a_copy_and_records_nothing(db):
+    db.src["base"]["pay_prev"] = [prev("D1", {"savings": 500}, month=MONTH)]  # HQ's own sheet of this month is in
+    body, name, st = pe.export(MONTH, "drivers", "", "เจ้าของ", AFTER)
+    assert st["hq"] and name == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 (ตามใบ HQ).xlsx" and body[:2] == b"PK" and db.writes == []
+
+
+def test_the_endpoint_is_the_owners_only_and_says_what_is_undone(db, monkeypatch):
+    from app import main, mgr
+    old = main.settings.app_token
+    object.__setattr__(main.settings, "app_token", "secret")
+    try:
+        monkeypatch.setattr(main.supabase, "configured", lambda: True)
+        monkeypatch.setattr(users, "session_user", lambda t: {"id": 1, "name": "ก", "username": "a1", "menus": ["payroll"]} if t == "u_pay" else None)
+        monkeypatch.setattr(users, "is_owner_user", lambda u: False)
+        monkeypatch.setattr(mgr, "today_th", lambda: AFTER)
+        c = TestClient(main.app)
+        body = {"month": MONTH, "form": "drivers", "fingerprint": status()["fingerprint"]}
+        r = c.post("/api/payroll/export", json=body, headers={"X-App-Token": "u_pay"})
+        assert r.status_code == 403 and ACCOUNT not in r.text
+        for path in ("/api/payroll/close", "/api/payroll/reopen"):                # the old close / reopen are gone
+            assert c.post(path, json={"month": MONTH}, headers={"X-App-Token": "secret"}).status_code in (404, 405)
+        stale = c.post("/api/payroll/export", json={**body, "fingerprint": "nope"}, headers={"X-App-Token": "secret"})
+        assert stale.status_code == 409 and "ตัวเลขเปลี่ยน" in stale.json()["detail"] and stale.json()["export"]["form"] == "drv"
+        assert db.writes == [] and ACCOUNT not in stale.text
+        ok = c.post("/api/payroll/export", json=body, headers={"X-App-Token": "secret"})
+        assert ok.status_code == 200 and ok.headers["content-type"].startswith(pe.XLSX) and ok.headers["cache-control"] == "no-store"
+        assert db.heads[MONTH]["answer"]["exports"]["drv"]["by"] == "เจ้าของ"
+        # the period not ended yet: 409 with the undone list
+        monkeypatch.setattr(mgr, "today_th", lambda: date(2026, 11, 20))
+        early = c.post("/api/payroll/export", json=body, headers={"X-App-Token": "secret"})
+        assert early.status_code == 409 and early.json()["detail"].startswith("ยังส่งออกไม่ได้ — เคลียร์")
+        assert early.json()["export"]["undone"][0] == {"kind": "period", "why": "งวดยังไม่จบ (ถึง 25/11/2026)"}
+    finally:
+        object.__setattr__(main.settings, "app_token", old)
+
+
+# --------------------------------------------------------------------------------------------- nothing is locked: the rule form
 @pytest.fixture
 def rules_db(monkeypatch):
     fake = FakeDb(rules=[{"employee_id": ME, "pay_group": "DRV-E", "bonus": True}])
@@ -191,12 +310,10 @@ def rules_db(monkeypatch):
     {"savings_refund": "pay", "savings_refund_month": MONTH},
     {"bonus_off": {"month": MONTH, "off": True, "why": "ขาดส่งเงิน"}},
 ])
-def test_a_closed_month_keeps_its_own_ticks_and_dates(rules_db, body):
-    rules_db.closed.add(MONTH)
-    with pytest.raises(pr.RuleError, match="งวด 11/2026 ปิดแล้ว — เปิดงวดใหม่ก่อน"):
-        pr.save(ME, body, AFTER)
-    assert rules_db.writes == []
-    assert pr.save(ME, {"commission_pct": 2}, AFTER)["commission_pct"] == 2          # the general rule still changes (open months only)
+def test_an_exported_month_can_still_be_fixed(rules_db, body):
+    rules_db.closed.add(MONTH)                                                 # its forms were exported
+    pr.save(ME, body, AFTER)
+    assert rules_db.writes                                                     # saved: the page then says the figures changed since
 
 
 def test_the_owner_withholds_the_bonus_for_one_month(rules_db):
@@ -224,3 +341,11 @@ def test_before_schema_v99_the_bonus_tick_waits(monkeypatch):
     with pytest.raises(pr.RuleError, match="schema_v99.sql"):
         pr.save(ME, {"bonus_off": {"month": MONTH, "off": True}}, AFTER)
     assert pr.save(ME, {"savings_amount": 200}, AFTER)["savings_amount"] == 200          # the v98 fields still save
+
+
+def test_a_missing_schema_says_which_file_to_run(monkeypatch):
+    def gone(table, params=None):
+        raise supabase.SupabaseError('select pay_closings failed: HTTP 404 {"code":"PGRST205"}')
+    monkeypatch.setattr(supabase, "select", gone)
+    with pytest.raises(pw.PayrollError, match="schema_v99.sql"):
+        pc.header(MONTH)

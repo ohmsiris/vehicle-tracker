@@ -40,8 +40,8 @@ def drv_inputs(days, rate, sales=None, pct=None, bags=None, bag_rate=None, fuel=
     return {"days": days, "truck": None, "rate": rate, "rate2": None, "pct": pct, "bag_rate": bag_rate, "sales": sales, "bags": bags, "fuel": fuel}
 
 
-def answer(people, closing=None):
-    return {"ready": True, "month": "2026-11", "start": "2026-10-26", "end": "2026-11-25", "closing": closing, "people": people}
+def answer(people, export=None):
+    return {"ready": True, "month": "2026-11", "start": "2026-10-26", "end": "2026-11-25", "people": people, **({"export": export} if export else {})}
 
 
 def drivers():
@@ -80,8 +80,8 @@ def workers():
     ]
 
 
-def wb_of(people, form, accounts=None, closing=None):
-    raw = pe.workbook(answer(people, closing), form, accounts)
+def wb_of(people, form, accounts=None, issued=None):
+    raw = pe.workbook(answer(people), form, accounts, issued)
     return load_workbook(io.BytesIO(raw))
 
 
@@ -221,12 +221,15 @@ def test_the_account_number_is_on_the_slip_of_a_bank_person_only():
     assert plain["สลิป"]["H4"].value is None
 
 
-def test_the_file_name_says_the_form_month_and_draft():
+def test_the_file_name_says_the_form_month_and_what_it_is():
     assert pe.filename(answer([]), "drivers") == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 (ร่าง).xlsx"
-    closed = answer([], closing={"closed_on": "2026-11-30"})
-    assert pe.filename(closed, "workers") == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569.xlsx"
-    wb = wb_of(workers(), "workers", closing={"closed_on": "2026-11-30"})
-    assert "ปิดงวดแล้ว 30/11/2569" in wb["สรุป"]["A1"].value
+    issued = {"at": "2026-11-30T03:05:00+00:00", "by": "เจ้าของ"}                     # 10:05 Thai time
+    assert pe.filename(answer([]), "workers", issued) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569.xlsx"          # the final file
+    assert pe.filename(answer([]), "workers", {"hq": True}) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569 (ตามใบ HQ).xlsx"
+    wb = wb_of(workers(), "workers", issued=issued)
+    assert "ส่งออก 30/11/2569 10:05 โดย เจ้าของ" in wb["สรุป"]["A1"].value and "ร่าง" not in wb["สรุป"]["A1"].value
+    assert "สำเนาตามใบ HQ" in wb_of(workers(), "workers", issued={"hq": True})["คำนวณ"]["A1"].value
+    assert not any("ปิดงวด" in str(ws["A1"].value) for ws in (wb_of(workers(), "workers"), wb) for ws in ws)
     with pytest.raises(pw.PayrollError, match="ฟอร์มไม่ถูกต้อง"):
         pe.build(answer([]), "everyone")
 
@@ -254,7 +257,9 @@ def test_accounts_reads_only_the_two_columns(monkeypatch):
 
 # --------------------------------------------------------------------------------------------- the route: the owner only
 def test_the_download_is_the_owners_only(monkeypatch):
-    from app import main, mgr
+    """POST /api/payroll/export: the owner only; a ready form downloads the final file and is recorded (tests/test_payroll_close.py
+    covers the record itself)."""
+    from app import main, mgr, payroll_close
     from datetime import date
     old = main.settings.app_token
     object.__setattr__(main.settings, "app_token", "secret")
@@ -263,22 +268,31 @@ def test_the_download_is_the_owners_only(monkeypatch):
         monkeypatch.setattr(users, "session_user", lambda t: {"id": 1, "name": "ก", "username": "a1", "menus": ["payroll"]} if t == "u_pay" else None)
         monkeypatch.setattr(users, "is_owner_user", lambda u: False)
         monkeypatch.setattr(mgr, "today_th", lambda: date(2026, 11, 29))
+        from app import loans
+        monkeypatch.setattr(loans, "has_v23", lambda: False)
         asked = []
-        monkeypatch.setattr(pw, "load", lambda month, today, fresh=False: asked.append((month, fresh)) or answer(workers()))
+        ready = {"fac": {"form": "fac", "label": "ช่าง+ออฟฟิศ+ฝ่ายผลิต", "hq": False, "ok": True, "undone": [], "n": 0, "fingerprint": "f" * 16, "people": 2,
+                         "button": "ดาวน์โหลด Excel ช่าง+ออฟฟิศ+ฝ่ายผลิต", "say": "ยังไม่ได้ส่งออก", "exported": None, "changed": False}}
+        monkeypatch.setattr(pw, "load", lambda month, today, fresh=False: asked.append((month, fresh)) or answer(workers(), ready))
         monkeypatch.setattr(pe, "accounts", lambda: asked.append("accounts") or {"f1": ACCOUNT})
+        monkeypatch.setattr(payroll_close, "record", lambda month, form, out, by, now=None: asked.append(("record", month, form, by)) or
+                            {"at": "2026-11-29T02:00:00+00:00", "by": by, "fingerprint": "f" * 16, "people": 2})
         c = TestClient(main.app)
-        for path in ("/api/payroll/export", "/api/payroll/export.xlsx"):
-            r = c.get(path, params={"month": "2026-11", "form": "workers"}, headers={"X-App-Token": "u_pay"})
-            assert r.status_code == 403 and ACCOUNT not in r.text
-            assert c.get(path, params={"month": "2026-11", "form": "workers"}).status_code in (401, 403)
-        assert asked == []                                                               # nothing read, no account touched
-        r = c.get("/api/payroll/export", params={"month": "2026-11", "form": "workers"}, headers={"X-App-Token": "secret"})
+        body = {"month": "2026-11", "form": "workers", "fingerprint": "f" * 16}
+        r = c.post("/api/payroll/export", json=body, headers={"X-App-Token": "u_pay"})
+        assert r.status_code == 403 and ACCOUNT not in r.text
+        assert c.post("/api/payroll/export", json=body).status_code in (401, 403)
+        assert asked == []                                                               # nothing read, no account touched, nothing recorded
+        for path in ("/api/payroll/export", "/api/payroll/export.xlsx"):               # no GET: a download that records is a POST
+            assert c.get(path, params={"month": "2026-11", "form": "workers"}, headers={"X-App-Token": "secret"}).status_code in (404, 405)
+        r = c.post("/api/payroll/export", json=body, headers={"X-App-Token": "secret"})
         assert r.status_code == 200 and r.headers["content-type"].startswith(pe.XLSX)
         assert "filename*=UTF-8''" in r.headers["content-disposition"] and "%E0%B8" in r.headers["content-disposition"]
-        assert asked == [("2026-11", True), "accounts"]
+        assert "%28%E0%B8%A3%E0%B9%88%E0%B8%B2%E0%B8%87%29" not in r.headers["content-disposition"]          # no "(ร่าง)": the final file
+        assert asked == [("2026-11", True), ("2026-11", True), ("record", "2026-11", "fac", "เจ้าของ"), "accounts"]
         wb = load_workbook(io.BytesIO(r.content))
-        assert wb["สลิป"]["H4"].value == ACCOUNT
-        bad = c.get("/api/payroll/export", params={"month": "2026-11", "form": "x"}, headers={"X-App-Token": "secret"})
+        assert wb["สลิป"]["H4"].value == ACCOUNT and "ส่งออก 29/11/2569 09:00 โดย เจ้าของ" in wb["สรุป"]["A1"].value
+        bad = c.post("/api/payroll/export", json={**body, "form": "x"}, headers={"X-App-Token": "secret"})
         assert bad.status_code == 400 and "ฟอร์มไม่ถูกต้อง" in bad.json()["detail"]
     finally:
         object.__setattr__(main.settings, "app_token", old)

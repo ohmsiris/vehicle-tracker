@@ -284,11 +284,11 @@ def test_savings_carried_from_the_closed_month_first_else_hqs_sheet():
     hq = [{"month": "2026-10", "savings_balance": 21300}, {"month": "2026-09", "savings_balance": 20800}]
     assert pm.savings_bf("2026-11", [], hq, me) == {"value": 21300, "state": "ok", "from": "hq", "month": "2026-10", "why": "ตามใบ HQ 10/2026"}
     closed = [{"month": "2026-11", "save_cf": 21800, "refund": 0}]
-    assert pm.savings_bf("2026-12", closed, hq, me) == {"value": 21800, "state": "ok", "from": "closed", "month": "2026-11", "why": "ตามงวด 11/2026 ที่ปิดแล้ว"}
+    assert pm.savings_bf("2026-12", closed, hq, me) == {"value": 21800, "state": "ok", "from": "closed", "month": "2026-11", "why": "ตามงวด 11/2026 ที่ส่งออกแล้ว"}
     # a month in between neither closed nor HQ's: the balance is a stand-in
     bf = pm.savings_bf("2027-01", closed, hq, me)
     assert bf["state"] == "carry" and bf["value"] == 21800
-    assert bf["why"] == "งวด 12/2026 ยังไม่มียอดสะสมของคนนี้ (ยังไม่ปิดงวด หรือสาขาพักไว้) — ยอดยกมาตามงวด 11/2026 ที่ปิดแล้ว"
+    assert bf["why"] == "งวด 12/2026 ยังไม่มียอดสะสมของคนนี้ (ยังไม่ได้ส่งออก หรือสาขาพักไว้) — ยอดยกมาตามงวด 11/2026 ที่ส่งออกแล้ว"
     # ... unless he did not work then (a leaver's balance does not move)
     gone = {"start_date": "2025-01-01", "end_date": "2026-11-20", "status": "resigned"}
     assert pm.savings_bf("2027-01", closed, hq, gone)["state"] == "ok"
@@ -308,7 +308,7 @@ def test_a_month_closed_with_a_figure_not_final_never_reads_back_as_a_final_0():
     hq = [{"month": "2026-10", "savings_balance": 12000}]
     waiting = [{"month": "2026-11", "save_cf": None, "save_bf": 4000, "savings": 0, "refund": None}]
     bf = pm.savings_bf("2026-12", waiting, hq, me)
-    assert (bf["value"], bf["state"], bf["from"]) == (4000, "carry", "closed") and "ปิดตอนยอดสะสมยกไปยังไม่ครบ" in bf["why"]
+    assert (bf["value"], bf["state"], bf["from"]) == (4000, "carry", "closed") and "ส่งออกตอนยอดสะสมยกไปยังไม่ครบ" in bf["why"]
     saver = [{"month": "2026-11", "save_cf": None, "save_bf": 12000, "savings": 500, "refund": 0}]
     assert pm.savings_bf("2026-12", saver, hq, me)["value"] == 12500
     blank = [{"month": "2026-11", "save_cf": None, "save_bf": None, "savings": None, "refund": None}]
@@ -324,7 +324,7 @@ def test_a_leaver_left_waiting_when_the_month_closed_is_still_listed_with_his_sa
                            "save_cf": None}]
     g = one(pw.build(s, MONTH, TODAY), "G1")
     assert g["status"]["key"] == "left_before" and g["cells"]["refund"]["value"] == 4000 and g["cells"]["refund"]["state"] == "miss"
-    assert "ปิดตอนยอดสะสมยกไปยังไม่ครบ" in g["cells"]["refund"]["note"] and "HQ หมายเหตุ" not in g["cells"]["refund"]["note"]
+    assert "ส่งออกตอนยอดสะสมยกไปยังไม่ครบ" in g["cells"]["refund"]["note"] and "HQ หมายเหตุ" not in g["cells"]["refund"]["note"]
     assert (g["money"]["save_bf"]["value"], g["money"]["save_bf"]["state"]) == (4000, "carry")
 
 
@@ -437,9 +437,13 @@ def test_the_answer_carries_each_persons_money_and_the_forms():
     assert f["drv"]["totals"]["people"] == 1 and f["drv"]["totals"]["sums"]["income"] == 12470
     assert f["fac"]["totals"]["partial"]["net"] == 1 and f["fac"]["totals"]["pay"]["cash"]["people"] == 1
     assert [c["key"] for c in out["money_columns"]][:3] == ["wage", "commission", "bag"] and out["money_columns"][-1]["group"] == "จ่าย"
-    assert len(out["fingerprint"]) == 16 and out["closing"] is None
-    assert out["can_close"] == {"ok": True, "why": ""}                  # ended, 10/2026 is HQ's, nothing failed (red people are listed, not refused)
-    assert [x["id"] for x in out["close_check"]["miss"]] == ["W1"]
+    ex = out["export"]
+    assert set(ex) == {"drv", "fac"} and len(ex["drv"]["fingerprint"]) == 16 and ex["drv"]["fingerprint"] != ex["fac"]["fingerprint"]
+    assert not any(k in out for k in ("closing", "can_close", "close_check", "fingerprint"))          # no ปิดงวด any more
+    # ended, 10/2026 is HQ's, nothing failed: only the people are undone -- D1's advance is a stand-in (amber), W1 has no days (red)
+    assert ex["drv"]["ok"] is False and [(u["id"], u["state"]) for u in ex["drv"]["undone"]] == [("D1", "carry")] and "เบิกล่วงหน้า" in ex["drv"]["undone"][0]["why"]
+    assert ex["fac"]["ok"] is False and [u["id"] for u in ex["fac"]["undone"]] == ["W1"]
+    assert ex["fac"]["button"] == "ยังส่งออกไม่ได้ — เคลียร์ 1 รายการก่อน" and ex["fac"]["undone"][0]["state"] == "miss"
 
 
 def test_the_owners_truck_days_pay_each_date_at_its_rate():
@@ -458,12 +462,13 @@ def test_a_held_branch_is_out_of_the_totals_and_the_fingerprint():
     out = pw.build(s, MONTH, TODAY)
     assert one(out, "K1")["hold"] and one(out, "K1")["money"]["form"] == "fac"
     assert out["forms"]["fac"]["totals"]["people"] == 0 and out["forms"]["fac"]["hold"]["people"] == 1
-    assert all(x["id"] != "K1" for rows in out["close_check"].values() for x in rows)
+    assert all(u.get("id") != "K1" for f in ("drv", "fac") for u in out["export"][f]["undone"]) and out["export"]["fac"]["people"] == 0
     k1 = one(out, "K1")
-    k1["money"]["items"]["wage"]["value"] = 1.0                       # whatever a held person's figures say, the month's do not move
-    assert pm.fingerprint(out["people"]) == out["fingerprint"]
+    form = lambda f: pm.fingerprint([p for p in out["people"] if p["money"]["form"] == f])          # noqa: E731
+    k1["money"]["items"]["wage"]["value"] = 1.0                       # whatever a held person's figures say, the form's do not move
+    assert form("fac") == out["export"]["fac"]["fingerprint"]
     one(out, "D1")["money"]["net"]["value"] = 1.0
-    assert pm.fingerprint(out["people"]) != out["fingerprint"]
+    assert form("drv") != out["export"]["drv"]["fingerprint"]
 
 
 def test_a_closed_months_savings_carry_over_and_settle_a_leaver():
@@ -474,7 +479,7 @@ def test_a_closed_months_savings_carry_over_and_settle_a_leaver():
     s["closing_lines"] = [{"month": "2026-10", "employee_id": "D1", "code": "D1", "savings": 500, "refund": 0, "save_cf": 20500}]
     out = pw.build(s, MONTH, date(2026, 11, 29))
     assert one(out, "D1")["money"]["save_bf"]["value"] == 20500 and one(out, "D1")["money"]["save_bf"]["from"] == "closed"
-    assert out["can_close"]["ok"] is True
+    assert not [u for u in out["export"]["drv"]["undone"] if u["kind"] == "prev"]          # 10/2026 exported: no stand-in
     # a line of a month that was reopened is not read
     s["closings"] = [{"month": "2026-10", "status": "reopened"}]
     assert one(pw.build(s, MONTH, date(2026, 11, 29)), "D1")["money"]["save_bf"]["value"] == 20000
@@ -494,21 +499,7 @@ def test_the_savings_cap_uses_the_closed_months_balance():
             closings=[{"month": "2026-10", "status": "closed"}],
             closing_lines=[{"month": "2026-10", "employee_id": "S1", "code": "S1", "savings": 500, "refund": 0, "save_cf": 9800}])
     c = one(pw.build(s, MONTH, TODAY), "S1")["cells"]["savings"]
-    assert (c["state"], c["value"]) == ("ok", 200) and "สะสมแล้ว 9,800 ตามงวด 10/2026 ที่ปิดแล้ว" in c["note"]
-
-
-@pytest.mark.parametrize("today, closings, failed, why", [
-    (date(2026, 11, 25), [], [], "งวดยังไม่จบ (ถึง 25/11/2026)"),
-    (date(2026, 11, 29), pw.ABSENT, [], "ต้องรันไฟล์ schema_v99.sql ก่อน"),
-    (date(2026, 11, 29), None, [], "โหลดสถานะปิดงวดไม่สำเร็จ"),
-    (date(2026, 11, 29), [{"month": "2026-11", "status": "closed"}], [], "ปิดงวดแล้ว"),
-    (date(2026, 11, 29), [], ["เงินกู้"], "โหลดข้อมูลไม่สำเร็จ: เงินกู้ — โหลดใหม่ก่อนปิดงวด"),
-])
-def test_when_the_month_may_be_closed(today, closings, failed, why):
-    assert pw.can_close(MONTH, today, closings, 0, {"2026-10"}, failed)["why"] == why
-    assert pw.can_close(MONTH, date(2026, 11, 29), [], 0, {"2026-10"}, [])["ok"] is True
-    assert pw.can_close("2026-10", date(2026, 11, 29), [], 37, {"2026-10"}, [])["why"].endswith("HQ คิดเงินเดือนแล้ว — ไม่ต้องปิดงวด")
-    assert pw.can_close("2026-12", date(2026, 12, 29), [{"month": "2026-11", "status": "reopened"}], 0, {"2026-10"}, [])["why"].startswith("ต้องปิดงวด 11/2026 ก่อน")
+    assert (c["state"], c["value"]) == ("ok", 200) and "สะสมแล้ว 9,800 ตามงวด 10/2026 ที่ส่งออกแล้ว" in c["note"]
 
 
 def test_the_closing_lines_hold_every_figure_and_no_account():
