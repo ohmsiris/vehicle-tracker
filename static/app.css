@@ -2889,6 +2889,7 @@ button.pw-go-a { text-decoration: none; font-weight: 600; }
 .pw-rule-f input[type="text"], .pw-rule-f select { min-height: 36px; box-sizing: border-box; width: 100%; }
 .pw-rule-c { display: flex; align-items: center; gap: 8px; align-self: end; min-height: 36px; }
 .pw-rule-act { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pw-refund { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .pw-back { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 12px;
   border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); box-shadow: var(--shadow-sm); }
 .pw-back-a { color: var(--accent); font-weight: 650; text-decoration: none; border-radius: 4px; }

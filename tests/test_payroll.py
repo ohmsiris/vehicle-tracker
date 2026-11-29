@@ -244,7 +244,7 @@ def test_scans_are_a_stand_in_and_nothing_is_missing(no_hold):
     assert one(out, "N1")["cells"]["ot"]["state"] == "na"                                     # สระบุรี, no OT last month
     assert one(out, "SB-KK013")["cells"]["ot"] == {"state": "miss", "value": None, "text": "", "note": "ยังไม่มีชั่วโมง OT (ใบสรุปสิ้นเดือนแก่งคอย)"}
     two = one(out, "T1")
-    assert two["cells"]["days"]["note"] == "ยังไม่มีสแกนนิ้ว / ใบสรุปวันหยุด · ต้องแยกวันออกรถ (344)"
+    assert two["cells"]["days"]["note"] == "ยังไม่มีสแกนนิ้ว / ใบสรุปวันหยุด · ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้"
     # both rates are confirmed: the rate is ok, the gap (which days are which) sits on the days cell
     assert two["cells"]["rate"] == {"state": "ok", "value": 390, "text": "390 / 344", "note": "2 อัตรา: วันออกรถอย่างเดียว 344"} and two["rate2"] == 344
     f = file(out, "scan_kk")
@@ -372,7 +372,8 @@ def test_last_months_sheet_stands_in_for_the_deductions():
     assert b["advance"] == {"state": "carry", "value": 0, "text": "0", "note": "ใบ HQ 10/2026 ไม่ได้เบิก · รอรายชื่อเบิกจากเจ้าของ"}
     assert all(c[k] == {"state": "miss", "value": None, "text": "", "note": "ไม่มีชื่อในใบ HQ 10/2026 — ยังไม่รู้ว่าต้องหักหรือไม่"} for k in ("advance", "sso"))
     # สะสม follows the sheet: someone who is not on it (a new hire) has nothing taken -- said in amber, never a red gap
-    assert c["savings"] == {"state": "carry", "value": 0, "text": "0", "note": "ไม่มีชื่อในใบ HQ 10/2026: ไม่หักสะสม — ถ้าจะเริ่มหักต้องแจ้ง"}
+    assert c["savings"] == {"state": "carry", "value": 0, "text": "0",
+                            "note": "ไม่มีชื่อในใบ HQ 10/2026: ไม่หักสะสม — ถ้าจะเริ่มหัก ตั้งยอดได้ที่ แก้กติกาคิดเงินของคนนี้ (หักสะสม)"}
     assert c["common"]["state"] == "na"
     k = kind(out, "advance")
     assert (k["need"], k["ok"], k["carry"], k["miss"], k["state"]) == (3, 0, 2, 1, "bad")
@@ -799,7 +800,7 @@ def test_the_rules_are_shown_as_the_workbook_writes_them():
     assert g[2] == "เบี้ยขยัน 1,000 บาท: เฉพาะพนักงานขับรถ เมื่อมาทำงานครบ 31 วันของงวด และไม่ถูกงด"
     assert "กลุ่ม A, B, C" in g[3] and "หักค่าน้ำมันรถออกจากยอดขายก่อนคิดค่าคอม" in g[3] and "จำนวนซอง − ค่าน้ำมัน ÷ 140" in g[3]
     assert g[4].startswith("พนักงานผลิตที่ออกรถด้วย (2 อัตรา): ") and "วันออกรถอย่างเดียวจ่ายอัตราที่สอง" in g[4] and "OT สระบุรี" in g[5] and "ไม่รวมในเงินเดือน" in g[5]
-    assert g[6] == "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย" and "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด" == g[7] and "ไม่ใช่รายได้ของเดือน" in g[8]
+    assert g[6] == "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย" and "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง" == g[7] and "ไม่ใช่รายได้ของเดือน" in g[8]
     assert g[9].startswith("วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ") and "ควบกะ = 2 วัน" in g[9] and "ครึ่งวัน = 0.5" in g[9]
     assert g[10].startswith("แก่งคอยพักไว้ก่อน")
     assert [x["group"] for x in r["groups"]] == ["DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "DRV-F", "FAC-COM", "DAY", "KK-DRV", "KK-PROD"]
@@ -1909,7 +1910,7 @@ def test_two_rates_split_by_the_days_his_driver_drove():
     s["rules"][-1]["rides_with"] = None
     out = pw.build(s, MONTH, TODAY)
     c = one(out, "W1")["cells"]["days"]
-    assert (c["state"], c["value"]) == ("carry", 31) and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344)")
+    assert (c["state"], c["value"]) == ("carry", 31) and "split" not in c and c["note"].endswith("ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้")
     assert any(d["title"].startswith("พนักงานผลิตที่ออกรถด้วย") and "W1 เชน ทดสอบ (390 / 344)" in d["detail"] for d in out["decisions"])
 
 

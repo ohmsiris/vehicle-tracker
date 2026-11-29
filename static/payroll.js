@@ -130,22 +130,39 @@ function pwGoHref(ref, month) {
 // every link of one cell of a person, in the server's order
 const pwGoLinks = (p, key, month) => (((p && p.go) || {})[key] || []).map((r) => pwGoHref(r, month)).filter(Boolean);
 
+// The truck-only dates of one pay month (rule.truck_days["YYYY-MM"], full ISO dates) as the owner types them: day numbers, "2, 3, 4"
+const pwTruckSay = (list) => (Array.isArray(list) ? list : []).filter((d) => /^\d{4}-\d\d-\d\d$/.test(String(d))).map((d) => String(Number(String(d).slice(8, 10)))).join(", ");
+const pwHasMonth = (map, month) => !!map && typeof map === "object" && Object.prototype.hasOwnProperty.call(map, month);
+
 // What the pay page sends when the pay rule form is saved: only what changed. A box left empty is null; a number that is no number
-// is sent as typed, so the server says what is wrong with it.
+// is sent as typed, so the server says what is wrong with it. truck_days = { month, text, none } of the วันออกรถ box (owner, 29 Nov
+// 2026): typed days set the month, "ไม่มีวันออกรถ" with the box empty settles it with none, an emptied box forgets the month.
 function pwRuleChanges(rule, v) {
   const r = rule || {}, out = {};
   const was = (x) => (x == null || x === "" ? null : Number(x));
   const now = (x) => { const t = String(x == null ? "" : x).replace(/,/g, "").trim(); return t === "" ? null : Number.isFinite(Number(t)) ? Number(t) : String(x).trim(); };
   if (v.pay_group && v.pay_group !== (r.pay_group || "")) out.pay_group = v.pay_group;
-  for (const k of ["commission_pct", "bag_rate", "rate2", "sso"]) {
+  for (const k of ["commission_pct", "bag_rate", "rate2", "sso", "savings_amount", "savings_cap"]) {
     if (!(k in v)) continue;
     const n = now(v[k]);
     if (n !== was(r[k])) out[k] = n;
   }
   if ("bonus" in v && !!v.bonus !== !!r.bonus) out.bonus = !!v.bonus;
   if ("rides_with" in v && (v.rides_with || null) !== (r.rides_with || null)) out.rides_with = v.rides_with || null;
+  const t = v.truck_days;
+  if (t && PW_MONTH_RE.test(t.month || "")) {
+    const has = pwHasMonth(r.truck_days, t.month), was = has ? pwTruckSay(r.truck_days[t.month]) : null;
+    const text = String(t.text == null ? "" : t.text).trim();
+    if (text) { if (text !== was) out.truck_days = { month: t.month, days: text }; }
+    else if (t.none) { if (was !== "") out.truck_days = { month: t.month, days: "" }; }
+    else if (has) out.truck_days = { month: t.month, clear: true };
+  }
   return out;
 }
+
+// คืนสะสม (owner, 29 Nov 2026: "cant tick คืนสะสม"): what the two buttons and the undo send for the pay month on screen
+const PW_REFUND_SAY = { pay: "คืนในงวดนี้", paid: "คืนแล้ว" };
+const pwRefundBody = (kind, month) => (kind ? { savings_refund: kind, savings_refund_month: month } : { savings_refund: null });
 
 // the views a link of this page opens, and the pages under them (a loan from the loan list, the inbox from a check page): the bar shows
 // on these only; any other page reached later (the sidebar) forgets the way back (review, 29 Nov 2026)
@@ -603,7 +620,7 @@ function pwDetail(p, cols) {
       const x = cells[c.key], xs = pwCellState(x), text = pwCellText(x);
       return el("div", { class: `pw-note ${xs}` }, el("dt", {}, pwMark(xs), ` ${c.label || c.key}`),
         el("dd", {}, text ? el("b", { class: "pw-v", text }) : null, text && x.note ? " · " : null, x.note || (text ? null : el("span", { class: "muted", text: PW_MARK[xs][2] })),
-          pwGoEl(p, c.key)));
+          pwGoEl(p, c.key), c.key === "refund" ? pwRefundEl(p) : null));
     })) : el("p", { class: "muted small", text: "คนนี้ไม่มีช่องที่ต้องใช้ในการคำนวณ" }),
     off.length && used.length && !pwGone(p) ? el("p", { class: "muted small pw-off", text: `ไม่มีในงวดนี้: ${off.map((c) => c.label || c.key).join(", ")}` }) : null,
     pwRuleBox(p));
@@ -623,23 +640,59 @@ function pwGoEl(p, key) {
       : el("a", { class: "pw-go-a", href: g.href, text: `${g.label} →`, onclick: () => pwRemember(month, p, g.href) })]));
 }
 
-// which box of the pay rule form a cell's "แก้ในหน้านี้" puts the cursor in
-const PW_RULE_FOCUS = { group: "pay_group", sso: "sso", rate: "rate2", days: "rides_with" };
+// which box of the pay rule form a cell's "แก้ในหน้านี้" puts the cursor in (days: the วันออกรถ box when the form has one)
+const PW_RULE_FOCUS = { group: "pay_group", sso: "sso", rate: "rate2", days: "rides_with", savings: "savings_amount" };
 const PW_ROUTE_GROUPS = ["DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E"];
 
 function pwOpenRule(p, key) {
   const box = [...document.querySelectorAll(".pw-rule")].find((b) => b.dataset.pwId === p.id);
   if (!box) return;
   box.open = true;
-  const field = box.querySelector(`[name="${PW_RULE_FOCUS[key] || "pay_group"}"]`);
+  const field = (key === "days" && box.querySelector('[name="truck_days"]')) || box.querySelector(`[name="${PW_RULE_FOCUS[key] || "pay_group"}"]`);
   box.scrollIntoView({ block: "nearest" });
   if (field) field.focus();
 }
 
-// กติกาคิดเงินของคนนี้: group, commission, baht per ซอง, เบี้ยขยัน, the second rate, the driver a เด็กรถ rides with, ปกส.
+// The refund cell's own buttons: paid back in this payroll / already paid back outside it, or the tick taken back. The owner only (the
+// server refuses anyone else); also for someone who left before this period, who has no rule form.
+function pwRefundEl(p) {
+  const month = (pw_.data || {}).month || "";
+  if (!pwCanEdit() || !p.id || !PW_MONTH_RE.test(month)) return null;
+  const r = p.rule || {}, by = p.refund_by;
+  const later = !by && PW_REFUND_SAY[r.savings_refund] && PW_MONTH_RE.test(r.savings_refund_month || "") && r.savings_refund_month > month;
+  const msg = el("span", { class: "small pw-rule-msg", role: "status" });
+  const btns = [];
+  const send = async (kind) => {
+    btns.forEach((b) => { b.disabled = true; });
+    fill(msg, "กำลังบันทึก…");
+    try {
+      await api(`/api/payroll/rules/${p.id}`, jsonOpts("PATCH", pwRefundBody(kind, month)));
+    } catch (err) {
+      btns.forEach((b) => { b.disabled = false; });
+      fill(msg, el("span", { class: "warn-text", text: `บันทึกไม่สำเร็จ: ${err.message}` }));
+      return;
+    }
+    pw_.people.add(p.id);
+    pw_.focus = p.id;
+    await pwLoad(month, true);
+  };
+  const btn = (text, kind, cls) => { const b = el("button", { class: `btn small${cls ? ` ${cls}` : ""}`, type: "button", text, onclick: () => send(kind) }); btns.push(b); return b; };
+  const said = by ? `บันทึกแล้ว: ${PW_REFUND_SAY[by.kind] || ""}${by.late ? ` (งวด ${pwMonthShort(by.month)})` : ""}`
+    : later ? `บันทึกไว้สำหรับงวด ${pwMonthShort(r.savings_refund_month)}: ${PW_REFUND_SAY[r.savings_refund]}` : "";
+  return el("div", { class: "pw-refund" },
+    said ? el("span", { class: "muted small", text: said }) : null,
+    ...(said ? [btn("ยกเลิก", null)] : [btn("คืนในงวดนี้", "pay", "primary"), btn("คืนแล้ว", "paid")]), msg);
+}
+
+// กติกาคิดเงินของคนนี้: group, commission, baht per ซอง, เบี้ยขยัน, the second rate, the driver a เด็กรถ rides with, ปกส., หักสะสม (how
+// much a month, until how much), and the truck-only days of this period for someone with a second rate who rides with no one driver
 function pwRuleBox(p) {
   if (!pwCanEdit() || pwGone(p) || !p.id) return null;
   const r = p.rule || {};
+  const d = pw_.data || {}, month = PW_MONTH_RE.test(d.month || "") ? d.month : "";
+  // the วันออกรถ box: anyone with a second rate whose days no driver splits (a เด็กรถ whose driver's days do split his needs none)
+  const truckOn = !!(month && r.rate2 && (!r.rides_with || !(((p.cells || {}).days || {}).split)));
+  const tdHas = truckOn && pwHasMonth(r.truck_days, month), tdSay = tdHas ? pwTruckSay(r.truck_days[month]) : "";
   const people = ((pw_.data || {}).people || []).filter(Boolean);
   const drivers = people.filter((x) => x.id !== p.id && !pwGone(x) && (PW_ROUTE_GROUPS.includes(x.group) || x.position === "พนักงานขับรถสาย"))
     .sort((a, b) => String(a.code || "").localeCompare(String(b.code || "")));
@@ -659,6 +712,12 @@ function pwRuleBox(p) {
   rides.value = r.rides_with || "";
   const bonus = el("input", { name: "bonus", type: "checkbox" });
   bonus.checked = !!r.bonus;
+  const none = el("input", { name: "truck_none", type: "checkbox" });
+  none.checked = tdHas && tdSay === "";
+  const trucks = truckOn ? [el("label", { class: "pw-rule-f" }, el("span", { text: `วันออกรถ (${pwN(r.rate2)}) งวดนี้` }),
+    el("input", { name: "truck_days", type: "text", inputmode: "numeric", autocomplete: "off", value: tdSay, placeholder: "เช่น 2, 3, 4" }),
+    el("small", { class: "muted", text: `วันที่ในงวด ${pwDmy(d.start)} - ${pwDmy(d.end)} · คั่นด้วย , หรือใส่ 2-4` })),
+    el("label", { class: "pw-rule-f pw-rule-c" }, none, el("span", { text: "ไม่มีวันออกรถ" }))] : [];
   const save = el("button", { class: "btn small primary", type: "submit", text: "บันทึกกติกา" });
   const form = el("form", { class: "pw-rule-form", action: "javascript:void 0" },
     el("label", { class: "pw-rule-f" }, el("span", { text: "กลุ่มคิดเงิน" }), group),
@@ -668,12 +727,16 @@ function pwRuleBox(p) {
     num("rate2", "อัตราที่สอง (บาท/วัน)", r.rate2, "วันออกรถอย่างเดียว · ว่าง = ไม่มี"),
     el("label", { class: "pw-rule-f" }, el("span", { text: "เด็กรถ: ตามคนขับ" }), rides),
     num("sso", "ปกส. (บาท/เดือน)", r.sso, "0 = ไม่หัก (ไม่อยู่ในประกันสังคม) · ว่าง = ใช้ยอดจากใบ HQ ล่าสุด"),
+    num("savings_amount", "หักสะสม (บาท/เดือน)", r.savings_amount, "0 = ไม่หัก · ว่าง = ตามใบ HQ ล่าสุด"),
+    num("savings_cap", "หักสะสมจนครบ (บาท)", r.savings_cap, "หยุดหักเมื่อสะสมถึงยอดนี้ · ว่าง = ไม่กำหนด"),
+    ...trucks,
     el("div", { class: "pw-rule-act" }, save, msg));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = form.elements;
     const body = pwRuleChanges(p.rule, { pay_group: f.pay_group.value, commission_pct: f.commission_pct.value, bag_rate: f.bag_rate.value, bonus: f.bonus.checked,
-      rate2: f.rate2.value, rides_with: f.rides_with.value, sso: f.sso.value });
+      rate2: f.rate2.value, rides_with: f.rides_with.value, sso: f.sso.value, savings_amount: f.savings_amount.value, savings_cap: f.savings_cap.value,
+      truck_days: truckOn ? { month, text: f.truck_days.value, none: f.truck_none.checked } : undefined });
     if (!Object.keys(body).length) { fill(msg, "ไม่มีอะไรเปลี่ยน"); return; }
     save.disabled = true;
     fill(msg, "กำลังบันทึก…");
@@ -689,7 +752,7 @@ function pwRuleBox(p) {
     await pwLoad(((pw_.data || {}).month) || "", true);
   });
   return el("details", { class: "pw-rule", "data-pw-id": p.id },
-    el("summary", {}, "แก้กติกาคิดเงินของคนนี้", el("span", { class: "muted small", text: " กลุ่ม · ค่าคอม · ซอง · เบี้ยขยัน · อัตราที่สอง · ตามคนขับ · ปกส." })),
+    el("summary", {}, "แก้กติกาคิดเงินของคนนี้", el("span", { class: "muted small", text: ` กลุ่ม · ค่าคอม · ซอง · เบี้ยขยัน · อัตราที่สอง · ตามคนขับ · ปกส. · หักสะสม${truckOn ? " · วันออกรถ" : ""}` })),
     form,
     r.sso_source ? el("p", { class: "muted small", text: `ปกส. ตอนนี้: ${r.sso_source}` }) : null,
     el("p", { class: "muted small", text: "ค่าแรงต่อวัน แก้ที่หน้าพนักงาน · จ่ายโดยบริษัท / HQ แก้ที่ปุ่ม “แก้ไข” ของหน้าพนักงาน" }));

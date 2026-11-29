@@ -202,3 +202,34 @@ def test_attendance_puts_its_filters_back_after_one_person(tmp_path):
 def test_a_cancelled_leave_keeps_the_page_in_the_hash(tmp_path):
     got = run("[ickHash(DATA.f, 9), ickHash(DATA.f, null), ickHash(DATA.f, 'all'), ickHash(DATA.f, 0)]", {"f": FILE}, tmp_path)
     assert got == [f"#accounts-in/check={FILE}/page=9"] + [f"#accounts-in/check={FILE}"] * 3
+
+
+def test_the_rule_form_sends_the_owners_savings_and_truck_days(tmp_path):
+    # owner, 29 Nov 2026: หักสะสม (how much, until how much) and the truck-only days of this period, typed as day numbers
+    rule = {"pay_group": "DAY", "rate2": 344, "savings_amount": 500, "savings_cap": None, "truck_days": {"2026-10": ["2026-10-02"], "2026-11": ["2026-11-02", "2026-11-03"]}}
+    got = run("""[
+      pwRuleChanges(DATA.r, { savings_amount: "500", savings_cap: "10,000" }),
+      pwRuleChanges(DATA.r, { savings_amount: "" }),
+      pwRuleChanges(DATA.r, { truck_days: { month: "2026-11", text: "2, 3", none: false } }),
+      pwRuleChanges(DATA.r, { truck_days: { month: "2026-11", text: "2-4", none: false } }),
+      pwRuleChanges(DATA.r, { truck_days: { month: "2026-11", text: "", none: false } }),
+      pwRuleChanges(DATA.r, { truck_days: { month: "2026-11", text: "", none: true } }),
+      pwRuleChanges(DATA.r, { truck_days: { month: "2026-12", text: "", none: false } }),
+      pwRuleChanges(DATA.r, { truck_days: { month: "2026-12", text: "", none: true } }),
+      pwRuleChanges(DATA.r, { truck_days: undefined }),
+      pwTruckSay(DATA.r.truck_days["2026-11"]), pwTruckSay([]), pwTruckSay(null), pwTruckSay(["x", "2026-10-30"]),
+      pwRefundBody("pay", "2026-11"), pwRefundBody("paid", "2026-11"), pwRefundBody(null, "2026-11"),
+    ]""", {"r": rule}, tmp_path)
+    assert got == [{"savings_cap": 10000}, {"savings_amount": None},
+                   {}, {"truck_days": {"month": "2026-11", "days": "2-4"}}, {"truck_days": {"month": "2026-11", "clear": True}},
+                   {"truck_days": {"month": "2026-11", "days": ""}}, {}, {"truck_days": {"month": "2026-12", "days": ""}}, {},
+                   "2, 3", "", "", "30",
+                   {"savings_refund": "pay", "savings_refund_month": "2026-11"}, {"savings_refund": "paid", "savings_refund_month": "2026-11"},
+                   {"savings_refund": None}]
+
+
+def test_the_refund_cell_has_its_buttons_and_the_rule_form_its_new_boxes():
+    js = (STATIC / "payroll.js").read_text(encoding="utf-8")
+    for needle in ('"คืนในงวดนี้"', '"คืนแล้ว"', 'btn("ยกเลิก", null)', 'c.key === "refund" ? pwRefundEl(p) : null', 'num("savings_amount", "หักสะสม (บาท/เดือน)"',
+                   'num("savings_cap", "หักสะสมจนครบ (บาท)"', 'name: "truck_days"', '"ไม่มีวันออกรถ"', "วันออกรถ (${pwN(r.rate2)}) งวดนี้"):
+        assert needle in js, needle

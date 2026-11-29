@@ -4,25 +4,38 @@ from the workbook by scripts/seed_pay_rules.py -- so its fields that the owner d
 page's unfolded person: the pay group, commission %, baht per ซอง, เบี้ยขยัน, the second daily rate (a truck-only day), the route driver a
 เด็กรถ rides with, and the ปกส. deducted each month. PATCH /api/payroll/rules/<employee id>, the owner only (app/main.py).
 
+Owner, 29 Nov 2026 (schema_v98.sql): หักสะสม per person (savings_amount baht a pay month until the savings reach savings_cap), his tick
+on a leaver's savings (savings_refund pay = paid back in the payroll of savings_refund_month, paid = paid back outside payroll; the day
+he ticked it is savings_refund_on), and the truck-only dates of someone with a second rate who rides with no one driver (truck_days
+{"YYYY-MM": ["YYYY-MM-DD", ...]}: he types day numbers of the pay period, "2, 3, 4" or "2-4"; the month written = settled, even empty).
+
 app/payroll.py only reads; this module is the one place that writes the table. Nothing else of the person is touched: the daily rate
 stays in employee_rates (the employee page), who pays (company / HQ) on the employee's own form, and no private column is ever read.
 """
 from __future__ import annotations
 
 import math
+import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app import payroll
+from app.accounting import period_bounds
 
 # what the pay page may change, and nothing else
-EDITABLE = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso")
+EDITABLE = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso",
+            "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "truck_days")
 # (lowest, highest) a number may be; None = the field may be emptied
-LIMITS = {"commission_pct": (0, 100), "bag_rate": (0, 100), "rate2": (1, 2000), "sso": (0, 1000)}
+LIMITS = {"commission_pct": (0, 100), "bag_rate": (0, 100), "rate2": (1, 2000), "sso": (0, 1000), "savings_amount": (0, 50000), "savings_cap": (0, 10000000)}
 SAY = {"pay_group": "กลุ่มคิดเงิน", "commission_pct": "ค่าคอม %", "bag_rate": "บาทต่อซอง", "bonus": "เบี้ยขยัน", "rate2": "อัตราที่สอง",
-       "rides_with": "ตามคนขับ", "sso": "ปกส."}
+       "rides_with": "ตามคนขับ", "sso": "ปกส.", "savings_amount": "หักสะสม", "savings_cap": "หักสะสมจนครบ"}
 SELECT = "employee_id," + ",".join(payroll.RULE_FIELDS)
+OLD_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("savings_amount")]          # the columns before schema_v98.sql
+REFUND = ("savings_refund", "savings_refund_month")
+REFUNDS = ("pay", "paid")                        # คืนในงวดนี้ / คืนแล้ว
+NEED_V98 = "ฐานข้อมูลยังไม่มีช่องนี้ — ต้องรัน schema_v98.sql ก่อน"
+DAY_RE = re.compile(r"(\d{1,2})(?:-(\d{1,2}))?")
 
 
 class RuleError(payroll.PayrollError):
@@ -52,6 +65,69 @@ def _number(key: str, value: Any) -> Optional[float]:
     return round(n, 2)
 
 
+def _day_in(n: int, start: date, end: date) -> date:
+    """A day number of the pay period (26th of the month before - 25th): 26-31 are of the first month, 1-25 of the second."""
+    if not 1 <= n <= 31:
+        raise RuleError(f"วันออกรถ: ไม่มีวันที่ {n}")
+    try:
+        return date(start.year, start.month, n) if n >= start.day else date(end.year, end.month, n)
+    except ValueError:
+        raise RuleError(f"วันออกรถ: งวดนี้ไม่มีวันที่ {n}")
+
+
+def truck_dates(value: Any, month: str) -> list[str]:
+    """The owner's truck-only days, typed as day numbers of the pay period ("2, 3, 4", "2-4", "25" or a list of numbers) -> the full
+    dates, sorted (ISO). Empty = none. Pure."""
+    start, end = period_bounds(month)
+    if isinstance(value, list) and all(isinstance(x, (int, str)) and not isinstance(x, bool) for x in value):
+        tokens = [str(x).strip() for x in value]
+    elif value is None or isinstance(value, str):
+        tokens = re.split(r"[,\s]+", re.sub(r"\s*-\s*", "-", value or "").strip())
+    else:
+        raise RuleError("วันออกรถ: ใส่เป็นวันที่ เช่น 2, 3, 4")
+    out: set = set()
+    for t in tokens:
+        if not t:
+            continue
+        m = DAY_RE.fullmatch(t)
+        if not m:
+            raise RuleError(f"วันออกรถ: อ่าน “{t[:12]}” ไม่ได้ — ใส่เป็นวันที่ เช่น 2, 3, 4 หรือ 2-4")
+        a = _day_in(int(m[1]), start, end)
+        b = _day_in(int(m[2]), start, end) if m[2] else a
+        if b < a:
+            raise RuleError(f"วันออกรถ: {t} ย้อนกลับ — ใส่วันแรกก่อน")
+        while a <= b:
+            out.add(a)
+            a += timedelta(days=1)
+    return [d.isoformat() for d in sorted(out)]
+
+
+def _refund(data: dict, value: Any) -> dict:
+    """คืนในงวดนี้ / คืนแล้ว for the pay month the page shows, or emptied (both columns)."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return {"savings_refund": None, "savings_refund_month": None}
+    if value not in REFUNDS:
+        raise RuleError("คืนสะสม: ต้องเลือก คืนในงวดนี้ / คืนแล้ว")
+    try:
+        month = payroll.parse_month(data.get("savings_refund_month"))
+    except payroll.PayrollError:
+        raise RuleError("คืนสะสม: งวดไม่ถูกต้อง")
+    return {"savings_refund": value, "savings_refund_month": month}
+
+
+def _trucks(value: Any) -> dict:
+    """{"month": "YYYY-MM", "days": "2, 3, 4"} sets the month (days "" = no truck day, settled); {"month", "clear": true} forgets it."""
+    if not isinstance(value, dict):
+        raise RuleError("วันออกรถ: ไม่ถูกต้อง")
+    try:
+        month = payroll.parse_month(value.get("month"))
+    except payroll.PayrollError:
+        raise RuleError("วันออกรถ: งวดไม่ถูกต้อง")
+    if value.get("clear") is True:
+        return {"month": month, "days": None}
+    return {"month": month, "days": truck_dates(value.get("days"), month)}
+
+
 def clean(data: Any, employee_id: str) -> dict:
     """The fields to write, checked. Pure. Raises RuleError for an unknown field, a wrong value, or nothing to change."""
     if not isinstance(data, dict) or not data:
@@ -69,6 +145,13 @@ def clean(data: Any, employee_id: str) -> dict:
             if not isinstance(value, bool):
                 raise RuleError("เบี้ยขยัน: ต้องเลือกได้ / ไม่ได้")
             out[key] = value
+        elif key == "savings_refund":
+            out.update(_refund(data, value))
+        elif key == "savings_refund_month":
+            if "savings_refund" not in data:
+                raise RuleError("คืนสะสม: ต้องเลือก คืนในงวดนี้ / คืนแล้ว")
+        elif key == "truck_days":
+            out[key] = _trucks(value)
         elif key == "rides_with":
             if value is None or (isinstance(value, str) and not value.strip()):
                 out[key] = None
@@ -91,10 +174,17 @@ def _same(a: Any, b: Any) -> bool:
         return False
 
 
+def _missing_column(exc: Exception) -> bool:
+    return any(x in str(exc) for x in payroll.NO_COLUMN)
+
+
 def save(employee_id: str, data: Any, today: date) -> dict:
     """PATCH /api/payroll/rules/<employee id>: write the checked fields; a person with no rule yet gets one (a pay group is then
-    needed). A changed ปกส. says it was the owner's (sso_source), so the สปส.1-10 list is never named for it; emptied = HQ's sheet again.
-    The pay page's answers are forgotten, so the next read shows the change. -> the rule as saved (its whitelisted columns)."""
+    needed -- except for the tick on a leaver's savings: someone who left before the rules were filled has none, and his gets the
+    group DAY, said in its note). A changed ปกส. says it was the owner's (sso_source), so the สปส.1-10 list is never named for it;
+    emptied = HQ's sheet again. The tick keeps the day it was made (savings_refund_on); the truck-only dates of one month leave the
+    other months as they are. The pay page's answers are forgotten, so the next read shows the change. -> the rule as saved (its
+    whitelisted columns)."""
     from app import supabase
     eid = _uuid(employee_id, "รหัสพนักงาน")
     values = clean(data, eid)
@@ -102,22 +192,54 @@ def save(employee_id: str, data: Any, today: date) -> dict:
         raise RuleError("ไม่พบพนักงานคนนี้")
     if values.get("rides_with") and not supabase.select("employees", {"select": "id", "id": f"eq.{values['rides_with']}", "limit": "1"}):
         raise RuleError("ไม่พบคนขับที่เลือก")
-    had = supabase.select("employee_pay_rules", {"select": SELECT, "employee_id": f"eq.{eid}", "limit": "1"})
+    try:
+        had = supabase.select("employee_pay_rules", {"select": SELECT, "employee_id": f"eq.{eid}", "limit": "1"})
+    except supabase.SupabaseError as exc:                     # schema_v98.sql not run yet: the older fields can still be fixed
+        if not _missing_column(exc):
+            raise
+        if any(k not in OLD_FIELDS for k in values):
+            raise RuleError(NEED_V98)
+        had = supabase.select("employee_pay_rules", {"select": "employee_id," + ",".join(OLD_FIELDS), "employee_id": f"eq.{eid}", "limit": "1"})
     old = had[0] if had else {}
     if "sso" in values:
         if had and _same(old.get("sso"), values["sso"]):
             values.pop("sso")                                 # unchanged: the list it came from stays named
         else:
             values["sso_source"] = f"{payroll.SSO_BY_OWNER} {payroll.dmy(today)}" if values["sso"] is not None else None
+    for key in ("savings_amount", "savings_cap"):
+        if had and key in values and _same(old.get(key), values[key]):
+            values.pop(key)
+    if "savings_refund" in values:
+        if had and old.get("savings_refund") == values["savings_refund"] and old.get("savings_refund_month") == values["savings_refund_month"]:
+            values.pop("savings_refund"), values.pop("savings_refund_month")           # ticked again: the day it was first ticked stays
+        else:
+            values["savings_refund_on"] = today.isoformat() if values["savings_refund"] else None
+    if "truck_days" in values:
+        t = values.pop("truck_days")
+        months = dict(old["truck_days"]) if isinstance(old.get("truck_days"), dict) else {}
+        if t["days"] is None:
+            months.pop(t["month"], None)
+        else:
+            months[t["month"]] = t["days"]
+        if months != (old.get("truck_days") or {}):
+            values["truck_days"] = months or None
     if had and not values:
         return {k: old.get(k) for k in ("employee_id",) + payroll.RULE_FIELDS}
     values["updated_at"] = datetime.now(timezone.utc).isoformat()
-    if had:
-        rows = supabase.update("employee_pay_rules", {"employee_id": f"eq.{eid}"}, values)
-    else:
-        if not values.get("pay_group"):
-            raise RuleError("คนนี้ยังไม่มีกติกาคิดเงิน — เลือกกลุ่มคิดเงินก่อน")
-        rows = supabase.insert("employee_pay_rules", [{"employee_id": eid, **values}])
+    try:
+        if had:
+            rows = supabase.update("employee_pay_rules", {"employee_id": f"eq.{eid}"}, values)
+        else:
+            if not values.get("pay_group"):
+                if not set(values) - {*REFUND, "savings_refund_on", "updated_at"}:
+                    values.update(pay_group="DAY", note=f"เพิ่มตอนเจ้าของกดคืนสะสม {payroll.dmy(today)} (ลาออกก่อนมีกติกา)")
+                else:
+                    raise RuleError("คนนี้ยังไม่มีกติกาคิดเงิน — เลือกกลุ่มคิดเงินก่อน")
+            rows = supabase.insert("employee_pay_rules", [{"employee_id": eid, **values}])
+    except supabase.SupabaseError as exc:
+        if _missing_column(exc):
+            raise RuleError(NEED_V98)
+        raise
     payroll.forget()
     row = (rows or [{}])[0] if isinstance(rows, list) else {}
     merged = {**old, "employee_id": eid, **{k: v for k, v in values.items() if k != "updated_at"}, **{k: row[k] for k in row if k in payroll.RULE_FIELDS}}

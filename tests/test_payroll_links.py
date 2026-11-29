@@ -46,7 +46,7 @@ def test_the_advance_links_to_the_page_of_the_list_it_was_read_from():
     assert go(out, "SB-FR008", "advance") == [{"to": "check", "file": "f1", "n": 10, "say": "ใบเบิกกลางเดือน"}]
     # on no list: the drop box to put the list in, and HQ's sheet the stand-in came from
     assert go(out, "SB-FR003", "advance") == [{"to": "accounts-in"}, {"to": "employee", "emp": "SB-FR003", "part": "pay"}]
-    assert go(out, "SB-FR003", "savings") == [{"to": "employee", "emp": "SB-FR003", "part": "pay"}]
+    assert go(out, "SB-FR003", "savings") == [RULES, {"to": "employee", "emp": "SB-FR003", "part": "pay"}]       # หักสะสม is set on the rule form
     assert one(out, "SB-FR001")["cells"]["advance"]["state"] == "ok"             # the cells themselves are unchanged
 
 
