@@ -5,7 +5,9 @@ HQ has always worked out everyone's pay; the owner now wants to do it here, foll
 Before any figure is calculated this page answers one question for a pay month (26th - 25th, named by the 25th): for every input of
 the calculation and for every person, does IceBox already have this month's own value (ok), only a stand-in -- the figure on HQ's
 latest pay sheet, the driver's days for his helper, a loan instalment on schedule but not yet marked "หักแล้ว" -- (carry), or nothing
-to go on (miss)? It calculates no pay and it WRITES NOTHING: every function here only reads.
+to go on (miss)? It WRITES NOTHING: every function here only reads. The money itself (owner, 29 Nov 2026: "i want this page to have full
+details") is worked out from these cells by app/payroll_money.py -- each person's ค่าแรง ... รับสุทธิ, HQ's two forms with their totals,
+the carried สะสม / ค้าง -- and a month the owner closed (ปิดงวด, app/payroll_close.py) is served from the figures stored then.
 
 Three things the answer never does: call a missing answer "not needed" (a kind of input whose papers are not in carries a `note`
 saying it is not known yet), promise a green tick that no upload can give (a kind IceBox cannot hold yet says so in `later`), or count
@@ -94,7 +96,9 @@ BAG_PRICE = 140                                   # ทวาย: his truck's fu
 # one line each; {start} {end} {days} {bonus} {bag_price} are filled in by build_rules
 RULES_GENERAL = [
     "งวดเงินเดือน: วันที่ 26 ของเดือนก่อน ถึง 25 ของเดือนนี้ (งวดนี้ {start} ถึง {end} · {days} วัน)",
-    "รวมรับ = ค่าแรง + ค่าคอม + ค่าซอง + เบี้ยขยัน + OT",
+    # owner, 29 Nov 2026 (the money columns he listed): คืนสะสม is in รวมรับ; app/payroll_money.py works it out this way
+    "รวมรับ = ค่าแรง + ค่าคอม + ค่าซอง + OT + ค่าเที่ยว + เบี้ยขยัน + คืนสะสม (ปัดเป็นบาท) · รวมหัก = สะสม + เบิก + เงินกู้/ทำบัตร + ส่วนกลาง"
+    " + เงินขาด/ความผิด + อุปกรณ์/อื่นๆ + ปกส. · รับสุทธิ = รวมรับ − รวมหัก",
     "เบี้ยขยัน {bonus} บาท: เฉพาะพนักงานขับรถ เมื่อมาทำงานครบ {days} วันของงวด และไม่ถูกงด",
     "พขร. กลุ่ม A, B, C: หักค่าน้ำมันรถออกจากยอดขายก่อนคิดค่าคอม · ทวาย: ค่าซองคิดจาก จำนวนซอง − ค่าน้ำมัน ÷ {bag_price}",
     "พนักงานผลิตที่ออกรถด้วย (2 อัตรา): วันออกรถอย่างเดียวจ่ายอัตราที่สอง วันทำงานในโรงงานจ่ายอัตราปกติ"
@@ -102,7 +106,8 @@ RULES_GENERAL = [
     "OT สระบุรี จ่ายเป็นเงินสดทุกวันจากเงินสดย่อย ไม่รวมในเงินเดือน",
     "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย",
     "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง",
-    "คืนเงินสะสม / จ่ายค้าง ไม่ใช่รายได้ของเดือน: ไม่นับในรวมรับ แต่รวมในจ่ายจริง",
+    "คืนสะสม: เจ้าของกด คืนในงวดนี้ = จ่ายยอดสะสมยกมาทั้งหมดในงวดนี้ และงวดนั้นไม่หักสะสม (สะสมยกไป 0)"
+    " · สะสมยกมา = สะสมยกไปของงวดที่ปิดแล้วล่าสุด ถ้ายังไม่มี ใช้ยอดในใบ HQ ล่าสุด · ค้างยกมา / ค้างยกไป ตามตารางเงินกู้",
     # owner, 28 Nov 2026 (count_attendance)
     "วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ครบกะ / อนุมัติ / เพิ่มเอง = 1 วัน · ครึ่งวัน = 0.5 · ไม่จ่าย = 0 · ค่าแรงเต็ม + หักเงิน = 1 วัน"
     " (เงินที่หักลงช่อง เงินขาด / ความผิด) · ควบกะ = 2 วัน · วันที่ยังไม่ได้ตัดสิน ยังไม่นับ",
@@ -192,12 +197,23 @@ SELECTS = {
     "employees": "id,code,full_name,nickname,branch,position,status,start_date,end_date,pay_group,probation_end,shift_start,shift_end",
     # savings_* / truck_days (schema_v98, owner 29 Nov 2026): the owner's own สะสม per person, his decision on a leaver's savings, the
     # truck-only dates of someone with a second rate who rides with no one driver
+    # paid_by (bank / cash, schema_v96 by migration 28 Nov 2026) and bonus_off (งดเบี้ยขยัน per pay month, schema_v99, owner 29 Nov 2026):
+    # the money of the page. The account number itself (bank_account) is NEVER read here: only the owner's export may read it.
     "employee_pay_rules": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
-                          "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days",
-    # the same before schema_v98.sql is run: the page keeps working on the older columns (none of the owner's new settings yet)
+                          "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off",
+    # the same before schema_v99.sql (no bonus_off), before paid_by, and before schema_v98.sql: the page keeps working on what is there
+    "employee_pay_rules_v96": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
+                              "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by",
+    "employee_pay_rules_v98": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
+                              "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days",
     "employee_pay_rules_v94": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source",
     "employee_rates": "id,employee_id,daily_rate,effective_from,kind,review,review_note",
-    "pay_prev": "month,code,employee_id,parts,deductions,refund,flags,sales:details->sales,savings_balance:details->savings_balance",
+    "pay_prev": "month,code,employee_id,parts,deductions,refund,flags,sales:details->sales,savings_balance:details->savings_balance,"
+                "loan_before:details->loan_before,loan_after:details->loan_after",
+    # ปิดงวด (schema_v99.sql, owner 29 Nov 2026): which months are closed, and the closed months' own lines (สะสมยกไป carries over)
+    "pay_closings": "month,status,closed_at,closed_by,reopened_at,reopened_by,reopen_note,fingerprint",
+    "pay_closing_answer": "month,status,closed_at,closed_by,fingerprint,answer",
+    "pay_closing_lines": "month,employee_id,code,savings,refund,save_bf,save_cf",
     "pay_old": "month,code,employee_id,refund,flags,savings_balance:details->savings_balance,bag:parts->bag,other:parts->other",
     "route_driver_days": "employee_id,day,qty,money,spare,money_parts",
     "route_driver_settings": "employee_id,money_split",
@@ -225,6 +241,16 @@ SSO_BY_OWNER = "เจ้าของแก้ในหน้าคำนวณ�
 
 class PayrollError(ValueError):
     """Refused, with a message shown as it is."""
+
+
+class PayrollConflict(PayrollError):
+    """Refused because the figures changed since the page was read (409): ปิดงวด of figures the owner did not see."""
+
+
+# ปิดงวด (owner, 29 Nov 2026): what the closings read gives when schema_v99.sql has not been run (no table): nothing is closed, and
+# the button says the file is to be run first
+ABSENT = "absent"
+NEEDS_CLOSE = "schema_v99.sql"
 
 
 # --------------------------------------------------------------------------------------------- small pure helpers
@@ -1705,16 +1731,22 @@ def attendance_words(att: dict) -> str:
     return f"{ATT_SOURCE}: " + (" · ".join(parts) if parts else "ไม่มีวันที่นับ")
 
 
-def truck_days(att: dict, driver: dict, first: date, last: date) -> float:
-    """The days a production worker with two rates rode the truck only (owner, 26 Nov 2026: out and back, under 12 hours, 344): his
-    working days on which the driver he rides with drove his route himself, that are not a full plant shift of his (worked less than
-    his shift less the grace -- attendance's own "short" measure) and not ควบกะ. The rest of his days are plant days (390), the day he
-    went out on the truck and came back to keep working among them. Only a day with complete scans says how long he worked: a single
-    scan the owner approved, or a day added by hand, is a plant day (owner's review, 28 Nov 2026 -- approved = a full day)."""
+def truck_dates(att: dict, driver: dict, first: date, last: date) -> list[tuple[date, float]]:
+    """The days a production worker with two rates rode the truck only (owner, 26 Nov 2026: out and back, under 12 hours, 344), each with
+    its worth: his working days on which the driver he rides with drove his route himself, that are not a full plant shift of his
+    (worked less than his shift less the grace -- attendance's own "short" measure) and not ควบกะ. The rest of his days are plant days
+    (390), the day he went out on the truck and came back to keep working among them. Only a day with complete scans says how long he
+    worked: a single scan the owner approved, or a day added by hand, is a plant day (owner's review, 28 Nov 2026 -- approved = a full
+    day). Dated, so ค่าแรง can pay each date at its own rate (app/payroll_money.py)."""
     drove = {d for d in driver["own"] if first <= d <= last}
     full = att["expected"] - att_rules.LATE_GRACE
-    return round(sum(x["worth"] for x in att["days"] if x["worth"] > 0 and x["day"] in drove and not x["double"]
-                     and x.get("flag") not in ("single", "manual") and 0 < x["minutes"] < full), 2)
+    return [(x["day"], x["worth"]) for x in att["days"] if x["worth"] > 0 and x["day"] in drove and not x["double"]
+            and x.get("flag") not in ("single", "manual") and 0 < x["minutes"] < full]
+
+
+def truck_days(att: dict, driver: dict, first: date, last: date) -> float:
+    """How many truck-only days (truck_dates)."""
+    return round(sum(w for _d, w in truck_dates(att, driver, first, last)), 2)
 
 
 def unknown_length(att: dict, driver: dict, first: date, last: date) -> list[date]:
@@ -1764,6 +1796,27 @@ def truck_marks(rule: Optional[dict], month: str) -> Optional[list[date]]:
     return sorted({d for d in (_d(x) for x in days) if d})
 
 
+def owner_truck_map(att: dict, marks: list[date], first: date, last: date) -> tuple[list[date], list[date], dict]:
+    """(the owner's truck dates that are counted days of his attendance month, those that are not, {date: its truck worth}): a half day
+    counts its half, a ควบกะ day one truck day (the rest of it plant)."""
+    worth = {x["day"]: x["worth"] for x in att["days"] if x["worth"] > 0 and first <= x["day"] <= last}
+    good, bad = [d for d in marks if d in worth], [d for d in marks if d not in worth]
+    return good, bad, {d: min(worth[d], 1.0) for d in good}
+
+
+def split_dated(dated: list[tuple], truck: dict) -> list[tuple]:
+    """His counted dates with the truck-only part of each date taken out as kind "truck" (truck = {date: worth on the truck}); what is
+    left of a date (the rest of a ควบกะ) stays as it was."""
+    out = []
+    for day, worth, kind in dated:
+        t = min(worth, truck.get(day, 0.0))
+        if t > 0:
+            out.append((day, t, "truck"))
+        if worth - t > 0:
+            out.append((day, round(worth - t, 2), kind))
+    return out
+
+
 def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], first: date, last: date, rate2: float) -> dict:
     """The days cell of someone with a second rate whose days no driver splits (owner, 29 Nov 2026: SB-FR034, SB-FR076, SB-FR080 ride
     with no one driver -- "ต้องแยกวันออกรถ (344)" stayed amber for ever). The owner types his truck-only dates on the rule form
@@ -1776,9 +1829,8 @@ def owner_truck_cell(c: dict, att: Optional[dict], marks: Optional[list[date]], 
         return carry(f"ต้องแยกวันออกรถ ({money(rate2)}) — ใส่วันออกรถได้ที่ {RULE_FORM}")
     if att is None:                                           # his days are not the attendance page's: the dates cannot be checked
         return carry(f"เจ้าของใส่วันออกรถ {', '.join(dm(d) for d in marks) or 'ไม่มี'} แต่วันทำงานของคนนี้ไม่ได้มาจากหน้า เวลาทำงาน — ยังแยกไม่ได้")
-    worth = {x["day"]: x["worth"] for x in att["days"] if x["worth"] > 0 and first <= x["day"] <= last}
-    good, bad = [d for d in marks if d in worth], [d for d in marks if d not in worth]
-    truck = round(sum(min(worth[d], 1.0) for d in good), 2)
+    good, bad, by_day = owner_truck_map(att, marks, first, last)
+    truck = round(sum(by_day.values()), 2)
     split = {"plant": round(att["total"] - truck, 2), "truck": truck}
     said = (f"ออกรถ {', '.join(dm(d) for d in good)} ({money(rate2)}) ตามที่เจ้าของใส่" if good
             else "ไม่มีวันออกรถ (เจ้าของยืนยัน)" if not marks else "")
@@ -1806,8 +1858,12 @@ def build_person(p: dict, ctx: dict) -> dict:
     if p["left_before"]:
         cells["refund"] = refund_cell(owed, decision=decided)
         return _finish({**base, "status": status_of(p, start, end, None), "rate": None, "rate2": None, "formula": "",
-                        "go": {"refund": [{"to": "employee", "emp": p["id"], "part": "pay"}]}}, cells)
+                        "go": {"refund": [{"to": "employee", "emp": p["id"], "part": "pay"}]}, "_dated": [], "_spans": [], "_loan_items": []}, cells)
     first, last = p["first"], p["last"]
+    # his counted days, dated [(date, worth, kind)] -- kind route | plant | truck | driver | scan --, kept for the money (app/payroll_money.py:
+    # each date at its own rate, เบี้ยขยัน needs every date). None = his days come as a count only (แก่งคอย's work record). build() takes it
+    # off the answer again.
+    dated: Optional[list] = []
     att = None                                               # his เวลาทำงาน days, when they are what his days come from
     helper_waits = False                                     # a เด็กรถ whose own days wait: his driver's stand in
     att_after = None                                         # a route that ended: the page gives his days after this one
@@ -1857,6 +1913,7 @@ def build_person(p: dict, ctx: dict) -> dict:
         if rc["spare"]:
             notes.append(f"หยุด {len(rc['spare'])} วัน (สำรองขับ)")
         worked = len(rc["own"])
+        dated = [(d, 1.0, "route") for d in rc["own"]]
         if until and until < last:                           # the route ended: other work after that -- his scans stand in for those days
             after = [until + timedelta(days=i) for i in range(1, (last - until).days + 1)]
             seen = sorted(d for d in scans if d > until)
@@ -1874,10 +1931,12 @@ def build_person(p: dict, ctx: dict) -> dict:
                 if post["open"]:
                     notes.append(open_words(post["open"]) + " ยังไม่นับ")
                 worked = worked + post["total"]
+                dated += [(x["day"], x["worth"], "plant") for x in post["days"] if x["worth"] > 0]
             elif seen:
                 state = "carry" if state == "ok" else state
                 notes += [f"ขับรถสาย {worked} วัน", f"{span} ทำงานอื่น: มีสแกน {len(seen)} วัน ยังไม่ได้สรุป"]
                 worked += len(seen)
+                dated += [(d, 1.0, "scan") for d in seen]
             else:
                 state = "miss"
                 notes.append(f"{span} ทำงานอื่น ยังไม่มีข้อมูลวันทำงาน")
@@ -1904,6 +1963,9 @@ def build_person(p: dict, ctx: dict) -> dict:
         if att and not helper_waits:
             cells["days"] = attendance_cell(att, driver, first, last, rate2)
             ctx["att_used"].add(p["id"])
+            dated = [(x["day"], x["worth"], "plant") for x in att["days"] if x["worth"] > 0]
+            if "split" in cells["days"]:                     # split by his driver's own days: those dates are paid at rate2
+                dated = split_dated(dated, dict(truck_dates(att, driver, first, last)))
             through = ctx.get("att_through")
             if through and through < min(last, ctx["upto"]):      # the fingerprint file stops short: days after it are not known yet
                 c = cells["days"]
@@ -1911,10 +1973,12 @@ def build_person(p: dict, ctx: dict) -> dict:
         elif scans and not helper_waits:
             lost = " · โหลดเวลาทำงานไม่สำเร็จ" if ctx.get("attendance") is None and p.get("branch") == ATT_BRANCH else ""
             cells["days"] = cell("carry", len(scans), f"{len(scans)} วัน", f"มีสแกน {len(scans)} วัน ยังไม่ได้สรุปเป็นวันทำงาน{lost}")
+            dated = [(d, 1.0, "scan") for d in sorted(scans)]
         elif driver and driver["early"]:
             cells["days"] = cell("carry", 0, "0 วัน", f"ตามคนขับ {driver['who']} · {EARLY}")
         elif driver:                                         # a เด็กรถ: his driver's own days stand in for his
             n = sum(1 for d in driver["own"] if first <= d <= last)
+            dated = [(d, 1.0, "driver") for d in driver["own"] if first <= d <= last]
             gaps = [d for d in driver["missing"] if first <= d <= last]
             cells["days"] = (cell("miss", n, f"{n} วัน", f"ตามคนขับ {driver['who']}: {n} วัน · คนขับยังไม่ได้ลง {runs(gaps)}") if gaps
                              else cell("carry", n, f"{n} วัน", f"ตามคนขับ {driver['who']}: {n} วัน (ยังไม่ยืนยัน)"))
@@ -1949,14 +2013,19 @@ def build_person(p: dict, ctx: dict) -> dict:
     work = ctx.get("work", {}).get((p.get("code") or "").upper()) if p.get("branch") == "แก่งคอย" else None
     if work:
         apply_work(cells, work, first, last, ctx, p)
+        if work["days"] is not None:                         # the work record gives a count, no dates
+            dated = None
 
     # ---- which of his days were truck-only: the dates the owner typed, else not known. After the work record, which rebuilds the
     # days cell: the reminder / the owner's dates are said on the cell that is paid (review, 29 Nov 2026 -- a แก่งคอย person's
     # "เจ้าของใส่วันออกรถ ... ยังแยกไม่ได้" was lost and the cell turned green with no split). Days from the work record cannot be
     # checked against the dates: no attendance month is passed for them.
     if rate2 and "split" not in cells["days"]:
-        cells["days"] = owner_truck_cell(cells["days"], att if att and not helper_waits and not work else None,
-                                         truck_marks(rule, ctx["month"]), first, last, rate2)
+        seen = att if att and not helper_waits and not work else None
+        marks = truck_marks(rule, ctx["month"])
+        cells["days"] = owner_truck_cell(cells["days"], seen, marks, first, last, rate2)
+        if "split" in cells["days"] and dated is not None:   # the owner's dates are paid at rate2
+            dated = split_dated(dated, owner_truck_map(seen, marks, first, last)[2])
 
     # ---- the attendance page's decisions for someone whose days come from another source (a route driver's sales days, แก่งคอย's
     # work record, ...): its fines are still his (below); a ไม่จ่าย / ครึ่งวัน there is not taken off those days -- said, amber
@@ -2009,7 +2078,7 @@ def build_person(p: dict, ctx: dict) -> dict:
             cells["sso"] = cell("carry", _f(deds["sso"]), money(deds["sso"]), f"{said} · {WAIT_SSO}")
         if _f(deds.get("common")) > 0:
             cells["common"] = cell("miss", note=f"ใบ HQ {my(prev['month'])} หัก {money(deds['common'])} บาท · เปลี่ยนทุกเดือน ต้องใส่ใหม่")
-    mine = None if own else savings_rule_cell(rule, owed, ctx)      # the owner's own สะสม of this person wins over HQ's sheet
+    mine = None if own else savings_rule_cell(rule, ctx.get("save_bf", {}).get(p["id"]), ctx)      # the owner's own สะสม wins over HQ's sheet
     if mine:
         cells["savings"] = mine
     listed_sso = (rule or {}).get("sso")
@@ -2039,10 +2108,27 @@ def build_person(p: dict, ctx: dict) -> dict:
     status = status_of(p, start, end, rate)
     if status["key"] == "resigned" and owed and owed["balance"] > 0 and not owed["refunded"]:
         cells["refund"] = refund_cell(owed, short=True, decision=decided)
+    # งดเบี้ยขยัน (schema_v99, owner 29 Nov 2026: HQ withheld SB-PD028 and SB-PD049 in 10/2026 although they worked every day): the
+    # owner's tick for this pay month, on a driver who gets เบี้ยขยัน
+    off = bonus_off(rule, ctx["month"])
+    if off is not None and group in DRIVER_GROUPS and (rule or {}).get("bonus"):
+        cells["nobonus"] = cell("ok", text="งด", note="งดเบี้ยขยันงวดนี้ (เจ้าของ)" + (f": {off}" if off else ""))
     go = person_go(p, rule, ctx, route=route, att_used=p["id"] in ctx["att_used"], work=work, fines=fines,
                    att_fined=bool(att_fines or att_same), dv=dv, hq=bool(own or prev))
     return _finish({**base, "status": status, "rate": cells["rate"]["value"], "rate2": rate2, "go": go,
-                    "formula": person_formula(group, rule, spans, (end - start).days + 1, ot=cells["ot"]["state"] != "na")}, cells)
+                    "formula": person_formula(group, rule, spans, (end - start).days + 1, ot=cells["ot"]["state"] != "na"),
+                    # for the money (app/payroll_money.py); build() takes them off the answer
+                    "_dated": dated, "_spans": spans, "_loan_items": ctx["loans"].get(p["id"], []), "_prev_card": card, "_first": first, "_last": last,
+                    "_hq": (own, prev) if own else None, "_bonus_off": off}, cells)
+
+
+def bonus_off(rule: Optional[dict], month: str) -> Optional[str]:
+    """The owner's งดเบี้ยขยัน for this pay month (employee_pay_rules.bonus_off {"YYYY-MM": "why"}): his reason ("" when none was written),
+    or None when not withheld."""
+    raw = (rule or {}).get("bonus_off")
+    if not isinstance(raw, dict) or month not in raw:
+        return None
+    return _norm(raw[month]) if isinstance(raw[month], str) else ""
 
 
 # --------------------------------------------------------------------------------------------- where each value is fixed (pure)
@@ -2058,7 +2144,7 @@ def build_person(p: dict, ctx: dict) -> dict:
 #   {to: "cash-fuel"} / {to: "accounts-in", say?}  the month's cash fuel / the drop box
 # static/payroll.js pwGoHref turns a ref into the page's hash.
 RULE_FIELDS = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso", "sso_source",
-               "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_on", "truck_days")
+               "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_on", "truck_days", "bonus_off")
 GO_MAX = 4                                        # links of one kind a cell shows at most
 
 
@@ -2119,6 +2205,8 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
     ids = list(dict.fromkeys(i["loan"]["id"] for i in ctx["loans"].get(pid, []) if (i.get("loan") or {}).get("id")))
     add("loan", *([{"to": "loan", "id": ids[0]}] if len(ids) == 1 else []), {"to": "loans", "emp": pid})
     add("savings", rules, pay)                               # หักสะสม is set on the rule form (owner, 29 Nov 2026); HQ's sheet as before
+    if rule.get("bonus"):                                    # งดเบี้ยขยัน is ticked on the rule form too (schema_v99)
+        add("nobonus", rules)
     add("refund", pay)
     return go
 
@@ -2210,10 +2298,12 @@ def refund_cell(owed: dict, short: bool = False, decision: Optional[dict] = None
     decision = the owner's tick (refund_decision): paid back in this payroll (the amount, money paid out like any refund) or already
     paid back (0) -- either is settled, green."""
     said = f" · HQ หมายเหตุ: {owed['said']}" if owed.get("said") else ""
+    # the balance: HQ's latest printed one, or a closed month's own สะสมยกไป when that is later (ปิดงวด, owner 29 Nov 2026)
+    where = f"งวด {my(owed['month'])} ที่ปิดแล้ว" if owed.get("from") == "closed" else f"ใบ HQ {my(owed['month'])}"
     if decision:
         by = f"เจ้าของ {dmy(decision['on'])}" if decision.get("on") else "เจ้าของ"
         if decision["kind"] == "pay":
-            return cell("ok", owed["balance"], money(owed["balance"]), f"คืนในงวดนี้ {money(owed['balance'])} บาท ({by}) · ยอดตามใบ HQ {my(owed['month'])}{said}")
+            return cell("ok", owed["balance"], money(owed["balance"]), f"คืนในงวดนี้ {money(owed['balance'])} บาท ({by}) · ยอดตาม{where}{said}")
         if decision.get("late"):
             return cell("ok", 0, "0", f"คืนแล้วในงวด {my(decision['month'])} ({by})")
         return cell("ok", 0, "0", f"คืนแล้ว ({by})")
@@ -2221,15 +2311,16 @@ def refund_cell(owed: dict, short: bool = False, decision: Optional[dict] = None
         return cell("carry", owed["balance"], money(owed["balance"]),
                     f"ใบ HQ ล่าสุด ({my(owed['last'])}) ไม่ได้พิมพ์ยอดสะสม — ยอดล่าสุดที่พิมพ์ {money(owed['balance'])} บาท ({my(owed['month'])}) ตรวจว่าคืนแล้วหรือยัง{said}")
     words = f"สะสม {money(owed['balance'])} บาท ยังไม่ได้คืน"
-    return cell("miss", owed["balance"], money(owed["balance"]), words + ("" if short else f" (ยอดตามใบ HQ {my(owed['month'])})") + said)
+    return cell("miss", owed["balance"], money(owed["balance"]), words + ("" if short else f" (ยอดตาม{where})") + said)
 
 
-def savings_rule_cell(rule: Optional[dict], owed: Optional[dict], ctx: dict) -> Optional[dict]:
+def savings_rule_cell(rule: Optional[dict], bf: Optional[dict], ctx: dict) -> Optional[dict]:
     """สะสม as the owner set it for this person (owner, 29 Nov 2026: "no place for me to set หักสะสม how much til it reaches how much";
     SB-FR112, a new hire on no HQ sheet). None when he has not (HQ's sheet goes on deciding). savings_amount baht a pay month, until
-    the savings reach savings_cap: what is taken is min(amount, cap - balance), balance = the latest savings balance HQ printed for him
-    (0 when he is on no sheet). Never below 0; 0 = set to take nothing. IceBox's own deductions are not added to the balance yet: the
-    note names the sheet the balance is from."""
+    the savings reach savings_cap: what is taken is min(amount, cap - balance), balance = his สะสมยกมา (bf = payroll_money.savings_bf:
+    the latest CLOSED month's สะสมยกไป, else HQ's latest printed balance; 0 when there is neither) -- the very figure the page shows as
+    สะสมยกมา (ปิดงวด, owner 29 Nov 2026). Never below 0; 0 = set to take nothing. The note names where the balance is from; a balance
+    that is only a stand-in (a month in between neither closed nor on an HQ sheet) makes the figure amber."""
     amount = (rule or {}).get("savings_amount")
     if amount is None:
         return None
@@ -2240,17 +2331,20 @@ def savings_rule_cell(rule: Optional[dict], owed: Optional[dict], ctx: dict) -> 
     if cap is None:
         return cell("ok", amount, money(amount), f"{per} (ไม่กำหนดยอดครบ)")
     cap = round(_f(cap), 2)
-    if ctx["prev_failed"] or ctx.get("tail_failed"):
+    if ctx["prev_failed"] or ctx.get("tail_failed") or (bf is not None and bf.get("value") is None):
         return cell("miss", note=f"{per} จนครบ {money(cap)} · โหลดใบสรุปเงินเดือน HQ ไม่สำเร็จ: ไม่รู้ยอดสะสม")
-    if owed and not owed["refunded"]:
-        balance, have = owed["balance"], f"สะสมแล้ว {money(owed['balance'])} ตามใบ HQ {my(owed['month'])}"
+    if bf and bf.get("from"):
+        where = f"ตามงวด {my(bf['month'])} ที่ปิดแล้ว" if bf["from"] == "closed" else f"ตามใบ HQ {my(bf['month'])}"
+        balance, have = round(_f(bf["value"]), 2), f"สะสมแล้ว {money(bf['value'])} {where}"
     else:
         balance, have = 0.0, "ยังไม่มียอดสะสมในใบ HQ: นับจาก 0"
+    state = "carry" if bf and bf.get("from") and bf.get("state") == "carry" else "ok"
+    more = f" · {bf['why']}" if state == "carry" else ""
     left = round(cap - balance, 2)
     if left <= 0:
-        return cell("ok", 0, "0", f"ครบ {money(cap)} แล้ว ({have})")
+        return cell(state, 0, "0", f"ครบ {money(cap)} แล้ว ({have}){more}")
     take = min(amount, left)
-    return cell("ok", take, money(take), f"{per} จนครบ {money(cap)} ({have})" + (f" · งวดนี้หัก {money(take)} ให้ครบพอดี" if take < amount else ""))
+    return cell(state, take, money(take), f"{per} จนครบ {money(cap)} ({have})" + (f" · งวดนี้หัก {money(take)} ให้ครบพอดี" if take < amount else "") + more)
 
 
 def fuel_cell(p: dict, ctx: dict) -> dict:
@@ -2670,6 +2764,7 @@ def frame(month: str, today: date) -> dict:
 def build(src: dict, month: str, today: date) -> dict:
     """The checklist of one pay month from plain rows. src = the tables' rows by name (see _read); a value of None = that source
     could not be read (it is named in src["failed"], and whoever needs it shows as missing)."""
+    from app import payroll_money as pm                      # it imports this module: taken here, once both are loaded
     start, end = period_bounds(month)
     upto = min(end, today - timedelta(days=1))               # a running month is only expected up to yesterday (before `start` on its first day)
     employees = src["employees"]
@@ -2682,6 +2777,23 @@ def build(src: dict, month: str, today: date) -> dict:
         if pid:
             tail.setdefault(pid, []).append(r)
     owed = {pid: o for pid, rows in tail.items() if (o := savings_owed(rows))}
+    # ปิดงวด (owner, 29 Nov 2026): the closed months before this one, and their lines per person. A closed month's สะสมยกไป is the
+    # savings balance from then on -- a leaver's owed savings too, once it is later than HQ's last printed one (someone paid back in a
+    # closed month is owed nothing and is not listed again).
+    closings = src.get("closings", [])
+    closed_months = {h.get("month") for h in closings if h.get("status") == "closed"} if isinstance(closings, list) else set()
+    closed_lines: dict = {}
+    for r in src.get("closing_lines") or [] if isinstance(src.get("closing_lines"), list) else []:
+        pid = r.get("employee_id") or by_code.get((r.get("code") or "").upper())
+        if pid and r.get("month") in closed_months and str(r["month"]) < month:
+            closed_lines.setdefault(pid, []).append(r)
+    for pid, got in closed_lines.items():
+        c = max(got, key=lambda r: str(r["month"]))
+        o = owed.get(pid)
+        if o is None or str(c["month"]) >= str(o["month"]):
+            bal = round(_f(c.get("save_cf")), 2)
+            owed[pid] = {"balance": bal, "month": c["month"], "refunded": bal <= 0 and _f(c.get("refund")) > 0, "unsure": False, "last": c["month"],
+                         "said": "", "from": "closed"}
     rules = {r["employee_id"]: r for r in src.get("rules") or []}
     refund_by = {pid: d for pid, r in rules.items() if (d := refund_decision(r, month))}       # the owner's ticks on leavers' savings
     people, hq_paid = roster(employees, start, end, owed, {pid for pid, d in refund_by.items() if d["kind"] == "paid"})
@@ -2745,6 +2857,9 @@ def build(src: dict, month: str, today: date) -> dict:
                           else attendance_month(month, employees, src["punches"], src["attendance_reviews"])),
            "att_open": {}, "att_used": set(),
            "hold_ids": {p["id"] for p in people if not p["left_before"] and held(p.get("branch"))}}
+    # สะสมยกมา of everyone on the list: one figure for the page, the savings cap and a leaver's คืนสะสม (payroll_money.savings_bf)
+    ctx["save_bf"] = {p["id"]: pm.savings_bf(month, closed_lines.get(p["id"], []), tail.get(p["id"], []), p, failed=ctx["tail_failed"] or ctx["prev_failed"])
+                      for p in people}
     # the last day the สระบุรี scans reach: days from เวลาทำงาน are only whole when the file covers the period up to yesterday
     ctx["att_through"] = max((d for pid, ds in scans.items() if (by_id.get(pid) or {}).get("branch") == ATT_BRANCH for d in ds), default=None)
     # every route driver's own days first: a helper's days follow his driver's. early = nothing is expected of him yet.
@@ -2756,6 +2871,19 @@ def build(src: dict, month: str, today: date) -> dict:
             ctx["route_own"][p["id"]] = {**route_calc(route.get(p["id"], []), p["first"], stop), "who": who(by_id[p["id"]]), "early": stop < p["first"]}
 
     rows = [build_person(p, ctx) for p in people]
+    # ---- the money (owner, 29 Nov 2026: "i want this page to have full details"): each person's, per form, from the cells just built
+    ledger = pm.loan_ledger(src.get("loans"), src.get("loan_entries"), ctx["loans"], month, end)
+    for p in rows:
+        rule = rules.get(p["id"])
+        paid_by = (rule or {}).get("paid_by")
+        if p.get("_hq"):                                     # HQ worked this month out itself: what HQ paid, as it is
+            p["money"] = pm.hq_money(p, p["_hq"][0], p["_hq"][1], paid_by)
+        else:
+            owe = None if ledger is None else ledger.get(p["id"], {"bf": 0.0, "cf": 0.0, "state": "ok", "why": ""})
+            p["money"] = pm.person_money(p, rule, {"start": start, "end": end, "bf": ctx["save_bf"].get(p["id"]), "owe": owe, "paid_by": paid_by,
+                                                   "bonus_off": p.get("_bonus_off")})
+        for k in [k for k in p if k.startswith("_")]:        # what only the money needed: never in the answer
+            del p[k]
     paid = [p for p in rows if p["status"]["key"] != "left_before"]              # everyone being paid this month
     worked = [p for p in paid if not p["hold"]]                                  # the headline counts them, less a branch that is set aside
     n = {s: sum(1 for p in worked if p["state"] == s) for s in ("ok", "carry", "miss")}
@@ -2774,7 +2902,39 @@ def build(src: dict, month: str, today: date) -> dict:
             "files": build_files(rows, src, ctx, month), "kinds": build_kinds(rows, kind_notes(ctx), sources),
             "columns": [{"key": k[0], "label": k[1], "short": k[2]} for k in KINDS], "people": rows,
             "advance_unmatched": advance_unmatched(ctx["advance"], rows, employees) if not ctx["hq_done"] else [],
-            "decisions": build_decisions(rows, ctx), "failed": list(src.get("failed") or [])}
+            "decisions": build_decisions(rows, ctx), "failed": list(src.get("failed") or []),
+            # the money: HQ's two forms with their columns and totals, what the ปิดงวด confirm lists, the figures' fingerprint
+            "money_columns": pm.columns(), "forms": pm.forms(rows), "close_check": pm.close_check(rows), "fingerprint": pm.fingerprint(rows),
+            "closing": None, "can_close": can_close(month, today, closings, ctx["hq_done"], hq_months(src), list(src.get("failed") or []))}
+
+
+def hq_months(src: dict) -> set:
+    """The pay months HQ worked out itself (a row of its sheets is in)."""
+    return {str(r.get("month")) for r in (src.get("pay_tail") or []) + (src.get("pay_prev") or []) if r.get("month")}
+
+
+def can_close(month: str, today: date, closings, hq_done: int, hq: set, failed: list) -> dict:
+    """May the owner press ปิดงวด for this month (owner, 29 Nov 2026)? {ok, why[, need]}. Not before schema_v99.sql is run, not before the
+    period has ended, not a month HQ already worked out, not twice, not while the month before is neither closed nor HQ's (the chain of
+    balances must be unbroken: this month's สะสมยกมา is that month's ยกไป), and not on figures with a source that could not be read."""
+    if closings == ABSENT:
+        return {"ok": False, "why": f"ต้องรันไฟล์ {NEEDS_CLOSE} ก่อน", "need": NEEDS_CLOSE}
+    if not isinstance(closings, list):
+        return {"ok": False, "why": "โหลดสถานะปิดงวดไม่สำเร็จ"}
+    end = period_bounds(month)[1]
+    if today <= end:
+        return {"ok": False, "why": f"งวดยังไม่จบ (ถึง {dmy(end)})"}
+    if hq_done:
+        return {"ok": False, "why": f"งวด {my(month)} HQ คิดเงินเดือนแล้ว — ไม่ต้องปิดงวด"}
+    closed = {h.get("month") for h in closings if h.get("status") == "closed"}
+    if month in closed:
+        return {"ok": False, "why": "ปิดงวดแล้ว"}
+    before = add_month(month, -1)
+    if before not in closed and before not in hq:
+        return {"ok": False, "why": f"ต้องปิดงวด {my(before)} ก่อน (ยอดสะสมยกมาของงวดนี้ คือยอดยกไปของงวดนั้น)"}
+    if failed:
+        return {"ok": False, "why": "โหลดข้อมูลไม่สำเร็จ: " + ", ".join(failed) + " — โหลดใหม่ก่อนปิดงวด"}
+    return {"ok": True, "why": ""}
 
 
 # --------------------------------------------------------------------------------------------- the database (reads only)
@@ -2813,13 +2973,28 @@ def _read(month: str) -> dict:
     back = add_month(month, -LOOK_BACK)                      # HQ's sheets: the last months whole, everything older only for the savings
 
     def rules_rows() -> list:
-        try:
-            return supabase.select_all("employee_pay_rules", {"select": SELECTS["employee_pay_rules"], "order": "employee_id.asc"})
-        except supabase.SupabaseError as exc:                 # schema_v98.sql not run yet: the older columns, and the owner's new settings wait
-            if not any(x in str(exc) for x in NO_COLUMN):
+        # the newest columns first; a schema file not run yet (v99: bonus_off, v96: paid_by, v98: the owner's settings) falls back to
+        # the columns before it, and what it would carry waits
+        tiers = ("employee_pay_rules", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")
+        for i, key in enumerate(tiers):
+            try:
+                return supabase.select_all("employee_pay_rules", {"select": SELECTS[key], "order": "employee_id.asc"})
+            except supabase.SupabaseError as exc:
+                if i == len(tiers) - 1 or not any(x in str(exc) for x in NO_COLUMN):
+                    raise
+                logger.warning("payroll checklist: employee_pay_rules lacks the columns of %s", key)
+        return []
+
+    def closing_rows(table: str, params: dict) -> Callable[[], object]:
+        """ปิดงวด's tables (schema_v99.sql): no table yet = ABSENT (nothing is closed; the button says to run the file)."""
+        def run():
+            try:
+                return supabase.select_all(table, params)
+            except supabase.SupabaseError as exc:
+                if any(x in str(exc) for x in NO_TABLE):
+                    return ABSENT
                 raise
-            logger.warning("payroll checklist: employee_pay_rules has no schema_v98 columns yet")
-            return supabase.select_all("employee_pay_rules", {"select": SELECTS["employee_pay_rules_v94"], "order": "employee_id.asc"})
+        return run
 
     def scans(a: date, b: date) -> Callable[[], list]:
         return lambda: supabase.select_all("attendance_punches", {"select": SELECTS["attendance_punches"], "punched_at": f"gte.{a.isoformat()}T00:00:00",
@@ -2859,6 +3034,10 @@ def _read(month: str) -> dict:
                                                                                      "status": f"in.({','.join(ADVANCE_READ)})", "order": "uploaded_at.desc,id.asc"})),
         ("penalties", "ใบเตือน", lambda: supabase.select_all("employee_documents", {"select": SELECTS["employee_documents"], "doc_type": "eq.warning", "doc_date": f"gte.{s}",
                                                                                    "and": f"(doc_date.lte.{e})", "order": "doc_date.asc,id.asc"})),
+        # ปิดงวด (owner, 29 Nov 2026): every month's status, and the closed months' lines before this one (สะสมยกไป carries over)
+        ("closings", "สถานะปิดงวด", closing_rows("pay_closings", {"select": SELECTS["pay_closings"], "order": "month.asc"})),
+        ("closing_lines", "สถานะปิดงวด", closing_rows("pay_closing_lines", {"select": SELECTS["pay_closing_lines"], "month": f"lt.{month}",
+                                                                           "order": "month.asc,employee_id.asc"})),
     ]
 
     def guarded(name: str, fn: Callable[[], list]) -> Callable[[], Optional[list]]:
@@ -2877,6 +3056,9 @@ def _read(month: str) -> dict:
     for (name, label, _fn), rows in zip(parts, got):
         if rows is None and label not in src["failed"]:
             src["failed"].append(label)
+        if rows == ABSENT:                                    # schema_v99.sql not run: not a failure
+            src[name] = [] if name == "closing_lines" else ABSENT
+            continue
         if name.startswith("punches"):
             src["punches"] = None if rows is None or (name != "punches0" and src.get("punches") is None) else (src.get("punches") or []) + rows
         else:
@@ -2897,6 +3079,31 @@ _guard = threading.Lock()
 def forget() -> None:
     with _guard:
         _answers.clear()
+
+
+def closed_answer(month: str) -> Optional[dict]:
+    """The stored row of a closed month (pay_closings, status closed): {month, status, closed_at, closed_by, fingerprint, answer}."""
+    from app import supabase
+    rows = supabase.select("pay_closings", {"select": SELECTS["pay_closing_answer"], "month": f"eq.{month}", "status": "eq.closed", "limit": "1"})
+    return rows[0] if rows else None
+
+
+def closing_of(row: dict) -> dict:
+    """What the page's ปิดงวดแล้ว banner says: when, by whom, the figures' fingerprint."""
+    at = str(row.get("closed_at") or "")
+    return {"closed_on": at[:10] or None, "closed_at": at or None, "by": row.get("closed_by") or "", "fingerprint": row.get("fingerprint") or ""}
+
+
+def served(month: str, today: date, row: Optional[dict]) -> dict:
+    """A closed month's answer as the page gets it (owner, 29 Nov 2026): the figures stored when he pressed ปิดงวด, every person's money
+    marked "closed", the banner, and no ปิดงวด button (reopening is its own). The frame (months on offer, ended) is today's."""
+    if not row or not isinstance(row.get("answer"), dict):
+        raise PayrollError("อ่านงวดที่ปิดแล้วไม่สำเร็จ ลองใหม่อีกครั้ง")
+    out = {**row["answer"], **frame(month, today), "closing": closing_of(row), "can_close": {"ok": False, "why": "ปิดงวดแล้ว"}, "failed": []}
+    for p in out.get("people") or []:
+        if isinstance(p.get("money"), dict):
+            p["money"]["source"] = "closed"
+    return out
 
 
 def load(month: str, today: date, fresh: bool = False) -> dict:
@@ -2921,7 +3128,10 @@ def load(month: str, today: date, fresh: bool = False) -> dict:
         hit = _answers.get(key)
         if hit and time.time() < hit[0] and (not fresh or hit is not seen):          # another request read it while this one waited
             return hit[1]
-        out = build(_read(month), month, today)
+        src = _read(month)
+        closed = next((h for h in src.get("closings") or [] if isinstance(h, dict) and h.get("month") == month and h.get("status") == "closed"), None)             if isinstance(src.get("closings"), list) else None
+        # a closed month is served from the figures stored when the owner pressed ปิดงวด, never rebuilt (app/payroll_close.py)
+        out = served(month, today, closed_answer(month)) if closed else build(src, month, today)
         with _guard:
             if len(_answers) > 40:
                 _answers.clear()

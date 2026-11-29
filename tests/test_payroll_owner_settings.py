@@ -353,13 +353,15 @@ def test_the_loader_reads_the_older_columns_before_schema_v98(monkeypatch):
 
     def select_all(table, params=None, page=1000):
         seen.append(params["select"])
-        if table == "employee_pay_rules" and params["select"] == pw.SELECTS["employee_pay_rules"]:
+        if table == "employee_pay_rules" and "savings_amount" in params["select"]:          # no schema_v98 (nor v99) columns yet
             raise supabase.SupabaseError('select failed: HTTP 400 {"code":"42703"}')
         return [{"employee_id": "A", "pay_group": "DAY"}] if table == "employee_pay_rules" else []
     monkeypatch.setattr(supabase, "select_all", select_all)
     got = pw._read(MONTH)
     assert got["rules"] == [{"employee_id": "A", "pay_group": "DAY"}] and "กลุ่มคิดเงิน" not in got["failed"]
-    assert pw.SELECTS["employee_pay_rules_v94"] in seen
+    # the newest columns first, then each older set in turn (schema_v99, v96's paid_by, v98) down to the ones that are there
+    tried = [x for x in seen if x.startswith("employee_id,pay_group")]
+    assert tried == [pw.SELECTS[k] for k in ("employee_pay_rules", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")]
 
 
 def test_the_endpoint_takes_the_tick_from_the_owner_only(db, monkeypatch):

@@ -2842,6 +2842,8 @@ def _pw_call(fn, *args, **kwargs):
         raise HTTPException(503, "ระบบยังไม่พร้อม")
     try:
         return fn(*args, **kwargs)
+    except payroll.PayrollConflict as exc:                   # ปิดงวด of figures that changed since the page was read
+        raise HTTPException(409, str(exc))
     except payroll.PayrollError as exc:
         raise HTTPException(400, str(exc))
     except (supabase.SupabaseError, httpx.HTTPError):         # an error answer from the database, or none at all (timeout)
@@ -2864,6 +2866,22 @@ def api_payroll_rule_save(employee_id: str, body: dict = Body(...), x_app_token:
     from app import mgr, payroll_rules
     _check_owner(x_app_token, token)
     return _pw_call(payroll_rules.save, employee_id, body, mgr.today_th())
+
+
+@app.post("/api/payroll/close")
+def api_payroll_close(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ปิดงวด (owner, 29 Nov 2026): the owner only. {month, fingerprint} -- the figures he confirmed; changed since: 409. app/payroll_close.py."""
+    from app import mgr, payroll_close
+    _check_owner(x_app_token, token)
+    return _pw_call(payroll_close.close, body.get("month"), body.get("fingerprint"), _who(x_app_token or token), mgr.today_th())
+
+
+@app.post("/api/payroll/reopen")
+def api_payroll_reopen(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """เปิดงวดใหม่ (owner, 29 Nov 2026): the owner only. {month, note}. app/payroll_close.py."""
+    from app import mgr, payroll_close
+    _check_owner(x_app_token, token)
+    return _pw_call(payroll_close.reopen, body.get("month"), body.get("note"), _who(x_app_token or token), mgr.today_th())
 
 
 @app.get("/api/payables")

@@ -113,8 +113,12 @@ class FakeDb:
     def __init__(self, rules=None, people=(ME, HIM), staff=None):
         self.people, self.rules, self.writes = set(people), {r["employee_id"]: dict(r) for r in rules or []}, []
         self.staff = staff or {}                                                # id -> {status, end_date}
+        self.closed = set()                                                     # the pay months closed (ปิดงวด, schema_v99)
 
     def select(self, table, params=None):
+        if table == "pay_closings":
+            m = params["month"].removeprefix("eq.")
+            return [{"month": m, "status": "closed", "history": []}] if m in self.closed else []
         key = params.get("id", params.get("employee_id", "")).removeprefix("eq.")
         if table == "employees":
             assert params["select"] in ("id", "id,status,end_date")             # nothing private is ever read
