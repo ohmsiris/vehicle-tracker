@@ -151,26 +151,36 @@ const pwGoLinks = (p, key, month) => (((p && p.go) || {})[key] || []).map((r) =>
 // probation was agreed in a memo and never entered): what changes inside the pay period, per branch -- probation ending (and the rate
 // after it), rates that change, who starts, who leaves, แก่งคอย days that need their dates -- each line a jump to where it is fixed.
 // The server's month_watch (app/payroll.py) for the pay page (d.watch) and the drop box's check page (f.pay_watch, static/inboxcheck.js),
-// drawn by the same code. Open by default when anything is amber; folded otherwise.
+// drawn by the same code. Open by default when anything is amber or a line asks to be looked at; folded otherwise. A line is "carry" (to
+// fix: amber), "ok" (checked and right), "info" (a notice: a rate change, a leaver) -- review, 29 Nov 2026: notices were drawn as a green
+// ตรวจแล้ว nobody did -- and "look" marks a notice to look at (SB-KK073: a 400 that starts before his probation's end).
 const PW_WATCH_KINDS = [["probation", "ครบทดลองงาน"], ["rate", "อัตราเปลี่ยน"], ["new", "เริ่มงาน"], ["left", "ลาออก"], ["undated", "แยกค่าแรงตามวันที่"]];
 
-// The panel as plain data (Node tests): { amber, open, say, chips: [{ kind, label, n }], branches: [{ branch, amber, rows: [{ state, kind,
-// label, who, text, links: [{ href, label }] }] }] }. null: nothing to show (no answer). want = the viewer's own fold (null: the default).
+// The panel as plain data (Node tests): { amber, look, info, open, say, chips: [{ kind, label, n }], branches: [{ branch, amber, rows: [{ state
+// (carry | look | info | ok), kind, label, who, text, links: [{ href, label }] }] }] }. null: nothing to show (no answer). want = the viewer's
+// own fold (null: the default).
 function pwWatchModel(w, month, want) {
   if (!w || typeof w !== "object") return null;
   const kinds = Object.fromEntries(PW_WATCH_KINDS);
   const branches = (Array.isArray(w.branches) ? w.branches : []).filter((b) => b && typeof b === "object").map((b) => ({
     branch: String(b.branch || ""), amber: Number(b.amber || 0),
     rows: (Array.isArray(b.lines) ? b.lines : []).filter((x) => x && typeof x === "object").map((x) => ({
-      state: x.state === "carry" ? "carry" : "ok", kind: String(x.kind || ""), label: kinds[x.kind] || "", who: String(x.who || x.code || ""),
+      state: x.state === "carry" ? "carry" : x.look ? "look" : x.state === "ok" ? "ok" : "info", kind: String(x.kind || ""), label: kinds[x.kind] || "", who: String(x.who || x.code || ""),
       text: String(x.text || ""), links: (Array.isArray(x.go) ? x.go : []).map((r) => pwGoHref(r, month)).filter((l) => l && l.href) })) }));
-  const amber = branches.reduce((n, b) => n + b.rows.filter((r) => r.state === "carry").length, 0);
+  const count = (st) => branches.reduce((n, b) => n + b.rows.filter((r) => r.state === st).length, 0);
+  const amber = count("carry"), look = count("look"), info = count("info");
   const chips = PW_WATCH_KINDS.map(([kind, label]) => ({ kind, label, n: branches.reduce((n, b) => n + b.rows.filter((r) => r.kind === kind).length, 0) }))
     .filter((c) => c.n > 0);
   const lines = branches.reduce((n, b) => n + b.rows.length, 0);
-  const say = w.failed ? "โหลดอัตราค่าแรงไม่สำเร็จ — ยังตรวจไม่ได้" : amber ? `ต้องแก้ ${pwN(amber)} รายการ` : lines ? "ตรวจแล้ว ไม่มีอะไรต้องแก้" : "งวดนี้ไม่มีอะไรเปลี่ยน";
-  return { amber, open: typeof want === "boolean" ? want : amber > 0 || !!w.failed, say, chips, branches, lines };
+  const also = [look ? `ควรตรวจ ${pwN(look)}` : "", info ? `แจ้งให้ทราบ ${pwN(info)}` : ""].filter(Boolean).join(" · ");
+  const say = w.failed ? "โหลดอัตราค่าแรงไม่สำเร็จ — ยังตรวจไม่ได้"
+    : amber ? `ต้องแก้ ${pwN(amber)} รายการ${also ? ` · ${also}` : ""}`
+    : lines ? `ไม่มีอะไรต้องแก้${also ? ` · ${also} รายการ` : ""}` : "งวดนี้ไม่มีอะไรเปลี่ยน";
+  return { amber, look, info, open: typeof want === "boolean" ? want : amber > 0 || look > 0 || !!w.failed, say, chips, branches, lines };
 }
+
+// each state's mark and its spoken name: amber dot to fix, amber dot to look at, a ring for a notice, a tick only when it is right
+const PW_WATCH_MARK = { carry: ["carry", "ต้องแก้"], look: ["warn", "ควรตรวจ"], info: ["info", "แจ้งให้ทราบ"], ok: ["ok", "เรียบร้อย"] };
 
 // The panel itself: a card with a fold button, the counts as small chips, then per branch one row a person (a mark, who, what, links).
 // onToggle(open) keeps the viewer's fold across redraws. opts.branchTitles: name each branch even when there is one.
@@ -181,9 +191,9 @@ function pwWatchEl(w, month, want, onToggle, opts) {
   const id = `pwWatch${Math.random().toString(36).slice(2, 8)}`;
   const many = m.branches.length > 1 || !!o.branchTitles;
   const row = (r) => el("li", { class: `pw-row pw-watch-row ${r.state}` },
-    pwMark(r.state === "carry" ? "carry" : "ok", r.state === "carry" ? "ต้องแก้" : "ตรวจแล้ว"),
+    pwMark(...(PW_WATCH_MARK[r.state] || PW_WATCH_MARK.info)),
     el("div", { class: "pw-row-main" }, el("span", { class: "pw-watch-kind", text: r.label }), el("b", { text: r.who }),
-      el("div", { class: `small ${r.state === "carry" ? "warn-text" : "pw-sub"}`, text: r.text })),
+      el("div", { class: `small ${r.state === "carry" || r.state === "look" ? "warn-text" : "pw-sub"}`, text: r.text })),
     r.links.length ? el("div", { class: "pw-watch-go" }, ...r.links.map((l) => pwLink(l.href, l.label))) : null);
   const body = el("div", { class: "pw-watch-body", id, hidden: !m.open },
     ...m.branches.map((b) => el("div", { class: "pw-watch-b" },
@@ -192,9 +202,9 @@ function pwWatchEl(w, month, want, onToggle, opts) {
     el("p", { class: "muted small pw-watch-foot", text: "อัตราหลังทดลองงานที่ยังไม่ได้ใส่ ทำให้ช่องอัตราของคนนั้นเป็นสีเหลือง และส่งออกเงินเดือนไม่ได้จนกว่าจะแก้" }));
   const btn = el("button", { class: "pw-fold", type: "button", "aria-expanded": String(m.open), "aria-controls": id },
     "ต้องตรวจก่อนสรุปเงินเดือน", el("span", { class: "pw-fold-chev", "aria-hidden": "true", text: "›" }));
-  const card = el("div", { class: `card pw-card pw-watch${m.open ? " open" : ""}${m.amber ? " has-amber" : ""}` },
+  const card = el("div", { class: `card pw-card pw-watch${m.open ? " open" : ""}${m.amber || m.look ? " has-amber" : ""}` },
     el("h3", { class: "pw-h pw-watch-h" }, btn,
-      el("span", { class: `pw-n ${m.amber || w.failed ? "warn" : "ok"} pw-watch-say`, text: m.say }),
+      el("span", { class: `pw-n ${m.amber || m.look || w.failed ? "warn" : m.info ? "" : "ok"} pw-watch-say`, text: m.say }),
       ...m.chips.map((c) => el("span", { class: "pw-watch-chip", text: `${c.label} ${pwN(c.n)}` }))),
     body);
   btn.addEventListener("click", () => {

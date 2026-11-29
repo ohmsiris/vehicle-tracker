@@ -95,11 +95,13 @@ def test_the_header_and_every_row_share_one_column_template(data, tmp_path):
       for (const n of [7, 15]) {
         const card = ickWorkEl({ n, image: true });
         const rows = find(card, (x) => cls(x).split(" ").includes("ick-wk-r"));
-        const cellsOf = (r) => r.kids.filter((k) => cls(k).split(" ").includes("c"));
+        const cellsOf = (r) => r.kids.filter((k) => k && cls(k).split(" ").includes("c") && !cls(k).split(" ").includes("c-off"));
+        const offs = (r) => r.kids.filter((k) => k && cls(k).split(" ").includes("c-off"));
         out[n] = { templates: [...new Set(rows.map((r) => r.attrs.style))], head: rows[0].kids.map((k) => k.attrs.text),
           counts: rows.map((r) => cellsOf(r).length), fields: rows.slice(1).map((r) => cellsOf(r).map((c) => cls(c).split(" ")[1])),
           numbers: rows.slice(1).map((r) => cellsOf(r).filter((c) => /c-(days|ot|trip)\\b/.test(cls(c))).map((c) => c.kids.filter((k) => k.tag === "input" && k.attrs.inputmode === "decimal").length)),
-          ok: rows.slice(1).map((r) => words(cellsOf(r).find((c) => cls(c).includes("c-act")))) };
+          ok: rows.slice(1).map((r) => words(cellsOf(r).find((c) => cls(c).includes("c-act")))),
+          off: rows.map((r) => offs(r).length), offCls: rows.slice(1).map((r) => cls(r).split(" ").includes("has-off")) };
       }
       out.grid = ICK_WORK_GRID;
       return out;
@@ -112,7 +114,11 @@ def test_the_header_and_every_row_share_one_column_template(data, tmp_path):
         assert all(f == [f"c-{c[0]}" for c in cols] for f in g["fields"])                  # each cell in its own column, in order
         assert all(x == [1, 1, 1] for x in g["numbers"])                                   # วัน / OT / ค่าเที่ยว: a number box each
         assert all("ถูกแล้ว" in t and "ลบ" in t for t in g["ok"])                         # ถูกแล้ว on every row, in the row
+        # วันหยุด is no column (review, 29 Nov 2026): a line of its own under a trip sheet's figures, none on a summary row without one
+        assert g["off"] == [0] + [1 if kind == "trip" else 0] * (len(g["off"]) - 1), n
+        assert g["offCls"] == [kind == "trip"] * len(g["offCls"]), n
     assert got["grid"]["trip"][-1][0] == got["grid"]["table"][-1][0] == "act"
+    assert len(got["grid"]["trip"]) == len(got["grid"]["table"]) == 7 and all(c[0] != "off" for k in ("trip", "table") for c in got["grid"][k])
 
 
 def test_the_mismatch_note_offers_both_ways_and_the_other_pages_editor(data, tmp_path):
@@ -289,7 +295,7 @@ def test_the_other_pages_editor_closes_when_it_has_nothing_to_do(data, tmp_path)
     assert "ตรงกับบันทึกการทำงาน หน้า 7 (รอบันทึก)" in got["agreeWords"] and "ปิดช่องแก้หน้า 7" in got["agreeWords"]
     assert got["redrawn"] == 0 and got["keyLeft"] is False
     assert got["reopened"] == 1 and got["retyped"] == 0 and got["retypedKey"] is False
-    assert got["aria"] == ["cell", "8"]                                         # the whole row: 8 columns since วันหยุด
+    assert got["aria"] == ["cell", "7"]                                         # the whole row: 7 columns (วันหยุด is a line, not a column)
 
 
 def test_a_new_file_starts_with_every_editor_closed():
@@ -357,3 +363,22 @@ def test_a_month_of_no_work_needs_no_trip_money():
     cells = {"days": pw.NA, "ot": pw.NA, "trip": pw.cell("miss", None, "", "ยังไม่มีค่าเที่ยว")}
     pw.apply_work(cells, row, date(2026, 10, 26), date(2026, 11, 25), {}, {"full_name": "อาธง"})
     assert cells["days"]["state"] == "ok" and (cells["trip"]["state"], cells["trip"]["value"]) == ("ok", 0)
+
+
+def test_days_off_on_the_summary_show_on_asking(data, tmp_path):
+    """วันหยุด is a line under the figures (review, 29 Nov 2026): on a summary row only once ใส่วันหยุด is pressed (or the row has one)."""
+    got = run("(() => {" + STAND_IN + """
+      const rows = (card) => find(card, (x) => cls(x).split(" ").includes("ick-wk-r") && !cls(x).split(" ").includes("head"));
+      const offs = (card) => rows(card).map((r) => find(r, (x) => cls(x).split(" ").includes("c-off")).length);
+      const btn = (card) => find(card, (x) => x.tag === "button" && /วันหยุด/.test(x.attrs.text || ""))[0];
+      const out = { before: offs(ickWorkEl({ n: 7, image: true })), say: btn(ickWorkEl({ n: 7, image: true })).attrs.text,
+        tripBtn: !!btn(ickWorkEl({ n: 15, image: true })) };
+      ick.offOn = new Set([7]);
+      const card = ickWorkEl({ n: 7, image: true });
+      out.after = offs(card);
+      out.sayAfter = btn(card).attrs.text;
+      out.label = words(find(rows(card)[0], (x) => cls(x).split(" ").includes("c-off"))[0]);
+      return out;
+    })()""", data, tmp_path)
+    assert set(got["before"]) == {0} and got["say"] == "ใส่วันหยุด" and got["tripBtn"] is False
+    assert set(got["after"]) == {1} and got["sayAfter"] == "ซ่อนช่องวันหยุดที่ว่าง" and "วันหยุด" in got["label"]

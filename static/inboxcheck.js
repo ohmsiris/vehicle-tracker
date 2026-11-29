@@ -725,7 +725,7 @@ function ickMayLeave(h) {
 async function openInboxCheck(id, page = null) {
   showView("inboxCheck");
   ickWire();
-  if (ick.id !== id) { ick.page = null; ick.stripX = 0; ick.msg = null; ick.saved = ick.draft = null; ick.autoAcc = ick.manualAcc = null; ickHr.drafts = {}; ickHr.msgs = {}; ick.workOpen = new Set(); }
+  if (ick.id !== id) { ick.page = null; ick.stripX = 0; ick.msg = null; ick.saved = ick.draft = null; ick.autoAcc = ick.manualAcc = null; ickHr.drafts = {}; ickHr.msgs = {}; ick.workOpen = new Set(); ick.offOn = new Set(); }
   if (Number.isInteger(page) && page > 0) ick.page = page;          // a page asked for by the link (ickRender falls back to the first)
   ick.id = id;
   const seq = ++ick.seq;
@@ -795,7 +795,31 @@ function ickPayWatch(f) {
   if (!f || !f.pay_watch || typeof pwWatchEl !== "function") return null;
   ick.watchOpen = ick.watchOpen || {};
   const want = Object.prototype.hasOwnProperty.call(ick.watchOpen, f.id) ? ick.watchOpen[f.id] : null;
-  return pwWatchEl(f.pay_watch, f.pay_watch.month || f.month || "", want, (open) => { ick.watchOpen[f.id] = open; }, { branchTitles: true });
+  const card = pwWatchEl(f.pay_watch, f.pay_watch.month || f.month || "", want, (open) => { ick.watchOpen[f.id] = open; }, { branchTitles: true });
+  // a link to a page of THIS file turns the page here, as the strip does, keeping the fixes not yet saved (review, 29 Nov 2026: the hash
+  // change opened the file afresh and its unsaved วันหยุด / figures were gone with no question); another file's link leaves as usual
+  // (ickMayLeave asks first)
+  if (card && card.querySelectorAll) {
+    for (const a of card.querySelectorAll("a.pw-link")) {
+      const to = ickSameFilePage(a.getAttribute("href"), f.id);
+      if (to !== null) a.addEventListener("click", (e) => { e.preventDefault(); ickGoPage(to); });
+    }
+  }
+  return card;
+}
+
+// a link's page when it opens a page of the file shown ("#accounts-in/check=<id>/page=18" -> 18; no page -> "first"), else null. Pure.
+function ickSameFilePage(href, id) {
+  const to = ickParseHash(String(href || "").replace(/^#/, ""));
+  return to && id && to.id.toLowerCase() === String(id).toLowerCase() ? (to.page || "first") : null;
+}
+
+// the page shown turned to n, as the strip turns it: drawn again from the draft (nothing fetched, nothing lost)
+function ickGoPage(n) {
+  const pages = ickPages(ick.f);
+  ick.page = n === "first" ? (pages.length ? pages[0].n : "all") : n;
+  ickRender();
+  window.scrollTo(0, 0);
 }
 
 // the bar's height, so the scan sticks just under it -- measured again whenever the bar grows or shrinks (หมายเหตุจากการอ่าน opened,
@@ -1062,14 +1086,19 @@ const ICK_WORK_TITLE = { table: "บันทึกการทำงาน ร�
   trip: "ใบลงเวลา พขร.: วัน / ค่าเที่ยว / OT / เบี้ยขยัน (แก้ได้ เทียบกับรูป)" };
 // the columns of a work table, [field, header, width] -- the header and every row are laid on the SAME template (owner, 29 Nov 2026:
 // "field name not aligned"), sized so the whole row, ถูกแล้ว / ลบ included, fits the panel beside the scan at 1366 px with the menu open;
-// a narrower panel (app.css @container) puts each row on two lines with the labels over the boxes
-// วันหยุด last of the boxes (owner, 29 Nov 2026): a แก่งคอย person's days off, so a rate that changes inside the period can be split
+// a narrower panel (app.css @container) puts each row on two lines with the labels over the boxes.
+// วันหยุด (owner, 29 Nov 2026: a แก่งคอย person's days off, so a rate that changes inside the period can be split) is NOT a column: it sits
+// on a line of its own under the figures (review, 29 Nov 2026 -- an 8th column pushed every row onto three lines at 1366 px with the
+// menu open). Always on a trip sheet (one person a page); on the summary only on a row that has one, or when ใส่วันหยุด is pressed.
 const ICK_WORK_GRID = {
   table: [["code", "รหัส", "92px"], ["name", "ชื่อ", "minmax(84px, 1fr)"], ["days", "วัน", "52px"], ["ot", "OT ชม.", "56px"], ["trip", "ค่าเที่ยว", "84px"],
-    ["note", "หมายเหตุ", "minmax(72px, .8fr)"], ["off", "วันหยุด", "minmax(72px, .7fr)"], ["act", "ตรวจ", "104px"]],
+    ["note", "หมายเหตุ", "minmax(72px, .8fr)"], ["act", "ตรวจ", "104px"]],
   trip: [["code", "รหัส", "76px"], ["name", "ชื่อ", "minmax(84px, 1fr)"], ["days", "วัน", "52px"], ["trip", "ค่าเที่ยว", "84px"], ["ot", "OT ชม.", "56px"],
-    ["bonus", "เบี้ยขยัน", "96px"], ["off", "วันหยุด", "minmax(72px, .7fr)"], ["act", "ตรวจ", "104px"]],
+    ["bonus", "เบี้ยขยัน", "96px"], ["act", "ตรวจ", "104px"]],
 };
+// is the วันหยุด line drawn on a row: a trip sheet's always; a summary row's when it has one (saved, read or typed) or the page's
+// ใส่วันหยุด is on. Pure.
+const ickWorkOffShown = (kind, v, on) => kind === "trip" || !!on || ickOffText((v && v.v || {}).off) !== "" || !!(v && v.chg && v.chg.has && v.chg.has("off"));
 const ICK_WORK_COLS = { table: ICK_WORK_GRID.table.slice(2, -1), trip: ICK_WORK_GRID.trip.slice(2, -1) };   // the boxes after รหัส / ชื่อ
 const ICK_WORK_LABEL = { code: "รหัส", name: "ชื่อ", days: "วัน", ot: "OT ชม.", trip: "ค่าเที่ยว", note: "หมายเหตุ", bonus: "เบี้ยขยัน", off: "วันหยุด" };
 const ickWorkTemplate = (kind) => `--wk-cols: ${ICK_WORK_GRID[kind === "trip" ? "trip" : "table"].map((c) => c[2]).join(" ")}`;
@@ -1130,6 +1159,14 @@ function ickWorkEl(pg) {
     const box = document.querySelector(`#inboxCheckView [data-work-key="${pg.n}:+${id}"] input`);
     if (box) box.focus();
   } }) : null;
+  // ใส่วันหยุด (summary only: a trip sheet always shows its line): the วันหยุด line on every row of this table, for a แก่งคอย person
+  // whose rate changes inside the period (the pay page / ต้องตรวจก่อนสรุปเงินเดือน says whose); rows that have one always show it
+  ick.offOn = ick.offOn || new Set();
+  const offOn = ick.offOn.has(pg.n);
+  const offBtn = kind === "table" && ickRowsEd() && view.length ? el("button", { class: "btn small", type: "button", "aria-pressed": String(offOn),
+    text: offOn ? "ซ่อนช่องวันหยุดที่ว่าง" : "ใส่วันหยุด",
+    title: "วันหยุดของคนที่อัตราค่าแรงเปลี่ยนกลางงวด — หน้าเงินเดือนใช้แยกค่าแรงตามวันที่",
+    onclick: () => { if (offOn) ick.offOn.delete(pg.n); else ick.offOn.add(pg.n); ickRepaint(pg.n); } }) : null;
   const derived = view.some((v) => v.derived && v.state !== "deleted");
   const unchecked = view.some((v) => v.derived && !v.edited && v.state !== "deleted");      // made from the description, nobody checked it
   const busy = ick.rereading === pg.n;
@@ -1138,7 +1175,7 @@ function ickWorkEl(pg) {
   return el("div", { class: "ick-card ick-adv-card" }, el("strong", { text: ICK_WORK_TITLE[kind] }),
     unchecked ? el("p", { class: "small warn-text", text: "หน้านี้อ่านก่อนมีตารางใบลงเวลา — แถวนี้ทำจากคำอธิบายหน้า ตรวจกับรูปแล้วกด ถูกแล้ว หรือแก้ตัวเลข หรืออ่านหน้านี้ใหม่" }) : null,
     view.length ? table : el("p", { class: "small muted", text: ickRowsEd() ? "ไม่มีแถว — กด + เพิ่มคน" : "ไม่มีแถว" }),
-    el("div", { class: "ick-footbtns" }, allOk, add),
+    el("div", { class: "ick-footbtns" }, allOk, add, offBtn),
     wp.unused ? el("p", { class: "small warn-text", text: wp.unused }) : el("p", { class: "small muted", text: kind === "trip"
       ? "หน้าคำนวณเงินเดือนใช้ใบลงเวลานี้เป็นหลักสำหรับ พขร. แก่งคอย (กลุ่ม KK-DRV; บันทึกการทำงานไว้เทียบ ไม่ตรงกัน = ให้ตรวจ · คนกลุ่มอื่นใช้บันทึกการทำงาน ใบลงเวลาไว้เทียบ) · เบี้ยขยัน ตามติ๊ก ถ้าไม่ได้ติ๊ก หยุดได้ 4 วัน"
       : "หน้าคำนวณเงินเดือนใช้ตารางนี้ (พขร. ที่มีใบลงเวลา ใช้ใบลงเวลาเป็นหลัก ตารางนี้ไว้เทียบ)" }),
@@ -1268,11 +1305,6 @@ function ickWorkRowEl(pg, wp, v0) {
       sel.disabled = ro;
       boxes[f] = sel;
     } else if (f === "note") boxes[f] = inp(f, { maxlength: "100", "aria-label": ICK_WORK_LABEL[f], class: "note" });
-    else if (f === "off") {
-      boxes[f] = inp(f, { maxlength: "120", placeholder: "11, 12, 13", "aria-label": "วันหยุด (เลขวันที่ของงวด)", class: "off",
-        title: "วันที่ไม่ได้ทำงานในงวด เช่น 11, 12, 13 หรือ 11-13 · 0 = ไม่ได้หยุด · ว่าง = ไม่รู้ — ใช้แยกค่าแรงเมื่ออัตราเปลี่ยนกลางงวด" });
-      boxes[f].value = ickOffText(v.v.off);
-    }
     else boxes[f] = inp(f, { inputmode: "decimal", "aria-label": ICK_WORK_LABEL[f], class: "num" });       // every figure a plain number box
   }
   // the staff code the pay page matched the row to ("016" on a แก่งคอย sheet = SB-KK016), until the code is retyped
@@ -1292,13 +1324,23 @@ function ickWorkRowEl(pg, wp, v0) {
   const cells = { code: cell("code", lab("code"), code, who),
     name: cell("name", lab("name"), name || el("span", { class: "ick-wk-name", text: v.v.name || "–" }), flag) };
   ICK_WORK_COLS[kind].forEach(([f], i) => { cells[f] = cell(f, lab(f), boxes[f]); cells[f].className += ` f${i + 1}`; });
+  // วันหยุด: a line of its own under the figures, its label beside the box (ickWorkOffShown says when it is drawn)
+  const offBox = ickWorkOffShown(kind, v, ick.offOn && ick.offOn.has(pg.n))
+    ? inp("off", { maxlength: "120", placeholder: "11, 12, 13", "aria-label": "วันหยุด (เลขวันที่ของงวด)", class: "off",
+      title: "วันที่ไม่ได้ทำงานในงวด เช่น 11, 12, 13 หรือ 11-13 · 0 = ไม่ได้หยุด · ว่าง = ไม่รู้ — ใช้แยกค่าแรงเมื่ออัตราเปลี่ยนกลางงวด" }) : null;
+  if (offBox) {
+    offBox.value = ickOffText(v.v.off);
+    cells.off = el("div", { class: "c c-off", role: "cell", "aria-colspan": String(ICK_WORK_COLS[kind].length + 1) },
+      el("span", { class: "ick-wk-offlab", "aria-hidden": "true", text: "วันหยุด" }), offBox,
+      el("span", { class: "ick-wk-offhint small muted", text: "เช่น 11-13 · 0 = ไม่หยุด" }));
+  }
   const cross = ickWorkCrossEl(pg, wp, () => v, () => ickRefresh());
-  const row = el("div", { class: "ick-wk-r", style: ickWorkTemplate(kind), role: "row", "data-work-key": `${pg.n}:${v.key}` },
-    cells.code, cells.name, ...ICK_WORK_COLS[kind].map(([f]) => cells[f]), cell("act", okBtn, del), cross.box);
+  const row = el("div", { class: `ick-wk-r${offBox ? " has-off" : ""}`, style: ickWorkTemplate(kind), role: "row", "data-work-key": `${pg.n}:${v.key}` },
+    cells.code, cells.name, ...ICK_WORK_COLS[kind].map(([f]) => cells[f]), cell("act", okBtn, del), cells.off || null, cross.box);
   const paint = () => {
     const unsure = v.unsure && !v.chg.size && v.state !== "deleted";
     const savedOk = !!((((((ick.saved || {}).work || {})[pg.n] || {}).edits || {})[v.key] || {}).ok);
-    row.className = ["ick-wk-r", v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
+    row.className = ["ick-wk-r", offBox ? "has-off" : "", v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
     for (const f of ICK_WORK_FIELDS) if (cells[f]) cells[f].classList.toggle("chg", v.state !== "new" && v.chg.has(f));
     if (who) who.hidden = v.chg.has("code");
     if (flag) {
@@ -1321,6 +1363,7 @@ function ickWorkRowEl(pg, wp, v0) {
   on("code", code);
   on("name", name);
   for (const [f] of ICK_WORK_COLS[kind]) on(f, boxes[f], f === "bonus" ? "change" : "input");
+  on("off", offBox);
   // with every page on the screen (ทุกหน้า) the other paper's row shows the new comparison once the box is left
   for (const x of [code, ...Object.values(boxes)]) x.addEventListener("change", () => {
     const o = (wp.other || {})[v.key];
