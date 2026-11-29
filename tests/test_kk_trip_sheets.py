@@ -345,7 +345,8 @@ def test_clean_work_rows_are_numbers_or_blank_and_a_short_number_is_padded(off_d
     got = inbox_ai.clean_work_edits(pv, {"8": {"edits": {"0": {"code": "22", "days": "27", "trip": "9,195", "ot": "-", "bonus": "no", "ok": True}}},
                                          "7": {"edits": {"0": {"ok": False}}, "added": [{"id": "w1", "code": "sb-kk090", "days": "20"}]}})
     assert got == {"8": {"edits": {"0": {"code": "022", "days": 27.0, "trip": 9195.0, "ot": "", "bonus": "no", "ok": True}}, "added": []},
-                   "7": {"edits": {}, "added": [{"id": "w1", "code": "SB-KK090", "name": "", "days": 20.0, "ot": "", "trip": "", "note": "", "bonus": ""}]}}
+                   "7": {"edits": {}, "added": [{"id": "w1", "code": "SB-KK090", "name": "", "days": 20.0, "ot": "", "trip": "", "note": "", "bonus": "",
+                                                    "off": ""}]}}
     assert inbox_ai.clean_work_edits(pv, None) == {} and inbox_ai.clean_work_edits(pv, {}) == {}
     assert inbox_ai.has_edits({"work": got}) and not inbox_ai.has_edits({"work": {}})
 

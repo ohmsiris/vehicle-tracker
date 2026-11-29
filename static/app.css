@@ -2795,6 +2795,27 @@ button.pw-kind-btn:focus-visible { outline: none; box-shadow: var(--ring); }
 .pw-decisions { margin: 0; padding-left: 24px; display: grid; gap: 10px; line-height: 1.5; }
 .pw-decisions li::marker { color: var(--muted); font-weight: 600; }
 .pw-failed { margin: 4px 2px 0; }
+/* ต้องตรวจก่อนสรุปเงินเดือน (29 Nov 2026): what changes inside the pay period, per branch -- the pay page under the tiles, the drop
+   box's check page under the page strip. A fold button, the verdict, the counts as quiet chips; one row a person. */
+.pw-watch { margin-bottom: 16px; }
+.pw-watch.has-amber { border-color: var(--warn-line); }
+.pw-watch-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.pw-watch:not(.open) .pw-watch-h { margin-bottom: 0; }
+.pw-watch.open .pw-fold-chev { transform: rotate(90deg); color: var(--text); }
+.pw-watch-say { font-size: 13.5px; font-weight: 600; }
+.pw-watch-chip { font-size: 12.5px; font-weight: 400; color: var(--text-2); padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); white-space: nowrap; }
+.pw-watch-b + .pw-watch-b { margin-top: 12px; }
+.pw-watch-bh { margin: 4px 0 2px; font-size: 13.5px; font-weight: 650; }
+.pw-watch-kind { display: inline-block; margin-right: 8px; font-size: 12px; color: var(--muted); }
+.pw-watch-row.carry { background: var(--warn-soft); border-radius: 8px; }
+.pw-watch-row .pw-mark { margin-top: 2px; }
+.pw-watch-go { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.pw-watch-foot { margin: 8px 0 0; }
+@media (max-width: 600px) {
+  .pw-watch-row { grid-template-columns: 22px minmax(0, 1fr); }
+  .pw-watch-go { grid-column: 2; flex-direction: row; flex-wrap: wrap; gap: 4px 12px; align-items: flex-start; }
+}
+#ickBody > .pw-watch { margin: 12px 0; }
 /* กติกาที่ใช้คิดเงิน (27 Nov 2026): the workbook's rules under the tiles, open. A table of the pay groups, one line each in a wide card,
    and the general rules under it (two columns when there is room); a small chip marks what is set aside ("พักไว้ก่อน") or waits on the owner. */
 .pw-fold { display: inline-flex; align-items: baseline; gap: 8px; border: 0; padding: 0; margin: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; border-radius: 6px; }
@@ -3039,6 +3060,7 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-wk select { padding: 4px 3px; }
 .ick-wk input.num { text-align: right; font-variant-numeric: tabular-nums; }
 .ick-wk input.code { text-transform: uppercase; }
+.ick-wk input.off { font-variant-numeric: tabular-nums; }
 .ick-wk input:focus, .ick-wk select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .ick-wk input:disabled, .ick-wk select:disabled { background: var(--surface-2); color: var(--text-2); }
 .ick-wk .c.chg input, .ick-wk .c.chg select { border-color: var(--warn); background: var(--warn-soft); }
@@ -3061,9 +3083,11 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-wk-ed-f input { width: 92px; }
 /* เปิดหน้า 7 from the other paper: the person's row shown for a moment */
 .ick-wk-r.flash { background: var(--accent-soft); transition: background .6s ease; }
-@container (max-width: 600px) {
-  /* the code column a little wider: "SB-KK022" whole in its box on a 375 px phone (review, 29 Nov 2026) */
-  .ick-wk-r { grid-template-columns: minmax(84px, 1.2fr) repeat(3, minmax(0, 1fr)); grid-template-areas: "code name name act" "f1 f2 f3 f4"; row-gap: 6px; }
+/* (680 px since วันหยุด, a box more: 29 Nov 2026) */
+@container (max-width: 680px) {
+  /* the code column a little wider: "SB-KK022" whole in its box on a 375 px phone (review, 29 Nov 2026); วันหยุด on a line of its own */
+  .ick-wk-r { grid-template-columns: minmax(84px, 1.2fr) repeat(3, minmax(0, 1fr)); grid-template-areas: "code name name act" "f1 f2 f3 f4" "f5 f5 f5 f5"; row-gap: 6px; }
+  .ick-wk-r > .f5 { grid-area: f5; }
   .ick-wk-who { white-space: normal; overflow-wrap: anywhere; }
   .ick-wk-r.head { display: none; }
   .ick-wk-lab { display: block; font-size: 11px; color: var(--muted); margin-bottom: 1px; }

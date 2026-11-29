@@ -382,12 +382,38 @@ function ickAdvAdd(n) {
 // a trip sheet read before its table has one row made from what the reader found); the fixes are line_edits.work, by page and row
 // index, laid over them by app/payroll.py edit_work_rows.
 const ICK_WORK_NUMS = ["days", "ot", "trip"];
-const ICK_WORK_FIELDS = ["code", "name", ...ICK_WORK_NUMS, "note", "bonus"];
+const ICK_WORK_FIELDS = ["code", "name", ...ICK_WORK_NUMS, "note", "bonus", "off"];
 const ICK_WORK_BONUS = [["", "ไม่ได้เขียน"], ["yes", "ได้"], ["no", "ไม่ได้"]];
+
+// วันหยุด (owner, 29 Nov 2026 -- SB-KK073: off 11, 12, 13 while his rate changed on 13/11): the day numbers of the pay period he did not
+// work, as the reader found them on a trip sheet's grid or as typed: "11, 12, 13", "11-13", "30-2" (the period runs 26 ... 31, 1 ... 25),
+// "0" = no day off, "" = not known. -> "11, 12, 13" / "0" / "" in the period's order (comparing what is typed with what is saved), or
+// the text as typed when it is not day numbers (the server says what is wrong with it).
+const ickDayOrder = (n) => (n >= 26 ? n - 26 : n + 6);
+function ickOffText(v) {
+  if (Array.isArray(v)) {
+    const ns = [...new Set(v.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 31))].sort((a, b) => ickDayOrder(a) - ickDayOrder(b));
+    return ns.length ? ns.join(", ") : "0";
+  }
+  const t = String(v ?? "").trim().replace(/[–—]/g, "-").replace(/\s*-\s*/g, "-");
+  if (t === "" || t === "-") return "";
+  if (t === "0" || t === "ไม่มี" || t === "ไม่หยุด") return "0";
+  const order = Array.from({ length: 31 }, (_, i) => i + 1).sort((a, b) => ickDayOrder(a) - ickDayOrder(b));
+  const out = [];
+  for (const part of t.split(/[,\s]+/).filter(Boolean)) {
+    const m = /^(\d{1,2})(?:-(\d{1,2}))?$/.exec(part);
+    if (!m) return t;
+    const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+    if (a < 1 || a > 31 || b < 1 || b > 31 || ickDayOrder(b) < ickDayOrder(a)) return t;
+    out.push(...order.slice(order.indexOf(a), order.indexOf(b) + 1));
+  }
+  return ickOffText(out);
+}
 
 // a cell of a work row as it compares: numbers rounded (blank / a dash ""), a trip sheet's 1-3 digit number padded ("16" -> "016")
 function ickWorkNorm(f, v) {
   if (ICK_WORK_NUMS.includes(f)) return ickRowNorm("amount", v);
+  if (f === "off") return ickOffText(v);
   if (f === "code") { const c = String(v ?? "").trim().toUpperCase(); return /^\d{1,3}$/.test(c) ? c.padStart(3, "0") : c; }
   if (f === "name" || f === "note") return String(v ?? "").trim().replace(/\s+/g, " ");
   if (f === "ok" || f === "delete") return !!v;
@@ -460,7 +486,7 @@ function ickWorkView(n, wp, draft, saved) {
     const val = (e, f) => (e && e[f] !== undefined ? e[f] : base[f]);
     return new Set(ICK_WORK_FIELDS.filter((f) => !ickWorkEq(f, val(dE, f), val(sE, f))));
   };
-  const blank = { code: "", name: "", days: "", ot: "", trip: "", note: "", bonus: "" };
+  const blank = { code: "", name: "", days: "", ot: "", trip: "", note: "", bonus: "", off: "" };
   ((wp && wp.rows) || []).forEach((r, i) => {
     if (!r || typeof r !== "object") return;
     const base = { ...blank };
@@ -546,7 +572,7 @@ const ickNewWorkId = () => `w${Date.now().toString(36).slice(-6)}${Math.floor(Ma
 
 function ickWorkAdd(n) {
   const id = ickNewWorkId();
-  ickWorkPage(n).added.push({ id, code: "", name: "", days: "", ot: "", trip: "", note: "", bonus: "" });
+  ickWorkPage(n).added.push({ id, code: "", name: "", days: "", ot: "", trip: "", note: "", bonus: "", off: "" });
   return id;
 }
 
@@ -752,13 +778,24 @@ function ickRender() {
   const shown = ick.page === "all" ? pages : pages.filter((x) => x.n === ick.page);
   const was = document.querySelector("#inboxCheckView .ick-strip");
   if (was) ick.stripX = was.scrollLeft;
-  fill($("ickBody"), ickTop(f), ickStrip(pages),
+  fill($("ickBody"), ickTop(f), ickStrip(pages), ickPayWatch(f),
     el("div", { id: "ickMain", class: "ick-main" }, ick.page === "all" ? ickHrAll(f) : null, ...shown.map(ickPageEl),
       !pages.length ? el("p", { class: "muted", text: "ไม่มีหน้าในไฟล์นี้" }) : null));
   ickStripRestore();
   ickRefresh();
   ickMeasure();
   ickWatchTop();
+}
+
+// ต้องตรวจก่อนสรุปเงินเดือน (owner, 29 Nov 2026): a branch's month-end file shows, per branch of the file, what changes in its pay
+// period -- probation ending, rates, who starts / leaves, แก่งคอย days that need their dates -- from the server (inbox.get pay_watch:
+// app/payroll.py file_watch, the pay page's month_watch), drawn by the pay page's own pwWatchEl. Open when anything is amber; the
+// viewer's fold kept per file while the page is open.
+function ickPayWatch(f) {
+  if (!f || !f.pay_watch || typeof pwWatchEl !== "function") return null;
+  ick.watchOpen = ick.watchOpen || {};
+  const want = Object.prototype.hasOwnProperty.call(ick.watchOpen, f.id) ? ick.watchOpen[f.id] : null;
+  return pwWatchEl(f.pay_watch, f.pay_watch.month || f.month || "", want, (open) => { ick.watchOpen[f.id] = open; }, { branchTitles: true });
 }
 
 // the bar's height, so the scan sticks just under it -- measured again whenever the bar grows or shrinks (หมายเหตุจากการอ่าน opened,
@@ -1026,14 +1063,15 @@ const ICK_WORK_TITLE = { table: "บันทึกการทำงาน ร�
 // the columns of a work table, [field, header, width] -- the header and every row are laid on the SAME template (owner, 29 Nov 2026:
 // "field name not aligned"), sized so the whole row, ถูกแล้ว / ลบ included, fits the panel beside the scan at 1366 px with the menu open;
 // a narrower panel (app.css @container) puts each row on two lines with the labels over the boxes
+// วันหยุด last of the boxes (owner, 29 Nov 2026): a แก่งคอย person's days off, so a rate that changes inside the period can be split
 const ICK_WORK_GRID = {
   table: [["code", "รหัส", "92px"], ["name", "ชื่อ", "minmax(84px, 1fr)"], ["days", "วัน", "52px"], ["ot", "OT ชม.", "56px"], ["trip", "ค่าเที่ยว", "84px"],
-    ["note", "หมายเหตุ", "minmax(72px, .8fr)"], ["act", "ตรวจ", "104px"]],
+    ["note", "หมายเหตุ", "minmax(72px, .8fr)"], ["off", "วันหยุด", "minmax(72px, .7fr)"], ["act", "ตรวจ", "104px"]],
   trip: [["code", "รหัส", "76px"], ["name", "ชื่อ", "minmax(84px, 1fr)"], ["days", "วัน", "52px"], ["trip", "ค่าเที่ยว", "84px"], ["ot", "OT ชม.", "56px"],
-    ["bonus", "เบี้ยขยัน", "96px"], ["act", "ตรวจ", "104px"]],
+    ["bonus", "เบี้ยขยัน", "96px"], ["off", "วันหยุด", "minmax(72px, .7fr)"], ["act", "ตรวจ", "104px"]],
 };
 const ICK_WORK_COLS = { table: ICK_WORK_GRID.table.slice(2, -1), trip: ICK_WORK_GRID.trip.slice(2, -1) };   // the boxes after รหัส / ชื่อ
-const ICK_WORK_LABEL = { code: "รหัส", name: "ชื่อ", days: "วัน", ot: "OT ชม.", trip: "ค่าเที่ยว", note: "หมายเหตุ", bonus: "เบี้ยขยัน" };
+const ICK_WORK_LABEL = { code: "รหัส", name: "ชื่อ", days: "วัน", ot: "OT ชม.", trip: "ค่าเที่ยว", note: "หมายเหตุ", bonus: "เบี้ยขยัน", off: "วันหยุด" };
 const ickWorkTemplate = (kind) => `--wk-cols: ${ICK_WORK_GRID[kind === "trip" ? "trip" : "table"].map((c) => c[2]).join(" ")}`;
 const ICK_WORK_CMP = ["days", "trip", "ot"];                      // what the pay page compares between the two papers (app/payroll.py _cross)
 const ickWorkFig = (f, x) => {
@@ -1230,6 +1268,11 @@ function ickWorkRowEl(pg, wp, v0) {
       sel.disabled = ro;
       boxes[f] = sel;
     } else if (f === "note") boxes[f] = inp(f, { maxlength: "100", "aria-label": ICK_WORK_LABEL[f], class: "note" });
+    else if (f === "off") {
+      boxes[f] = inp(f, { maxlength: "120", placeholder: "11, 12, 13", "aria-label": "วันหยุด (เลขวันที่ของงวด)", class: "off",
+        title: "วันที่ไม่ได้ทำงานในงวด เช่น 11, 12, 13 หรือ 11-13 · 0 = ไม่ได้หยุด · ว่าง = ไม่รู้ — ใช้แยกค่าแรงเมื่ออัตราเปลี่ยนกลางงวด" });
+      boxes[f].value = ickOffText(v.v.off);
+    }
     else boxes[f] = inp(f, { inputmode: "decimal", "aria-label": ICK_WORK_LABEL[f], class: "num" });       // every figure a plain number box
   }
   // the staff code the pay page matched the row to ("016" on a แก่งคอย sheet = SB-KK016), until the code is retyped

@@ -289,7 +289,7 @@ def test_the_other_pages_editor_closes_when_it_has_nothing_to_do(data, tmp_path)
     assert "ตรงกับบันทึกการทำงาน หน้า 7 (รอบันทึก)" in got["agreeWords"] and "ปิดช่องแก้หน้า 7" in got["agreeWords"]
     assert got["redrawn"] == 0 and got["keyLeft"] is False
     assert got["reopened"] == 1 and got["retyped"] == 0 and got["retypedKey"] is False
-    assert got["aria"] == ["cell", "7"]
+    assert got["aria"] == ["cell", "8"]                                         # the whole row: 8 columns since วันหยุด
 
 
 def test_a_new_file_starts_with_every_editor_closed():

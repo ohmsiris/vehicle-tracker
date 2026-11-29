@@ -33,7 +33,7 @@ const PW_STATUS_SAY = { working: "ทำงาน", new: "พนักงาน�
 // hiddenAt = when the tab was last hidden (the page reads again on return, see pwOnVisible); scrollAt = where each form's table was
 // scrolled to (kept across every redraw); qTimer = the search box's pause before the tables are drawn again
 const pw_ = { seq: 0, data: null, months: [], def: "", busy: false, filter: "all", branch: "", group: "", status: "", kind: "", q: "", kinds: new Set(), people: new Set(), rules: true, unmatched: false, focus: null, hiddenAt: 0,
-  scrollAt: {}, qTimer: 0, exporting: null };
+  scrollAt: {}, qTimer: 0, exporting: null, watch: null };
 
 const pwN = (v) => Number(v || 0).toLocaleString("en-US");
 const pwNorm = (s) => String(s || "").toLowerCase().replace(/[\s\-_.]/g, "");
@@ -111,6 +111,10 @@ function pwGoHref(ref, month) {
     case "rules": return { edit: true, label: "แก้ในหน้านี้" };
     case "employee":
       if (pwIsId(ref.emp) && (ref.part === "rates" || ref.part === "pay")) { href = `#employee=${ref.emp}/${ref.part}`; label = ref.part === "rates" ? "ค่าแรง หน้าพนักงาน" : "ใบ HQ หน้าพนักงาน"; }
+      else if (pwIsId(ref.emp) && (ref.part == null || ref.part === "")) { href = `#employee=${ref.emp}`; label = "หน้าพนักงาน"; }
+      break;
+    case "pay-row":                   // his row on the pay page, unfolded (ต้องตรวจก่อนสรุปเงินเดือน, 29 Nov 2026)
+      if (pwIsId(ref.emp) && m) { href = `#payroll/${m}/emp=${ref.emp}`; label = "แถวในหน้าเงินเดือน"; }
       break;
     case "driver-days":
       if (pwIsId(ref.emp) && m) { href = `#driver-days/${ref.emp}/${m}`; label = `ยอดขายรายวัน${ref.say ? ` ${ref.say}` : ""}`; }
@@ -141,6 +145,65 @@ function pwGoHref(ref, month) {
 }
 // every link of one cell of a person, in the server's order
 const pwGoLinks = (p, key, month) => (((p && p.go) || {})[key] || []).map((r) => pwGoHref(r, month)).filter(Boolean);
+
+// ------------------------------------------------------------------ ต้องตรวจก่อนสรุปเงินเดือน (owner, 29 Nov 2026)
+// "how can we prevent this in the future when i check the end month sum, i think the window should show" (SB-KK073: the 400 after his
+// probation was agreed in a memo and never entered): what changes inside the pay period, per branch -- probation ending (and the rate
+// after it), rates that change, who starts, who leaves, แก่งคอย days that need their dates -- each line a jump to where it is fixed.
+// The server's month_watch (app/payroll.py) for the pay page (d.watch) and the drop box's check page (f.pay_watch, static/inboxcheck.js),
+// drawn by the same code. Open by default when anything is amber; folded otherwise.
+const PW_WATCH_KINDS = [["probation", "ครบทดลองงาน"], ["rate", "อัตราเปลี่ยน"], ["new", "เริ่มงาน"], ["left", "ลาออก"], ["undated", "แยกค่าแรงตามวันที่"]];
+
+// The panel as plain data (Node tests): { amber, open, say, chips: [{ kind, label, n }], branches: [{ branch, amber, rows: [{ state, kind,
+// label, who, text, links: [{ href, label }] }] }] }. null: nothing to show (no answer). want = the viewer's own fold (null: the default).
+function pwWatchModel(w, month, want) {
+  if (!w || typeof w !== "object") return null;
+  const kinds = Object.fromEntries(PW_WATCH_KINDS);
+  const branches = (Array.isArray(w.branches) ? w.branches : []).filter((b) => b && typeof b === "object").map((b) => ({
+    branch: String(b.branch || ""), amber: Number(b.amber || 0),
+    rows: (Array.isArray(b.lines) ? b.lines : []).filter((x) => x && typeof x === "object").map((x) => ({
+      state: x.state === "carry" ? "carry" : "ok", kind: String(x.kind || ""), label: kinds[x.kind] || "", who: String(x.who || x.code || ""),
+      text: String(x.text || ""), links: (Array.isArray(x.go) ? x.go : []).map((r) => pwGoHref(r, month)).filter((l) => l && l.href) })) }));
+  const amber = branches.reduce((n, b) => n + b.rows.filter((r) => r.state === "carry").length, 0);
+  const chips = PW_WATCH_KINDS.map(([kind, label]) => ({ kind, label, n: branches.reduce((n, b) => n + b.rows.filter((r) => r.kind === kind).length, 0) }))
+    .filter((c) => c.n > 0);
+  const lines = branches.reduce((n, b) => n + b.rows.length, 0);
+  const say = w.failed ? "โหลดอัตราค่าแรงไม่สำเร็จ — ยังตรวจไม่ได้" : amber ? `ต้องแก้ ${pwN(amber)} รายการ` : lines ? "ตรวจแล้ว ไม่มีอะไรต้องแก้" : "งวดนี้ไม่มีอะไรเปลี่ยน";
+  return { amber, open: typeof want === "boolean" ? want : amber > 0 || !!w.failed, say, chips, branches, lines };
+}
+
+// The panel itself: a card with a fold button, the counts as small chips, then per branch one row a person (a mark, who, what, links).
+// onToggle(open) keeps the viewer's fold across redraws. opts.branchTitles: name each branch even when there is one.
+function pwWatchEl(w, month, want, onToggle, opts) {
+  const m = pwWatchModel(w, month, want);
+  if (!m) return null;
+  const o = opts || {};
+  const id = `pwWatch${Math.random().toString(36).slice(2, 8)}`;
+  const many = m.branches.length > 1 || !!o.branchTitles;
+  const row = (r) => el("li", { class: `pw-row pw-watch-row ${r.state}` },
+    pwMark(r.state === "carry" ? "carry" : "ok", r.state === "carry" ? "ต้องแก้" : "ตรวจแล้ว"),
+    el("div", { class: "pw-row-main" }, el("span", { class: "pw-watch-kind", text: r.label }), el("b", { text: r.who }),
+      el("div", { class: `small ${r.state === "carry" ? "warn-text" : "pw-sub"}`, text: r.text })),
+    r.links.length ? el("div", { class: "pw-watch-go" }, ...r.links.map((l) => pwLink(l.href, l.label))) : null);
+  const body = el("div", { class: "pw-watch-body", id, hidden: !m.open },
+    ...m.branches.map((b) => el("div", { class: "pw-watch-b" },
+      many ? el("h4", { class: "pw-watch-bh" }, b.branch || "ไม่ระบุสาขา", b.amber ? el("span", { class: "pw-n warn", text: ` ต้องแก้ ${pwN(b.amber)}` }) : null) : null,
+      b.rows.length ? el("ul", { class: "pw-list" }, ...b.rows.map(row)) : el("p", { class: "muted small", text: "ไม่มีใครครบทดลองงาน เปลี่ยนอัตรา เริ่มงาน หรือลาออกในงวดนี้" }))),
+    el("p", { class: "muted small pw-watch-foot", text: "อัตราหลังทดลองงานที่ยังไม่ได้ใส่ ทำให้ช่องอัตราของคนนั้นเป็นสีเหลือง และส่งออกเงินเดือนไม่ได้จนกว่าจะแก้" }));
+  const btn = el("button", { class: "pw-fold", type: "button", "aria-expanded": String(m.open), "aria-controls": id },
+    "ต้องตรวจก่อนสรุปเงินเดือน", el("span", { class: "pw-fold-chev", "aria-hidden": "true", text: "›" }));
+  const card = el("div", { class: `card pw-card pw-watch${m.open ? " open" : ""}${m.amber ? " has-amber" : ""}` },
+    el("h3", { class: "pw-h pw-watch-h" }, btn,
+      el("span", { class: `pw-n ${m.amber || w.failed ? "warn" : "ok"} pw-watch-say`, text: m.say }),
+      ...m.chips.map((c) => el("span", { class: "pw-watch-chip", text: `${c.label} ${pwN(c.n)}` }))),
+    body);
+  btn.addEventListener("click", () => {
+    const open = body.hidden;
+    body.hidden = !open; card.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open));
+    if (onToggle) onToggle(open);
+  });
+  return card;
+}
 
 // The truck-only dates of one pay month (rule.truck_days["YYYY-MM"], full ISO dates) as the owner types them: day numbers, "2, 3, 4"
 const pwTruckSay = (list) => (Array.isArray(list) ? list : []).filter((d) => /^\d{4}-\d\d-\d\d$/.test(String(d))).map((d) => String(Number(String(d).slice(8, 10)))).join(", ");
@@ -496,6 +559,7 @@ function pwRender() {
   fill($("pwBody"),
     pwTiles(d),
     pwPeriodNote(d),
+    pwWatchEl(d.watch, d.month || "", pw_.watch && pw_.watch.month === d.month ? pw_.watch.open : null, (open) => { pw_.watch = { month: d.month, open }; }),
     pwExportCard(d),
     pwRulesCard(d),
     pwFilesCard(d),

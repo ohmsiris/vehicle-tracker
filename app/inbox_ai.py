@@ -149,9 +149,14 @@ _WORK = {
         "note": {"type": "string", "description": "any word written in these cells instead of a number, e.g. 'เบี้ยขยัน'; else ''"},
         "bonus": {"type": "string", "enum": ["yes", "no", ""],
                   "description": "trip sheet only: the เบี้ยขยัน box ticked ได้ = yes, ไม่ได้ = no, neither ticked = ''; always '' on the summary table"},
-        "unsure": {"type": "boolean", "description": "true if the code, days, OT, ค่าเที่ยว or the tick could not be read with confidence"},
+        # วันหยุด (owner, 29 Nov 2026 -- SB-KK073 off 11, 12, 13 while his rate changed on 13/11): with the days off the pay page knows his
+        # worked dates and can split two rates of one period (app/payroll.py kk_days)
+        "off": {"type": "array", "items": {"type": "integer"},
+                "description": "trip sheet only: the day numbers of the period (26..31, 1..25) whose grid row says หยุด or is left blank -- the "
+                               "days he did not work, e.g. [11, 12, 13]; [] when every day has trips; always [] on the summary table"},
+        "unsure": {"type": "boolean", "description": "true if the code, days, OT, ค่าเที่ยว, the tick or the days off could not be read with confidence"},
     },
-    "required": ["code", "name", "days", "ot", "trip", "note", "bonus", "unsure"],
+    "required": ["code", "name", "days", "ot", "trip", "note", "bonus", "off", "unsure"],
 }
 # a row of a mid-month advance list (รายการเบิกกลางเดือน: ลำดับ, Scan No., รายชื่อ, แผนก, จำนวนเงิน, ลงชื่อ, ส่วนกลาง, ความผิด, อุปกรณ์/อื่นๆ;
 # owner, 28 Nov 2026 -- the source of each person's ส่วนกลาง, ความผิด and อุปกรณ์ on the pay page). As with _WORK, numbers come as written
@@ -240,13 +245,15 @@ branch_hints: copy exactly any text that names the BRANCH the paper belongs to (
 employee_codes: every employee code on the page (SB-FR076, SB-PD042, SB-KK012 ...).
 work_rows: on a per-person table with a วันทำงาน column (days) and OT / ค่าเที่ยว columns -- "บันทึกการทำงาน" (often together with
   เบิกกลางเดือน). One row per person, top to bottom: code, name, days, ot, trip as WRITTEN (handwritten digits; "" for a blank cell;
-  a word such as "เบี้ยขยัน" or "-" in a cell goes to note, not to the number); bonus "". Such a page is still page_kind advance when it
+  a word such as "เบี้ยขยัน" or "-" in a cell goes to note, not to the number); bonus "", off []. Such a page is still page_kind advance when it
   has the advance column.
   On a trip_sheet ALWAYS exactly one row, even when hard to read (then unsure true): code = the 3-digit staff number as written on the
   sheet (e.g. "016"; "" if none -- never invent one), name = the driver's name as written, days = จำนวนวันทำงาน as written, trip =
   รวมค่าเที่ยว (the total written on the sheet, not your own sum of the grid), ot = OT HOURS only when written as hours ("" when OT is
   written as baht: put e.g. "OT 120 บาท" in note), bonus = the เบี้ยขยัน box: "yes" when ได้ is ticked, "no" when ไม่ได้ is ticked, ""
-  when neither. Read each sheet on its own: never copy a figure from another page. person = the name with the number, e.g.
+  when neither, off = the DAYS OFF from the day-by-day grid: the day number (as printed in the date column, 26 ... 31, 1 ... 25) of
+  every row that says หยุด / ลา / off or has no trip written at all, in grid order, e.g. [11, 12, 13]; [] when every row has trips. Read
+  the grid row by row; never work the days off out from จำนวนวันทำงาน. Read each sheet on its own: never copy a figure from another page. person = the name with the number, e.g.
   "ไม (016)"; written_total = รวมค่าเที่ยว. Every other page: [].
 advance_rows: ONLY on page_kind advance (a mid-month advance list, รายการเบิกกลางเดือน, or its signed copy). One row per person printed
   on the list, top to bottom -- also a person printed with no amount: code = the Scan No. column (SB-FR001 ...), name = รายชื่อ, amount =
@@ -1324,17 +1331,64 @@ def clean_row_edits(preview: dict, rows) -> dict:
 
 # the work rows of a work page -- the summary table (บันทึกการทำงาน) or a driver's trip sheet (ใบลงเวลา); owner, 29 Nov 2026: "there's no
 # place for me to edit what if it's wrong?": line_edits["work"] = {"<page>": {"edits": {"<row index>": {code?, name?, days?, ot?, trip?,
-# note?, bonus?, ok?, delete?}}, "added": [{"id": "w1", code, name, days, ot, trip, note, bonus}]}}, by the row's place in the page's
+# note?, bonus?, off?, ok?, delete?}}, "added": [{"id": "w1", code, name, days, ot, trip, note, bonus, off}]}}, by the row's place in the page's
 # rows as read (app/payroll.py work_rows_of -- a trip sheet with none has one, made from what the reader found), laid over them by
 # app/payroll.py edit_work_rows for the pay page. Pay data: only who may see pay saves them (app/inbox.py save_edits).
-_WORK_EDIT_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus", "ok", "delete"}
-_WORK_ADD_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus"}
+_WORK_EDIT_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus", "off", "ok", "delete"}
+_WORK_ADD_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus", "off"}
 _WORK_ID_RE = re.compile(r"^w[0-9a-z]{1,12}$")
 _WORK_NUM = {"days": ("วันทำงาน", 62), "ot": ("ชม. OT", 1000), "trip": ("ค่าเที่ยว", MAX_ROW_AMOUNT - 1)}
 _WORK_NUMBER_RE = re.compile(r"^\d{1,3}$")
 
 
-def _work_fields(e, where: str, allowed: set) -> dict:
+_OFF_ITEM_RE = re.compile(r"^(\d{1,2})(?:\s*-\s*(\d{1,2}))?$")
+
+
+def clean_off(v, where: str, period: Optional[tuple] = None):
+    """วันหยุด as the owner types it (owner, 29 Nov 2026): day numbers of the pay period, "11, 12, 13", ranges "11-13" (in the period's
+    order: "30-2" = 30, 31, 1, 2), "0" = no day off, "" = not known -- or a list of numbers (a fix saved before, sent back). -> the day
+    numbers in the period's order, each once ([] for "0"), or "" (ValueError in Thai: not a number, a day the period has not, a range
+    that runs backwards). period = (first, last) of the file's pay period, when known."""
+    from app import payroll
+    if isinstance(v, (list, tuple)):
+        items = [str(x).strip() for x in v]
+        if any(isinstance(x, bool) for x in v):
+            raise ValueError(f"{where}: วันหยุดต้องเป็นเลขวันที่ เช่น 11, 12, 13 หรือ 11-13")
+    else:
+        t = str(v if v is not None else "").strip()
+        if t in ("", "-", "–", "—"):
+            return ""
+        if t in ("0", "ไม่มี", "ไม่หยุด"):
+            return []
+        t = re.sub(r"\s*-\s*", "-", t.replace("–", "-").replace("—", "-"))
+        items = [x for x in re.split(r"[,\s]+", t) if x]
+    if not items:
+        return []
+    days: list = []
+    for x in items:
+        m = _OFF_ITEM_RE.match(x.strip())
+        if not m:
+            raise ValueError(f"{where}: วันหยุดต้องเป็นเลขวันที่ เช่น 11, 12, 13 หรือ 11-13 (อ่านไม่ได้: {x.strip()})")
+        a, b = int(m.group(1)), int(m.group(2)) if m.group(2) else None
+        for n in (a, b) if b is not None else (a,):
+            if not 1 <= n <= 31:
+                raise ValueError(f"{where}: วันหยุด {n} ไม่ใช่วันที่ (1-31)")
+            if period and payroll.period_day(n, *period) is None:
+                raise ValueError(f"{where}: วันที่ {n} ไม่อยู่ในงวด {payroll.dmy(period[0])} - {payroll.dmy(period[1])}")
+        if b is None:
+            days.append(a)
+            continue
+        if payroll.day_order(b) < payroll.day_order(a):
+            raise ValueError(f"{where}: ช่วงวันหยุด {a}-{b} ย้อนกลับ — เขียนจากวันแรกไปวันสุดท้ายของงวด (เช่น 30-2 = 30 ถึง 2)")
+        order = sorted(range(1, 32), key=payroll.day_order)
+        days += order[order.index(a):order.index(b) + 1]
+    out = payroll.off_list(days) or []
+    if period:
+        out = [n for n in out if payroll.period_day(n, *period) is not None]
+    return out
+
+
+def _work_fields(e, where: str, allowed: set, period: Optional[tuple] = None) -> dict:
     if not isinstance(e, dict):
         raise ValueError(f"{where}: ข้อมูลไม่ถูกต้อง")
     bad = set(e) - allowed
@@ -1375,6 +1429,8 @@ def _work_fields(e, where: str, allowed: set) -> dict:
         if e["bonus"] not in ("yes", "no", ""):
             raise ValueError(f"{where}: เบี้ยขยันต้องเป็น ได้ / ไม่ได้ / ไม่ได้เขียน")
         out["bonus"] = e["bonus"]
+    if e.get("off") is not None:
+        out["off"] = clean_off(e["off"], where, period)
     if e.get("ok"):
         out["ok"] = True
     if e.get("delete"):
@@ -1386,10 +1442,14 @@ def clean_work_edits(preview: dict, work) -> dict:
     """The owner's fixes of the work rows (line_edits["work"], see above), checked strictly (ValueError in Thai): only a work page (the
     summary read with its work rows, or a trip sheet), a row number its rows have, วันทำงาน 0-62 / ชม. OT 0-1,000 / ค่าเที่ยว 0 to
     999,999 or blank, a staff code SB-XX000 or the paper's 3-digit number (the file's branch's code, app/payroll.py work_code) or blank,
-    เบี้ยขยัน yes / no / "", an added row with a code (on a trip sheet: a code or a name -- the summary is read by code only). Returns {"<page>": {"edits": {...}, "added": [...]}} -- pages with a fix only."""
+    เบี้ยขยัน yes / no / "", วันหยุด day numbers of the file's pay period (clean_off: "11, 12, 13", "11-13", "0" = none, "" = not
+    known), an added row with a code (on a trip sheet: a code or a name -- the summary is read by code only). Returns {"<page>":
+    {"edits": {...}, "added": [...]}} -- pages with a fix only."""
     from app import payroll
     if work in (None, {}):
         return {}
+    month = str(preview.get("month") or "")
+    period = payroll.period_bounds(month) if re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month) else None
     if not isinstance(work, dict):
         raise ValueError("ข้อมูลที่แก้ในตารางวันทำงานไม่ถูกต้อง")
     pages = {r.get("n"): r for r in preview.get("ai_pages") or [] if isinstance(r, dict)}
@@ -1409,7 +1469,7 @@ def clean_work_edits(preview: dict, work) -> dict:
         for i, e in e_in.items():
             if not str(i).isdigit() or int(i) >= have:
                 raise ValueError(f"หน้า {n}: ไม่พบแถวที่ {i} ในตารางวันทำงาน — เปิดหน้าตรวจใหม่")
-            ch = _work_fields(e, f"หน้า {n} แถว {int(i) + 1}", _WORK_EDIT_FIELDS)
+            ch = _work_fields(e, f"หน้า {n} แถว {int(i) + 1}", _WORK_EDIT_FIELDS, period)
             if ch:
                 edits[str(int(i))] = ch
         added, ids = [], set()
@@ -1418,12 +1478,12 @@ def clean_work_edits(preview: dict, work) -> dict:
             if not _WORK_ID_RE.match(aid) or aid in ids:
                 raise ValueError(f"หน้า {n}: แถวที่เพิ่ม รหัสแถวไม่ถูกต้อง")
             ids.add(aid)
-            ch = _work_fields({k2: v for k2, v in a.items() if k2 != "id"}, f"หน้า {n} แถวที่เพิ่ม", _WORK_ADD_FIELDS)
+            ch = _work_fields({k2: v for k2, v in a.items() if k2 != "id"}, f"หน้า {n} แถวที่เพิ่ม", _WORK_ADD_FIELDS, period)
             if not ch.get("code") and not ch.get("name"):
                 raise ValueError(f"หน้า {n} แถวที่เพิ่ม: ใส่รหัสพนักงานหรือชื่อ")
             if not ch.get("code") and not payroll.is_trip_sheet(page):     # the summary is read by code only (review, 29 Nov 2026)
                 raise ValueError(f"หน้า {n} แถวที่เพิ่ม: ใส่รหัสพนักงาน (เช่น SB-KK016 หรือ 016) — บันทึกการทำงานจับคู่ด้วยรหัสเท่านั้น")
-            added.append({"id": aid, **{f: ch.get(f, "") for f in ("code", "name", "days", "ot", "trip", "note", "bonus")}})
+            added.append({"id": aid, **{f: ch.get(f, "") for f in ("code", "name", "days", "ot", "trip", "note", "bonus", "off")}})
         if edits or added:
             out[str(n)] = {"edits": edits, "added": added}
     return out

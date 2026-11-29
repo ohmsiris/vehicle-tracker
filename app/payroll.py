@@ -49,6 +49,7 @@ never "*" on a people table, never a phone number, a bank account, an ID / passp
 The build functions are pure (plain rows in, the answer out) and unit-tested; the loaders at the bottom only read, side by side, each one
 guarded so that a source that fails is named in "failed" instead of blanking the page.
 """
+import calendar
 import hashlib
 import json
 import logging
@@ -1158,7 +1159,11 @@ TRIP_OLD_KINDS = ("memo", "other")
 # titled "ใบลงเวลา – พนักงานขับรถ"
 TRIP_TITLE_RE = re.compile(r"ใบลงเวลา")
 TRIP_DRIVER_RE = re.compile(r"พนักงานขับรถ|พ\.?\s*ข\.?\s*ร\.?|คนขับ")
-WORK_EDIT_FIELDS = ("code", "name", "days", "ot", "trip", "note", "bonus")
+WORK_EDIT_FIELDS = ("code", "name", "days", "ot", "trip", "note", "bonus", "off")
+# วันหยุด (owner, 29 Nov 2026 -- SB-KK073: probation 357 to 12/11/2026, 400 from 13/11/2026, off 11, 12, 13): the day numbers of the
+# period a แก่งคอย person did not work -- a trip sheet's grid (หยุด / a blank row, read by the reader since 29 Nov 2026), or typed by the
+# owner on his trip sheet or summary row (app/inbox_ai.clean_work_edits). With them his worked dates are known (kk_days) and two rates
+# of one period can be split. None = not known; [] = no day off.
 BONUS_TICKS = ("yes", "no", "")                    # a trip sheet's เบี้ยขยัน box: ได้ / ไม่ได้ / nothing ticked
 KK_REST_DAYS = 4                                   # owner, 29 Nov 2026: "kk is different bc we allow for 4 rest days per month"
 # the branch a bare staff number on a branch's own paper belongs to ("016" on a แก่งคอย page = SB-KK016): only a branch with one prefix
@@ -1229,6 +1234,8 @@ def work_rows_of(page: dict) -> list[dict]:
     เบี้ยขยัน box: the box from the row's note ("เบี้ยขยัน ได้"), else from the page's summary (then unsure)."""
     rows = [dict(r) for r in page.get("work_rows") or [] if isinstance(r, dict)]
     if not is_trip_sheet(page):
+        for r in rows:                                        # the summary has no day-by-day grid: only a วันหยุด the owner typed counts
+            r.pop("off", None)
         return rows
     if not rows:
         return [derive_trip_row(page)]
@@ -1313,7 +1320,7 @@ def _work_row(w: dict, f: dict, pg: dict, code: Optional[str]) -> dict:
     row = {"code": code, "name": _norm(w.get("name")), "days": _amount(w.get("days")), "ot": _amount(w.get("ot")),
            "trip": _amount(w.get("trip")), "note": _norm(w.get("note")), "unsure": bool(w.get("unsure")),
            "file": _norm(f.get("file_name")), "short": short_name(f.get("file_name")), "file_id": f.get("id"), "page": pg.get("n"), "clash": "",
-           "edited": bool(w.get("edited")), "derived": bool(w.get("derived"))}
+           "edited": bool(w.get("edited")), "derived": bool(w.get("derived")), "off": off_list(w.get("off"))}
     row["blank"] = (row["days"], row["ot"], row["trip"]) == (None, None, None)
     return row
 
@@ -1493,7 +1500,8 @@ def kk_other_row(table: Optional[dict], sheet: dict) -> dict:
             cross[f] = c
     say = (f"{NOT_DRIVER} — ถ้าเป็นคนขับ ตั้งกลุ่มเป็น KK-DRV" if cross
            else f"ตรงกับใบลงเวลา ({_where(sheet)}) · {NOT_DRIVER} ใช้บันทึกการทำงาน")
-    return {**base, "sheet": None, "compared": sheet, "table": table, "cross": cross, "src": "table", "use": "บันทึกการทำงาน",
+    off = base.get("off") if base.get("off") is not None else sheet.get("off")
+    return {**base, "off": off, "off_from": "table" if base.get("off") is not None else "trip" if off is not None else "", "sheet": None, "compared": sheet, "table": table, "cross": cross, "src": "table", "use": "บันทึกการทำงาน",
             "said": f"ตามบันทึกการทำงาน ({_where(base)})", "extra": [(say, False)],
             "refs": _refs((base, "บันทึกการทำงาน"), (sheet, "ใบลงเวลา"))}
 
@@ -1527,6 +1535,9 @@ def kk_row(table: Optional[dict], sheet: Optional[dict], need_sheet: bool = Fals
         elif base is not None and _cross(field, sheet, base):
             w["cross"][field] = _cross(field, sheet, base)
     w["blank"] = (w["days"], w["ot"], w["trip"]) == (None, None, None)
+    w["off_from"] = "trip" if sheet.get("off") is not None else ""
+    if sheet.get("off") is None and base is not None and base.get("off") is not None:
+        w["off"], w["off_from"] = base["off"], "table"      # typed on his summary row
     if base is None:
         w["extra"].append(("ไม่มีในบันทึกการทำงาน" if table is None else "บันทึกการทำงานมีชื่อแต่ไม่ได้เขียนตัวเลข", False))
     elif not w["cross"]:
@@ -2107,6 +2118,40 @@ def rate_cell(rates: list[dict], first: date, last: date, rule: Optional[dict]) 
     return cell(state, value, text, " · ".join(notes)), r, spans
 
 
+def plus_months(d: date, n: int) -> date:
+    """d moved n months on, the day kept where the month has it (31/10 + 4 -> 28/02)."""
+    y, m = divmod(d.month - 1 + n, 12)
+    y, m = d.year + y, m + 1
+    return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+PROBATION_STALE_MONTHS = 4                       # a probation rate still the latest after this long, with no end date: to look at
+
+
+def probation_flag(p: dict, rates: list[dict], end: date) -> Optional[dict]:
+    """A rate that was never moved on after probation (owner, 29 Nov 2026 -- SB-KK073 ทศพร: 357 ทดลองงาน to 12/11/2026, 400 agreed in a
+    memo but never entered, and the pay page showed a green 357 for all of 11/2026): the rate in force on the period's last day (his
+    own, if he leaves) is a probation rate and either his probation ends on or before the period's last day with no rate starting
+    after it ("no_after"), or no probation end is known and that rate started more than PROBATION_STALE_MONTHS ago ("stale"). None
+    otherwise -- a normal rate is never asked about, and nor is someone who leaves on or before his probation's end. Pure."""
+    ed = _d(p.get("end_date")) if p.get("status") == "resigned" else None
+    r = rate_on(rates or [], min(end, ed) if ed else end)
+    if not r or r.get("kind") != "probation":
+        return None
+    pe = _d(p.get("probation_end"))
+    if pe:
+        if pe > end or (ed and ed <= pe):
+            return None
+        if any((d := _d(x.get("effective_from"))) and d > pe for x in rates or []):
+            return None
+        return {"kind": "no_after", "text": f"ทดลองงานถึง {dmy(pe)} — ยังไม่มีอัตราหลังทดลองงาน: ใส่ในหน้าพนักงาน"}
+    since = _d(r.get("effective_from"))
+    if since and plus_months(since, PROBATION_STALE_MONTHS) < end:
+        return {"kind": "stale", "text": f"ใช้อัตราทดลองงานตั้งแต่ {dmy(since)} (เกิน {PROBATION_STALE_MONTHS} เดือน) แต่ไม่มีวันครบทดลองงาน"
+                                         " — ใส่วันครบทดลองงานและอัตราหลังทดลองงานในหน้าพนักงาน"}
+    return None
+
+
 # --------------------------------------------------------------------------------------------- the rule in words (pure)
 def wage_words(spans: list[tuple], rate2=None) -> str:
     """ค่าแรง of one person: "วัน × 350" -- each rate with its dates when it changed inside the period, and the second rate of someone
@@ -2499,6 +2544,11 @@ def build_person(p: dict, ctx: dict) -> dict:
         cells["rate"], rate, spans = cell("miss", note="โหลดอัตราค่าแรงไม่สำเร็จ"), None, []
     else:
         cells["rate"], rate, spans = rate_cell(ctx["rates"].get(p["id"], []), first, last, rule)
+        # never green on a rate that was never moved on after probation (owner, 29 Nov 2026: SB-KK073): amber, which holds his export
+        flag = probation_flag(p, ctx["rates"].get(p["id"], []), end)
+        if flag:
+            c = cells["rate"]
+            cells["rate"] = {**c, "state": "carry" if c["state"] == "ok" else c["state"], "note": " · ".join(x for x in (c["note"], flag["text"]) if x)}
     rate2 = _f((rule or {}).get("rate2")) or None
     kk = p.get("branch") in WORK_BRANCHES                    # days, OT and ค่าเที่ยว from the work table only (owner, 29 Nov 2026)
 
@@ -2645,6 +2695,7 @@ def build_person(p: dict, ctx: dict) -> dict:
     sheet_first = group == "KK-DRV" or (p.get("position") or "").strip() == HELPER
     work = kk_row(ctx.get("work", {}).get(code), (ctx.get("trip") or {}).get(code),
                   need_sheet=group == "KK-DRV" and cells["trip"]["state"] != "na", driver=sheet_first) if kk else None
+    undated = ""                                             # why two rates of the period cannot be split (the ค่าแรง line says it)
     if kk:
         dated = None                                         # the work record gives a count, no dates
         if work and not work["blank"]:
@@ -2655,6 +2706,30 @@ def build_person(p: dict, ctx: dict) -> dict:
             for key in ("ot", "trip"):
                 if cells[key]["state"] == "miss" and not (work and not work["blank"] and work.get(key) is not None):
                     cells[key] = cell("miss", note=why)
+        else:
+            # วันหยุด (owner, 29 Nov 2026): his dates = his days of the period less the days off, when that is the count his paper
+            # writes -- then a rate that changes inside the period is split by date (SB-KK073: 16 x 357 + 12 x 400)
+            kd = kk_days(work, first, last, start, end)
+            change = len(spans) > 1
+            c = cells["days"]
+            notes = [c["note"]]
+            st = c["state"]
+            if kd["state"] == "ok":
+                dated = kd["dated"]
+                if change:
+                    notes.append(f"วันหยุด {kd['said']}: ทำงาน {num(kd['count'])} วัน ตรงกับกระดาษ — แยกค่าแรงตามวันที่")
+            elif kd["state"] == "mismatch":
+                st = "carry" if st == "ok" else st
+                notes.append(kk_days_words(kd))
+                if change:
+                    undated = f"{kk_days_words(kd)} — แยกค่าแรงตามอัตราไม่ได้"
+            elif change:
+                undated = (f"อัตราเปลี่ยนกลางงวด แต่วันทำงานแก่งคอยเป็นจำนวนวัน ({num(work['days'])} วัน) — ใส่ วันหยุด ใน{kk_paper(work)}"
+                           " ที่หน้าตรวจเอกสาร แล้วแยกค่าแรงตามวันที่ได้")
+                st = "carry" if st == "ok" else st
+                notes.append(undated)
+            if notes[1:]:
+                cells["days"] = {**c, "state": st, "note": " · ".join(x for x in notes if x)}
 
     # ---- which of his days were truck-only: the dates the owner typed, else not known. After the work record, which rebuilds the
     # days cell: the reminder / the owner's dates are said on the cell that is paid (review, 29 Nov 2026 -- a แก่งคอย person's
@@ -2763,7 +2838,8 @@ def build_person(p: dict, ctx: dict) -> dict:
     return _finish({**base, "status": status, "rate": cells["rate"]["value"], "rate2": rate2, "go": go,
                     "formula": person_formula(group, rule, spans, (end - start).days + 1, ot=cells["ot"]["state"] != "na"),
                     # for the money (app/payroll_money.py); build() takes them off the answer
-                    "_dated": dated, "_spans": spans, "_loan_items": ctx["loans"].get(p["id"], []), "_prev_card": card, "_first": first, "_last": last,
+                    "_dated": dated, "_spans": spans, "_undated": undated, "_loan_items": ctx["loans"].get(p["id"], []), "_prev_card": card,
+                    "_first": first, "_last": last,
                     "_hq": (own, prev) if own else None, "_bonus_off": off,
                     # แก่งคอย: เบี้ยขยัน as the work table writes it; the % HQ's last sheet paid on sales, for someone whose rule has none
                     "_work_bonus": kk_bonus(work, _amount(cells["days"].get("value")) if cells["days"]["state"] != "miss" else None,
@@ -2935,6 +3011,86 @@ def work_bonus(w: Optional[dict]) -> Optional[dict]:
 
 
 WORK_OVER_OK = 2                                   # days over the period a work table may write and stay final (HQ paid 1 over)
+
+
+# --------------------------------------------------------------------------------------------- วันหยุด: แก่งคอย's dated days (pure)
+def day_order(n: int) -> int:
+    """Where a day number stands in a pay period (26th - 25th): 26..31 first, then 1..25."""
+    return n - 26 if n >= 26 else n + 6
+
+
+def off_list(v) -> Optional[list[int]]:
+    """A วันหยุด as stored -- the reader's list, or the owner's checked fix (app/inbox_ai.clean_work_edits) -- as day numbers 1-31, each
+    once, in the period's order (26..31, then 1..25). None = not known: missing, "" (a fix that blanked it) or not a list; [] = no
+    day off."""
+    if not isinstance(v, (list, tuple)):
+        return None
+    out = set()
+    for x in v:
+        if isinstance(x, bool):
+            continue
+        try:
+            f = float(str(x).strip())
+        except ValueError:
+            continue
+        if f == int(f) and 1 <= f <= 31:
+            out.add(int(f))
+    return sorted(out, key=day_order)
+
+
+def period_day(n: int, start: date, end: date) -> Optional[date]:
+    """The date a day number is inside a pay period (26/10 - 25/11: 26 -> 26/10, 11 -> 11/11); None when the period has no such day
+    (29 / 30 / 31 in the 26/02 - 25/03 period of a year whose February is shorter)."""
+    for y, m in ((start.year, start.month), (end.year, end.month)):
+        try:
+            d = date(y, m, int(n))
+        except ValueError:
+            continue
+        if start <= d <= end:
+            return d
+    return None
+
+
+def off_words(off: list[int]) -> str:
+    return ", ".join(str(n) for n in off) if off else "ไม่มี"
+
+
+def kk_days(w: Optional[dict], first: date, last: date, start: date, end: date) -> dict:
+    """A แก่งคอย person's worked DATES from his วันหยุด (owner, 29 Nov 2026): every day of his span in the period (first..last) less
+    the day numbers off -- only when that count is the days his paper writes. -> {"state": "none" (no วันหยุด known) | "ok" (dated:
+    [(date, 1.0, "kk")]) | "mismatch" (another count, or a day the period has not) | "over" (more days written than his span has and no
+    day off: a day off worked, HQ pays the count -- no dates to give) | "nodays", "dated", "count", "days", "off", "said", "bad"}.
+    SB-KK073 11/2026: off 11, 12, 13 -> 28 dates = the sheet's 28 days."""
+    off = (w or {}).get("off")
+    paper = (w or {}).get("days")
+    base = {"dated": None, "count": None, "days": paper, "off": off, "said": off_words(off or []), "bad": []}
+    if off is None:
+        return {**base, "state": "none"}
+    if paper is None:
+        return {**base, "state": "nodays"}
+    bad = [n for n in off if period_day(n, start, end) is None]
+    gone = {d for n in off if (d := period_day(n, start, end))}
+    span = [first + timedelta(days=i) for i in range((last - first).days + 1)] if first <= last else []
+    worked = [d for d in span if d not in gone]
+    base = {**base, "count": len(worked), "bad": bad}
+    if not bad and abs(len(worked) - paper) < 0.005:
+        return {**base, "state": "ok", "dated": [(d, 1.0, "kk") for d in worked]}
+    if not bad and not off and paper > len(span):
+        return {**base, "state": "over"}
+    return {**base, "state": "mismatch"}
+
+
+def kk_days_words(kd: dict) -> str:
+    """Why his วันหยุด does not give his dates, for the days cell (amber): both counts, or the day the period has not."""
+    if kd["bad"]:
+        return f"วันหยุด {', '.join(str(n) for n in kd['bad'])} ไม่อยู่ในงวดนี้ — แก้วันหยุด"
+    return (f"วันหยุดที่ใส่ ({kd['said']}) เหลือวันทำงาน {num(kd['count'])} วัน แต่กระดาษเขียน {num(kd['days'])} วัน"
+            " — ตรวจวันหยุด / วันทำงานกับกระดาษ")
+
+
+def kk_paper(w: dict) -> str:
+    """Where a แก่งคอย person's วันหยุด is typed: the trip sheet he is paid from, else his summary row -- "ใบลงเวลา (เอกสาร 340 หน้า 18)"."""
+    return f"{'ใบลงเวลา' if w.get('src') == 'trip' else 'บันทึกการทำงาน'} ({_where(w)})"
 
 
 def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Optional[dict] = None) -> None:
@@ -3554,6 +3710,184 @@ def build_decisions(people: list[dict], ctx: dict) -> list[dict]:
 
 
 # --------------------------------------------------------------------------------------------- the whole answer (pure)
+# --------------------------------------------------------------------------------------------- ต้องตรวจก่อนสรุปเงินเดือน (pure)
+# Owner, 29 Nov 2026 ("how can we prevent this in the future when i check the end month sum, i think the window should show" -- SB-KK073's
+# 400 after probation was agreed in a memo and never entered): one short list per branch of what changes inside the pay period and
+# must be right before the month is summed up, each line a jump to where it is fixed. On the pay page for the month shown, and on the
+# drop box's check page for a branch's month-end file (file_watch).
+WATCH_KINDS = (("probation", "ครบทดลองงาน"), ("rate", "อัตราเปลี่ยนกลางงวด"), ("new", "เริ่มงานใหม่"), ("left", "ลาออก"),
+               ("undated", "แยกค่าแรงตามวันที่"))
+WATCH_ORDER = [k for k, _t in WATCH_KINDS]
+
+
+def span_rate(spans: list[tuple], day: date) -> Optional[float]:
+    for v, a, b in spans or []:
+        if a <= day <= b:
+            return v
+    return None
+
+
+def _split_words(dated: list[tuple], spans: list[tuple]) -> str:
+    """ "16 วัน × 357 + 12 วัน × 400": his dated days by the rate of each date."""
+    by: dict = {}
+    for d, w, _k in dated:
+        r = span_rate(spans, d)
+        by[r] = by.get(r, 0.0) + w
+    return " + ".join(f"{num(n)} วัน × {num(r) if r is not None else '?'}" for r, n in by.items())
+
+
+def month_watch(employees: list[dict], rates: Optional[dict], rules: Optional[dict], start: date, end: date,
+                work: Optional[dict] = None, trips: Optional[dict] = None) -> dict:
+    """ต้องตรวจก่อนสรุปเงินเดือน: per branch, the people of the pay period whose pay changes inside it -- probation ending (with the rate
+    after it, or amber: probation_flag), a rate that changes (old -> new, from which date), who starts and who leaves (his last day),
+    and a แก่งคอย person whose days come as a count while his rate changes (amber until his วันหยุด gives the dates: kk_days). rates =
+    {employee id: [employee_rates]} (None: not readable -- the answer says so); rules = {employee id: pay rule}; work / trips = the
+    month-end papers' rows (work_records, kk_match(...)["by_code"]). Each line {kind, state ok | carry, id, code, who, text, go: [ref]}
+    -- the refs of person_go plus {"to": "pay-row", "emp"} (his row on the pay page). -> {"start", "end", "failed", "amber",
+    "branches": [{"branch", "lines", "counts": {kind: n}, "amber"}]}, branches in BRANCHES order, only those with a line. Pure."""
+    out = {"start": start.isoformat(), "end": end.isoformat(), "failed": rates is None, "amber": 0, "branches": []}
+    if rates is None:
+        return out
+    people, _hq = roster(employees, start, end)
+    by_branch: dict = {}
+    for p in people:
+        if p["left_before"] or p["first"] > p["last"]:
+            continue
+        pid, mine = p["id"], rates.get(p["id"], [])
+        first, last = p["first"], p["last"]
+        rule = (rules or {}).get(pid)
+        sd = _d(p.get("start_date"))
+        ed = _d(p.get("end_date")) if p.get("status") == "resigned" else None
+        pe = _d(p.get("probation_end"))
+        base = {"id": pid, "code": p.get("code") or "", "who": who(p)}
+        pay, rates_go, emp_go = {"to": "pay-row", "emp": pid}, {"to": "employee", "emp": pid, "part": "rates"}, {"to": "employee", "emp": pid}
+        lines: list = []
+
+        def add(kind: str, state: str, text: str, go: list) -> None:
+            lines.append({**base, "kind": kind, "state": state, "text": text, "go": [g for g in go if g]})
+        # ---- probation
+        flag = probation_flag(p, mine, end)
+        after_on = None
+        if flag:
+            add("probation", "carry", flag["text"], [rates_go, pay])
+        elif pe and start <= pe <= end and not (ed and ed <= pe):
+            after = sorted((x for x in mine if (d := _d(x.get("effective_from"))) and d > pe), key=lambda x: str(x["effective_from"]))
+            r = rate_on(mine, pe)
+            if after:
+                after_on = _d(after[0]["effective_from"])
+                add("probation", "ok", f"ทดลองงานถึง {dmy(pe)} → {money(_f(after[0]['daily_rate']))} ตั้งแต่ {dmy(after_on)}"
+                                       + (f" (เดิม {money(_f(r['daily_rate']))})" if r else ""), [rates_go, pay])
+            elif r:
+                # not a probation rate on his last day of probation: since when -- a rate that started inside the probation is said with
+                # its date, to be looked at (SB-KK073 11/2026: the 400 agreed for after 12/11/2026 was entered from 26/10/2026)
+                since = _d(r.get("effective_from"))
+                early = any(x.get("kind") == "probation" and (d := _d(x.get("effective_from"))) and since and d < since for x in mine)
+                add("probation", "ok", f"ทดลองงานถึง {dmy(pe)} · {money(_f(r['daily_rate']))} ตั้งแต่ {dmy(since)}"
+                                       + (" (เริ่มก่อนครบทดลองงาน — ตรวจวันที่เริ่มอัตรา)" if early else " (ไม่ใช่อัตราทดลองงาน)"), [rates_go, pay])
+            else:
+                add("probation", "carry", f"ทดลองงานถึง {dmy(pe)} — ยังไม่มีอัตราค่าแรง: ใส่ในหน้าพนักงาน", [rates_go, pay])
+        # ---- a rate that changes inside his days of the period
+        spans = rate_spans(mine, first, last)
+        for i in range(1, len(spans)):
+            v0, v, a = spans[i - 1][0], spans[i][0], spans[i][1]
+            if a == after_on:
+                continue                                      # said on the probation line
+            if v0 is None:
+                add("rate", "carry", f"ยังไม่มีอัตรา ถึง {dmy(spans[i - 1][2])} · {money(v)} ตั้งแต่ {dmy(a)}", [rates_go, pay])
+            else:
+                add("rate", "ok", f"{money(v0)} → {money(v) if v is not None else '–'} ตั้งแต่ {dmy(a)}", [rates_go, pay])
+        # ---- who starts, who leaves
+        if sd and start <= sd <= end:
+            r = rate_on(mine, sd)
+            bits = [f"เริ่มงาน {dmy(sd)}"]
+            if r:
+                bits.append(f"{money(_f(r['daily_rate']))}{' (ทดลองงาน)' if r.get('kind') == 'probation' else ''}")
+            if pe:
+                bits.append(f"ทดลองงานถึง {dmy(pe)}")
+            elif r and r.get("kind") == "probation":
+                bits.append("ยังไม่ได้ใส่วันครบทดลองงาน")
+            lack = [x for x in ("ยังไม่มีอัตราค่าแรง" if not r else "", "ยังไม่ได้ตั้งกลุ่มคิดเงิน" if not rule else "") if x]
+            add("new", "carry" if lack else "ok", " · ".join(bits + lack), [emp_go, rates_go if not r else None, pay])
+        if ed and start <= ed <= end:
+            add("left", "ok", f"ลาออก วันสุดท้าย {dmy(ed)}", [emp_go, pay])
+        # ---- แก่งคอย: days as a count while the rate changes -- the split needs his dates
+        if p.get("branch") in WORK_BRANCHES and len(spans) > 1:
+            code = (p.get("code") or "").upper()
+            group = (rule or {}).get("pay_group") or ""
+            w = kk_row((work or {}).get(code), (trips or {}).get(code), driver=group == "KK-DRV" or (p.get("position") or "").strip() == HELPER)
+            refs = (w.get("refs") or check_refs([w], "บันทึกการทำงาน")) if w else []
+            if not w or w.get("blank") or w.get("days") is None:
+                add("undated", "carry", "อัตราเปลี่ยนกลางงวด แต่ยังไม่มีวันทำงานจากเอกสารสิ้นเดือน", [*refs, pay])
+            else:
+                kd = kk_days(w, first, last, start, end)
+                if kd["state"] == "ok":
+                    add("undated", "ok", f"วันหยุด {kd['said']} → ทำงาน {num(kd['count'])} วัน ตรงกับกระดาษ · {_split_words(kd['dated'], spans)}",
+                        [*refs, pay])
+                elif kd["state"] == "mismatch":
+                    add("undated", "carry", kk_days_words(kd), [*refs, pay])
+                else:
+                    add("undated", "carry", f"วันทำงานเป็นจำนวน ({num(w['days'])} วัน) — ใส่ วันหยุด ใน{kk_paper(w)}", [*refs, pay])
+        if lines:
+            by_branch.setdefault(p.get("branch") or "", []).extend(lines)
+    for b in sorted(by_branch, key=lambda b: (BRANCHES.index(b) if b in BRANCHES else 9, b)):
+        lines = sorted(by_branch[b], key=lambda x: (WATCH_ORDER.index(x["kind"]), x["state"] != "carry", x["code"]))
+        counts = {k: sum(1 for x in lines if x["kind"] == k) for k in WATCH_ORDER}
+        amber = sum(1 for x in lines if x["state"] == "carry")
+        out["branches"].append({"branch": b, "lines": lines, "counts": counts, "amber": amber})
+        out["amber"] += amber
+    return out
+
+
+def watch_file(row: dict, preview: dict, work_pages: Optional[dict] = None) -> Optional[tuple]:
+    """(month, branches) when the drop box's check page shows ต้องตรวจก่อนสรุปเงินเดือน for this file: a branch's file of a month,
+    read or booked, and the month-end half -- or one with per-person work / advance tables (work_pages: app/payroll.py
+    work_pages_view's answer). None otherwise. Pure."""
+    preview = preview if isinstance(preview, dict) else {}
+    month = str(row.get("month") or preview.get("month") or "")
+    branches = [b for b in (row.get("branches") or ([preview["branch"]] if preview.get("branch") else [])) if b]
+    if row.get("status") not in ADVANCE_READ or not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month) or not branches:
+        return None
+    tables = bool(work_pages) or any(isinstance(x, dict) and x.get("page_kind") in WORK_PAGES and (x.get("advance_rows") or x.get("work_rows"))
+                                     for x in preview.get("ai_pages") or [])
+    if (row.get("half") or preview.get("half")) != "end" and not tables:
+        return None
+    return month, branches
+
+
+def file_watch(row: dict, preview: dict, work_pages: Optional[dict] = None) -> Optional[dict]:
+    """GET of the drop box's check page (app/inbox.py get; reads only): ต้องตรวจก่อนสรุปเงินเดือน for the branches of the file opened
+    (watch_file), from the people, their rates and pay groups (three light reads side by side) and this file's own month-end papers
+    with the owner's saved fixes -- month_watch, the very function of the pay page. Every branch of the file is listed, with no line
+    when nothing changes. None: not such a file, or the people / rates could not be read (the check page then shows nothing)."""
+    from app import supabase
+    got = watch_file(row, preview, work_pages)
+    if not got:
+        return None
+    month, branches = got
+    start, end = period_bounds(month)
+    try:
+        employees, rate_rows, rule_rows = supabase.parallel(
+            lambda: supabase.select_all("employees", {"select": SELECTS["employees"], "order": "code.asc,id.asc"}),
+            lambda: supabase.select_all("employee_rates", {"select": SELECTS["employee_rates"], "order": "effective_from.desc,id.asc"}),
+            lambda: supabase.select_all("employee_pay_rules", {"select": "employee_id,pay_group", "order": "employee_id.asc"}))
+    except (supabase.SupabaseError, httpx.HTTPError):
+        logger.exception("payroll watch")
+        return None
+    rates: dict = {}
+    for r in rate_rows or []:
+        rates.setdefault(r.get("employee_id"), []).append(r)
+    rules = {r["employee_id"]: r for r in rule_rows or [] if r.get("employee_id")}
+    le = preview.get("line_edits") if isinstance(preview.get("line_edits"), dict) else {}
+    f = {"id": row.get("id"), "file_name": row.get("file_name") or "", "status": row.get("status"), "half": row.get("half") or preview.get("half"),
+         "branches": branches, "uploaded_at": row.get("uploaded_at"), "pages": [x for x in preview.get("ai_pages") or [] if isinstance(x, dict)],
+         "work_edits": le.get("work") if isinstance(le.get("work"), dict) else {}}
+    w = month_watch(employees or [], rates, rules, start, end, work_records([f]), kk_match(trip_records([f]), employees or [])["by_code"])
+    have = {b["branch"]: b for b in w["branches"]}
+    w["branches"] = [have.get(b) or {"branch": b, "lines": [], "counts": {k: 0 for k in WATCH_ORDER}, "amber": 0} for b in branches]
+    w["amber"] = sum(b["amber"] for b in w["branches"])
+    return {**w, "month": month}
+
+
 def frame(month: str, today: date) -> dict:
     start, end = period_bounds(month)
     return {"month": month, "start": start.isoformat(), "end": end.isoformat(), "days": (end - start).days + 1, "closed": today > end, "months": months(today)}
@@ -3719,6 +4053,8 @@ def build(src: dict, month: str, today: date) -> dict:
             "columns": [{"key": k[0], "label": k[1], "short": k[2]} for k in KINDS], "people": rows,
             "advance_unmatched": advance_unmatched(ctx["advance"], rows, employees) if not ctx["hq_done"] else [],
             "decisions": build_decisions(rows, ctx), "failed": list(src.get("failed") or []),
+            # ต้องตรวจก่อนสรุปเงินเดือน (owner, 29 Nov 2026): what changes inside the period, per branch
+            "watch": month_watch(employees, rates, rules, start, end, ctx["work"], ctx["trip"]),
             # the money: the pay forms (สระบุรี's two, แก่งคอย's one) with their columns and totals, and per form whether it may be
             # exported (export_status)
             "money_columns": pm.columns(), "forms": pm.forms(rows),

@@ -80,7 +80,8 @@ FORM_INPUTS = {"drv": ("days", "rate", "sales", "bags", "fuel", "pct", "bag_rate
                # แก่งคอย: one template for drivers and the rest -- the columns anyone there needs (HQ's own sheet: วัน, OT ชม. or ยอดขาย)
                "kk": ("days", "rate", "ot", "ot_rate", "sales", "pct", "trip")}
 NEGATIVE = "รับสุทธิติดลบ — ต้องลด/เลื่อนรายการหัก"
-DAYS_SRC = {"route": "ยอดขายรายวัน", "plant": "เวลาทำงาน", "truck": "เวลาทำงาน + วันออกรถ", "driver": "วันของคนขับที่ตาม", "scan": "สแกนนิ้ว (ยังไม่สรุป)"}
+DAYS_SRC = {"route": "ยอดขายรายวัน", "plant": "เวลาทำงาน", "truck": "เวลาทำงาน + วันออกรถ", "driver": "วันของคนขับที่ตาม", "scan": "สแกนนิ้ว (ยังไม่สรุป)",
+            "kk": "เอกสารสิ้นเดือน − วันหยุด"}
 
 
 # --------------------------------------------------------------------------------------------- small pure helpers
@@ -207,10 +208,12 @@ def span_rate(spans: list[tuple], day: date) -> Optional[float]:
     return None
 
 
-def wage_item(cells: dict, spans: list[tuple], dated: Optional[list[tuple]], rate2: Optional[float]) -> dict:
+def wage_item(cells: dict, spans: list[tuple], dated: Optional[list[tuple]], rate2: Optional[float], undated: str = "") -> dict:
     """ค่าแรง = Σ over his counted dates: worth x the rate of that date (rate2 on a truck-only date) -- SB-PD011 (11/2026): his own route
     days to 17/11 x 350 + his attendance days from 18/11 x 400; SB-FR034 (10/2026): 21 x 390 + 5 x 344 = 9,910. Without dates (แก่งคอย's
-    work record gives a count) it is days x the one rate; two rates and no dates cannot be split, so it is not final."""
+    work record gives a count) it is days x the one rate; two rates and no dates cannot be split, so it is not final -- undated = what
+    to do about it (แก่งคอย: type his วันหยุด, payroll.build_person). With his วันหยุด his dates are known (kind "kk", SB-KK073 11/2026:
+    off 11, 12, 13 -> 16 x 357 + 12 x 400 = 10,512)."""
     days_c, rate_c = cells.get("days") or pw.NA, cells.get("rate") or pw.NA
     state, why = _dep(cells, ("days", "rate"))
     days = _num(days_c.get("value"))
@@ -239,7 +242,7 @@ def wage_item(cells: dict, spans: list[tuple], dated: Optional[list[tuple]], rat
     else:
         known = [v for v, _a, _b in spans or []]
         if len(known) != 1 or known[0] is None:
-            return item("miss", None, why="อัตราเปลี่ยนกลางงวด แต่วันทำงานไม่มีวันที่ — แยกค่าแรงไม่ได้" if len(known) > 1 else (why or "ยังไม่มีอัตราค่าแรง"),
+            return item("miss", None, why=(undated or "อัตราเปลี่ยนกลางงวด แต่วันทำงานไม่มีวันที่ — แยกค่าแรงไม่ได้") if len(known) > 1 else (why or "ยังไม่มีอัตราค่าแรง"),
                         src=src, parts=[])
         truck = _num((split or {}).get("truck")) or 0.0
         if days - truck > 0:
@@ -636,7 +639,7 @@ def person_money(p: dict, rule: Optional[dict], ctx: dict) -> dict:
         return _finish(p, form, items, bf, owe, ctx.get("paid_by"), "icebox", {}, [])
     dated, spans = p.get("_dated"), p.get("_spans") or []
     rate2 = _num(p.get("rate2"))
-    items["wage"] = wage_item(cells, spans, dated, rate2)
+    items["wage"] = wage_item(cells, spans, dated, rate2, p.get("_undated") or "")
     items["commission"] = commission_item(group, rule, cells, _num(p.get("_hq_pct")))
     items["bag"] = bag_item(group, rule, cells)
     items["ot"] = ot_item(rule, cells)

@@ -591,6 +591,14 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
         if pw is not None and hasattr(pw, "work_pages_view"):
             out["work_pages"] = pw.work_pages_view(out["preview"], row.get("branches"), row.get("half"))
             out["work_names"] = work_names(out["work_pages"])
+        # ต้องตรวจก่อนสรุปเงินเดือน (owner, 29 Nov 2026): a branch's month-end file shows what changes in the pay period (probation
+        # ending, rates, who starts / leaves, days that need dates) -- pay data, for who may see pay; read only, never fails the page
+        if see_pay and pw is not None and hasattr(pw, "file_watch"):
+            try:
+                out["pay_watch"] = pw.file_watch(row, out["preview"], out.get("work_pages"))
+            except Exception:                                 # noqa: BLE001 -- a panel, not the file
+                logger.exception("inbox: pay watch")
+                out["pay_watch"] = None
         hr_mod = _optional("inbox_hr")
         if hr_mod is not None:
             out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())

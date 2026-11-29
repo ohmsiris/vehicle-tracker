@@ -1,0 +1,394 @@
+"""Never green on a missing rate, the panel ต้องตรวจก่อนสรุปเงินเดือน, and dated days for แก่งคอย (owner, 29 Nov 2026).
+
+What happened: SB-KK073 ทศพร (แก่งคอย, KK-DRV) was on probation at 357 a day until 12/11/2026; the owner had agreed 400 after it in a
+memo, the bookkeeper never entered it, and the pay page showed a green 357 for the whole 11/2026 period. Once the 400 from 13/11/2026
+was entered the page could not split the wage: แก่งคอย's days come as a COUNT. His trip sheet's grid has him off on 11, 12 and 13/11
+and working every other day of 26/10 - 25/11 (28 days): 16 x 357 + 12 x 400 = 10,512. The owner: "how can we prevent this in the
+future when i check the end month sum, i think the window should show".
+
+1. app/payroll.py probation_flag: the rate cell is amber (it holds his export) when a probation rate is still in force after the
+   probation's end with no rate after it, or with no end date known after more than 4 months.
+2. app/payroll.py month_watch (the pay page's "watch", the check page's "pay_watch" -- file_watch): per branch, probation ending,
+   rates that change, who starts, who leaves, แก่งคอย days that need dates; static/payroll.js pwWatchModel / pwWatchEl draw it.
+3. วันหยุด: the trip-sheet reader returns the days off (app/inbox_ai.py _WORK "off"), the check page's row takes them typed
+   (inbox_ai.clean_off, static/inboxcheck.js ickOffText), and payroll's kk_days turns them into dates when the count agrees.
+
+Literal rows and fakes only -- never the live database, never a paid read."""
+import json
+import re
+from datetime import date
+
+import pytest
+
+from app import inbox, inbox_ai, supabase
+from app import payroll as pw
+from app import payroll_money as pm
+from tests.test_inbox_check_page import NODE
+from tests.test_payroll import MONTH, TODAY, emp, one, rate, rule, src
+from tests.test_payroll_kk_forfeit import kk, kk_file, kk_page, trip_page
+from tests.test_payroll_page import EMP, FILE, run as page_run
+
+START, END = date(2026, 10, 26), date(2026, 11, 25)
+AFTER = date(2026, 11, 29)
+KK073 = "SB-KK073"
+
+
+def probation_rate(code, baht=357, since="2026-08-26"):
+    return rate(code, baht, since, kind="probation", id=f"p-{code}")
+
+
+def kk073(**kw):
+    return kk(KK073, "ทศพร ทดสอบ", **{"nickname": "ทศพร", "position": "พนักงานขับรถ", "start_date": "2026-08-26", "probation_end": "2026-11-12", **kw})
+
+
+def sheet18(off=None, days="28", trip="9800", **kw):
+    """His trip sheet (เอกสาร 340 หน้า 18) as the reader reads it since 29 Nov 2026: the grid's days off as day numbers."""
+    pg = trip_page(18, "073", "ทศพร", days, trip, bonus="yes", **kw)
+    if off is not None:
+        pg["work_rows"][0]["off"] = off
+    return pg
+
+
+def month_src(rates, pages, edits=None, people=None, rules=None):
+    f = {**kk_file(*pages), **({"work_edits": edits} if edits is not None else {})}
+    return src(employees=people or [kk073()], rules=rules or [rule(KK073, "KK-DRV", bonus=True)], rates=rates, advance_files=[f])
+
+
+BEFORE = [probation_rate(KK073)]                                         # what the bookkeeper had: 357 from 26/08, nothing after
+FIXED = BEFORE + [rate(KK073, 400, "2026-11-13")]                         # the main session's fix: 400 from 13/11/2026
+
+
+# --------------------------------------------------------------------------------------------- 1. never green on a missing rate
+def test_a_probation_rate_left_after_the_probation_is_amber():
+    p = kk073()
+    flag = pw.probation_flag(p, BEFORE, END)
+    assert flag == {"kind": "no_after", "text": "ทดลองงานถึง 12/11/2026 — ยังไม่มีอัตราหลังทดลองงาน: ใส่ในหน้าพนักงาน"}
+    assert pw.probation_flag(p, FIXED, END) is None                                   # a rate after it: fine
+    assert pw.probation_flag(p, BEFORE + [rate(KK073, 400, "2026-12-01")], END) is None     # set to start later: the owner's choice
+    assert pw.probation_flag(p, [rate(KK073, 400, "2026-08-26")], END) is None         # a normal rate is never asked about
+    assert pw.probation_flag(kk073(probation_end="2026-11-26"), BEFORE, END) is None   # still on probation after the period
+    assert pw.probation_flag(kk073(probation_end="2026-11-25"), BEFORE, END)["kind"] == "no_after"     # ends on the last day: asked now
+    assert pw.probation_flag(kk073(probation_end="2026-09-30"), BEFORE, END)["kind"] == "no_after"     # ended long ago: still asked
+    # leaves on or before the probation's end: nothing after it to pay
+    assert pw.probation_flag(kk073(status="resigned", end_date="2026-11-12"), BEFORE, END) is None
+    assert pw.probation_flag(kk073(status="resigned", end_date="2026-11-20"), BEFORE, END)["kind"] == "no_after"
+
+
+def test_a_probation_rate_with_no_end_date_is_amber_after_four_months():
+    old = kk073(probation_end=None)
+    got = pw.probation_flag(old, [probation_rate(KK073, since="2026-07-24")], END)        # 24/07 + 4 months = 24/11 < 25/11
+    assert got["kind"] == "stale" and got["text"] == ("ใช้อัตราทดลองงานตั้งแต่ 24/07/2026 (เกิน 4 เดือน) แต่ไม่มีวันครบทดลองงาน"
+                                                       " — ใส่วันครบทดลองงานและอัตราหลังทดลองงานในหน้าพนักงาน")
+    assert pw.probation_flag(old, [probation_rate(KK073, since="2026-07-25")], END) is None     # exactly 4 months: not yet
+    assert pw.probation_flag(old, [probation_rate(KK073, since="2026-08-26")], END) is None
+    assert pw.plus_months(date(2026, 10, 31), 4) == date(2027, 2, 28) and pw.plus_months(date(2026, 11, 30), 3) == date(2027, 2, 28)
+
+
+def test_the_rate_cell_is_amber_and_holds_his_export():
+    out = pw.build(month_src(BEFORE, [sheet18()]), MONTH, AFTER)
+    p = one(out, KK073)
+    c = p["cells"]["rate"]
+    assert (c["state"], c["value"]) == ("carry", 357) and "ทดลองงานถึง 12/11/2026 — ยังไม่มีอัตราหลังทดลองงาน: ใส่ในหน้าพนักงาน" in c["note"]
+    assert p["go"]["rate"][0] == {"to": "employee", "emp": KK073, "part": "rates"}
+    assert p["money"]["items"]["wage"]["state"] == "carry"                              # the green 357 x 28 is gone
+    undone = pm.undone_people([p])
+    assert [u["code"] for u in undone] == [KK073]
+    assert out["export"]["kk"]["ok"] is False and any(u.get("code") == KK073 for u in out["export"]["kk"]["undone"])
+    # once the 400 is in, the rate cell says both and is no longer amber for that reason
+    fixed = one(pw.build(month_src(FIXED, [sheet18(off=[11, 12, 13])]), MONTH, AFTER), KK073)["cells"]["rate"]
+    assert fixed["state"] == "ok" and fixed["text"] == "357 / 400"
+
+
+# --------------------------------------------------------------------------------------------- 3. วันหยุด -> dated days
+def test_day_numbers_of_a_pay_period():
+    assert pw.period_day(26, START, END) == date(2026, 10, 26) and pw.period_day(11, START, END) == date(2026, 11, 11)
+    assert pw.period_day(31, START, END) == date(2026, 10, 31) and pw.period_day(25, START, END) == date(2026, 11, 25)
+    feb = pw.period_bounds("2027-03")                                                 # 26/02/2027 - 25/03/2027: February has 28 days
+    assert pw.period_day(28, *feb) == date(2027, 2, 28) and pw.period_day(29, *feb) is None and pw.period_day(31, *feb) is None
+    assert pw.off_list([13, "11", 12, 12, 30, 0, 32, True, "x", 1.5]) == [30, 11, 12, 13]   # the period's order, each once
+    assert pw.off_list([]) == [] and pw.off_list("") is None and pw.off_list(None) is None
+
+
+def test_his_dates_are_his_days_less_the_days_off_when_the_count_agrees():
+    w = {"days": 28, "off": [11, 12, 13]}
+    kd = pw.kk_days(w, START, END, START, END)
+    assert kd["state"] == "ok" and kd["count"] == 28 and len(kd["dated"]) == 28
+    assert date(2026, 11, 11) not in {d for d, _w, _k in kd["dated"]} and kd["dated"][0] == (START, 1.0, "kk")
+    assert pw.kk_days({"days": 27, "off": [11, 12, 13]}, START, END, START, END)["state"] == "mismatch"
+    assert pw.kk_days({"days": 28, "off": None}, START, END, START, END)["state"] == "none"
+    assert pw.kk_days({"days": 32, "off": []}, START, END, START, END)["state"] == "over"       # a day off worked: no dates to give
+    assert pw.kk_days({"days": 31, "off": []}, START, END, START, END)["state"] == "ok"
+    # someone who started on 01/11: his span only
+    assert pw.kk_days({"days": 22, "off": [11, 12, 13]}, date(2026, 11, 1), END, START, END)["state"] == "ok"
+    words = pw.kk_days_words(pw.kk_days({"days": 27, "off": [11, 12, 13]}, START, END, START, END))
+    assert words == "วันหยุดที่ใส่ (11, 12, 13) เหลือวันทำงาน 28 วัน แต่กระดาษเขียน 27 วัน — ตรวจวันหยุด / วันทำงานกับกระดาษ"
+    feb = pw.period_bounds("2027-03")
+    assert pw.kk_days_words(pw.kk_days({"days": 27, "off": [29]}, *feb, *feb)) == "วันหยุด 29 ไม่อยู่ในงวดนี้ — แก้วันหยุด"
+
+
+def test_kk073_is_split_by_his_days_off_16_x_357_and_12_x_400():
+    out = pw.build(month_src(FIXED, [sheet18(off=[11, 12, 13])]), MONTH, AFTER)
+    p = one(out, KK073)
+    wage = p["money"]["items"]["wage"]
+    assert (wage["state"], wage["value"]) == ("ok", 10512.0)
+    # his last day at 357 worked is 10/11, his first at 400 is 14/11 (11, 12, 13 off)
+    assert wage["how"] == "16 วัน × 357 (ถึง 10/11/2026) + 12 วัน × 400 (ตั้งแต่ 14/11/2026)"
+    assert [(x["rate"], x["days"], x["from"], x["to"]) for x in wage["parts"]] == [(357.0, 16.0, "2026-10-26", "2026-11-10"), (400.0, 12.0, "2026-11-14", "2026-11-25")]
+    assert "เอกสารสิ้นเดือน − วันหยุด" in wage["src"]
+    d = p["cells"]["days"]
+    assert (d["state"], d["value"]) == ("ok", 28) and "วันหยุด 11, 12, 13: ทำงาน 28 วัน ตรงกับกระดาษ — แยกค่าแรงตามวันที่" in d["note"]
+
+
+def test_with_no_days_off_known_the_wage_says_to_type_them_on_his_trip_sheet():
+    out = pw.build(month_src(FIXED, [sheet18()]), MONTH, AFTER)                      # an old read: no "off"
+    p = one(out, KK073)
+    wage = p["money"]["items"]["wage"]
+    say = "อัตราเปลี่ยนกลางงวด แต่วันทำงานแก่งคอยเป็นจำนวนวัน (28 วัน) — ใส่ วันหยุด ในใบลงเวลา (เอกสาร 340 หน้า 18) ที่หน้าตรวจเอกสาร แล้วแยกค่าแรงตามวันที่ได้"
+    assert (wage["state"], wage["why"]) == ("miss", say)
+    assert p["cells"]["days"]["state"] == "carry" and say in p["cells"]["days"]["note"]
+    assert {"to": "check", "file": "f340", "n": 18, "say": "ใบลงเวลา"} in p["go"]["days"]
+    # a count that does not agree: amber with both counts, and still not split
+    bad = one(pw.build(month_src(FIXED, [sheet18(off=[11, 12])]), MONTH, AFTER), KK073)
+    assert bad["cells"]["days"]["state"] == "carry" and "เหลือวันทำงาน 29 วัน แต่กระดาษเขียน 28 วัน" in bad["cells"]["days"]["note"]
+    assert bad["money"]["items"]["wage"]["state"] == "miss" and "แยกค่าแรงตามอัตราไม่ได้" in bad["money"]["items"]["wage"]["why"]
+    # one rate all period: the days off change nothing (no split needed), a wrong count is still a doubt
+    one_rate = one(pw.build(month_src([rate(KK073, 400, "2026-08-26")], [sheet18(off=[11, 12, 13])]), MONTH, AFTER), KK073)
+    assert one_rate["money"]["items"]["wage"]["value"] == 11200.0 and one_rate["cells"]["days"]["state"] == "ok"
+
+
+def test_the_owners_typed_days_off_split_the_wage():
+    fix = inbox_ai.clean_work_edits({"month": MONTH, "ai_pages": [sheet18()]}, {"18": {"edits": {"0": {"off": "11-13"}}}})
+    assert fix == {"18": {"edits": {"0": {"off": [11, 12, 13]}}, "added": []}}
+    out = pw.build(month_src(FIXED, [sheet18()], edits=fix), MONTH, AFTER)
+    assert one(out, KK073)["money"]["items"]["wage"]["value"] == 10512.0
+    # a fix that blanks it: not known again (the reader's list is overridden)
+    blank = inbox_ai.clean_work_edits({"month": MONTH, "ai_pages": [sheet18(off=[11, 12, 13])]}, {"18": {"edits": {"0": {"off": ""}}}})
+    assert one(pw.build(month_src(FIXED, [sheet18(off=[11, 12, 13])], edits=blank), MONTH, AFTER), KK073)["money"]["items"]["wage"]["state"] == "miss"
+
+
+def test_a_kk_non_driver_types_his_days_off_on_his_summary_row():
+    """KK non-drivers are paid from the summary (no grid): the reader's off there is never taken; the owner's typed one is."""
+    p = kk("SB-KK013", "อาซู", start_date="2026-01-05")
+    rates = [rate("SB-KK013", 325, "2026-01-05"), rate("SB-KK013", 350, "2026-11-01")]
+    table = kk_page([("SB-KK013", "นายอาซู", "30", "48", "", "", False)])
+    table["work_rows"][0]["off"] = [5]                                                 # a summary row: ignored
+    s = month_src(rates, [table], people=[p], rules=[rule("SB-KK013", "KK-PROD", ot_rate=40)])
+    got = one(pw.build(s, MONTH, AFTER), "SB-KK013")
+    assert got["money"]["items"]["wage"]["state"] == "miss"
+    assert got["money"]["items"]["wage"]["why"].endswith("ใส่ วันหยุด ในบันทึกการทำงาน (เอกสาร 340 หน้า 7) ที่หน้าตรวจเอกสาร แล้วแยกค่าแรงตามวันที่ได้")
+    fix = inbox_ai.clean_work_edits({"month": MONTH, "ai_pages": [table]}, {"7": {"edits": {"0": {"off": "5"}}}})
+    s2 = month_src(rates, [table], edits=fix, people=[p], rules=[rule("SB-KK013", "KK-PROD", ot_rate=40)])
+    wage = one(pw.build(s2, MONTH, AFTER), "SB-KK013")["money"]["items"]["wage"]
+    # 26/10 - 31/10 = 6 days x 325, 01/11 - 25/11 less 05/11 = 24 days x 350
+    assert (wage["state"], wage["value"], wage["how"]) == ("ok", 6 * 325 + 24 * 350, "6 วัน × 325 (ถึง 31/10/2026) + 24 วัน × 350 (ตั้งแต่ 01/11/2026)")
+
+
+# --------------------------------------------------------------------------------------------- the reader and the typed field
+def test_the_reader_returns_the_days_off_of_a_trip_sheet():
+    w = inbox_ai._WORK
+    assert w["properties"]["off"] == {"type": "array", "items": {"type": "integer"}, "description": w["properties"]["off"]["description"]}
+    assert "off" in w["required"] and set(w["required"]) == set(w["properties"])     # structured outputs: every field required
+    assert "หยุด" in w["properties"]["off"]["description"] and "always [] on the summary table" in w["properties"]["off"]["description"]
+    assert "off = the DAYS OFF from the day-by-day grid" in inbox_ai.PROMPT and "bonus \"\", off []" in inbox_ai.PROMPT
+    unions = json.dumps(inbox_ai.PAGE_SCHEMA).count('"anyOf"')
+    assert unions <= inbox_ai.MAX_UNIONS
+
+
+@pytest.mark.parametrize("typed, got", [("11, 12, 13", [11, 12, 13]), ("11-13", [11, 12, 13]), ("11 - 13, 20", [11, 12, 13, 20]),
+                                        ("13,11 12", [11, 12, 13]), ("30-2", [30, 31, 1, 2]), ("0", []), ("ไม่มี", []), ("", ""), ("-", ""),
+                                        ([13, 11], [11, 13]), ("11–13", [11, 12, 13])])
+def test_days_off_typed_are_day_numbers_and_ranges(typed, got):
+    assert inbox_ai.clean_off(typed, "x", (START, END)) == got
+
+
+@pytest.mark.parametrize("typed, says, month", [("13-11", "ช่วงวันหยุด 13-11 ย้อนกลับ", MONTH), ("32", "วันหยุด 32 ไม่ใช่วันที่ (1-31)", MONTH),
+                                               ("สิบเอ็ด", "อ่านไม่ได้: สิบเอ็ด", MONTH), ("1.5", "อ่านไม่ได้: 1.5", MONTH),
+                                               ("29", "วันที่ 29 ไม่อยู่ในงวด 26/02/2027 - 25/03/2027", "2027-03"),
+                                               ("26-31", "วันที่ 31 ไม่อยู่ในงวด 26/02/2027 - 25/03/2027", "2027-03")])
+def test_days_off_out_of_the_period_are_refused(typed, says, month):
+    pv = {"month": month, "ai_pages": [sheet18()]}
+    with pytest.raises(ValueError, match=re.escape(says)):
+        inbox_ai.clean_work_edits(pv, {"18": {"edits": {"0": {"off": typed}}}})
+    with pytest.raises(ValueError, match="วันหยุดต้องเป็นเลขวันที่"):
+        inbox_ai.clean_off([True], "x", None)
+
+
+def test_a_range_over_a_short_february_keeps_only_its_days():
+    feb = pw.period_bounds("2027-03")
+    assert inbox_ai.clean_off("27-2", "x", feb) == [27, 28, 1, 2]
+    assert inbox_ai.clean_off("29", "x", None) == [29]                               # no month known: the number only
+
+
+# --------------------------------------------------------------------------------------------- 2. the panel
+def watch_people():
+    return [kk073(),
+            kk("SB-KK090", "ใหม่ ทดสอบ", start_date="2026-11-10"),                        # new, no rate yet
+            kk("SB-KK091", "เก่า ทดสอบ", start_date="2026-01-01", status="resigned", end_date="2026-11-05"),
+            emp("S1", "สระบุรี ทดสอบ", start_date="2025-01-01"),                         # a raise inside the period
+            emp("S2", "ทดลอง นาน", start_date="2026-05-01"),                              # probation rate, no end date, 6 months
+            emp("S3", "ปกติ", start_date="2025-01-01")]                                  # nothing changes: not listed
+
+
+def watch_rates(fixed=False):
+    return {KK073: FIXED if fixed else BEFORE, "SB-KK091": [rate("SB-KK091", 330, "2026-01-01")],
+            "S1": [rate("S1", 390, "2025-01-01"), rate("S1", 400, "2026-11-01")], "S2": [probation_rate("S2", 350, "2026-05-01")],
+            "S3": [rate("S3", 390, "2025-01-01")]}
+
+
+def test_the_panel_lists_what_changes_in_the_period_per_branch():
+    rules = {KK073: rule(KK073, "KK-DRV"), "SB-KK091": rule("SB-KK091", "KK-PROD"), "S1": rule("S1"), "S2": rule("S2"), "S3": rule("S3")}
+    w = pw.month_watch(watch_people(), watch_rates(), rules, START, END)
+    assert [b["branch"] for b in w["branches"]] == ["สระบุรี", "แก่งคอย"] and w["failed"] is False
+    sb, kkb = w["branches"]
+    assert [(x["kind"], x["state"], x["code"], x["text"]) for x in sb["lines"]] == [
+        ("probation", "carry", "S2", "ใช้อัตราทดลองงานตั้งแต่ 01/05/2026 (เกิน 4 เดือน) แต่ไม่มีวันครบทดลองงาน — ใส่วันครบทดลองงานและอัตราหลังทดลองงานในหน้าพนักงาน"),
+        ("rate", "ok", "S1", "390 → 400 ตั้งแต่ 01/11/2026")]
+    assert [(x["kind"], x["state"], x["code"], x["text"]) for x in kkb["lines"]] == [
+        ("probation", "carry", KK073, "ทดลองงานถึง 12/11/2026 — ยังไม่มีอัตราหลังทดลองงาน: ใส่ในหน้าพนักงาน"),
+        ("new", "carry", "SB-KK090", "เริ่มงาน 10/11/2026 · ยังไม่มีอัตราค่าแรง · ยังไม่ได้ตั้งกลุ่มคิดเงิน"),
+        ("left", "ok", "SB-KK091", "ลาออก วันสุดท้าย 05/11/2026")]
+    assert kkb["counts"] == {"probation": 1, "rate": 0, "new": 1, "left": 1, "undated": 0} and (kkb["amber"], sb["amber"], w["amber"]) == (2, 1, 3)
+    assert kkb["lines"][0]["go"] == [{"to": "employee", "emp": KK073, "part": "rates"}, {"to": "pay-row", "emp": KK073}]
+    assert kkb["lines"][1]["go"] == [{"to": "employee", "emp": "SB-KK090"}, {"to": "employee", "emp": "SB-KK090", "part": "rates"},
+                                     {"to": "pay-row", "emp": "SB-KK090"}]
+    assert kkb["lines"][0]["who"] == "SB-KK073 ทศพร ทดสอบ"
+    assert pw.month_watch(watch_people(), None, rules, START, END) == {"start": "2026-10-26", "end": "2026-11-25", "failed": True, "amber": 0, "branches": []}
+
+
+def test_once_the_rate_is_in_the_panel_asks_for_his_dates_and_then_shows_the_split():
+    rules = {KK073: rule(KK073, "KK-DRV")}
+    people, rates = [kk073()], {KK073: FIXED}
+    trips = lambda *pages: pw.kk_match(pw.trip_records([kk_file(*pages)]), people)["by_code"]       # noqa: E731
+    w = pw.month_watch(people, rates, rules, START, END, {}, trips(sheet18()))
+    lines = [(x["kind"], x["state"], x["text"]) for x in w["branches"][0]["lines"]]
+    assert lines == [("probation", "ok", "ทดลองงานถึง 12/11/2026 → 400 ตั้งแต่ 13/11/2026 (เดิม 357)"),
+                     ("undated", "carry", "วันทำงานเป็นจำนวน (28 วัน) — ใส่ วันหยุด ในใบลงเวลา (เอกสาร 340 หน้า 18)")]
+    assert w["branches"][0]["lines"][1]["go"] == [{"to": "check", "file": "f340", "n": 18, "say": "ใบลงเวลา"}, {"to": "pay-row", "emp": KK073}]
+    ok = pw.month_watch(people, rates, rules, START, END, {}, trips(sheet18(off=[11, 12, 13])))
+    assert ok["branches"][0]["lines"][1]["state"] == "ok" and ok["amber"] == 0
+    assert ok["branches"][0]["lines"][1]["text"] == "วันหยุด 11, 12, 13 → ทำงาน 28 วัน ตรงกับกระดาษ · 16 วัน × 357 + 12 วัน × 400"
+    off = pw.month_watch(people, rates, rules, START, END, {}, trips(sheet18(off=[11])))
+    assert off["branches"][0]["lines"][1]["text"].startswith("วันหยุดที่ใส่ (11) เหลือวันทำงาน 30 วัน แต่กระดาษเขียน 28 วัน")
+    # the 400 entered from the period's first day (as it is live on 29 Nov 2026): said with its date, to be looked at
+    early = pw.month_watch(people, {KK073: BEFORE + [rate(KK073, 400, "2026-10-26")]}, rules, START, END, {}, {})
+    assert [(x["kind"], x["state"], x["text"]) for x in early["branches"][0]["lines"]] == [
+        ("probation", "ok", "ทดลองงานถึง 12/11/2026 · 400 ตั้งแต่ 26/10/2026 (เริ่มก่อนครบทดลองงาน — ตรวจวันที่เริ่มอัตรา)")]
+    plain = pw.month_watch(people, {KK073: [rate(KK073, 400, "2026-08-26")]}, rules, START, END, {}, {})
+    assert plain["branches"][0]["lines"][0]["text"] == "ทดลองงานถึง 12/11/2026 · 400 ตั้งแต่ 26/08/2026 (ไม่ใช่อัตราทดลองงาน)"
+    none = pw.month_watch(people, rates, rules, START, END, {}, {})
+    assert none["branches"][0]["lines"][1]["text"] == "อัตราเปลี่ยนกลางงวด แต่ยังไม่มีวันทำงานจากเอกสารสิ้นเดือน"
+
+
+def test_the_pay_page_answer_carries_the_panel():
+    out = pw.build(month_src(FIXED, [sheet18(off=[11, 12, 13])]), MONTH, AFTER)
+    assert out["watch"]["amber"] == 0 and [x["kind"] for x in out["watch"]["branches"][0]["lines"]] == ["probation", "undated"]
+    before = pw.build(month_src(BEFORE, [sheet18()]), MONTH, AFTER)
+    assert before["watch"]["amber"] == 1 and before["watch"]["branches"][0]["lines"][0]["state"] == "carry"
+
+
+# --------------------------------------------------------------------------------------------- the check page's panel (file_watch)
+def file_row(**kw):
+    pages = [sheet18()]
+    return {"id": FILE, "file_name": "เอกสาร 340.pdf", "status": "read", "month": MONTH, "half": "end", "branches": ["แก่งคอย"],
+            "uploaded_at": "2026-11-29T08:57:00", **kw}, {"month": MONTH, "half": "end", "ai_pages": pages}
+
+
+def test_which_files_show_the_panel():
+    row, pv = file_row()
+    assert pw.watch_file(row, pv) == (MONTH, ["แก่งคอย"])
+    assert pw.watch_file({**row, "status": "booked"}, pv) == (MONTH, ["แก่งคอย"])
+    assert pw.watch_file({**row, "status": "needs_choice"}, pv) is None
+    assert pw.watch_file({**row, "branches": []}, {**pv, "branch": None}) is None
+    assert pw.watch_file({**row, "month": None}, {**pv, "month": None}) is None
+    mid = {**row, "half": "mid"}
+    assert pw.watch_file(mid, {**pv, "half": "mid", "ai_pages": [{"n": 1, "page_kind": "expense"}]}) is None
+    assert pw.watch_file(mid, {**pv, "half": "mid", "ai_pages": [{"n": 5, "page_kind": "advance", "advance_rows": [{"code": "SB-FR001"}]}]}) == (MONTH, ["แก่งคอย"])
+    assert pw.watch_file(mid, {**pv, "half": "mid", "ai_pages": []}, {"7": {"kind": "table"}}) == (MONTH, ["แก่งคอย"])
+
+
+@pytest.fixture
+def people_db(monkeypatch):
+    tables = {"employees": [kk073(), emp("S1", "สระบุรี", start_date="2025-01-01")],
+              "employee_rates": FIXED + [rate("S1", 390, "2025-01-01"), rate("S1", 400, "2026-11-01")],
+              "employee_pay_rules": [{"employee_id": KK073, "pay_group": "KK-DRV"}, {"employee_id": "S1", "pay_group": "DAY"}]}
+    seen = []
+
+    def select_all(table, params, page=1000):
+        seen.append((table, params["select"]))
+        if table not in tables:
+            raise supabase.SupabaseError("no such table")
+        return [dict(r) for r in tables[table]]
+    monkeypatch.setattr(supabase, "select_all", select_all)
+    return seen
+
+
+def test_the_check_page_panel_is_the_files_branches_only_and_reads_only(people_db):
+    row, pv = file_row()
+    got = pw.file_watch(row, pv)
+    assert got["month"] == MONTH and [b["branch"] for b in got["branches"]] == ["แก่งคอย"]      # สระบุรี's S1 is not this file's
+    assert [x["kind"] for x in got["branches"][0]["lines"]] == ["probation", "undated"] and got["amber"] == 1
+    assert {t for t, _s in people_db} == {"employees", "employee_rates", "employee_pay_rules"}
+    assert all("*" not in s for _t, s in people_db)
+    # the owner's saved วันหยุด on this file: the split is shown
+    fixed = {**pv, "line_edits": {"work": {"18": {"edits": {"0": {"off": [11, 12, 13]}}, "added": []}}}}
+    assert pw.file_watch(row, fixed)["amber"] == 0
+    # a branch of the file with nothing to say is still listed, empty
+    sb = pw.file_watch({**row, "branches": ["สระบุรี", "แก่งคอย"]}, pv)
+    assert [(b["branch"], len(b["lines"])) for b in sb["branches"]] == [("สระบุรี", 1), ("แก่งคอย", 2)]
+    assert pw.file_watch({**row, "status": "stored"}, pv) is None
+
+
+def test_the_check_page_panel_never_fails_the_page(monkeypatch):
+    def broken(table, params, page=1000):
+        raise supabase.SupabaseError("down")
+    monkeypatch.setattr(supabase, "select_all", broken)
+    row, pv = file_row()
+    assert pw.file_watch(row, pv) is None
+
+
+def test_inbox_get_gives_the_panel_to_who_may_see_pay_only(monkeypatch):
+    row, pv = file_row()
+    stored = {**row, "kind": "scan", "preview": {**pv, "acc_docs_batch": {"pages": []}}, "batches": [], "choices": {}}
+    monkeypatch.setattr(inbox, "_get", lambda fid: stored)
+    monkeypatch.setattr(inbox, "_running_ids", lambda: set())
+    monkeypatch.setattr(inbox_ai, "_vehicles", lambda: [])
+    calls = []
+    monkeypatch.setattr(pw, "file_watch", lambda r, p, wp: calls.append(r["id"]) or {"month": MONTH, "branches": [], "amber": 0})
+    got = inbox.get(FILE)
+    assert got["pay_watch"] == {"month": MONTH, "branches": [], "amber": 0} and calls == [FILE]
+    assert "pay_watch" not in inbox.get(FILE, see_pay=False)
+    monkeypatch.setattr(pw, "file_watch", lambda r, p, wp: 1 / 0)
+    assert inbox.get(FILE)["pay_watch"] is None                                        # a panel that fails: the page still opens
+
+
+# --------------------------------------------------------------------------------------------- the pages, in Node
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_panel_as_the_pages_draw_it(tmp_path):
+    w = {"start": "2026-10-26", "end": "2026-11-25", "failed": False, "amber": 1, "branches": [{"branch": "แก่งคอย", "amber": 1, "lines": [
+        {"kind": "probation", "state": "ok", "id": EMP, "code": KK073, "who": "SB-KK073 ทศพร", "text": "ทดลองงานถึง 12/11/2026 → 400 ตั้งแต่ 13/11/2026",
+         "go": [{"to": "employee", "emp": EMP, "part": "rates"}, {"to": "pay-row", "emp": EMP}]},
+        {"kind": "undated", "state": "carry", "id": EMP, "code": KK073, "who": "SB-KK073 ทศพร", "text": "ใส่ วันหยุด",
+         "go": [{"to": "check", "file": FILE, "n": 18, "say": "ใบลงเวลา"}, {"to": "pay-row", "emp": "x"}]}]}]}
+    got = page_run("[pwWatchModel(DATA.w, '2026-11', null), pwWatchModel(DATA.w, '2026-11', false).open, pwWatchModel({...DATA.w, amber: 0, "
+                   "branches: [{branch: 'สระบุรี', lines: []}]}, '2026-11', null), pwWatchModel(null, '2026-11'), "
+                   "pwWatchModel({failed: true, branches: []}, '2026-11', null).say, pwGoHref({to: 'employee', emp: DATA.e}, '2026-11')]",
+                   {"w": w, "e": EMP}, tmp_path)
+    m, folded, quiet, none, failed, emp_link = got
+    assert (m["amber"], m["open"], m["say"], m["lines"]) == (1, True, "ต้องแก้ 1 รายการ", 2)
+    assert m["chips"] == [{"kind": "probation", "label": "ครบทดลองงาน", "n": 1}, {"kind": "undated", "label": "แยกค่าแรงตามวันที่", "n": 1}]
+    rows = m["branches"][0]["rows"]
+    assert rows[0]["links"] == [{"href": f"#employee={EMP}/rates", "label": "ค่าแรง หน้าพนักงาน"}, {"href": f"#payroll/2026-11/emp={EMP}", "label": "แถวในหน้าเงินเดือน"}]
+    assert rows[1]["links"] == [{"href": f"#accounts-in/check={FILE}/page=18", "label": "ใบลงเวลา หน้า 18"}]     # a bad id: no link
+    assert rows[1]["state"] == "carry" and rows[1]["label"] == "แยกค่าแรงตามวันที่"
+    assert folded is False and (quiet["open"], quiet["say"]) == (False, "งวดนี้ไม่มีอะไรเปลี่ยน") and none is None
+    assert failed == "โหลดอัตราค่าแรงไม่สำเร็จ — ยังตรวจไม่ได้" and emp_link == {"href": f"#employee={EMP}", "label": "หน้าพนักงาน"}
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_check_page_reads_days_off_as_typed(tmp_path):
+    from tests.test_inbox_check_page import run as ick_run
+    got = ick_run("['11, 12, 13', '11-13', '13 11 12', '30-2', '0', 'ไม่มี', '', '-', 'x1', '13-11', '32'].map(ickOffText)"
+                  ".concat([ickOffText([13, 11, 12]), ickOffText([]), ickWorkNorm('off', [11, 12, 13]) === ickWorkNorm('off', '11-13'),"
+                  " ickWorkEq('off', [11, 12, 13], '11, 12'), ICK_WORK_FIELDS.includes('off'), ICK_WORK_GRID.trip.map((c) => c[0]).join(' ')])", {}, tmp_path)
+    assert got == ["11, 12, 13", "11, 12, 13", "11, 12, 13", "30, 31, 1, 2", "0", "0", "", "", "x1", "13-11", "32",
+                   "11, 12, 13", "0", True, False, True, "code name days trip ot bonus off act"]
