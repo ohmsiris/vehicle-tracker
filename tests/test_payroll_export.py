@@ -299,7 +299,7 @@ def test_the_download_is_the_owners_only(monkeypatch):
         assert r.status_code == 200 and r.headers["content-type"].startswith(pe.XLSX)
         assert "filename*=UTF-8''" in r.headers["content-disposition"] and "%E0%B8" in r.headers["content-disposition"]
         assert "%28%E0%B8%A3%E0%B9%88%E0%B8%B2%E0%B8%87%29" not in r.headers["content-disposition"]          # no "(ร่าง)": the final file
-        assert asked == [("2026-11", True), ("2026-11", True), ("record", "2026-11", "fac", "เจ้าของ"), "accounts"]
+        assert asked == [("2026-11", True), ("record", "2026-11", "fac", "เจ้าของ"), "accounts"]      # one build: no loans recorded at the export
         wb = load_workbook(io.BytesIO(r.content))
         assert wb["สลิป"]["H4"].value == ACCOUNT and "ส่งออก 29/11/2569 09:00 โดย เจ้าของ" in wb["สรุป"]["A1"].value
         bad = c.post("/api/payroll/export", json={**body, "form": "x"}, headers={"X-App-Token": "secret"})

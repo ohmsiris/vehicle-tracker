@@ -518,3 +518,25 @@ def test_saraburi_truck_helpers_start_in_the_early_morning():
     punches = [dt("2026-09-01", "04:49"), dt("2026-09-01", "21:01"), dt("2026-09-02", "04:49"), dt("2026-09-02", "20:55"), dt("2026-09-03", "04:48"), dt("2026-09-03", "22:11")]
     days = month({E1: punches}, emps={E1: emp(E1, "SB-FR055", position="เด็กรถ")})["people"][0]["days"]
     assert [[(s["in"], s["out"]) for s in d["shifts"]] for d in days] == [[("04:49", "21:01")], [("04:49", "20:55")], [("04:48", "22:11")]]
+
+
+def test_a_night_workers_last_scan_is_the_start_of_a_shift_not_the_out_of_the_morning_before():
+    """Owner, 29 Nov 2026 (SB-FR009, nights 23:00 - 08:00): 08:05 on the 25th (the exit of the 24th's night, its IN missed) and 23:01 on
+    the 25th (the start of the 25th's night, its OUT in December's file) were one 15-hour shift read as ควบกะ. Now: 24/11 a single, 25/11 a
+    single -- each its own day."""
+    from datetime import datetime, timedelta, date
+    stamps = []
+    d = date(2026, 10, 25)
+    while d < date(2026, 11, 24):
+        stamps += [datetime.combine(d, datetime.min.time()) + timedelta(hours=23, minutes=2), datetime.combine(d + timedelta(days=1), datetime.min.time()) + timedelta(hours=8, minutes=3)]
+        d += timedelta(days=1)
+    stamps += [datetime(2026, 11, 25, 8, 5), datetime(2026, 11, 25, 23, 1)]
+    worker = {**emp(E1, "SB-FR009"), "shift_start": "23:00", "shift_end": "08:00"}
+    got = at.build_month("2026-11", {E1: worker}, {E1: sorted(stamps)}, [])["people"][0]
+    days = {x["date"]: x for x in got["days"]}
+    assert days["2026-11-24"]["flag"] == "single" and days["2026-11-24"]["shifts"][0]["in"] == "08:05"
+    assert days["2026-11-25"]["flag"] == "single" and days["2026-11-25"]["shifts"][0]["in"] == "23:01" and not days["2026-11-25"]["double"]
+    assert days["2026-11-23"]["flag"] == "ok"
+    # a 12-hour crew's normal night (19:00 - 07:00) at the file's end is a shift, not split
+    m = [datetime(2026, 11, 24, 19, 0), datetime(2026, 11, 25, 7, 0)]
+    assert at.split_last_start(at.pair_shifts(m, 720), 7 * 60, 720) == at.pair_shifts(m, 720)

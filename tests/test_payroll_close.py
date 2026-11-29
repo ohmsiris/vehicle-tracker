@@ -185,7 +185,7 @@ def test_the_export_records_the_lines_then_the_row_and_gives_the_final_file(db, 
     fp = status()["fingerprint"]
     body, name, st = pe.export(MONTH, "drivers", fp, "เจ้าของ", AFTER, now=NOW)
     assert name.startswith("เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป") and "(" not in name and body[:2] == b"PK"                  # no "(ร่าง)": the final file
-    assert done == [(MONTH, "หักเงินเดือน 2026-11 (บันทึกเมื่อส่งออก)")]
+    assert done == []                                    # loans become คืนแล้ว on the 1st, never at the export (owner, 29 Nov 2026)
     # the new lines first, then this form's lines of people no longer on it, the row last (review, 29 Nov 2026: a failure halfway
     # never leaves the record before it short of lines)
     assert [w[:2] for w in db.writes] == [("insert", "pay_closing_lines"), ("delete", "pay_closing_lines"), ("insert", "pay_closings")]
@@ -481,13 +481,12 @@ def test_the_export_holds_the_lock_from_its_check_to_the_record(db, monkeypatch)
     import threading
     seen = []
 
-    def apply(month, note=""):
+    def petty(month):
         t = threading.Thread(target=lambda: seen.append(pc.LOCK.acquire(blocking=False)))
         t.start()
         t.join()
-        return {"recorded": 0}
-    monkeypatch.setattr(loans, "has_v23", lambda: True)
-    monkeypatch.setattr(loans, "apply_month", apply)
+        return {}
+    monkeypatch.setattr(pe, "petty", petty)
     pe.export(MONTH, "drivers", status()["fingerprint"], "เจ้าของ", AFTER, now=NOW)
     assert seen == [False]                                # another export waits
     assert pc.LOCK.acquire(blocking=False)                # ... and the lock is free again after

@@ -1746,13 +1746,13 @@ def test_his_own_cash_fill_in_another_truck_counts_to_him():
     assert free["elsewhere"] == 700 and free["total"] == 0          # 14/11 is his; 15/11 he was off (สำรองขับ); 16/11 someone else's
 
 
-def test_the_loans_month_closes_by_itself_on_the_26th():
-    """No more หักแล้ว button (owner, 28 Nov 2026): from the 26th the ended pay month's instalments are recorded; 1st-25th catches the
-    month before."""
+def test_the_loans_month_closes_by_itself_on_the_1st():
+    """No more หักแล้ว button (owner, 28 Nov 2026), and คืนแล้ว only once the salary is paid on the 1st (owner, 29 Nov 2026): from the
+    1st the month before is recorded; the 26th-31st still leave the month open, so a changed plan reaches the pay page."""
     from datetime import date
     from app import loans
-    assert loans.month_to_close(date(2026, 11, 26)) == "2026-11" and loans.month_to_close(date(2026, 11, 28)) == "2026-11"
-    assert loans.month_to_close(date(2026, 12, 3)) == "2026-11" and loans.month_to_close(date(2026, 11, 25)) == "2026-10"
+    assert loans.month_to_close(date(2026, 11, 26)) == "2026-10" and loans.month_to_close(date(2026, 11, 30)) == "2026-10"
+    assert loans.month_to_close(date(2026, 12, 1)) == "2026-11" and loans.month_to_close(date(2026, 12, 3)) == "2026-11"
     assert loans.month_to_close(date(2027, 1, 10)) == "2026-12"
 
 

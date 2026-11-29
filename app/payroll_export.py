@@ -1348,10 +1348,9 @@ def export(month, form, fingerprint, by: str, today: date, now: Optional[datetim
     """POST /api/payroll/export (the owner only, app/main.py): (the workbook, its file name, the form's export status as it now is).
     The month is built afresh. A month HQ worked out: a copy of HQ's figures, nothing recorded. Otherwise the form must be ready
     (payroll.export_status) and its figures the ones the owner saw (fingerprint) -- else PayrollConflict (409) with the status, so the
-    page shows what is undone. Then this month's loan instalments are recorded (loans.apply_month: the same, idempotent entries the 26th
-    job writes), the month is built again on them and checked again, the export is recorded (app/payroll_close.py record) and the
+    page shows what is undone. Loan instalments are NOT recorded here: they become คืนแล้ว on the 1st, once the salary is paid
+    (loans.close_month, owner 29 Nov 2026), so a plan changed after an export still reaches the pay page. The export is recorded (app/payroll_close.py record) and the
     workbook written from those very figures."""
-    from app import loans as loan_rules
     from app import payroll_close
     f = FORMS.get(str(form or "").strip().lower())
     if not f:
@@ -1377,10 +1376,6 @@ def export(month, form, fingerprint, by: str, today: date, now: Optional[datetim
         if st["hq"]:
             issued = {"hq": True, "notes": len(st.get("notes") or [])}
             return workbook(answer, f, accounts(), issued), filename(answer, f, issued), st
-        if loan_rules.has_v23():
-            loan_rules.apply_month(month, note=f"หักเงินเดือน {month} (บันทึกเมื่อส่งออก)")
-        answer, st = ready()                                  # on the recorded instalments: the same figures
-        answer = {**answer, "petty": petty(month)}
         entry = payroll_close.record(month, f, answer, by, now)      # the same figures as recorded already: that record, unchanged
     issued = {"at": entry["at"], "by": entry["by"]}
     done = {**st, "exported": {"at": entry["at"], "at_th": pw.dmy_hm(entry["at"]), "by": entry["by"], "fingerprint": entry["fingerprint"]},

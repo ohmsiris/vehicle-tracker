@@ -482,22 +482,24 @@ def apply_month(month: str, loan_ids: Optional[list] = None, note: str = "") -> 
 
 
 # ------------------------------------------------------------------ recorded by itself when the pay month closes
-CLOSE_DAY = 26           # the company month ends on the 25th (26th - 25th): from the 26th its instalments are in that month's pay
+PAY_DAY = 1              # pay month M (26th - 25th) is paid out on the 1st of M+1 (owner, 29 Nov 2026: "mark คืนแล้ว after 1st")
 
 
 def month_to_close(today: date) -> str:
-    """The pay month that has ended: this calendar month from the 26th, else the one before (the 1st - 25th also catches a month the
-    job could not record on time)."""
-    m = this_month(today)
-    return m if today.day >= CLOSE_DAY else add_month(m, -1)
+    """The pay month whose salary has been paid: always the calendar month before today. An instalment is recorded as repaid
+    (คืนแล้ว) only from the 1st, once the money is out -- until then the pay page still shows it as this month's deduction and a
+    change of plan (e.g. 1,000 -> 2,000) still reaches the pay page (owner, 29 Nov 2026). The 2nd-31st also catch a month the job
+    could not record on the 1st."""
+    return add_month(this_month(today), -1)
 
 
 def close_month(today: Optional[date] = None) -> dict:
     """The owner does not press หักแล้ว any more (owner, 28 Nov 2026: "I should just be recording, not having to press หัก if we're doing
-    the salary"): once a pay month has ended, every instalment due on the schedule is recorded as deducted from that month's salary.
+    the salary"): once a pay month has been paid out (the 1st after it), every instalment due on the schedule is recorded as deducted
+    from that month's salary.
     Only what is still unrecorded for that month is written (apply_month: the month's instalment less what is recorded against that
     month, a loan that is behind included), so running it again never doubles. To leave a month out for
-    someone, change the loan's plan (เลื่อนเดือนเริ่มหัก) before the 26th, or delete that month's entry on the loan afterwards."""
+    someone, change the loan's plan (เลื่อนเดือนเริ่มหัก) before the 1st, or delete that month's entry on the loan afterwards."""
     if not has_v23():
         return {"month": None, "recorded": 0}
     month = month_to_close(today or employees.today_th())

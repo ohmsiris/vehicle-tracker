@@ -377,6 +377,25 @@ def review_card(r: dict) -> dict:
             "manual": bool(r.get("manual"))}
 
 
+LAST_START_NEAR = 180      # the file's last scan this close to the usual start is the start of a shift whose OUT is in the next file
+
+
+def split_last_start(shifts: list[dict], usual: Optional[int], target_minutes: int) -> list[dict]:
+    """The last scan loaded is the start of a shift whose OUT is in the next file -- not the OUT of the scan before it (owner, 29 Nov 2026,
+    SB-FR009 on nights 23:00 - 08:00: 08:05 on the 25th, the exit of the 24th's night, then 23:01 on the 25th, the start of the 25th's
+    night, were read as one 15-hour shift, a ควบกะ). When the last pair starts near the usual END, ends near the usual START and is far longer
+    than a shift, it is two scans alone: the exit (marked "exit": it counts for the day its shift began) and the start."""
+    if usual is None or not shifts:
+        return shifts
+    last = shifts[-1]
+    if not last.get("out") or "extra" in last:
+        return shifts
+    long_ = (last["out"] - last["in"]).total_seconds() / 60 > target_minutes + LAST_START_NEAR
+    if long_ and _clock_gap(_tod(last["out"]), usual) <= LAST_START_NEAR and is_exit(last["in"], usual, target_minutes):
+        return shifts[:-1] + [{"in": last["in"], "out": None, "exit": True}, {"in": last["out"], "out": None}]
+    return shifts
+
+
 def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datetime]], reviews: list[dict]) -> dict:
     """The review screen's data: per person the days of the pay month, each with its shifts, flag, suggestion and the decision so far."""
     start, end = month_range(month)
@@ -413,7 +432,7 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             if custom is not None and target == 12 * 60:   # a 12-hour worker's crew is known (the roster): no plain reading overrules it
                 return pair_shifts(stamps, target, usual_start=usual)
             return pair_month(stamps, target, usual)
-        shifts = pair(month_punches)
+        shifts = split_last_start(pair(month_punches), usual, target)
         # the complete days just outside the period (EDGE_DAYS before it, the scans loaded after it): the start of the days around a day
         # at the month's ends (app/attendance_truck.py candidates, review 29 Nov 2026) -- [[date, first scan], ...]
         edge: dict[date, list[dict]] = {}
@@ -430,7 +449,7 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
         for s in shifts:
             if not s["out"] and usual is not None and s["in"].date() <= start and is_exit(s["in"], usual, target)                     and (s["in"] - timedelta(minutes=target)).date() < start:
                 continue        # the exit of the last shift before this pay month (its IN is in the earlier file): not a day of this month
-            day = work_day(s["in"], usual)
+            day = (s["in"] - timedelta(minutes=target)).date() if s.get("exit") else work_day(s["in"], usual)
             if start <= day <= end:
                 by_day.setdefault(day, []).append(s)
         for key, r in by_key.items():

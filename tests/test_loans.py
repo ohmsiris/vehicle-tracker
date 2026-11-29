@@ -269,7 +269,7 @@ def test_a_loan_that_is_behind_is_never_recorded_twice_for_the_same_month(db):
     m = ln.month_deductions("2026-11")["rows"][0]
     assert m["recorded"] == 2000.0 and m["due"] == 2000.0                   # what the bug read: still due, because October took it
     assert ln.apply_month("2026-11")["recorded"] == 0
-    assert ln.close_month(date(2026, 11, 26))["recorded"] == 0
+    assert ln.close_month(date(2026, 12, 1))["recorded"] == 0
     repays = [e for e in db.t["employee_loan_entries"] if e["loan_id"] == lid and e["kind"] == "repay"]
     assert [(e["amount"], e["pay_month"]) for e in repays] == [(2000.0, "2026-11-01")]
 
