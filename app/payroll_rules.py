@@ -8,6 +8,8 @@ Owner, 29 Nov 2026 (schema_v98.sql): หักสะสม per person (savings_a
 on a leaver's savings (savings_refund pay = paid back in the payroll of savings_refund_month, paid = paid back outside payroll; the day
 he ticked it is savings_refund_on), and the truck-only dates of someone with a second rate who rides with no one driver (truck_days
 {"YYYY-MM": ["YYYY-MM-DD", ...]}: he types day numbers of the pay period, "2, 3, 4" or "2-4"; the month written = settled, even empty).
+Owner, 29 Nov 2026 (schema_v102.sql): a third answer on a leaver's savings, savings_refund withheld = ไม่คืน (SB-FR081: "ไม่คืน
+โกงน้ำแข็งบริษัท"), with its reason required (savings_refund_note); pay / paid / emptied clear the reason.
 
 app/payroll.py only reads; this module is the one place that writes the table. Nothing else of the person is touched: the daily rate
 stays in employee_rates (the employee page), who pays (company / HQ) on the employee's own form, and no private column is ever read.
@@ -25,7 +27,7 @@ from app.accounting import period_bounds
 
 # what the pay page may change, and nothing else
 EDITABLE = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso",
-            "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "truck_days", "bonus_off")
+            "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_note", "truck_days", "bonus_off")
 # (lowest, highest) a number may be; None = the field may be emptied
 LIMITS = {"commission_pct": (0, 100), "bag_rate": (0, 100), "rate2": (1, 2000), "sso": (0, 1000), "savings_amount": (0, 50000), "savings_cap": (0, 10000000)}
 SAY = {"pay_group": "กลุ่มคิดเงิน", "commission_pct": "ค่าคอม %", "bag_rate": "บาทต่อซอง", "bonus": "เบี้ยขยัน", "rate2": "อัตราที่สอง",
@@ -33,10 +35,14 @@ SAY = {"pay_group": "กลุ่มคิดเงิน", "commission_pct": "�
 SELECT = "employee_id," + ",".join(payroll.RULE_FIELDS)
 OLD_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("savings_amount")]          # the columns before schema_v98.sql
 V98_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("bonus_off")]               # ... and before schema_v99.sql (งดเบี้ยขยัน)
+V99_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("savings_refund_note")]     # ... and before schema_v102.sql (ไม่คืน)
 NEED_V99 = "ฐานข้อมูลยังไม่มีช่องงดเบี้ยขยัน — ต้องรัน schema_v99.sql ก่อน"
+NEED_V102 = "ฐานข้อมูลยังไม่มีช่อง ไม่คืนสะสม — ต้องรัน schema_v102.sql ก่อน"
 WHY_MAX = 200
-REFUND = ("savings_refund", "savings_refund_month")
-REFUNDS = ("pay", "paid")                        # คืนในงวดนี้ / คืนแล้ว
+REFUND = ("savings_refund", "savings_refund_month", "savings_refund_note")
+REFUNDS = payroll.REFUND_KINDS                   # คืนในงวดนี้ / คืนแล้ว / ไม่คืน
+WITHHELD = "withheld"
+NO_CHECK = ("23514",)                            # a CHECK constraint refused the value (savings_refund 'withheld' before schema_v102.sql)
 NEED_V98 = "ฐานข้อมูลยังไม่มีช่องนี้ — ต้องรัน schema_v98.sql ก่อน"
 DAY_RE = re.compile(r"(\d{1,2})(?:-(\d{1,2}))?")
 
@@ -106,16 +112,25 @@ def truck_dates(value: Any, month: str) -> list[str]:
 
 
 def _refund(data: dict, value: Any) -> dict:
-    """คืนในงวดนี้ / คืนแล้ว for the pay month the page shows, or emptied (both columns)."""
+    """คืนในงวดนี้ / คืนแล้ว / ไม่คืน for the pay month the page shows, or emptied (every column). ไม่คืน needs its reason
+    (savings_refund_note, at most WHY_MAX letters); the other answers clear it."""
     if value is None or (isinstance(value, str) and not value.strip()):
-        return {"savings_refund": None, "savings_refund_month": None}
+        return {"savings_refund": None, "savings_refund_month": None, "savings_refund_note": None}
     if value not in REFUNDS:
-        raise RuleError("คืนสะสม: ต้องเลือก คืนในงวดนี้ / คืนแล้ว")
+        raise RuleError("คืนสะสม: ต้องเลือก คืนในงวดนี้ / คืนแล้ว / ไม่คืน")
     try:
         month = payroll.parse_month(data.get("savings_refund_month"))
     except payroll.PayrollError:
         raise RuleError("คืนสะสม: งวดไม่ถูกต้อง")
-    return {"savings_refund": value, "savings_refund_month": month}
+    note = None
+    if value == WITHHELD:
+        raw = data.get("savings_refund_note")
+        if raw is not None and not isinstance(raw, str):
+            raise RuleError("ไม่คืนสะสม: เหตุผลต้องเป็นข้อความ")
+        note = payroll._norm(raw)[:WHY_MAX]
+        if not note:
+            raise RuleError("ไม่คืนสะสม: ต้องใส่เหตุผล")
+    return {"savings_refund": value, "savings_refund_month": month, "savings_refund_note": note}
 
 
 def _trucks(value: Any) -> dict:
@@ -167,9 +182,9 @@ def clean(data: Any, employee_id: str) -> dict:
             out[key] = value
         elif key == "savings_refund":
             out.update(_refund(data, value))
-        elif key == "savings_refund_month":
+        elif key in ("savings_refund_month", "savings_refund_note"):
             if "savings_refund" not in data:
-                raise RuleError("คืนสะสม: ต้องเลือก คืนในงวดนี้ / คืนแล้ว")
+                raise RuleError("คืนสะสม: ต้องเลือก คืนในงวดนี้ / คืนแล้ว / ไม่คืน")
         elif key == "truck_days":
             out[key] = _trucks(value)
         elif key == "bonus_off":
@@ -251,9 +266,11 @@ def save(employee_id: str, data: Any, today: date) -> dict:
     if values.get("rides_with") and not supabase.select("employees", {"select": "id", "id": f"eq.{values['rides_with']}", "limit": "1"}):
         raise RuleError("ไม่พบคนขับที่เลือก")
     had = None
-    for fields, need in ((payroll.RULE_FIELDS, ""), (V98_FIELDS, NEED_V99), (OLD_FIELDS, NEED_V98)):
-        if need and any(k not in fields for k in values):     # a schema file not run yet: its fields wait, the older ones still save
-            raise RuleError(need)
+    for fields, need in ((payroll.RULE_FIELDS, ""), (V99_FIELDS, NEED_V102), (V98_FIELDS, NEED_V99), (OLD_FIELDS, NEED_V98)):
+        if fields is not payroll.RULE_FIELDS and values.get("savings_refund_note") is None and values.get("savings_refund") != WITHHELD:
+            values.pop("savings_refund_note", None)           # before schema_v102.sql: no reason to clear (คืนในงวดนี้ / คืนแล้ว still save)
+        if need and (any(k not in fields for k in values) or values.get("savings_refund") == WITHHELD):
+            raise RuleError(need)                             # a schema file not run yet: its fields wait, the older ones still save
         try:
             had = supabase.select("employee_pay_rules", {"select": "employee_id," + ",".join(fields), "employee_id": f"eq.{eid}", "limit": "1"})
             break
@@ -272,6 +289,8 @@ def save(employee_id: str, data: Any, today: date) -> dict:
     if "savings_refund" in values:
         if had and old.get("savings_refund") == values["savings_refund"] and old.get("savings_refund_month") == values["savings_refund_month"]:
             values.pop("savings_refund"), values.pop("savings_refund_month")           # ticked again: the day it was first ticked stays
+            if "savings_refund_note" in values and (old.get("savings_refund_note") or None) == values["savings_refund_note"]:
+                values.pop("savings_refund_note")                                    # ... and a reason written again the same is no change
         else:
             values["savings_refund_on"] = today.isoformat() if values["savings_refund"] else None
     if "truck_days" in values:
@@ -314,6 +333,8 @@ def save(employee_id: str, data: Any, today: date) -> dict:
                 values.update(pay_group="DAY", note=f"เพิ่มตอนเจ้าของกดคืนสะสม {payroll.dmy(today)} (ลาออกก่อนมีกติกา)")
             rows = supabase.insert("employee_pay_rules", [{"employee_id": eid, **values}])
     except supabase.SupabaseError as exc:
+        if values.get("savings_refund") == WITHHELD and (_missing_column(exc) or any(x in str(exc) for x in NO_CHECK)):
+            raise RuleError(NEED_V102)                        # the column, or the CHECK that allows 'withheld', is not there yet
         if _missing_column(exc):
             raise RuleError(NEED_V98)
         raise

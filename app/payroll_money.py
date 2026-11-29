@@ -223,15 +223,27 @@ def wage_item(cells: dict, spans: list[tuple], dated: Optional[list[tuple]], rat
 
 
 # --------------------------------------------------------------------------------------------- ค่าคอม, ค่าซอง, OT, ค่าเที่ยว
-def commission_item(group: str, rule: dict, cells: dict) -> dict:
+def commission_item(group: str, rule: dict, cells: dict, hq_pct: Optional[float] = None) -> dict:
     """ค่าคอม: A, B, C on (sales - the truck's fuel) x %, never below 0 (owner, 27 Nov 2026); ทวาย, E and แพ็ค on sales x %. Whole baht,
-    half up. Someone outside those groups whose sales are asked (HQ paid him a %, แก่งคอย) has no % in his rule: not final."""
+    half up. Someone outside those groups whose sales are asked (HQ paid him a %: แก่งคอย's route driver SB-KK004, 2% of his sales on
+    HQ's 10/2026 sheet, 157,130 -> 3,143, half up) is paid sales x the % of his rule; with none, the % HQ's last sheet printed stands in
+    (hq_pct, amber, to be set in his rule); neither: not final."""
     pct = _num(rule.get("commission_pct"))
     sales = cells.get("sales") or pw.NA
     if group not in COMMISSION_GROUPS:
         if sales["state"] == "na":
             return item("na", None)
-        return item("miss", None, why="ได้ % ของยอดขาย แต่กติกายังไม่มี % ค่าคอม · " + (sales.get("note") or ""), src="ยอดขาย")
+        use = pct or hq_pct
+        if not use:
+            return item("miss", None, why="ได้ % ของยอดขาย แต่กติกายังไม่มี % ค่าคอม · " + (sales.get("note") or ""), src="ยอดขาย")
+        state, why = _dep(cells, ("sales",))
+        s = _num(sales.get("value"))
+        if s is None:
+            return item("miss", None, why=why or "ยังไม่มียอดขาย", src="ยอดขายรายวัน")
+        if not pct:
+            state = worst(state, "carry")
+            why = " · ".join(x for x in (why, f"% ค่าคอมตามใบ HQ ล่าสุด ({pw.num(hq_pct)}%) — ตั้ง % ในกติกาของคนนี้") if x)
+        return item(state, r0(dec(s) * dec(use) / 100), how=f"{pw.money(s)} × {pw.num(use)}%", why=why, src="ยอดขายรายวัน")
     if not pct:
         return item("na", None) if sales["state"] == "na" else item("miss", None, why="กติกายังไม่มี % ค่าคอม", src="กติกาคิดเงิน")
     if sales["state"] == "na":
@@ -287,7 +299,9 @@ def trip_item(cells: dict) -> dict:
         return item("na", None)
     state, why = _dep(cells, ("trip",))
     v = _num(c.get("value"))
-    return item(state, None if v is None else r2(dec(v)), how="ตามบันทึกการทำงาน / ตารางเที่ยว", why=why or "ยังไม่มีค่าเที่ยว", src="ตารางเที่ยว")
+    work = "บันทึกการทำงาน" in (c.get("note") or "")         # แก่งคอย: the work table (owner, 29 Nov 2026); else the trip table
+    return item(state, None if v is None else r2(dec(v)), how="ตามบันทึกการทำงาน" if work else "ตามตารางเที่ยว", why=why or "ยังไม่มีค่าเที่ยว",
+                src="บันทึกการทำงาน" if work else "ตารางเที่ยว")
 
 
 # --------------------------------------------------------------------------------------------- เบี้ยขยัน
@@ -309,17 +323,26 @@ def full_days(dated: Optional[list[tuple]], days: Optional[float], start: date, 
 
 
 def bonus_item(group: str, rule: dict, cells: dict, dated: Optional[list[tuple]], start: date, end: date, first, last,
-               off: Optional[str]) -> dict:
+               off: Optional[str], work: Optional[dict] = None) -> dict:
     """เบี้ยขยัน 1,000: drivers only (owner, 27 Nov 2026) whose rule gives it, when they worked every date of the period, and not withheld
-    by the owner (งดเบี้ยขยัน -- off = his reason)."""
+    by the owner (งดเบี้ยขยัน -- off = his reason). แก่งคอย (work = payroll.work_bonus of his row): the work table's own word decides --
+    HQ's 10/2026 sheet paid it to KK006 (25 of 30 days) and KK057 (23) and not to KK001 (29), so it is not the days; with no word, the
+    days rule gives it only to someone who worked every day, amber (the table did not say)."""
     if group not in pw.DRIVER_GROUPS or not rule.get("bonus"):
         return item("na", None)
     if off is not None:
         return item("ok", Z, how="งดเบี้ยขยัน" + (f": {off}" if off else ""), src="เจ้าของ")
+    if work and work.get("give") is not None:
+        st = work.get("state") or "ok"
+        why = "บันทึกการทำงานอ่านไม่ชัด ดูกระดาษ" if st != "ok" else ""
+        return item(st, dec(pw.BONUS_BAHT) if work["give"] else Z, how=f"บันทึกการทำงาน ({work.get('where')}): {work.get('say')}", why=why, src="บันทึกการทำงาน")
     state, why = _dep(cells, ("days",))
     if state == "miss":
         return item("miss", None, why=why or "ยังไม่รู้วันทำงาน", src="วันทำงาน")
     full, said = full_days(dated, _num((cells.get("days") or {}).get("value")), start, end, first, last)
+    if work is not None and full:
+        return item("carry", dec(pw.BONUS_BAHT), how=f"มาครบ {(end - start).days + 1} วัน",
+                    why=" · ".join(x for x in (why, f"บันทึกการทำงาน ({work.get('where')}) ไม่ได้เขียนเบี้ยขยัน — ตรวจกระดาษ") if x), src="วันทำงาน")
     return item(state, dec(pw.BONUS_BAHT) if full else Z, how=f"มาครบ {(end - start).days + 1} วัน" if full else said, why=why, src="วันทำงาน")
 
 
@@ -330,6 +353,10 @@ def refund_item(cells: dict, decision: Optional[dict], bf: dict) -> dict:
     c = cells.get("refund") or pw.NA
     if c["state"] == "na":
         return item("na", None)
+    if decision and decision.get("kind") == "withheld":
+        # ไม่คืน (owner, 29 Nov 2026, SB-FR081: "ไม่คืน โกงน้ำแข็งบริษัท"): nothing is paid, the savings stay with the company -- settled,
+        # สะสมยกไป 0 with the reason
+        return item("ok", Z, how=pw.withheld_words(decision), src="เจ้าของ", outside=True, withheld=pw.withheld_words(decision))
     if decision and decision.get("kind") == "pay":
         v = bf.get("value")
         state = worst(c["state"], bf.get("state") or "ok")
@@ -341,7 +368,7 @@ def refund_item(cells: dict, decision: Optional[dict], bf: dict) -> dict:
         # paid back outside payroll: the balance is settled -- สะสมยกไป 0, not ยกมา + this month's สะสม (review, 29 Nov 2026)
         return item("ok", Z, how="คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)", src="เจ้าของ", outside=True)
     v = _num(c.get("value"))
-    return item("miss", None if v is None else dec(v), why="รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว", src="สะสมยกมา")
+    return item("miss", None if v is None else dec(v), why="รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว / ไม่คืน", src="สะสมยกมา")
 
 
 def deduct_item(key: str, cells: dict) -> dict:
@@ -524,6 +551,8 @@ def _finish(p: dict, form: str, items: dict, bf: dict, owe: Optional[dict], paid
     save_bf = _balance(bf.get("value"), bf.get("state", "ok"), bf.get("why", ""), **{"from": bf.get("from"), "month": bf.get("month")})
     save_cf = _balance(cf_value, cf_state if cf_value is not None else "miss",
                        "" if cf_state == "ok" else " · ".join(x for x in (bf.get("why") if bf.get("state") != "ok" else "", sv["why"], rf["why"]) if x))
+    if rf.get("withheld"):                                     # the savings not paid back: why the balance went to 0
+        save_cf["note"] = rf["withheld"]
     if owe is None:
         owe_bf = owe_cf = {"value": None, "state": "miss", "why": "โหลดเงินกู้ไม่สำเร็จ"}
     else:
@@ -558,11 +587,11 @@ def person_money(p: dict, rule: Optional[dict], ctx: dict) -> dict:
     dated, spans = p.get("_dated"), p.get("_spans") or []
     rate2 = _num(p.get("rate2"))
     items["wage"] = wage_item(cells, spans, dated, rate2)
-    items["commission"] = commission_item(group, rule, cells)
+    items["commission"] = commission_item(group, rule, cells, _num(p.get("_hq_pct")))
     items["bag"] = bag_item(group, rule, cells)
     items["ot"] = ot_item(rule, cells)
     items["trip"] = trip_item(cells)
-    items["bonus"] = bonus_item(group, rule, cells, dated, start, end, p.get("_first"), p.get("_last"), ctx.get("bonus_off"))
+    items["bonus"] = bonus_item(group, rule, cells, dated, start, end, p.get("_first"), p.get("_last"), ctx.get("bonus_off"), p.get("_work_bonus"))
     items["refund"] = refund_item(cells, decision, bf)
     for key in ("advance", "common", "penalty", "other", "sso"):
         items[key] = deduct_item(key, cells)
@@ -570,7 +599,8 @@ def person_money(p: dict, rule: Optional[dict], ctx: dict) -> dict:
     if decision and not decision.get("late") and items["refund"]["state"] != "na":
         # a month that pays the savings back -- in this payroll or outside it (คืนแล้ว) -- takes none (design 29 Nov 2026; owner to
         # confirm; คืนแล้ว too: review, 29 Nov 2026): สะสมยกไป is then 0
-        items["savings"] = item("ok", Z, how="เดือนที่คืนสะสม ไม่หักสะสม", src="เจ้าของ")
+        items["savings"] = item("ok", Z, how="ไม่คืนสะสม — เดือนนี้ไม่หักสะสม" if decision.get("kind") == "withheld" else "เดือนที่คืนสะสม ไม่หักสะสม",
+                                src="เจ้าของ")
     items["loan"] = loan_item(cells, p.get("_loan_items") or [], p.get("_prev_card") or 0)
     days_c = cells.get("days") or {}
     inputs = {"days": _num(days_c.get("value")), "truck": _num((days_c.get("split") or {}).get("truck")), "rate": _num(p.get("rate")), "rate2": rate2,

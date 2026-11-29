@@ -640,6 +640,19 @@ def _write_summary(wb: Workbook, s: Sheet) -> None:
         S.cell(r, 2, f"{p.get('name') or ''}: {' · '.join(p['money'].get('missing') or [])}")
         _font(S.cell(r, 1), size=10)
         _font(S.cell(r, 2), size=10)
+    zero = [p for p in s.people if p["money"]["net"]["value"] is not None and zero_line(p)]
+    if zero:                                       # ไม่คืนสะสม (owner, 29 Nov 2026): on the sheet, no slip of 0
+        r += 2
+        S.cell(r, 1, f"ไม่ออกสลิป {len(zero)} คน (ยอด 0)")
+        _font(S.cell(r, 1), True, 12)
+        for p in zero:
+            r += 1
+            m = p["money"]
+            why = (m.get("save_cf") or {}).get("note") or m["items"]["refund"].get("how") or "ไม่มียอดจ่าย / หัก"
+            S.cell(r, 1, p.get("code") or "")
+            S.cell(r, 2, f"{p.get('name') or ''}: {why}")
+            _font(S.cell(r, 1), size=10)
+            _font(S.cell(r, 2), size=10)
     S.freeze_panes = "A4"
     fit.apply(S)
     S.column_dimensions["I"].width = min(MAX_WIDTH, S.column_dimensions["I"].width or MAX_WIDTH)
@@ -740,9 +753,17 @@ def _vline(X, r1, r2, c):
         X.cell(rr, c).border = Border(left=thin, right=b.right, top=b.top, bottom=b.bottom)
 
 
+def zero_line(p: dict) -> bool:
+    """Nothing paid and nothing taken (รวมรับ, รวมหัก and รับสุทธิ all 0): a leaver whose savings are not paid back (ไม่คืน, owner 29 Nov
+    2026) -- on the sheet for the record, but no slip."""
+    m = p["money"]
+    return all((m[k].get("value") is not None and abs(m[k]["value"]) < 0.005) for k in ("income", "deductions", "net"))
+
+
 def slip_people(s: Sheet) -> list[dict]:
-    """Who gets a slip: a รับสุทธิ that is final or to check (amber keeps its number). Not final: listed on สรุป instead."""
-    return [p for p in s.people if p["money"]["net"]["value"] is not None]
+    """Who gets a slip: a รับสุทธิ that is final or to check (amber keeps its number), and not a line of all 0. Not final: listed on
+    สรุป instead (a 0 line too, with why)."""
+    return [p for p in s.people if p["money"]["net"]["value"] is not None and not zero_line(p)]
 
 
 def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:

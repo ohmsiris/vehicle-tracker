@@ -188,11 +188,24 @@ function pwRuleChanges(rule, v) {
   return out;
 }
 
-// คืนสะสม (owner, 29 Nov 2026: "cant tick คืนสะสม"): what the two buttons and the undo send for the pay month on screen
-const PW_REFUND_SAY = { pay: "คืนในงวดนี้", paid: "คืนแล้ว" };
+// คืนสะสม (owner, 29 Nov 2026: "cant tick คืนสะสม"): what the three buttons and the undo send for the pay month on screen. ไม่คืน (owner,
+// 29 Nov 2026, SB-FR081: "ไม่คืน โกงน้ำแข็งบริษัท") needs its reason; the others send none (the server clears it)
+const PW_REFUND_SAY = { pay: "คืนในงวดนี้", paid: "คืนแล้ว", withheld: "ไม่คืน" };
 const PW_REFUND_GROUP_FIRST = "ยังไม่มีกติกาคิดเงิน — เลือกกลุ่มคิดเงินที่ แก้กติกาคิดเงินของคนนี้ ก่อน แล้วค่อยกดคืนสะสม";
+const PW_REFUND_WHY = "ไม่คืน: ต้องใส่เหตุผลก่อน";
 const pwRefundNeedsGroup = (p) => !!(p && !p.rule && !pwGone(p));
-const pwRefundBody = (kind, month) => (kind ? { savings_refund: kind, savings_refund_month: month } : { savings_refund: null });
+function pwRefundBody(kind, month, note) {
+  if (!kind) return { savings_refund: null };
+  if (kind !== "withheld") return { savings_refund: kind, savings_refund_month: month };
+  const why = String(note == null ? "" : note).replace(/\s+/g, " ").trim().slice(0, 200);
+  return why ? { savings_refund: kind, savings_refund_month: month, savings_refund_note: why } : null;       // null: no reason, nothing to send
+}
+// "บันทึกแล้ว: ไม่คืน — โกงน้ำแข็งบริษัท" -- the decision as the refund cell and the rule form say it
+function pwRefundSaid(by) {
+  if (!by || !PW_REFUND_SAY[by.kind]) return "";
+  const note = by.kind === "withheld" && by.note ? ` — ${by.note}` : "";
+  return `${PW_REFUND_SAY[by.kind]}${note}${by.late ? ` (งวด ${pwMonthShort(by.month)})` : ""}`;
+}
 
 // the views a link of this page opens, and the pages under them (a loan from the loan list, the inbox from a check page): the bar shows
 // on these only; any other page reached later (the sidebar) forgets the way back (review, 29 Nov 2026)
@@ -340,6 +353,7 @@ function pwSaveSay(m) {
   s += ` = ยกไป ${pwBalVal(cf)}`;
   if (bf.why) s += ` (${bf.why})`;
   if (cf.state && cf.state !== "ok" && cf.why && cf.why !== bf.why) s += ` — ${cf.why}`;
+  if (cf.note) s += ` · ${cf.note} (เงินสะสมอยู่กับบริษัท)`;          // ไม่คืน: why the balance went to 0
   return s;
 }
 function pwOweSay(m) {
@@ -1038,11 +1052,15 @@ function pwRefundEl(p) {
   const later = !by && PW_REFUND_SAY[r.savings_refund] && PW_MONTH_RE.test(r.savings_refund_month || "") && r.savings_refund_month > month;
   const msg = el("span", { class: "small pw-rule-msg", role: "status" });
   const btns = [];
+  const why = el("input", { name: "savings_refund_note", type: "text", autocomplete: "off", maxlength: "200", placeholder: "เหตุผลที่ไม่คืน (ต้องใส่)",
+    "aria-label": "เหตุผลที่ไม่คืนสะสม", value: by && by.kind === "withheld" ? String(by.note || "") : "" });
   const send = async (kind) => {
+    const body = pwRefundBody(kind, month, why.value);
+    if (!body) { fill(msg, el("span", { class: "warn-text", text: PW_REFUND_WHY })); why.focus(); return; }
     btns.forEach((b) => { b.disabled = true; });
     fill(msg, "กำลังบันทึก…");
     try {
-      await api(`/api/payroll/rules/${p.id}`, jsonOpts("PATCH", pwRefundBody(kind, month)));
+      await api(`/api/payroll/rules/${p.id}`, jsonOpts("PATCH", body));
     } catch (err) {
       btns.forEach((b) => { b.disabled = false; });
       fill(msg, el("span", { class: "warn-text", text: `บันทึกไม่สำเร็จ: ${err.message}` }));
@@ -1053,11 +1071,12 @@ function pwRefundEl(p) {
     await pwLoad(month, true);
   };
   const btn = (text, kind, cls) => { const b = el("button", { class: `btn small${cls ? ` ${cls}` : ""}`, type: "button", text, onclick: () => send(kind) }); btns.push(b); return b; };
-  const said = by ? `บันทึกแล้ว: ${PW_REFUND_SAY[by.kind] || ""}${by.late ? ` (งวด ${pwMonthShort(by.month)})` : ""}`
-    : later ? `บันทึกไว้สำหรับงวด ${pwMonthShort(r.savings_refund_month)}: ${PW_REFUND_SAY[r.savings_refund]}` : "";
+  const said = by ? `บันทึกแล้ว: ${pwRefundSaid(by)}`
+    : later ? `บันทึกไว้สำหรับงวด ${pwMonthShort(r.savings_refund_month)}: ${pwRefundSaid({ kind: r.savings_refund, note: r.savings_refund_note })}` : "";
+  // ไม่คืน: the reason box, then its button (a decision already made can be changed back with ยกเลิก)
   return el("div", { class: "pw-refund" },
     said ? el("span", { class: "muted small", text: said }) : null,
-    ...(said ? [btn("ยกเลิก", null)] : [btn("คืนในงวดนี้", "pay", "primary"), btn("คืนแล้ว", "paid")]), msg);
+    ...(said ? [btn("ยกเลิก", null)] : [btn("คืนในงวดนี้", "pay", "primary"), btn("คืนแล้ว", "paid"), why, btn("ไม่คืน", "withheld")]), msg);
 }
 
 // the วันออกรถ box: anyone with a second rate whose days no driver splits (a เด็กรถ whose driver's days do split his needs none). A
@@ -1169,6 +1188,9 @@ function pwRuleBox(p) {
     el("summary", {}, "แก้กติกาคิดเงินของคนนี้", el("span", { class: "muted small", text: ` กลุ่ม · ค่าคอม · ซอง · เบี้ยขยัน · อัตราที่สอง · ตามคนขับ · ปกส. · หักสะสม${truckOn ? " · วันออกรถ" : ""}${offOn ? " · งดเบี้ยขยัน" : ""}` })),
     form,
     r.sso_source ? el("p", { class: "muted small", text: `ปกส. ตอนนี้: ${r.sso_source}` }) : null,
+    // the decision on his savings, said where his rule is (changed back at the คืนสะสม cell: ยกเลิก)
+    PW_REFUND_SAY[r.savings_refund] ? el("p", { class: "muted small", text: `คืนสะสม: ${pwRefundSaid({ kind: r.savings_refund, note: r.savings_refund_note })}`
+      + `${PW_MONTH_RE.test(r.savings_refund_month || "") ? ` (งวด ${pwMonthShort(r.savings_refund_month)})` : ""} · แก้ที่ช่อง คืนสะสม` }) : null,
     el("p", { class: "muted small", text: "ค่าแรงต่อวัน แก้ที่หน้าพนักงาน · จ่ายโดยบริษัท / HQ แก้ที่ปุ่ม “แก้ไข” ของหน้าพนักงาน" }));
 }
 

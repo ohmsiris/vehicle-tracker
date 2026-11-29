@@ -132,7 +132,8 @@ def test_the_months_own_blockers_come_first_then_the_people():
     assert pw.export_status(MONTH, AFTER, "fac", [], other, 0, set(), [])["ok"] is True
 
 
-def test_people_not_final_are_listed_red_first_and_a_held_branch_never():
+def test_people_not_final_are_listed_red_first_and_a_held_branch_never(monkeypatch):
+    monkeypatch.setattr(pw, "HOLD_BRANCHES", ("แก่งคอย",))            # a branch set aside (แก่งคอย until 29 Nov 2026): the mechanism stays
     s = ready_src()
     s["employees"] += [emp("W1", "ช่าง ก"), emp("W2", "ช่าง ข"), emp("K1", "คน แก่งคอย", branch="แก่งคอย")]
     s["rules"] += [rule("W1"), rule("W2"), rule("K1")]

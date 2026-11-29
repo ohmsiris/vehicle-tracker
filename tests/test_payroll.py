@@ -64,8 +64,14 @@ def file(out, key):
 
 @pytest.fixture
 def no_hold(monkeypatch):
-    """แก่งคอย counted like any branch -- what the page does again once the owner lifts the hold of 27 Nov 2026."""
+    """แก่งคอย counted like any branch -- what the page does since the owner lifted the hold (29 Nov 2026; HOLD_BRANCHES is empty)."""
     monkeypatch.setattr(pw, "HOLD_BRANCHES", ())
+
+
+@pytest.fixture
+def kk_hold(monkeypatch):
+    """แก่งคอย set aside, as from 27 to 29 Nov 2026: the mechanism stays for a branch set aside later, and these tests keep it working."""
+    monkeypatch.setattr(pw, "HOLD_BRANCHES", ("แก่งคอย",))
 
 
 # --------------------------------------------------------------------------------------------- the pay month
@@ -238,29 +244,33 @@ def test_scans_are_a_stand_in_and_nothing_is_missing(no_hold):
             rates=[rate("SB-KK012"), rate("N1"), rate("T1"), rate("SB-KK013")], punches=punches)
     out = pw.build(s, MONTH, TODAY)
     c = one(out, "SB-KK012")["cells"]
-    assert c["days"] == {"state": "carry", "value": 2, "text": "2 วัน", "note": "มีสแกน 2 วัน ยังไม่ได้สรุปเป็นวันทำงาน"}
-    assert (c["ot"]["state"], c["ot"]["note"]) == ("carry", "มีสแกน ยังไม่ได้สรุป OT")
+    # แก่งคอย: days and OT from the work table only (owner, 29 Nov 2026), never from its scans -- none is in: red, with why
+    nowork = "ยังไม่มีบันทึกการทำงานแก่งคอยของงวดนี้ (เอกสารสิ้นเดือน ในกล่องรับไฟล์) — วันทำงาน / OT / ค่าเที่ยว มาจากบันทึกนี้เท่านั้น"
+    assert c["days"] == {"state": "miss", "value": None, "text": "", "note": nowork}
+    assert (c["ot"]["state"], c["ot"]["note"]) == ("miss", nowork)
     assert one(out, "N1")["cells"]["days"] == {"state": "miss", "value": None, "text": "", "note": "ยังไม่มีสแกนนิ้ว / ใบสรุปวันหยุด"}
     assert one(out, "N1")["cells"]["ot"]["state"] == "na"                                     # สระบุรี, no OT last month
-    assert one(out, "SB-KK013")["cells"]["ot"] == {"state": "miss", "value": None, "text": "", "note": "ยังไม่มีชั่วโมง OT (ใบสรุปสิ้นเดือนแก่งคอย)"}
+    assert one(out, "SB-KK013")["cells"]["ot"] == {"state": "miss", "value": None, "text": "", "note": nowork}
+    assert {"to": "attendance", "emp": "SB-KK012"} not in one(out, "SB-KK012")["go"].get("days", [])         # its scans are no source
     two = one(out, "T1")
     assert two["cells"]["days"]["note"] == "ยังไม่มีสแกนนิ้ว / ใบสรุปวันหยุด · ต้องแยกวันออกรถ (344) — ใส่วันออกรถได้ที่ แก้กติกาคิดเงินของคนนี้"
     # both rates are confirmed: the rate is ok, the gap (which days are which) sits on the days cell
     assert two["cells"]["rate"] == {"state": "ok", "value": 390, "text": "390 / 344", "note": "2 อัตรา: วันออกรถอย่างเดียว 344"} and two["rate2"] == 344
     f = file(out, "scan_kk")
-    assert f["state"] == "warn" and "01/11/2026" in f["summary"] and "02/11/2026" in f["summary"]          # two days of a 31-day period
+    assert f["state"] == "info" and "01/11/2026" in f["summary"] and "ไม่ใช้คิดเงิน" in f["summary"]       # said, never waited for
+    assert file(out, "kk_work")["state"] == "bad" and file(out, "kk_work")["summary"].startswith("ยังไม่มี")
     assert file(out, "scan_sb_fr")["summary"] == "ยังไม่ได้อัปโหลดงวดนี้" and file(out, "scan_sb_pd")["state"] == "bad"
 
 
-def test_a_full_scan_file_is_green():
+def test_a_full_scan_file_is_green(kk_hold):
     punches = [{"employee_id": code, "punched_at": f"{(START + timedelta(days=i)).isoformat()}T08:00:00"} for i in range(31) for code in ("SB-KK001", "SB-FR001")]
     out = pw.build(src(employees=[emp("SB-KK001", branch="แก่งคอย"), emp("SB-FR001")], rules=[rule("SB-KK001"), rule("SB-FR001")], punches=punches), MONTH, TODAY)
     assert (file(out, "scan_sb_fr")["state"], file(out, "scan_sb_fr")["summary"]) == ("ok", "1 คน 31 สแกน (26/10 ถึง 25/11)")
-    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · 1 คน 31 สแกน (26/10 ถึง 25/11)")      # set aside: never a to-do
+    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · 1 คน 31 สแกน (26/10 ถึง 25/11) · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากบันทึกการทำงาน")      # set aside: never a to-do
 
 
 # --------------------------------------------------------------------------------------------- who is on the list
-def test_who_is_on_the_list_and_their_status():
+def test_who_is_on_the_list_and_their_status(kk_hold):
     people = [
         emp("SB-FR061", "ดูเรง", status="resigned", end_date="2026-11-25"),                   # the owner's case: worked the whole period
         emp("SB-FR200", start_date="2026-11-10"),
@@ -436,7 +446,8 @@ def test_last_months_row_is_found_by_code_when_it_has_no_person():
     row = {"month": "2026-10", "code": "sb-kk073", "employee_id": None, "parts": {"commission": 9000}, "deductions": {"advance": 3000}, "sales": None}
     e = {**emp("uuid-1", branch="แก่งคอย"), "code": "SB-KK073"}
     c = one(pw.build(src(employees=[e], rules=[rule("uuid-1", "DAY")], rates=[rate("uuid-1")], pay_prev=[row]), MONTH, TODAY), "SB-KK073")["cells"]
-    assert c["advance"]["state"] == "carry" and c["trip"]["state"] == "miss" and c["trip"]["note"] == "ยังไม่มีตารางเที่ยวงวดนี้"      # a truck helper paid by the trip (his cells are as they are, hold or not)
+    # a truck helper paid by the trip: asked, and only the work table can give it (owner, 29 Nov 2026)
+    assert c["advance"]["state"] == "carry" and c["trip"]["state"] == "miss" and c["trip"]["note"].startswith("ยังไม่มีบันทึกการทำงานแก่งคอย")
 
 
 def test_sales_trip_money_and_ot_follow_what_was_paid_last_month(no_hold):
@@ -452,7 +463,8 @@ def test_sales_trip_money_and_ot_follow_what_was_paid_last_month(no_hold):
     d = next(x for x in out["decisions"] if x["title"].startswith("ค่าคอมจากยอดขาย: K4 "))
     assert "3,143" in d["detail"] and "157,130" in d["detail"] and "ประมาณ 2%" in d["detail"]
     k6 = one(out, "K6")["cells"]
-    assert (k6["trip"]["state"], k6["trip"]["value"], k6["sales"]["state"]) == ("carry", 8300, "na")
+    # the trip table is never the figure (owner, 29 Nov 2026: from the summary): without the work table, not known
+    assert (k6["trip"]["state"], k6["trip"]["value"], k6["sales"]["state"]) == ("miss", None, "na")
     assert one(out, "K5")["cells"]["ot"]["state"] == "miss" and one(out, "K5")["cells"]["trip"]["state"] == "na"
     assert one(out, "S9")["cells"]["ot"]["state"] == "na" and one(out, "S9")["cells"]["trip"]["state"] == "na"         # สระบุรี: OT is paid in cash, daily
     assert file(out, "kk_trips")["state"] == "ok" and kind(out, "sales")["need"] == 1
@@ -552,7 +564,7 @@ USED = "\nใช้คิดเงินของรถสาย 1 คัน (�
 KK = " · แก่งคอยพักไว้ก่อน: ยังไม่มี บางจาก แก่งคอย"           # the third station's file, waited for only by Kaeng Khoi's trucks (on hold)
 
 
-def test_the_sack_drivers_fuel():
+def test_the_sack_drivers_fuel(kk_hold):
     line = {"id": 1, "batch": 1, "amount": 800, "counted": True, "dup_of": None, "vehicle_id": "V27", "page_id": 7, "page": {"confirmed": True}}
     out = pw.build(fuel_src(cash_fuel=[line]), MONTH, TODAY)
     c = one(out, "D1")["cells"]["fuel"]
@@ -644,7 +656,7 @@ def test_cash_fuel_counts_only_what_was_confirmed():
     assert (file(out, "cash_fuel")["state"], file(out, "cash_fuel")["summary"]) == ("bad", "ยังไม่ได้อัปโหลดทั้ง 2 ช่วง (26/10-10/11, 11/11-25/11)")
 
 
-def test_the_branch_papers_and_the_order_of_the_files():
+def test_the_branch_papers_and_the_order_of_the_files(kk_hold):
     docs = [{"batch": "2026-11-saraburi", "feed": "midmonth", "branch": "สระบุรี", "kind": "advance", "page": 3},
             {"batch": "2026-11-saraburi", "feed": "midmonth", "branch": "สระบุรี", "kind": "advance", "page": 4},
             {"batch": "docs:2026-11:แก่งคอย:end", "feed": "endmonth", "branch": "แก่งคอย", "kind": "expense", "page": 1}]
@@ -660,8 +672,8 @@ def test_the_branch_papers_and_the_order_of_the_files():
     assert (file(empty, "month_papers")["state"], file(empty, "month_papers")["summary"]) == ("bad", "ยังไม่ได้อัปโหลด")
     assert (file(empty, "hq_sheet")["state"], file(empty, "hq_sheet")["summary"]) == ("info", "ยังไม่มี (ใช้เทียบผลเท่านั้น)")
     assert file(empty, "kk_trips")["state"] == "info" and file(empty, "kk_trips")["link"] is None
-    assert file(empty, "kk_trips")["summary"] == "แก่งคอยพักไว้ก่อน · ยังไม่มีตารางเที่ยวงวดนี้ — ยังอัปโหลดเองไม่ได้ ต้องแจ้งให้ลงให้"
-    assert (file(empty, "scan_kk")["state"], file(empty, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · ยังไม่ได้อัปโหลดงวดนี้")
+    assert file(empty, "kk_trips")["summary"] == "แก่งคอยพักไว้ก่อน · ยังไม่มีตารางเที่ยวงวดนี้ — ไม่ใช้คิดเงิน (ค่าเที่ยวมาจากบันทึกการทำงาน) ใช้เทียบเท่านั้น"
+    assert (file(empty, "scan_kk")["state"], file(empty, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากบันทึกการทำงาน")
     assert [f["key"] for f in empty["files"]][-3:] == ["prev_sheet", "hq_sheet", "start_dates"]
     # a file in the drop box counts as waiting only while nobody has finished it: one kept on purpose ("stored") is not
     box = [{"id": 1, "kind": "scan", "status": "stored", "month": MONTH, "branches": None}, {"id": 2, "kind": "scan", "status": "needs_choice", "month": MONTH, "branches": None},
@@ -689,7 +701,7 @@ def test_states_roll_up_by_person_and_by_kind():
     assert set(out) >= {"rules", "hold_branches", "summary", "files", "kinds", "columns", "people", "decisions", "failed"}
 
 
-def test_the_kinds_follow_the_workbooks_columns_and_never_read_as_an_all_clear():
+def test_the_kinds_follow_the_workbooks_columns_and_never_read_as_an_all_clear(kk_hold):
     # sheet คำนวณ: F วันทำงาน G ยอดขาย H ซอง I น้ำมัน J OT K ค่าเที่ยว L งดเบี้ยขยัน ... X สะสม Y เบิก Z เงินกู้ AA ส่วนกลาง AC เงินขาด AD อื่นๆ AE ปกส. AH คืนสะสม
     assert pw.KEYS == ["group", "rate", "days", "sales", "bags", "fuel", "ot", "trip", "nobonus", "savings", "advance", "loan", "common", "penalty", "other", "sso", "refund"]
     out = pw.build(src(employees=[emp("A")], rules=[rule("A")], rates=[rate("A")]), MONTH, TODAY)
@@ -732,7 +744,7 @@ def test_a_source_that_failed_shows_as_missing_and_is_named():
     assert all(file(out, k)["summary"] == "โหลดไม่สำเร็จ" for k in ("route_sales", "scan_kk", "advance_list", "card_fuel", "loans_mark", "kk_trips", "prev_sheet"))
 
 
-def test_the_decisions_come_from_the_data():
+def test_the_decisions_come_from_the_data(kk_hold):
     """Settled by the owner on 27 Nov 2026 and no longer asked: who gets เบี้ยขยัน, แก่งคอย's OT, sales before or after fuel. What is
     still open stays, built from the data."""
     people = [emp("A"), emp("K", branch="แก่งคอย"), emp("D", position="พนักงานขับรถสาย"), emp("T"), emp("K2", branch="แก่งคอย")]
@@ -794,15 +806,17 @@ def test_the_rules_are_shown_as_the_workbook_writes_them():
     r = out["rules"]
     assert r["source"] == "แบบคำนวณเงินเดือน (เสนอ) · เจ้าของยืนยัน 27/11/2026" and set(r) == {"general", "groups", "source"}
     g = r["general"]
-    assert len(g) == 11 and all(isinstance(x, str) and x for x in g)
+    assert len(g) == 11 and all(isinstance(x, str) and x for x in g)            # no branch set aside since 29 Nov 2026: no hold line
     assert g[0] == "งวดเงินเดือน: วันที่ 26 ของเดือนก่อน ถึง 25 ของเดือนนี้ (งวดนี้ 26/10/2026 ถึง 25/11/2026 · 31 วัน)"
     assert g[1].startswith("รวมรับ = ค่าแรง + ค่าคอม + ค่าซอง + OT + ค่าเที่ยว + เบี้ยขยัน + คืนสะสม (ปัดเป็นบาท)")      # owner, 29 Nov 2026
     assert g[2] == "เบี้ยขยัน 1,000 บาท: เฉพาะพนักงานขับรถ เมื่อมาทำงานครบ 31 วันของงวด และไม่ถูกงด"
     assert "กลุ่ม A, B, C" in g[3] and "หักค่าน้ำมันรถออกจากยอดขายก่อนคิดค่าคอม" in g[3] and "จำนวนซอง − ค่าน้ำมัน ÷ 140" in g[3]
     assert g[4].startswith("พนักงานผลิตที่ออกรถด้วย (2 อัตรา): ") and "วันออกรถอย่างเดียวจ่ายอัตราที่สอง" in g[4] and "OT สระบุรี" in g[5] and "ไม่รวมในเงินเดือน" in g[5]
-    assert g[6] == "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย" and "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง" == g[7] and g[8].startswith("คืนสะสม: เจ้าของกด คืนในงวดนี้") and "สะสมยกไปของงวดที่ส่งออกแล้วล่าสุด" in g[8]
-    assert g[9].startswith("วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ") and "ควบกะ = 2 วัน" in g[9] and "ครึ่งวัน = 0.5" in g[9]
-    assert g[10].startswith("แก่งคอยพักไว้ก่อน")
+    # แก่งคอย (owner, 29 Nov 2026): from the work table only
+    assert g[6].startswith("แก่งคอย: วันทำงาน ชม. OT และค่าเที่ยว ตามบันทึกการทำงานในเอกสารสิ้นเดือนเท่านั้น") and "เบี้ยขยัน พขร. แก่งคอย ตามที่เขียนในบันทึก" in g[6]
+    assert g[7] == "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย" and "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง" == g[8] and g[9].startswith("คืนสะสม: เจ้าของกด คืนในงวดนี้") and "สะสมยกไปของงวดที่ส่งออกแล้วล่าสุด" in g[9]
+    assert "ไม่คืน (ต้องใส่เหตุผล)" in g[9] and "เดือนที่ลาออก ไม่หักสะสม" in g[9]
+    assert g[10].startswith("วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ") and "ควบกะ = 2 วัน" in g[10] and "ครึ่งวัน = 0.5" in g[10]
     assert [x["group"] for x in r["groups"]] == ["DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "DRV-F", "FAC-COM", "DAY", "KK-DRV", "KK-PROD"]
     by = {x["group"]: x for x in r["groups"]}
     assert all(set(x) - {"hold"} == {"group", "label", "formula", "people", "bonus"} for x in r["groups"])
@@ -817,11 +831,11 @@ def test_the_rules_are_shown_as_the_workbook_writes_them():
     assert by["DRV-E"]["formula"] == "ค่าแรง = วัน × 350 · ค่าคอม = ยอดขาย × % ของแต่ละคน · เบี้ยขยัน 1,000"                # two different %
     assert by["DRV-F"]["formula"] == "ค่าแรง = วัน × อัตราของแต่ละคน · ไม่มีค่าคอม · เบี้ยขยัน 1,000"                          # 400 and 430
     assert (by["FAC-COM"]["formula"], by["FAC-COM"]["bonus"]) == ("ค่าแรง = วัน × 300 · (+ % ของยอดขาย ถ้ามี)", False)
-    assert (by["DAY"]["formula"], by["DAY"]["bonus"], by["DAY"]["people"], by["DAY"]["hold"]) == ("ค่าแรง = วัน × อัตราของแต่ละคน", False, 3, 1)
-    assert by["KK-DRV"] == {"group": "KK-DRV", "label": "พขร. แก่งคอย (ค่าเที่ยว)", "people": 1, "bonus": True, "hold": 1,
+    assert (by["DAY"]["formula"], by["DAY"]["bonus"], by["DAY"]["people"]) == ("ค่าแรง = วัน × อัตราของแต่ละคน", False, 3)
+    assert by["KK-DRV"] == {"group": "KK-DRV", "label": "พขร. แก่งคอย (ค่าเที่ยว)", "people": 1, "bonus": True,
                             "formula": "ค่าแรง = วัน × 400 · ค่าเที่ยว = กรอกเอง · เบี้ยขยัน 1,000"}
-    assert (by["KK-PROD"]["formula"], by["KK-PROD"]["bonus"], by["KK-PROD"]["hold"]) == ("ค่าแรง = วัน × 325 · OT = ชม. OT × 40 บาท", False, 1)
-    assert "hold" not in by["DRV-A"] and "hold" not in by["FAC-COM"]
+    assert (by["KK-PROD"]["formula"], by["KK-PROD"]["bonus"]) == ("ค่าแรง = วัน × 325 · OT = ชม. OT × 40 บาท", False)
+    assert not any("hold" in x for x in r["groups"])                                    # nothing set aside since 29 Nov 2026
     # เบี้ยขยัน: drivers only (DRV-A..F and KK-DRV)
     assert {x["group"] for x in r["groups"] if x["bonus"]} == set(pw.DRIVER_GROUPS)
     # each person: the same rule with his own numbers
@@ -848,7 +862,7 @@ def kk_src():
                punches=[{"employee_id": "S1", "punched_at": f"{(START + timedelta(days=i)).isoformat()}T08:00:00"} for i in range(31)], docs=ADVANCE_IN[:1])
 
 
-def test_a_branch_on_hold_is_listed_but_counted_nowhere():
+def test_a_branch_on_hold_is_listed_but_counted_nowhere(kk_hold):
     """Owner, 27 Nov 2026: แก่งคอย is on hold (he will fill its OT in himself later). It must not count as missing or drown สระบุรี."""
     assert pw.HOLD_BRANCHES == ("แก่งคอย",)
     out = pw.build(kk_src(), MONTH, TODAY)
@@ -868,7 +882,7 @@ def test_a_branch_on_hold_is_listed_but_counted_nowhere():
     assert not any("K1" in r["who"] or "K2" in r["who"] for k in out["kinds"] for r in k["rows"])
     assert all(set(k) - {"hold"} == {"key", "title", "state", "need", "ok", "carry", "miss", "source", "rows", "more", "link", "link_label", "note", "later"} for k in out["kinds"])
     # the files that are only about that branch are information; a driver of that branch is not chased for his sales
-    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · ยังไม่ได้อัปโหลดงวดนี้")
+    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากบันทึกการทำงาน")
     assert file(out, "kk_trips")["state"] == "info" and file(out, "kk_trips")["summary"].startswith("แก่งคอยพักไว้ก่อน · ยังไม่มีตารางเที่ยวงวดนี้")
     assert (file(out, "route_sales")["state"], file(out, "route_sales")["summary"]) == ("ok", "ลงครบ 0 คน ถึง 25/11/2026")
     assert (file(out, "advance_list")["state"], file(out, "advance_list")["summary"]) == ("ok", "สระบุรี 1 หน้า · แก่งคอยพักไว้ก่อน")
@@ -884,11 +898,13 @@ def test_without_the_hold_the_branch_counts_again(no_hold):
     out = pw.build(kk_src(), MONTH, TODAY)
     assert out["summary"] == {"people": 5, "ok": 0, "carry": 1, "miss": 4, "hq_paid": 0, "worked": 5, "left_before": 1, "hold": 0}
     assert out["hold_branches"] == [] and not any(p["hold"] for p in out["people"]) and not any("hold" in k for k in out["kinds"])
-    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("bad", "ยังไม่ได้อัปโหลดงวดนี้") and file(out, "kk_trips")["state"] == "bad"
+    # its scans and its trip tables are no source of its pay any more (owner, 29 Nov 2026): said, never waited for; its work table is
+    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากบันทึกการทำงาน")
+    assert file(out, "kk_trips")["state"] == "info" and file(out, "kk_work")["state"] == "bad"
     assert (file(out, "advance_list")["state"], file(out, "advance_list")["summary"]) == ("warn", "สระบุรี 1 หน้า · ยังไม่มี: แก่งคอย")
     assert file(out, "route_sales")["state"] == "bad" and "K4 หนึ่ง ทดสอบ" in file(out, "route_sales")["summary"]
     assert any(d["title"].startswith("ค่าคอมจากยอดขาย: K4 ") for d in out["decisions"]) and (kind(out, "ot")["need"], kind(out, "trip")["need"]) == (1, 1)
-    assert len(out["rules"]["general"]) == 10 and "hold" not in next(g for g in out["rules"]["groups"] if g["group"] == "KK-DRV")
+    assert len(out["rules"]["general"]) == 11 and "hold" not in next(g for g in out["rules"]["groups"] if g["group"] == "KK-DRV")
 
 
 # --------------------------------------------------------------------------------------------- codes the staff list does not have
@@ -921,7 +937,7 @@ CASH = [{"id": 1, "batch": 1, "amount": 800, "counted": True, "dup_of": None, "v
 PT = {"id": "e2", "source_id": "fuel:pt:2026-11:xx", "lines": [{"vehicle_id": "V9", "credit": 1000}]}
 
 
-def test_bangchak_needs_both_of_its_station_files():
+def test_bangchak_needs_both_of_its_station_files(kk_hold):
     """The drop box books บางจาก one station file at a time (NM, ห้วยบง): with only one of them in, a truck that fills at the other
     would read as a real 0 -- so fuel is not complete, and the absent station is named."""
     from app import inbox_r_fuel
@@ -955,7 +971,7 @@ def test_bangchak_needs_both_of_its_station_files():
     assert c["sales"]["note"] == "ก่อนหักค่าน้ำมัน" and file(out, "card_fuel")["state"] == "warn" and "· ยอดประมาณ: บางจาก, PT" in file(out, "card_fuel")["summary"]
 
 
-def test_the_loans_to_do_leaves_out_a_branch_on_hold():
+def test_the_loans_to_do_leaves_out_a_branch_on_hold(kk_hold):
     """The to-do line counts the same people as the loan kind: แก่งคอย's loans are named beside it, never added to it."""
     people = [emp("A"), emp("K", branch="แก่งคอย"), emp("K2", branch="แก่งคอย")]
     loans = [loan("A"), loan("K", repay_amount=500), loan("K2", repay_mode="flexible", repay_amount=None, amount=5000)]
@@ -1224,7 +1240,7 @@ def factory_pages(last_total=19000, unsure=True):
             page(10, [drew("นาย ซ SB-FR008")], total=last_total, codes=["SB-FR008"])]
 
 
-def test_the_advance_comes_from_the_months_list():
+def test_the_advance_comes_from_the_months_list(kk_hold):
     out = pw.build(advance_src(factory_pages()), MONTH, TODAY)
     c = {p["code"][-1]: p["cells"]["advance"] for p in out["people"]}
     assert c["1"] == {"state": "ok", "value": 3000, "text": "3,000", "note": SAID}                                    # on the list, the same as last month
@@ -1252,7 +1268,7 @@ def test_the_advance_comes_from_the_months_list():
     assert one(pw.build(done, MONTH, TODAY), "SB-FR003")["cells"]["advance"]["note"] == "ตามใบ HQ 11/2026 (HQ คิดงวดนี้แล้ว)"
 
 
-def test_a_list_that_cannot_be_confirmed_keeps_the_stand_in():
+def test_a_list_that_cannot_be_confirmed_keeps_the_stand_in(kk_hold):
     why = "(ช่าง / ออฟฟิศ / ฝ่ายผลิต: อ่านได้ 19,000 เขียนไว้ 22,000)"
     doubt = f"ไม่มียอดเบิกในใบเบิกกลางเดือน แต่ยังยืนยันไม่ได้ว่าใบเบิกครบ {why}"
     out = pw.build(advance_src(factory_pages(last_total=22000)), MONTH, TODAY)             # the list says 22,000, 19,000 was read: a line is missing
@@ -1276,7 +1292,7 @@ def test_a_list_that_cannot_be_confirmed_keeps_the_stand_in():
     assert (file(failed, "advance_list")["state"], file(failed, "advance_list")["summary"]) == ("bad", "โหลดไม่สำเร็จ")
 
 
-def test_a_code_on_two_lines_is_checked_not_summed_in_green():
+def test_a_code_on_two_lines_is_checked_not_summed_in_green(kk_hold):
     # HQ's list has one line a person: the second SB-FR002 is far more likely แหยม (SB-FR003) with his code misread. The list's total
     # still adds up, so only the repeat itself can say it: 002 is a stand-in, and 003 is not told "you drew nothing"
     people = [emp("SB-FR001"), emp("SB-FR002", "สอาด เถื่อนผา"), emp("SB-FR003", "แหยม"), emp("SB-FR004")]
@@ -1307,7 +1323,7 @@ def test_a_code_taken_by_position_is_a_stand_in():
     assert c["3"]["state"] == "miss" and c["3"]["note"].endswith("(ช่าง / ออฟฟิศ / ฝ่ายผลิต: มี 2 บรรทัดที่ไม่มีรหัส ใช้รหัสตามลำดับในหน้า)")
 
 
-def test_the_cover_page_must_agree_with_the_lists():
+def test_the_cover_page_must_agree_with_the_lists(kk_hold):
     # the cover writes the advances as one figure of its own: a list page that is not in the scan shows there, whatever the pages' totals say
     def cover(advance):
         return {**page(1, [], "รายการสรุปค่าใช้จ่าย สระบุรี", total=50000, kind_="cover"), "cover_parts": {"fuel": 20000, "advance": advance, "expense": 21000}}
@@ -1327,7 +1343,7 @@ def test_the_cover_page_must_agree_with_the_lists():
     assert pw.advance_view([box(lists)], people)["branches"]["สระบุรี"]["complete"]
 
 
-def test_without_a_list_for_the_branch_nothing_changes():
+def test_without_a_list_for_the_branch_nothing_changes(kk_hold):
     people = [emp("SB-FR001"), emp("SB-PD001", position="พนักงานขับรถ"), emp("SB-KK001", branch="แก่งคอย")]
     prevs = [prev(p["id"], {"advance": 3000}) for p in people]
     kk = box([page(6, [drew("SB-KK001 นายสายัณต์ พวนกิ่ง")], "บันทึกการทำงาน+เบิกกลางเดือน (แก่งคอย)", total=3000)], fid="k1", branch="แก่งคอย")
@@ -1377,7 +1393,7 @@ def test_lines_that_find_nobody_on_the_pay_list():
     assert all(set(u) == {"who", "amount", "file", "why"} for u in out["advance_unmatched"])
 
 
-def test_the_advance_list_line_booked_read_or_missing():
+def test_the_advance_list_line_booked_read_or_missing(kk_hold):
     pages = [page(9, [drew("นาย ก SB-FR001"), drew("นาย ข SB-FR002")], total=6000)]
     people = [emp("SB-FR001"), emp("SB-FR002")]
     waiting = [{"id": "f1", "kind": "scan", "status": "read", "month": MONTH, "branches": ["สระบุรี"]}]
@@ -1397,7 +1413,7 @@ def test_the_advance_list_line_booked_read_or_missing():
     assert pw.advance_line(pw.no_advance(), {"สระบุรี": 0, "แก่งคอย": 2}) == ("bad", "ยังไม่มี: สระบุรี · แก่งคอยพักไว้ก่อน 2 หน้า")
 
 
-def test_the_advance_of_a_branch_on_hold():
+def test_the_advance_of_a_branch_on_hold(kk_hold):
     people = [emp("SB-FR001"), emp("SB-KK001", branch="แก่งคอย"), emp("SB-KK002", branch="แก่งคอย")]
     files = [box([page(9, [drew("นาย ก SB-FR001")], total=3000)], status="booked"),
              box([page(6, [drew("SB-KK001 นายสายัณต์ พวนกิ่ง"), drew("SB-KK099 นายใคร ไม่รู้")], "บันทึกการทำงาน+เบิกกลางเดือน (แก่งคอย)", total=6000)], fid="k1", branch="แก่งคอย")]
@@ -1456,7 +1472,7 @@ def test_the_loader_reads_the_lists_from_the_drop_box(monkeypatch):
 
 
 # --------------------------------------------------------------------------------------------- the loader, the menu, the gate
-def test_load_reads_once_a_minute_and_asks_for_the_schema(monkeypatch):
+def test_load_reads_once_a_minute_and_asks_for_the_schema(kk_hold, monkeypatch):
     calls = []
     monkeypatch.setattr(pw, "has_v93", lambda: True)
     monkeypatch.setattr(pw, "_read", lambda month: calls.append(month) or src(employees=[emp("A")], rules=[rule("A")]))
@@ -1625,7 +1641,8 @@ def test_the_kk_work_record_gives_days_ot_and_trip_money():
     assert (a["days"]["state"], a["days"]["value"]) == ("ok", 31) and said in a["days"]["note"] and "เบี้ยขยัน" in a["days"]["note"]
     assert (a["trip"]["state"], a["trip"]["value"]) == ("ok", 10900)
     assert (b["days"]["value"], b["ot"]["state"], b["ot"]["value"]) == (30, "ok", 48)
-    assert c["days"]["state"] == "miss" and "เกิน 31 วัน" in c["days"]["note"] and c["ot"]["state"] == "carry"       # unsure + impossible
+    # 32 in a 31-day period: how HQ pays a day off worked (10/2026: KK043 31 of 30) -- said; amber only because the row was unsure
+    assert c["days"]["state"] == "carry" and "มากกว่า 31 วันของงวด" in c["days"]["note"] and c["ot"]["state"] == "carry"
     assert d["trip"]["state"] == "carry" and "ตารางเที่ยว 9,175" in d["trip"]["note"]                               # the trip table disagrees
     wr = pw.work_records([_work_file(rows)])
     assert set(wr) == {"SB-KK001", "SB-KK013", "SB-KK030", "SB-KK022"}                                              # a row with no code is nobody's
@@ -1643,7 +1660,8 @@ def test_the_mid_month_copy_and_blank_rows_say_nothing():
     mid = {**_work_file([("SB-KK013", "", "", "", "", False)], status="booked", name="[KK] กลางเดือน.pdf"), "half": "mid"}
     blank = _work_file([("SB-KK013", "", "", "", "", False)], name="[KK] อื่น.pdf")
     end = _work_file([("SB-KK013", "30", "48", "", "", False)], name="[KK] สิ้นเดือน.pdf", uploaded="2026-11-28T11:00:00")
-    assert pw.work_records([mid, blank]) == {}
+    got = pw.work_records([mid, blank])                     # the blank row only names him (his cells say so), with nothing in it
+    assert list(got) == ["SB-KK013"] and got["SB-KK013"]["blank"] and (got["SB-KK013"]["days"], got["SB-KK013"]["ot"]) == (None, None)
     wr = pw.work_records([mid, end, blank])
     assert (wr["SB-KK013"]["days"], wr["SB-KK013"]["ot"], wr["SB-KK013"]["clash"]) == (30, 48, "")
 
@@ -1860,9 +1878,9 @@ def test_without_the_decisions_the_scans_stay_a_stand_in():
     assert one(out, "F1")["cells"]["days"] == {"state": "carry", "value": 23, "text": "23 วัน",
                                                "note": "มีสแกน 23 วัน ยังไม่ได้สรุปเป็นวันทำงาน · โหลดเวลาทำงานไม่สำเร็จ"}
     assert (file(out, "attendance_review")["state"], file(out, "attendance_review")["summary"]) == ("bad", "โหลดไม่สำเร็จ")
-    # แก่งคอย keeps its own source (the work record): its scans are not read as working days here
+    # แก่งคอย keeps its own source (the work record): its scans are never read as working days (owner, 29 Nov 2026)
     s = src(employees=[emp("K1", branch="แก่งคอย")], rules=[rule("K1")], rates=[rate("K1")], punches=scans_of("K1"), attendance_reviews=[])
-    assert one(pw.build(s, MONTH, TODAY), "K1")["cells"]["days"]["note"] == "มีสแกน 31 วัน ยังไม่ได้สรุปเป็นวันทำงาน"
+    assert one(pw.build(s, MONTH, TODAY), "K1")["cells"]["days"]["note"].startswith("ยังไม่มีบันทึกการทำงานแก่งคอยของงวดนี้")
 
 
 def helper_src(reviews, helper_rule=None, **kw):
@@ -1982,7 +2000,7 @@ def test_page_rows_read_the_deduction_columns_as_written():
     assert pw.page_rows(page(9, []) | {"advance_rows": [adv_row("", name="นาย ก SB-FR003")]})[0]["code"] == "SB-FR003"     # the code in the name
 
 
-def test_common_other_and_fault_come_from_the_booked_list():
+def test_common_other_and_fault_come_from_the_booked_list(kk_hold):
     letters = [{"id": 1, "employee_id": "SB-FR002", "doc_date": "2026-11-03", "status": "signed", "penalty": 500},      # the same fine as the paper's
                {"id": 2, "employee_id": "SB-FR005", "doc_date": "2026-11-04", "status": "signed", "penalty": 200}]      # another fine of his
     prevs = [prev("SB-FR001", {"advance": 3000, "common": 400}), prev("SB-FR006", {"advance": 3000, "common": 120}), prev("SB-FR007")]
@@ -2032,7 +2050,7 @@ def test_a_paper_fault_of_another_person_or_amount_is_not_his_letter():
     assert one(out, "SB-FR001")["cells"]["penalty"] == {"state": "ok", "value": 500, "text": "500", "note": "ใบเตือน 03/11/2026 500"}
 
 
-def test_the_deduction_columns_wait_for_booking_and_a_clear_read():
+def test_the_deduction_columns_wait_for_booking_and_a_clear_read(kk_hold):
     # read, not booked: a figure is a stand-in, nothing more is asked of the others
     out = pw.build(advance_src(None, advance_files=[box(deduct_pages(ROWS9, ROWS10))]), MONTH, TODAY)
     c = one(out, "SB-FR001")["cells"]
@@ -2053,7 +2071,7 @@ def test_the_deduction_columns_wait_for_booking_and_a_clear_read():
     assert one(out, "SB-FR008")["cells"]["common"]["state"] == "carry" and "ยังยืนยันไม่ได้ว่าครบ" in one(out, "SB-FR008")["cells"]["common"]["note"]
 
 
-def test_a_list_read_before_the_columns_must_be_read_again():
+def test_a_list_read_before_the_columns_must_be_read_again(kk_hold):
     out = pw.build(advance_src(None, advance_files=[box(deduct_pages(ROWS9), status="booked")]), MONTH, TODAY)        # page 10: an old read
     again = f"ช่าง / ออฟฟิศ / ฝ่ายผลิต: หน้า 10 อ่านก่อนมีช่องส่วนกลาง / ความผิด — ต้องกด “อ่านหน้านี้ใหม่” ในหน้าตรวจเอกสาร ({SRB})"
     assert one(out, "SB-FR008")["cells"]["common"] == {"state": "miss", "value": None, "text": "", "note": f"ยังไม่รู้ยอดส่วนกลางงวดนี้: {again}"}

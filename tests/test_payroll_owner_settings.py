@@ -220,7 +220,7 @@ def test_a_kaeng_khoi_second_rate_keeps_the_reminder_after_the_work_record():
     assert "เจ้าของใส่วันออกรถ 02/11 แต่วันทำงานของคนนี้ไม่ได้มาจากหน้า เวลาทำงาน — ยังแยกไม่ได้" in c["note"]
     # a work record the reader was unsure of stays as it was decided, the reminder added
     s = kk_rider_src()
-    s["advance_files"] = [_work_file([("SB-KK007", "40", "", "", "", False)])]
+    s["advance_files"] = [_work_file([("SB-KK007", "70", "", "", "", False)])]          # more than twice the period: cannot be right
     c = one(pw.build(s, MONTH, TODAY), "SB-KK007")["cells"]["days"]
     assert c["state"] == "miss" and "เกิน 31 วันของงวด" in c["note"] and "ต้องแยกวันออกรถ (344)" in c["note"]
 
@@ -242,8 +242,9 @@ def test_a_wrong_setting_is_refused_with_words(body, words):
 def test_good_settings_are_normalised():
     assert pr.clean({"savings_amount": "500", "savings_cap": "10,000"}, ME) == {"savings_amount": 500.0, "savings_cap": 10000.0}
     assert pr.clean({"savings_amount": "", "savings_cap": None}, ME) == {"savings_amount": None, "savings_cap": None}
-    assert pr.clean({"savings_refund": "paid", "savings_refund_month": MONTH}, ME) == {"savings_refund": "paid", "savings_refund_month": MONTH}
-    assert pr.clean({"savings_refund": None}, ME) == {"savings_refund": None, "savings_refund_month": None}
+    assert pr.clean({"savings_refund": "paid", "savings_refund_month": MONTH}, ME) == {"savings_refund": "paid", "savings_refund_month": MONTH,
+                                                                                       "savings_refund_note": None}
+    assert pr.clean({"savings_refund": None}, ME) == {"savings_refund": None, "savings_refund_month": None, "savings_refund_note": None}
     assert pr.clean({"truck_days": {"month": MONTH, "clear": True}}, ME) == {"truck_days": {"month": MONTH, "days": None}}
     # day numbers of the pay period (26/10 - 25/11): 26-31 are October's, 1-25 November's; a range runs across the month
     assert pr.truck_dates("2, 3,4", MONTH) == ["2026-11-02", "2026-11-03", "2026-11-04"]
@@ -361,7 +362,7 @@ def test_the_loader_reads_the_older_columns_before_schema_v98(monkeypatch):
     assert got["rules"] == [{"employee_id": "A", "pay_group": "DAY"}] and "กลุ่มคิดเงิน" not in got["failed"]
     # the newest columns first, then each older set in turn (schema_v99, v96's paid_by, v98) down to the ones that are there
     tried = [x for x in seen if x.startswith("employee_id,pay_group")]
-    assert tried == [pw.SELECTS[k] for k in ("employee_pay_rules", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")]
+    assert tried == [pw.SELECTS[k] for k in ("employee_pay_rules", "employee_pay_rules_v99", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")]
 
 
 def test_the_endpoint_takes_the_tick_from_the_owner_only(db, monkeypatch):

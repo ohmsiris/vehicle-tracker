@@ -1,0 +1,361 @@
+"""คำนวณเงินเดือน, 29 Nov 2026 -- two of the owner's decisions:
+
+* แก่งคอย counts again ("ready to do kk now but can we take the dates and OT from the summary not the timetable"): HOLD_BRANCHES is
+  empty, and the branch's days, OT hours and ค่าเที่ยว come ONLY from the typed work table of the month-end scan (บันทึกการทำงาน), never
+  from its scans, the drivers' trip sheets or the trip tables. The rules checked against HQ's own 10/2026 KK sheets are pinned here
+  with HQ's numbers (เบี้ยขยัน from the table's own word, a % of sales, more days than the period, the leaver's month).
+* ไม่คืน (SB-FR081, 4,000 baht of savings: "ไม่คืน โกงน้ำแข็งบริษัท"): a third answer on a leaver's savings, with its reason required
+  (schema_v102.sql).
+
+Literal rows and fake databases only -- never the live one."""
+import json
+import shutil
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import payroll as pw
+from app import payroll_export as pe
+from app import payroll_money as pm
+from app import payroll_rules as pr
+from app import supabase, users
+from tests.test_payroll import ADVANCE_IN, END, MONTH, START, TODAY, emp, file, one, prev, rate, rule, src
+from tests.test_payroll_export import answer, items, person
+from tests.test_payroll_links import HIM, ME, FakeDb
+from tests.test_payroll_owner_settings import tail
+from tests.test_payroll_page import NODE, run
+
+ROOT = Path(__file__).resolve().parent.parent
+AFTER = date(2026, 11, 29)                       # the period is over: the export may be ready
+
+
+def kk_page(rows, n=7, kind="advance"):
+    return {"n": n, "page_kind": kind, "title": "บันทึกการทำงาน+เบิกกลางเดือน (แก่งคอย)", "lines": [], "employee_codes": [],
+            "work_rows": [{"code": c, "name": nm, "days": d, "ot": o, "trip": t, "note": note, "unsure": u} for c, nm, d, o, t, note, u in rows]}
+
+
+def kk_file(*pages, status="read", name="เอกสาร 340.pdf"):
+    return {"id": "f340", "file_name": name, "kind": "scan", "status": status, "month": MONTH, "branches": ["แก่งคอย"], "uploaded_at": "2026-11-29T08:57:00",
+            "half": "end", "pages": list(pages)}
+
+
+def kk(code, name="คน แก่งคอย", **kw):
+    return emp(code, name, branch="แก่งคอย", **kw)
+
+
+# --------------------------------------------------------------------------------------------- แก่งคอย: the hold is lifted
+def test_no_branch_is_set_aside_any_more_and_kaeng_khoi_takes_its_work_table():
+    assert pw.HOLD_BRANCHES == () and pw.WORK_BRANCHES == ("แก่งคอย",)
+    assert "pct:details->commission_pct" in pw.SELECTS["pay_prev"]                  # the % HQ paid on sales (SB-KK004)
+
+
+def kk_month():
+    """SB-KK001 a driver (ค่าเที่ยว + เบี้ยขยัน), SB-KK013 production (OT), SB-KK047 named on the table with nothing written, SB-KK090 on
+    no table; every one of them with a full month of scans -- which are never their days."""
+    people = [kk("SB-KK001", "สายัณห์ พวนกิ่ง", position="พนักงานขับรถหน้าโรง"), kk("SB-KK013", "อาซู"), kk("SB-KK047", "อาธง"), kk("SB-KK090", "ใหม่"),
+              emp("S1")]
+    rules = [rule("SB-KK001", "KK-DRV", bonus=True), rule("SB-KK013", "KK-PROD", ot_rate=40), rule("SB-KK047", "KK-PROD", ot_rate=40),
+             rule("SB-KK090", "KK-PROD", ot_rate=40), rule("S1")]
+    rates = [rate("SB-KK001", 440), rate("SB-KK013", 325), rate("SB-KK047", 325), rate("SB-KK090", 325), rate("S1")]
+    rows = [("SB-KK001", "นายสายัณต์ พวนกิ่ง", "31", "", "10900", "เบี้ยขยัน", False), ("SB-KK013", "นายอาซู", "30", "48", "", "", False),
+            ("SB-KK047", "นายอาธง", "", "", "", "", False)]
+    sheet = kk_page([("002", "สุบรรณ", "26", "", "11150", "", False), ("SB-KK001", "สายัณห์", "20", "", "999", "", False)], n=9, kind="memo")
+    punches = [{"employee_id": c, "punched_at": f"{(START + timedelta(days=i)).isoformat()}T08:00:00"} for i in range(31)
+               for c in ("SB-KK001", "SB-KK013", "SB-KK047", "SB-KK090")]
+    return src(employees=people, rules=rules, rates=rates, punches=punches, advance_files=[kk_file(kk_page(rows), sheet)],
+               pay_prev=[prev("S1"), prev("SB-KK001"), prev("SB-KK013", parts={"ot": 2760})])
+
+
+def test_days_ot_and_trip_money_come_from_the_summary_only():
+    out = pw.build(kk_month(), MONTH, TODAY)
+    a, b = one(out, "SB-KK001"), one(out, "SB-KK013")
+    assert (a["cells"]["days"]["state"], a["cells"]["days"]["value"]) == ("ok", 31) and "เอกสาร 340 หน้า 7" in a["cells"]["days"]["note"]
+    assert (a["cells"]["trip"]["value"], b["cells"]["ot"]["value"], b["cells"]["days"]["value"]) == (10900, 48, 30)
+    # the trip sheet (ใบลงเวลา, read as a memo page) says 20 days and 999: never used, and never a clash
+    assert pw.work_records([kk_file(kk_page([]), kk_page([("SB-KK001", "x", "20", "", "999", "", False)], n=9, kind="memo"))]) == {}
+    assert a["cells"]["days"]["note"].count("ไม่ตรง") == 0
+    # the money, HQ's way: 31 x 440 + 10,900 + เบี้ยขยัน as the table writes it; OT 48 h x 40
+    m = a["money"]["items"]
+    assert (m["wage"]["value"], m["trip"]["value"], m["bonus"]["value"]) == (13640, 10900, 1000) and m["trip"]["src"] == "บันทึกการทำงาน"
+    assert b["money"]["items"]["ot"]["value"] == 1920 and b["money"]["items"]["ot"]["how"] == "48 ชม. × 40"
+    # not the attendance page: no link to it for its days
+    assert all(r.get("to") != "attendance" for r in a["go"]["days"]) and {"to": "check", "file": "f340", "n": 7, "say": "บันทึกการทำงาน"} in a["go"]["days"]
+
+
+def test_someone_the_table_does_not_give_is_red_with_why():
+    out = pw.build(kk_month(), MONTH, TODAY)
+    blank, gone = one(out, "SB-KK047")["cells"], one(out, "SB-KK090")["cells"]
+    assert blank["days"] == {"state": "miss", "value": None, "text": "",
+                             "note": "มีชื่อในบันทึกการทำงาน (เอกสาร 340 หน้า 7) แต่ไม่ได้เขียนวันทำงาน / OT / ค่าเที่ยว — ดูกระดาษ"}
+    assert blank["ot"]["state"] == "miss" and blank["ot"]["note"] == blank["days"]["note"]
+    assert gone["days"]["state"] == "miss" and gone["days"]["note"] == "ไม่มีชื่อในบันทึกการทำงาน (เอกสาร 340 หน้า 7) — วันทำงาน / OT / ค่าเที่ยว แก่งคอยมาจากบันทึกนี้เท่านั้น"
+    # the file line says the table, who is missing, and that the scans are no source
+    f = file(out, "kk_work")
+    assert f["state"] == "bad" and f["summary"].startswith("เอกสาร 340 หน้า 7: 2 จาก 4 คน") and "SB-KK047 อาธง" in f["summary"]
+    assert file(out, "scan_kk")["state"] == "info" and "ไม่ใช้คิดเงิน" in file(out, "scan_kk")["summary"]
+    # an unsure row is amber, never red and never green
+    s = kk_month()
+    s["advance_files"] = [kk_file(kk_page([("SB-KK013", "อาซู", "30", "48", "", "", True)]))]
+    c = one(pw.build(s, MONTH, TODAY), "SB-KK013")["cells"]
+    assert (c["days"]["state"], c["ot"]["state"]) == ("carry", "carry") and "อ่านไม่ชัด ดูกระดาษ" in c["days"]["note"]
+    # an empty row on one file never beats a filled one on another
+    other = {**kk_file(kk_page([("SB-KK047", "อาธง", "7", "", "", "", False)]), status="booked"), "id": "f2", "file_name": "อีก.pdf"}
+    wr = pw.work_records([kk_file(kk_page([("SB-KK047", "อาธง", "", "", "", "", False)])), other])
+    assert (wr["SB-KK047"]["days"], wr["SB-KK047"]["blank"], wr["SB-KK047"]["clash"]) == (7, False, "")
+
+
+def test_kaeng_khoi_counts_in_the_forms_and_blocks_the_export_until_final():
+    out = pw.build(kk_month(), MONTH, AFTER)
+    assert out["summary"]["hold"] == 0 and not any(p["hold"] for p in out["people"])
+    # the drivers' form takes its drivers, the workers' form the rest (payroll_money.form_of)
+    assert one(out, "SB-KK001")["money"]["form"] == "drv" and one(out, "SB-KK013")["money"]["form"] == "fac"
+    assert out["forms"]["drv"]["totals"]["people"] == 1 and out["forms"]["fac"]["totals"]["people"] == 4
+    undone = {u.get("code"): u for u in out["export"]["fac"]["undone"] if u["kind"] == "person"}
+    assert undone["SB-KK047"]["state"] == "miss" and "ไม่ได้เขียนวันทำงาน" in undone["SB-KK047"]["why"] and "SB-KK090" in undone
+
+
+def test_more_days_than_the_period_is_how_hq_pays_a_day_off_worked():
+    # HQ 10/2026: 31 days in the 30-day period to SB-KK043, KK051, KK052, KK054; 09/2026: 32 of 31 to KK028, KK065 -- paid as written
+    s = kk_month()
+    s["advance_files"] = [kk_file(kk_page([("SB-KK013", "อาซู", "32", "84", "", "", False)]))]
+    c = one(pw.build(s, MONTH, TODAY), "SB-KK013")
+    assert (c["cells"]["days"]["state"], c["cells"]["days"]["value"]) == ("ok", 32) and "มากกว่า 31 วันของงวด" in c["cells"]["days"]["note"]
+    assert c["money"]["items"]["wage"]["value"] == 32 * 325
+    s["advance_files"] = [kk_file(kk_page([("SB-KK013", "อาซู", "70", "", "", "", False)]))]          # cannot be right
+    assert one(pw.build(s, MONTH, TODAY), "SB-KK013")["cells"]["days"]["state"] == "miss"
+
+
+def test_a_drivers_blank_trip_cell_is_zero_to_check():
+    s = kk_month()
+    s["advance_files"] = [kk_file(kk_page([("SB-KK001", "สายัณห์", "31", "", "", "", False)]))]
+    t = one(pw.build(s, MONTH, TODAY), "SB-KK001")["cells"]["trip"]
+    assert (t["state"], t["value"]) == ("carry", 0) and "ช่องค่าเที่ยวว่าง" in t["note"]
+
+
+@pytest.mark.parametrize("note, days, value, state", [
+    ("เบี้ยขยัน", "27", 1000, "ok"),             # SB-KK057 11/2026: 27 days and the table says เบี้ยขยัน (HQ 10/2026 paid KK057 at 23 days)
+    ("เบี้ยขยัน ไม่ได้", "31", 0, "ok"),          # the trip sheets' own words
+    ("", "31", 1000, "carry"),                   # a full month with no word: the days rule, to check
+    ("", "29", 0, "ok"),                         # HQ 10/2026: KK001, 29 of 30 days, no bonus
+    ("-", "24", 0, "ok"),
+])
+def test_bonus_follows_the_tables_own_word(note, days, value, state):
+    s = kk_month()
+    s["advance_files"] = [kk_file(kk_page([("SB-KK001", "สายัณห์", days, "", "10900", note, False)]))]
+    b = one(pw.build(s, MONTH, TODAY), "SB-KK001")["money"]["items"]["bonus"]
+    assert (b["value"], b["state"]) == (value, state)
+    assert pw.work_bonus(None) is None and pw.work_bonus({"note": "เบี้ยขยัน", "unsure": True})["state"] == "carry"
+
+
+def test_a_kaeng_khoi_route_driver_is_paid_his_percent_of_sales():
+    # SB-KK004 (HQ 10/2026): 157,130 x 2% = 3,142.6 -> 3,143, half up; his rule has no % yet: HQ's sheet stands in, amber
+    cells = {"sales": pw.cell("ok", 157130, "157,130")}
+    got = pm.commission_item("KK-DRV", {"commission_pct": None}, cells, 2.0)
+    assert (got["value"], got["state"], got["how"]) == (3143, "carry", "157,130 × 2%") and "ตั้ง % ในกติกาของคนนี้" in got["why"]
+    assert (pm.commission_item("KK-DRV", {"commission_pct": 2}, cells)["value"], pm.commission_item("KK-DRV", {"commission_pct": 2}, cells)["state"]) == (3143, "ok")
+    assert pm.commission_item("KK-DRV", {"commission_pct": None}, cells)["state"] == "miss"              # neither: not final
+    assert pm.commission_item("KK-DRV", {}, {"sales": pw.NA}, 2.0)["state"] == "na"
+
+
+def test_the_month_he_leaves_takes_no_savings():
+    # HQ's sheets: every leaver who had สะสม the month before had none taken in the last month (FR081, FR095, FR111, KK065, KK066, PD046)
+    s = src(employees=[emp("A"), emp("L1", status="resigned", end_date="2026-11-20")], rules=[rule("A"), rule("L1")], rates=[rate("A"), rate("L1")],
+            pay_prev=[prev("A", {"savings": 500}), prev("L1", {"savings": 500})])
+    out = pw.build(s, MONTH, TODAY)
+    assert one(out, "L1")["cells"]["savings"] == {"state": "ok", "value": 0, "text": "0", "note": pw.LEAVER_SAVINGS}
+    assert one(out, "A")["cells"]["savings"]["value"] == 500
+
+
+# --------------------------------------------------------------------------------------------- ไม่คืน
+WITHHELD = {"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_on": "2026-11-29", "savings_refund_note": "โกงน้ำแข็งบริษัท"}
+
+
+def forfeit_src(**tick):
+    """SB-FR081 left on 09/09/2026 with 4,000 saved (HQ 09/2026)."""
+    return src(employees=[emp("A"), emp("SB-FR081", "พลอยวรินทร์ ทดสอบ", status="resigned", end_date="2026-09-09")],
+               rules=[rule("A"), rule("SB-FR081", **tick)], rates=[rate("A")], pay_prev=[prev("A")], pay_tail=[tail("SB-FR081", 4000, month="2026-09")])
+
+
+def test_refund_decision_knows_withheld():
+    d = pw.refund_decision(WITHHELD, MONTH)
+    assert d == {"kind": "withheld", "month": MONTH, "on": date(2026, 11, 29), "late": False, "note": "โกงน้ำแข็งบริษัท"} and not pw.settled(d)
+    later = pw.refund_decision(WITHHELD, "2026-12")
+    assert later["kind"] == "withheld" and later["late"] and pw.settled(later)
+    assert pw.refund_decision(WITHHELD, "2026-10") is None
+    assert pw.withheld_words(d) == "ไม่คืน — โกงน้ำแข็งบริษัท" and pw.REFUND_KINDS == ("pay", "paid", "withheld")
+
+
+def test_withheld_savings_settle_the_leaver_and_the_reason_is_said():
+    before = pw.build(forfeit_src(), MONTH, AFTER)
+    assert one(before, "SB-FR081")["money"]["state"] == "miss" and any(u.get("code") == "SB-FR081" for u in before["export"]["fac"]["undone"])
+    out = pw.build(forfeit_src(**WITHHELD), MONTH, AFTER)
+    p = one(out, "SB-FR081")
+    assert p["cells"]["refund"] == {"state": "ok", "value": 0, "text": "0",
+                                    "note": "ไม่คืน — โกงน้ำแข็งบริษัท (เจ้าของ 29/11/2026) · สะสม 4,000 บาท ตามใบ HQ 09/2026 ไม่คืน อยู่กับบริษัท"}
+    assert p["status"]["detail"] == "ไม่คืน — โกงน้ำแข็งบริษัท (สะสม 4,000 บาท อยู่กับบริษัท)"
+    assert p["refund_by"]["kind"] == "withheld" and p["refund_by"]["note"] == "โกงน้ำแข็งบริษัท" and p["rule"]["savings_refund_note"] == "โกงน้ำแข็งบริษัท"
+    m = p["money"]
+    assert (m["state"], m["income"]["value"], m["deductions"]["value"], m["net"]["value"]) == ("ok", 0, 0, 0)
+    assert (m["save_bf"]["value"], m["save_cf"]["value"], m["save_cf"]["state"], m["save_cf"]["note"]) == (4000, 0, "ok", "ไม่คืน — โกงน้ำแข็งบริษัท")
+    assert m["items"]["refund"]["how"] == "ไม่คืน — โกงน้ำแข็งบริษัท"
+    assert not any(u.get("code") == "SB-FR081" for u in out["export"]["fac"]["undone"])
+    # the next month: settled like someone paid back -- not listed
+    nxt = pw.build(forfeit_src(**WITHHELD), "2026-12", date(2026, 12, 29))
+    assert [x["code"] for x in nxt["people"]] == ["A"]
+
+
+def test_withheld_in_the_month_he_leaves_takes_no_savings_either():
+    s = src(employees=[emp("A"), emp("L1", status="resigned", end_date="2026-11-20")], rules=[rule("A"), rule("L1", **WITHHELD)],
+            rates=[rate("A"), rate("L1")], pay_prev=[prev("A"), prev("L1", {"savings": 500})], pay_tail=[tail("L1", 3000)])
+    m = one(pw.build(s, MONTH, TODAY), "L1")["money"]
+    assert (m["items"]["refund"]["value"], m["items"]["savings"]["value"], m["save_cf"]["value"]) == (0, 0, 0)
+
+
+def test_a_zero_line_gets_no_slip_and_is_said_on_the_summary():
+    gone = person("g1", "SB-FR081", "DAY", "fac", items(refund=pm.refund_item({"refund": pw.cell("ok", 0, "0")}, pw.refund_decision(WITHHELD, MONTH),
+                                                                                {"value": 4000.0})),
+                  {"days": None}, bf=4000.0, status="left_before")
+    paid = person("w1", "SB-FR001", "DAY", "fac", items(wage=9000), {"days": 30, "rate": 300})
+    assert gone["money"]["save_cf"]["note"] == "ไม่คืน — โกงน้ำแข็งบริษัท" and pe.zero_line(gone) and not pe.zero_line(paid)
+    wb, s = pe.build(answer([paid, gone]), "fac")
+    assert [p["code"] for p in pe.slip_people(s)] == ["SB-FR001"]
+    S = wb["สรุป"]
+    text = [str(S.cell(x, y).value or "") for x in range(1, S.max_row + 1) for y in (1, 2)]
+    assert "ไม่ออกสลิป 1 คน (ยอด 0)" in text and any("ไม่คืน — โกงน้ำแข็งบริษัท" in x for x in text)
+
+
+# --------------------------------------------------------------------------------------------- the rule form
+def test_withheld_needs_its_reason():
+    assert pr.clean({"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "  โกง   น้ำแข็ง "}, ME) == {
+        "savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "โกง น้ำแข็ง"}
+    for bad in (None, "", "   "):
+        with pytest.raises(pr.RuleError, match="ต้องใส่เหตุผล"):
+            pr.clean({"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": bad}, ME)
+    with pytest.raises(pr.RuleError, match="เหตุผลต้องเป็นข้อความ"):
+        pr.clean({"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": 5}, ME)
+    with pytest.raises(pr.RuleError, match="ไม่คืน"):
+        pr.clean({"savings_refund_note": "x"}, ME)                              # a reason alone is no decision
+    assert len(pr.clean({"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "ก" * 500}, ME)["savings_refund_note"]) == 200
+    # the other answers clear it
+    assert pr.clean({"savings_refund": "pay", "savings_refund_month": MONTH, "savings_refund_note": "x"}, ME)["savings_refund_note"] is None
+
+
+@pytest.fixture
+def db(monkeypatch):
+    fake = FakeDb(rules=[{"employee_id": ME, "pay_group": "DAY", "sso": 750, "bonus": False}])
+    for name in ("select", "update", "insert"):
+        monkeypatch.setattr(supabase, name, getattr(fake, name))
+    monkeypatch.setattr(pw, "forget", lambda: None)
+    return fake
+
+
+def test_withheld_saves_with_its_reason_and_can_be_changed_back(db):
+    got = pr.save(ME, {"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "โกงน้ำแข็งบริษัท"}, TODAY)
+    values = db.writes[-1][3]
+    assert (values["savings_refund"], values["savings_refund_note"], values["savings_refund_on"]) == ("withheld", "โกงน้ำแข็งบริษัท", "2026-11-26")
+    assert got["savings_refund_note"] == "โกงน้ำแข็งบริษัท"
+    pr.save(ME, {"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "โกงน้ำแข็งบริษัท"}, TODAY)
+    assert len(db.writes) == 1                                                  # the same again: nothing written
+    pr.save(ME, {"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "โกงน้ำแข็ง 2 ครั้ง"}, date(2026, 11, 30))
+    assert db.writes[-1][3]["savings_refund_note"] == "โกงน้ำแข็ง 2 ครั้ง" and "savings_refund_on" not in db.writes[-1][3]        # the day stays
+    pr.save(ME, {"savings_refund": None}, TODAY)                                # changed back: owed again, the reason gone
+    assert {k: db.rules[ME][k] for k in ("savings_refund", "savings_refund_month", "savings_refund_note")} == dict.fromkeys(
+        ("savings_refund", "savings_refund_month", "savings_refund_note"))
+
+
+def test_a_leaver_with_no_rule_can_be_withheld(db):
+    db.staff[HIM] = {"status": "resigned", "end_date": "2026-09-09"}
+    pr.save(HIM, {"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "โกงน้ำแข็งบริษัท"}, TODAY)
+    (kind_, _t, rows), = db.writes
+    assert kind_ == "insert" and rows[0]["pay_group"] == "DAY" and rows[0]["savings_refund_note"] == "โกงน้ำแข็งบริษัท"
+
+
+def test_before_schema_v102_withheld_waits_and_the_others_still_save(monkeypatch):
+    class Old(FakeDb):
+        def select(self, table, params=None):
+            if table == "employee_pay_rules" and "savings_refund_note" in params["select"]:
+                raise supabase.SupabaseError('select failed: HTTP 400 {"code":"42703"}')
+            return super().select(table, params)
+    fake = Old(rules=[{"employee_id": ME, "pay_group": "DAY"}])
+    for name in ("select", "update", "insert"):
+        monkeypatch.setattr(supabase, name, getattr(fake, name))
+    monkeypatch.setattr(pw, "forget", lambda: None)
+    with pytest.raises(pr.RuleError, match="schema_v102.sql"):
+        pr.save(ME, {"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "x"}, TODAY)
+    assert fake.writes == []
+    pr.save(ME, {"savings_refund": "paid", "savings_refund_month": MONTH}, TODAY)
+    assert fake.writes[-1][3]["savings_refund"] == "paid" and "savings_refund_note" not in fake.writes[-1][3]
+    pr.save(ME, {"savings_refund": None}, TODAY)
+    assert "savings_refund_note" not in fake.writes[-1][3]
+
+
+def test_a_check_that_refuses_withheld_says_to_run_v102(monkeypatch):
+    class Checked(FakeDb):
+        def update(self, table, match, values):
+            if values.get("savings_refund") == "withheld":
+                raise supabase.SupabaseError('update failed: HTTP 400 {"code":"23514","message":"violates check constraint"}')
+            return super().update(table, match, values)
+    fake = Checked(rules=[{"employee_id": ME, "pay_group": "DAY"}])
+    for name in ("select", "update", "insert"):
+        monkeypatch.setattr(supabase, name, getattr(fake, name))
+    monkeypatch.setattr(pw, "forget", lambda: None)
+    with pytest.raises(pr.RuleError, match="schema_v102.sql"):
+        pr.save(ME, {"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "x"}, TODAY)
+
+
+def test_the_loader_falls_back_before_schema_v102(monkeypatch):
+    seen = []
+
+    def select_all(table, params=None, page=1000):
+        seen.append(params["select"])
+        if table == "employee_pay_rules" and "savings_refund_note" in params["select"]:
+            raise supabase.SupabaseError('select failed: HTTP 400 {"code":"42703"}')
+        return [{"employee_id": "A", "pay_group": "DAY"}] if table == "employee_pay_rules" else []
+    monkeypatch.setattr(supabase, "select_all", select_all)
+    got = pw._read(MONTH)
+    assert got["rules"] == [{"employee_id": "A", "pay_group": "DAY"}] and "กลุ่มคิดเงิน" not in got["failed"]
+    assert pw.SELECTS["employee_pay_rules_v99"] in seen and "bank" not in pw.SELECTS["employee_pay_rules"]
+
+
+def test_the_endpoint_takes_withheld_from_the_owner_only(db, monkeypatch):
+    from app import main
+    object.__setattr__(main.settings, "app_token", "secret")
+    monkeypatch.setattr(main.supabase, "configured", lambda: True)
+    monkeypatch.setattr(users, "session_user", lambda t: {"id": 1, "name": "ก", "username": "a1", "menus": ["payroll"]} if t == "u_pay" else None)
+    monkeypatch.setattr(users, "is_owner_user", lambda u: False)
+    c = TestClient(main.app)
+    body = {"savings_refund": "withheld", "savings_refund_month": MONTH, "savings_refund_note": "โกงน้ำแข็งบริษัท"}
+    assert c.patch(f"/api/payroll/rules/{ME}", json=body, headers={"X-App-Token": "u_pay"}).status_code == 403 and db.writes == []
+    no_why = c.patch(f"/api/payroll/rules/{ME}", json={**body, "savings_refund_note": ""}, headers={"X-App-Token": "secret"})
+    assert no_why.status_code == 400 and "ต้องใส่เหตุผล" in no_why.text and db.writes == []
+    ok = c.patch(f"/api/payroll/rules/{ME}", json=body, headers={"X-App-Token": "secret"})
+    assert ok.status_code == 200 and ok.json()["savings_refund"] == "withheld" and ok.json()["savings_refund_note"] == "โกงน้ำแข็งบริษัท"
+
+
+def test_schema_v102_is_idempotent_and_keeps_rls():
+    sql = (ROOT / "schema_v102.sql").read_text(encoding="utf-8")
+    assert "add column if not exists savings_refund_note text" in sql
+    assert "check (savings_refund in ('pay', 'paid', 'withheld'))" in sql
+    assert sql.count("drop constraint if exists") == 3 and "pg_constraint" in sql
+    assert "enable row level security" in sql and "revoke all on public.employee_pay_rules from anon, authenticated" in sql
+
+
+# --------------------------------------------------------------------------------------------- the page (Node)
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_page_sends_withheld_with_its_reason_and_says_it(tmp_path):
+    got = run("""[
+      pwRefundBody("withheld", "2026-11", "  โกง  น้ำแข็ง "), pwRefundBody("withheld", "2026-11", " "), pwRefundBody("withheld", "2026-11", null),
+      pwRefundBody("pay", "2026-11", "x"), pwRefundBody(null, "2026-11"),
+      pwRefundSaid({ kind: "withheld", note: "โกงน้ำแข็งบริษัท" }), pwRefundSaid({ kind: "pay" }), pwRefundSaid({ kind: "paid", late: true, month: "2026-10" }),
+      pwRefundSaid(null), pwRefundSaid({ kind: "x" }),
+      pwSaveSay({ items: { refund: { state: "ok", value: 0 } }, save_bf: { value: 4000 }, save_cf: { value: 0, state: "ok", note: "ไม่คืน — โกง" } }),
+    ]""", {}, tmp_path)
+    assert got[:5] == [{"savings_refund": "withheld", "savings_refund_month": "2026-11", "savings_refund_note": "โกง น้ำแข็ง"}, None, None,
+                       {"savings_refund": "pay", "savings_refund_month": "2026-11"}, {"savings_refund": None}]
+    assert got[5:10] == ["ไม่คืน — โกงน้ำแข็งบริษัท", "คืนในงวดนี้", "คืนแล้ว (งวด ต.ค. 2026)", "", ""]
+    assert got[10].startswith("ยกมา 4,000") and got[10].endswith("ไม่คืน — โกง (เงินสะสมอยู่กับบริษัท)")
+    js = (ROOT / "static" / "payroll.js").read_text(encoding="utf-8")
+    for needle in ('btn("ไม่คืน", "withheld")', 'name: "savings_refund_note"', "PW_REFUND_WHY", "คืนสะสม: ${pwRefundSaid("):
+        assert needle in js, needle

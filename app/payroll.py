@@ -75,9 +75,15 @@ MAX_ROWS = 80                                     # lines listed under one kind 
 FOLD = 6                                          # this many people with the very same line become one line ("107 คน")
 LOOK_BACK = 5                                     # HQ sheets this many months back can stand in for the deductions
 BRANCHES = ["สระบุรี", "แก่งคอย"]
-# owner, 27 Nov 2026: แก่งคอย is on hold for now (he will fill its OT in himself later). Its people stay on the list with "hold": true and
-# their cells as they are, but they are in no count, their own files are only information and no decision is asked about them.
-HOLD_BRANCHES = ("แก่งคอย",)
+# A branch set aside: its people stay on the list with "hold": true and their cells as they are, but they are in no count, no total, no
+# export, their own files are only information and no decision is asked about them. แก่งคอย was set aside on 27 Nov 2026 (the owner would
+# fill its OT in himself later); the owner lifted it on 29 Nov 2026 ("ready to do kk now but can we take the dates and OT from the summary
+# not the timetable"): its days, OT and ค่าเที่ยว come from its month-end work table only (WORK_BRANCHES). The mechanism stays for later.
+HOLD_BRANCHES: tuple = ()
+# the branches whose days, OT hours and ค่าเที่ยว come ONLY from the typed work table of the month-end scan (บันทึกการทำงาน, work_records)
+# -- never from the fingerprint timetable (even when its scans are in), the drivers' trip sheets (ใบลงเวลา) or the trip tables, which
+# are only compared (owner, 29 Nov 2026)
+WORK_BRANCHES = ("แก่งคอย",)
 ROUTE_GROUPS = ("DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E")          # สระบุรี route drivers: days and sales come from ยอดขายรายวัน
 NET_OF_FUEL_GROUPS = ("DRV-A", "DRV-B", "DRV-C")                      # commission on sales AFTER the truck's fuel (owner, 27 Nov 2026)
 FUEL_GROUPS = NET_OF_FUEL_GROUPS + ("DRV-D",)                         # whose truck's fuel the calculation needs (ทวาย: off his ซอง)
@@ -108,9 +114,13 @@ RULES_GENERAL = [
     "พนักงานผลิตที่ออกรถด้วย (2 อัตรา): วันออกรถอย่างเดียวจ่ายอัตราที่สอง วันทำงานในโรงงานจ่ายอัตราปกติ"
     " · วันออกรถอย่างเดียว = วันที่คนขับที่เขาออกรถด้วยขับรถสายเอง และเขาทำงานไม่ครบกะ (ออกรถแล้วกลับมาทำงานต่อจนครบกะ = วันทำงานในโรงงาน)",
     "OT สระบุรี จ่ายเป็นเงินสดทุกวันจากเงินสดย่อย ไม่รวมในเงินเดือน",
+    # owner, 29 Nov 2026: "take the dates and OT from the summary not the timetable" (WORK_BRANCHES)
+    "แก่งคอย: วันทำงาน ชม. OT และค่าเที่ยว ตามบันทึกการทำงานในเอกสารสิ้นเดือนเท่านั้น (ไม่ใช้สแกนนิ้ว / ใบลงเวลา) · OT ชม. × อัตรา OT"
+    " · เบี้ยขยัน พขร. แก่งคอย ตามที่เขียนในบันทึก",
     "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย",
     "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง",
     "คืนสะสม: เจ้าของกด คืนในงวดนี้ = จ่ายยอดสะสมยกมาทั้งหมดในงวดนี้ และงวดนั้นไม่หักสะสม (สะสมยกไป 0)"
+    " · ไม่คืน (ต้องใส่เหตุผล) = ไม่จ่าย สะสมยกไป 0 เงินสะสมอยู่กับบริษัท · เดือนที่ลาออก ไม่หักสะสม (ตามใบ HQ)"
     " · สะสมยกมา = สะสมยกไปของงวดที่ส่งออกแล้วล่าสุด ถ้ายังไม่มี ใช้ยอดในใบ HQ ล่าสุด · ค้างยกมา / ค้างยกไป ตามตารางเงินกู้",
     # owner, 28 Nov 2026 (count_attendance)
     "วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ครบกะ / อนุมัติ / เพิ่มเอง = 1 วัน · ครึ่งวัน = 0.5 · ไม่จ่าย = 0 · ค่าแรงเต็ม + หักเงิน = 1 วัน"
@@ -166,7 +176,7 @@ KINDS = [
     ("other", "อุปกรณ์ / อื่นๆ", "อื่นๆ", "ช่องอุปกรณ์ / อื่นๆ ในใบเบิกกลางเดือน (กล่องรับไฟล์ อ่านรายคน)", "#accounts-in", "ลงข้อมูล / แนบไฟล์",
      "ที่เขียนในเอกสารสิ้นเดือน: ยังไม่มีที่ลงในระบบ"),
     ("sso", "ปกส.", "ปกส.", "รายชื่อประกันสังคม (สปส.1-10)", None, None, "ตามรายชื่อ สปส.1-10 ที่เจ้าของส่งมา · คนที่ไม่มีในรายชื่อ ใช้ยอดจากใบ HQ ล่าสุดแทน (รอเจ้าของตรวจ)"),
-    ("refund", "คืนเงินสะสม", "คืนสะสม", "ยอดสะสมยกไปในใบ HQ ล่าสุด ของคนที่ลาออก · เจ้าของกด คืนในงวดนี้ / คืนแล้ว", None, None, ""),
+    ("refund", "คืนเงินสะสม", "คืนสะสม", "ยอดสะสมยกไปในใบ HQ ล่าสุด ของคนที่ลาออก · เจ้าของกด คืนในงวดนี้ / คืนแล้ว / ไม่คืน (ใส่เหตุผล)", None, None, ""),
 ]
 KEYS = [k[0] for k in KINDS]
 TITLES = {k[0]: k[1] for k in KINDS}
@@ -203,16 +213,21 @@ SELECTS = {
     # truck-only dates of someone with a second rate who rides with no one driver
     # paid_by (bank / cash, schema_v96 by migration 28 Nov 2026) and bonus_off (งดเบี้ยขยัน per pay month, schema_v99, owner 29 Nov 2026):
     # the money of the page. The account number itself (bank_account) is NEVER read here: only the owner's export may read it.
+    # savings_refund_note (schema_v102, owner 29 Nov 2026): why a leaver's savings are not paid back (savings_refund 'withheld', ไม่คืน)
     "employee_pay_rules": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
-                          "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off",
-    # the same before schema_v99.sql (no bonus_off), before paid_by, and before schema_v98.sql: the page keeps working on what is there
+                          "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off,savings_refund_note",
+    # the same before schema_v102.sql (no savings_refund_note), before schema_v99.sql (no bonus_off), before paid_by, and before
+    # schema_v98.sql: the page keeps working on what is there
+    "employee_pay_rules_v99": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
+                              "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off",
     "employee_pay_rules_v96": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
                               "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by",
     "employee_pay_rules_v98": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
                               "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days",
     "employee_pay_rules_v94": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source",
     "employee_rates": "id,employee_id,daily_rate,effective_from,kind,review,review_note",
-    "pay_prev": "month,code,employee_id,parts,deductions,refund,flags,sales:details->sales,savings_balance:details->savings_balance,"
+    # pct: the % HQ paid on sales (แก่งคอย's SB-KK004: 2% of 157,130 = 3,143 in 10/2026), the stand-in for a rule that has none
+    "pay_prev": "month,code,employee_id,parts,deductions,refund,flags,sales:details->sales,pct:details->commission_pct,savings_balance:details->savings_balance,"
                 "loan_before:details->loan_before,loan_after:details->loan_after",
     # ส่งออกแล้ว (schema_v99.sql's tables, owner 29 Nov 2026): which forms of which months were exported, and those figures' lines
     # (สะสมยกไป carries over)
@@ -419,17 +434,36 @@ def savings_owed(rows: list[dict]) -> Optional[dict]:
             "last": rows[0].get("month"), "said": said}
 
 
+REFUND_KINDS = ("pay", "paid", "withheld")       # คืนในงวดนี้ / คืนแล้ว / ไม่คืน (employee_pay_rules.savings_refund)
+
+
 def refund_decision(rule: Optional[dict], month: str) -> Optional[dict]:
     """The owner's tick on a leaver's savings (owner, 29 Nov 2026: "cant tick คืนสะสม"), as it stands for the pay month `month`:
-    {kind: pay | paid, month, on, late} or None. pay = paid back in the payroll of savings_refund_month; once that month is behind, it
-    WAS paid then (kind paid, late). paid = paid back outside payroll. A decision made for a later month says nothing of an earlier one
-    (he was still owed then). on = the day the owner ticked it."""
+    {kind: pay | paid | withheld, month, on, late, note} or None. pay = paid back in the payroll of savings_refund_month; once that month
+    is behind, it WAS paid then (kind paid, late). paid = paid back outside payroll. withheld = NOT paid back (owner, 29 Nov 2026, on
+    SB-FR081: "ไม่คืน โกงน้ำแข็งบริษัท"): the money stays with the company, note = the owner's reason (savings_refund_note, schema_v102);
+    once its month is behind (late) he is settled like someone paid back. A decision made for a later month says nothing of an
+    earlier one (he was still owed then). on = the day the owner ticked it."""
     rule = rule or {}
     kind, made = rule.get("savings_refund"), str(rule.get("savings_refund_month") or "")
-    if kind not in ("pay", "paid") or (made and month < made):
+    if kind not in REFUND_KINDS or (made and month < made):
         return None
-    late = kind == "pay" and bool(made) and made < month
-    return {"kind": "paid" if late else kind, "month": made or month, "on": _d(rule.get("savings_refund_on")), "late": late}
+    late = kind in ("pay", "withheld") and bool(made) and made < month
+    out = {"kind": "paid" if late and kind == "pay" else kind, "month": made or month, "on": _d(rule.get("savings_refund_on")), "late": late}
+    if kind == "withheld":
+        out["note"] = _norm(rule.get("savings_refund_note"))
+    return out
+
+
+def settled(decision: Optional[dict]) -> bool:
+    """A leaver who owes nothing any more and is not listed (roster): paid back (now or in an earlier payroll), or not paid back in an
+    earlier month (ไม่คืน: in its own month he stays listed, with the decision and its reason, to be changed back)."""
+    return bool(decision and (decision["kind"] == "paid" or (decision["kind"] == "withheld" and decision["late"])))
+
+
+def withheld_words(decision: dict) -> str:
+    """ "ไม่คืน — โกงน้ำแข็งบริษัท" """
+    return "ไม่คืน" + (f" — {decision['note']}" if decision.get("note") else "")
 
 
 def roster(employees: list[dict], start: date, end: date, owed: Optional[dict] = None, settled: Optional[set] = None) -> tuple[list[dict], int]:
@@ -1104,11 +1138,17 @@ def advance_lists(files: Optional[list[dict]], signed: bool = False) -> list[dic
     return out
 
 
+WORK_PAGES = ("advance",)                         # the page kinds a work table is on: the summary (บันทึกการทำงาน+เบิกกลางเดือน)
+
+
 def work_records(files: Optional[list[dict]]) -> dict[str, dict]:
     """แก่งคอย's work record (บันทึกการทำงาน, the end-of-month copy of the mid-month list with วัน / OT / ค่าเที่ยว filled in): owner,
     28 Nov 2026 -- the source of แก่งคอย's days, OT and ค่าเที่ยว. From the drop box's read pages (work_rows, app/inbox_ai.py), booked files
-    first, the newest first. -> {code: {days, ot, trip, note, unsure, file, short, page, clash}}; clash = another file of the month
-    says other numbers for the same person. A row without a staff code is not anyone's. Pure."""
+    first, the newest first. -> {code: {days, ot, trip, note, unsure, file, short, page, clash, blank}}; clash = another file of the month
+    says other numbers for the same person. A row without a staff code is not anyone's. Only the summary table counts (owner, 29 Nov
+    2026: "take the dates and OT from the summary"): a page the reader called something else -- a driver's trip sheet (ใบลงเวลา, read as
+    a memo), a cover -- is never a work row, even when it has one. blank = his row is on the table with nothing written in it (SB-KK047,
+    11/2026): he is named, and his cells say so; another file's filled row wins over it. Pure."""
     ranked = sorted(files or [], key=lambda f: str(f.get("uploaded_at") or ""), reverse=True)
     ranked.sort(key=lambda f: f.get("status") != "booked")
     out: dict = {}
@@ -1119,6 +1159,8 @@ def work_records(files: Optional[list[dict]]) -> dict[str, dict]:
         pages = f.get("pages") if f.get("pages") is not None else preview.get("ai_pages")
         mine: dict = {}                                       # this file's rows
         for pg in sorted((x for x in pages or [] if isinstance(x, dict)), key=lambda x: _f(x.get("n"))):
+            if pg.get("page_kind") is not None and pg.get("page_kind") not in WORK_PAGES:
+                continue                                      # a trip sheet / cover: not the summary
             for w in pg.get("work_rows") or []:
                 if not isinstance(w, dict):
                     continue
@@ -1126,16 +1168,24 @@ def work_records(files: Optional[list[dict]]) -> dict[str, dict]:
                 row = {"code": code, "name": _norm(w.get("name")), "days": _amount(w.get("days")), "ot": _amount(w.get("ot")),
                        "trip": _amount(w.get("trip")), "note": _norm(w.get("note")), "unsure": bool(w.get("unsure")),
                        "file": _norm(f.get("file_name")), "short": short_name(f.get("file_name")), "file_id": f.get("id"), "page": pg.get("n"), "clash": ""}
-                if not code or (row["days"], row["ot"], row["trip"]) == (None, None, None):
-                    continue                                  # nobody's, or nothing written for him
+                row["blank"] = (row["days"], row["ot"], row["trip"]) == (None, None, None)
+                if not code:
+                    continue                                  # nobody's
                 if code in mine:                              # the same code twice in one file: a misread code -- not trusted
+                    if row["blank"]:
+                        continue
+                    if mine[code]["blank"]:
+                        mine[code] = row
+                        continue
                     mine[code]["clash"] = f"รหัสนี้มี 2 บรรทัดในไฟล์เดียวกัน (หน้า {mine[code]['page']} และ {row['page']}: {row['name']})"
                     continue
                 mine[code] = row
         for code, row in mine.items():
             had = out.get(code)
-            if had is None:
+            if had is None or (had["blank"] and not row["blank"]):
                 out[code] = row
+            elif row["blank"]:
+                continue                                      # an empty row says nothing against a filled one
             elif (had["days"], had["ot"], had["trip"]) != (row["days"], row["ot"], row["trip"]) and not had["clash"]:
                 wrote = f"{num(row['days'])} วัน" if row["days"] is not None else "ต่างกัน"
                 had["clash"] = f"{row['short']} หน้า {row['page']} เขียน {wrote}"
@@ -1942,6 +1992,8 @@ def build_person(p: dict, ctx: dict) -> dict:
                      and period_bounds(str(r["month"]))[0] > ed and _f((r.get("parts") or {}).get("wage")) > 0), None)
         if late:
             status = {**status, "detail": f"HQ จ่ายค่าแรงงวด {my(late['month'])} หลังวันสุดท้ายในระบบ ({dmy(ed)}) — ตรวจวันลาออกในหน้าพนักงาน"}
+        elif decided and decided["kind"] == "withheld":       # the row says the decision and its reason (owner, 29 Nov 2026)
+            status = {**status, "detail": f"{withheld_words(decided)} (สะสม {money(owed['balance'])} บาท อยู่กับบริษัท)" if owed else withheld_words(decided)}
         return _finish({**base, "status": status, "rate": None, "rate2": None, "formula": "",
                         "go": {"refund": [{"to": "employee", "emp": p["id"], "part": "pay"}]}, "_dated": [], "_spans": [], "_loan_items": [],
                         "_hq": (own, prev) if own else None}, cells)
@@ -1964,6 +2016,7 @@ def build_person(p: dict, ctx: dict) -> dict:
     else:
         cells["rate"], rate, spans = rate_cell(ctx["rates"].get(p["id"], []), first, last, rule)
     rate2 = _f((rule or {}).get("rate2")) or None
+    kk = p.get("branch") in WORK_BRANCHES                    # days, OT and ค่าเที่ยว from the work table only (owner, 29 Nov 2026)
 
     # ---- days, sales, bags
     scans = {d for d in ctx["scans"].get(p["id"], ()) if first <= d <= last}
@@ -2056,6 +2109,8 @@ def build_person(p: dict, ctx: dict) -> dict:
             if through and through < min(last, ctx["upto"]):      # the fingerprint file stops short: days after it are not known yet
                 c = cells["days"]
                 cells["days"] = {**c, "state": "carry" if c["state"] == "ok" else c["state"], "note": f"{c['note']} · ไฟล์สแกนนิ้วมีถึง {dmy(through)} เท่านั้น"}
+        elif kk:                                             # filled from the work table below, never from his scans or a driver's days
+            pass
         elif scans and not helper_waits:
             lost = " · โหลดเวลาทำงานไม่สำเร็จ" if ctx.get("attendance") is None and p.get("branch") == ATT_BRANCH else ""
             cells["days"] = cell("carry", len(scans), f"{len(scans)} วัน", f"มีสแกน {len(scans)} วัน ยังไม่ได้สรุปเป็นวันทำงาน{lost}")
@@ -2081,13 +2136,14 @@ def build_person(p: dict, ctx: dict) -> dict:
         if bags and not until:
             cells["bags"] = cell("miss", note="ยังไม่มีแหล่งข้อมูล")
 
-    # ---- OT hours, trip money (Kaeng Khoi)
-    kk = p.get("branch") == "แก่งคอย"
+    # ---- OT hours, trip money (Kaeng Khoi): asked of whoever HQ paid them last; their figures come from the work table (below)
     if group == "KK-PROD" or (kk and _f(parts.get("ot")) > 0):
-        cells["ot"] = cell("carry", note="มีสแกน ยังไม่ได้สรุป OT") if scans else cell("miss", note="ยังไม่มีชั่วโมง OT (ใบสรุปสิ้นเดือนแก่งคอย)")
+        cells["ot"] = cell("miss", note="ยังไม่มีชั่วโมง OT (ใบสรุปสิ้นเดือนแก่งคอย)")
     if (group == "KK-DRV" or (kk and _f(parts.get("commission")) > 0)) and cells["sales"]["state"] == "na":      # a % of sales is asked as ยอดขาย, never both
         trips = ctx["trips"]
-        if not trips:
+        if kk:
+            cells["trip"] = cell("miss", note="ยังไม่มีค่าเที่ยว (ใบสรุปสิ้นเดือนแก่งคอย)")
+        elif not trips:
             cells["trip"] = cell("miss", note="ยังไม่มีตารางเที่ยวงวดนี้" if trips is not None else "โหลดตารางเที่ยวไม่สำเร็จ")
         else:
             mine = [t for t in trips if (t.get("employee_code") or "").upper() == (p.get("code") or "").upper()]
@@ -2095,12 +2151,19 @@ def build_person(p: dict, ctx: dict) -> dict:
             cells["trip"] = (cell("carry", total, money(total), "ตามตารางเที่ยว (ยังไม่ยืนยัน)") if mine
                              else cell("carry", note="มีตารางเที่ยวงวดนี้ แต่ยังไม่มีของคนนี้"))
 
-    # ---- แก่งคอย: days, OT and ค่าเที่ยว from the branch's work record (owner, 28 Nov 2026)
-    work = ctx.get("work", {}).get((p.get("code") or "").upper()) if p.get("branch") == "แก่งคอย" else None
-    if work:
-        apply_work(cells, work, first, last, ctx, p)
-        if work["days"] is not None:                         # the work record gives a count, no dates
-            dated = None
+    # ---- แก่งคอย: days, OT and ค่าเที่ยว from the branch's work record (owner, 28 Nov 2026) -- and from nothing else (owner, 29 Nov 2026:
+    # "take the dates and OT from the summary not the timetable"): someone the table does not give is red, with why
+    work = ctx.get("work", {}).get((p.get("code") or "").upper()) if kk else None
+    if kk:
+        dated = None                                         # the work record gives a count, no dates
+        if work and not work["blank"]:
+            apply_work(cells, work, first, last, ctx, p)
+        if not work or work["blank"] or work["days"] is None:
+            why = work_missing(work, ctx.get("work") or {})
+            cells["days"] = cell("miss", note=why)
+            for key in ("ot", "trip"):
+                if cells[key]["state"] == "miss" and not (work and not work["blank"] and work.get(key) is not None):
+                    cells[key] = cell("miss", note=why)
 
     # ---- which of his days were truck-only: the dates the owner typed, else not known. After the work record, which rebuilds the
     # days cell: the reminder / the owner's dates are said on the cell that is paid (review, 29 Nov 2026 -- a แก่งคอย person's
@@ -2117,7 +2180,7 @@ def build_person(p: dict, ctx: dict) -> dict:
     # ---- the attendance page's decisions for someone whose days come from another source (a route driver's sales days, แก่งคอย's
     # work record, ...): its fines are still his (below); a ไม่จ่าย / ครึ่งวัน there is not taken off those days -- said, amber
     seen_att = att if att is not None else attendance_days(p, ctx)
-    if att is None and seen_att and cells["days"]["state"] != "na":
+    if att is None and seen_att and cells["days"]["state"] != "na" and not kk:      # แก่งคอย's days never come from that page
         # a route driver whose days after the route came from the page (above): only his route days are from elsewhere
         skipped = [(label, [x["day"] for x in seen_att["days"] if x["kind"] == k and (att_after is None or x["day"] <= att_after)])
                    for k, label in (("unpaid", "ไม่จ่าย"), ("half", "ครึ่งวัน"))]
@@ -2193,6 +2256,10 @@ def build_person(p: dict, ctx: dict) -> dict:
     if pen is not None:
         cells["penalty"] = pen
     status = status_of(p, start, end, rate)
+    if status["key"] == "resigned" and not own and cells["savings"]["state"] != "na":
+        # the month he leaves takes no สะสม: HQ's own sheets, every leaver who had สะสม the month before (SB-FR081 09/2026, FR095, FR111,
+        # KK065, KK066 10/2026, PD046 08/2026 -- 6 of 6)
+        cells["savings"] = cell("ok", 0, "0", LEAVER_SAVINGS)
     if status["key"] == "resigned" and owed and owed["balance"] > 0 and not owed["refunded"]:
         cells["refund"] = refund_cell(owed, short=True, decision=decided)
     # งดเบี้ยขยัน (schema_v99, owner 29 Nov 2026: HQ withheld SB-PD028 and SB-PD049 in 10/2026 although they worked every day): the
@@ -2206,7 +2273,10 @@ def build_person(p: dict, ctx: dict) -> dict:
                     "formula": person_formula(group, rule, spans, (end - start).days + 1, ot=cells["ot"]["state"] != "na"),
                     # for the money (app/payroll_money.py); build() takes them off the answer
                     "_dated": dated, "_spans": spans, "_loan_items": ctx["loans"].get(p["id"], []), "_prev_card": card, "_first": first, "_last": last,
-                    "_hq": (own, prev) if own else None, "_bonus_off": off}, cells)
+                    "_hq": (own, prev) if own else None, "_bonus_off": off,
+                    # แก่งคอย: เบี้ยขยัน as the work table writes it; the % HQ's last sheet paid on sales, for someone whose rule has none
+                    "_work_bonus": work_bonus(work) if kk and work and not work["blank"] else None,
+                    "_hq_pct": _amount((ref or {}).get("pct")) if kk else None}, cells)
 
 
 def bonus_off(rule: Optional[dict], month: str) -> Optional[str]:
@@ -2231,7 +2301,8 @@ def bonus_off(rule: Optional[dict], month: str) -> Optional[str]:
 #   {to: "cash-fuel"} / {to: "accounts-in", say?}  the month's cash fuel / the drop box
 # static/payroll.js pwGoHref turns a ref into the page's hash.
 RULE_FIELDS = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso", "sso_source",
-               "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_on", "truck_days", "bonus_off")
+               "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_on", "truck_days", "bonus_off",
+               "savings_refund_note")
 GO_MAX = 4                                        # links of one kind a cell shows at most
 
 
@@ -2272,7 +2343,7 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
     else:
         if work:
             add("days", *check_refs([work], "บันทึกการทำงาน"))
-        if att_used or ctx["scans"].get(pid):
+        if att_used or (ctx["scans"].get(pid) and p.get("branch") not in WORK_BRANCHES):
             add("days", {"to": "attendance", "emp": pid})
         if rule.get("rides_with"):
             add("days", {"to": "driver-days", "emp": rule["rides_with"], "say": "ของคนขับ"}, rules)
@@ -2327,10 +2398,50 @@ def same_person(paper, full_name, nickname="") -> bool:
     return False
 
 
+def work_files(work: dict) -> str:
+    """ "เอกสาร 340 หน้า 7, 8": the work tables of the month the rows came from (their file and pages)."""
+    by: dict = {}
+    for w in work.values():
+        if w.get("page") is not None:
+            by.setdefault(w.get("short") or "", set()).add(w["page"])
+    return " · ".join(f"{f} หน้า {', '.join(num(n) for n in sorted(ns, key=_f))}".strip() for f, ns in sorted(by.items()))
+
+
+def work_missing(w: Optional[dict], work: dict) -> str:
+    """Why a แก่งคอย person's days are not known: his days come from the work table only (owner, 29 Nov 2026), never from his scans."""
+    if w and not w.get("blank"):
+        return f"ช่องวันทำงานว่างในบันทึกการทำงาน ({w['short']} หน้า {w['page']}) — ดูกระดาษ"
+    if w:
+        return f"มีชื่อในบันทึกการทำงาน ({w['short']} หน้า {w['page']}) แต่ไม่ได้เขียนวันทำงาน / OT / ค่าเที่ยว — ดูกระดาษ"
+    if work:
+        return f"ไม่มีชื่อในบันทึกการทำงาน ({work_files(work)}) — วันทำงาน / OT / ค่าเที่ยว แก่งคอยมาจากบันทึกนี้เท่านั้น"
+    return "ยังไม่มีบันทึกการทำงานแก่งคอยของงวดนี้ (เอกสารสิ้นเดือน ในกล่องรับไฟล์) — วันทำงาน / OT / ค่าเที่ยว มาจากบันทึกนี้เท่านั้น"
+
+
+BONUS_WORD = "เบี้ยขยัน"
+BONUS_NO = ("ไม่ได้", "ไม่มี", "งด")
+
+
+def work_bonus(w: Optional[dict]) -> Optional[dict]:
+    """เบี้ยขยัน as the work table writes it in the person's note column (SB-KK001 11/2026 "เบี้ยขยัน"; a trip sheet's "เบี้ยขยัน ไม่ได้"):
+    {"give": True | False | None, "say", "state"} -- None = the table says nothing (HQ's 10/2026 sheet: KK006 25 of 30 days got it,
+    KK001 29 of 30 did not, so the days alone do not decide it for แก่งคอย). state = carry when the row was read unsure."""
+    if not w:
+        return None
+    note = _norm(w.get("note"))
+    give = None
+    if BONUS_WORD in note:
+        give = not any(x in note for x in BONUS_NO)
+    state = "carry" if w.get("unsure") or w.get("clash") else "ok"
+    return {"give": give, "say": note, "state": state, "where": f"{w.get('short')} หน้า {w.get('page')}"}
+
+
 def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Optional[dict] = None) -> None:
     """The work record's days, OT and ค่าเที่ยว into a แก่งคอย person's cells. ok when read with confidence and it checks out; carry
-    (to be looked at) when the reader was unsure, two files or two rows disagree, the name on the paper is not his, or the trip table
-    could not be compared or says another amount; miss when the days are more than the days he could have worked."""
+    (to be looked at) when the reader was unsure, two files or two rows disagree, the name on the paper is not his, the trip table
+    could not be compared or says another amount, or a driver's ค่าเที่ยว cell is blank; miss when the days cannot be right (below 0,
+    more than twice the period). More days than the period has is how HQ pays แก่งคอย (a day off worked: 31 days in the 30-day 10/2026 to
+    SB-KK043, KK051, KK052, KK054; 32 in the 31-day 09/2026 to KK028, KK065): said, not a doubt."""
     said = f"ตามบันทึกการทำงาน ({w['short']} หน้า {w['page']})"
     other = bool(p and w.get("name") and not same_person(w["name"], p.get("full_name"), p.get("nickname")))
     doubt = [x for x in ("อ่านไม่ชัด ดูกระดาษ" if w["unsure"] else "", f"ไม่ตรง: {w['clash']}" if w["clash"] else "",
@@ -2339,13 +2450,18 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
     can = (last - first).days + 1
     if w["days"] is not None:
         days = w["days"]
-        bad = days > can or days < 0
-        note = " · ".join([said, *([f"เกิน {can} วันของงวด"] if bad else []), *([w["note"]] if w["note"] else []), *doubt])      # the rate2 reminder is added after (build_person)
+        bad = days > 2 * can or days < 0
+        over = not bad and days > can
+        extra = [f"เกิน {can} วันของงวด"] if bad else [f"มากกว่า {can} วันของงวด (ทำงานวันหยุด — HQ จ่ายตามจำนวนวันที่เขียน)"] if over else []
+        note = " · ".join([said, *extra, *([w["note"]] if w["note"] and w["note"] not in ("-", "–") else []), *doubt])      # the rate2 reminder is added after (build_person)
         cells["days"] = cell("miss" if bad else state, days, f"{num(days)} วัน", note)
     if w["ot"] is not None and w["ot"] > 0:
         cells["ot"] = cell(state, w["ot"], f"{num(w['ot'])} ชม.", " · ".join([said, *doubt]))
     elif cells["ot"]["state"] != "na" and w["days"] is not None:      # an OT person with his days filled and the OT cell blank: none
         cells["ot"] = cell(state, 0, "0 ชม.", " · ".join([said, "ช่อง OT ว่าง", *doubt]))
+    if (w["trip"] is None or w["trip"] <= 0) and cells["trip"]["state"] != "na" and w["days"] is not None:
+        # a driver (or someone HQ paid ค่าเที่ยว last) with the cell blank: 0, to be looked at -- a driver never has a month of no trips
+        cells["trip"] = cell("carry", 0, "0", " · ".join([said, "ช่องค่าเที่ยวว่าง — ตรวจกระดาษ", *doubt]))
     if w["trip"] is not None and w["trip"] > 0:
         notes, st = [said, *doubt], state
         trips = ctx.get("trips")
@@ -2362,6 +2478,7 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
 
 
 EARLY = "งวดเพิ่งเริ่ม ยังไม่ถึงวันที่ต้องลง"
+LEAVER_SAVINGS = "เดือนที่ลาออก ไม่หักสะสม (ตามใบ HQ: ทุกคนที่ลาออก ไม่หักสะสมในเดือนสุดท้าย)"
 WAIT_SSO = "รอเจ้าของตรวจ"                          # owner, 27 Nov 2026: "ปกส. I will check and tell you"
 WAIT_ADVANCE = "รอรายชื่อเบิกจากเจ้าของ"            # owner, 27 Nov 2026: "เบิกล่วงหน้า I have to send to you"
 
@@ -2390,6 +2507,8 @@ def refund_cell(owed: dict, short: bool = False, decision: Optional[dict] = None
     where = f"งวด {my(owed['month'])} ที่ส่งออกแล้ว" if owed.get("from") == "closed" else f"ใบ HQ {my(owed['month'])}"
     if decision:
         by = f"เจ้าของ {dmy(decision['on'])}" if decision.get("on") else "เจ้าของ"
+        if decision["kind"] == "withheld":
+            return cell("ok", 0, "0", f"{withheld_words(decision)} ({by}) · สะสม {money(owed['balance'])} บาท ตาม{where} ไม่คืน อยู่กับบริษัท{said}")
         if decision["kind"] == "pay":
             return cell("ok", owed["balance"], money(owed["balance"]), f"คืนในงวดนี้ {money(owed['balance'])} บาท ({by}) · ยอดตาม{where}{said}")
         if decision.get("late"):
@@ -2669,6 +2788,9 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
             f = {**f, "state": "bad" if f["state"] == "bad" else "warn", "link": "#employees", "link_label": "รายชื่อพนักงาน",
                  "summary": f["summary"] + "\nมีรหัสที่ไม่อยู่ในรายชื่อพนักงาน: " + ", ".join(strangers[:6])
                             + (f" และอีก {len(strangers) - 6} รหัส" if len(strangers) > 6 else "") + " — เพิ่มพนักงานก่อน ไม่งั้นไม่ถูกนับ"}
+        if branch in WORK_BRANCHES and f["summary"] != "โหลดไม่สำเร็จ":
+            # its days come from the work table only (owner, 29 Nov 2026): the scans are never waited for
+            f = {**f, "state": "info", "summary": f"{f['summary']} · ไม่ใช้คิดเงิน: วันทำงาน / OT {branch} มาจากบันทึกการทำงาน"}
         out.append(set_aside(f) if held(branch) else f)
     # ---- the owner's decisions on the attendance page: the flagged days of สระบุรี's staff whose days come from it (count_attendance)
     if "attendance_reviews" in src and not held(ATT_BRANCH):
@@ -2737,10 +2859,30 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
         out.append(_file("cash_fuel", "น้ำมันเงินสด", "ok" if len(done) == 2 else "warn" if done else "bad",
                          (words if any(s != "none" for s in states.values()) else f"ยังไม่ได้อัปโหลดทั้ง 2 ช่วง ({label[1]}, {label[2]})") + used,
                          "#cash-fuel", "น้ำมันเงินสด"))
-    # ---- Kaeng Khoi trip tables (no upload of their own yet: someone has to load them)
+    # ---- Kaeng Khoi's work table (บันทึกการทำงาน): its days, OT and ค่าเที่ยว (owner, 29 Nov 2026: from the summary only)
+    for b in WORK_BRANCHES:
+        mine = [p for p in people if p.get("branch") == b and p["status"]["key"] != "left_before"]
+        if not mine:
+            continue
+        lost = [p for p in mine if p["cells"]["days"]["state"] == "miss"]
+        unsure = [p for p in mine if p["cells"]["days"]["state"] == "carry"]
+        title = f"บันทึกการทำงาน {b} (วันทำงาน / OT / ค่าเที่ยว)"
+        if "advance_files" in src and src["advance_files"] is None:
+            f = _file("kk_work", title, "bad", "โหลดไม่สำเร็จ", "#accounts-in", "ลงข้อมูล / แนบไฟล์")
+        elif not ctx["work"]:
+            f = _file("kk_work", title, "bad", "ยังไม่มี — อัปโหลดเอกสารสิ้นเดือนที่มีตารางบันทึกการทำงานในกล่องรับไฟล์" + wait_words, "#accounts-in", "ลงข้อมูล / แนบไฟล์")
+        else:
+            words = [f"{work_files(ctx['work'])}: {len(mine) - len(lost)} จาก {len(mine)} คน"]
+            if lost:
+                words.append(f"ยังไม่มีวันทำงาน {len(lost)} คน: " + ", ".join(_who(p) for p in lost[:6]) + (f" และอีก {len(lost) - 6} คน" if len(lost) > 6 else ""))
+            if unsure:
+                words.append(f"ต้องตรวจกระดาษ {len(unsure)} คน")
+            f = _file("kk_work", title, "bad" if lost else "warn" if unsure else "ok", "\n".join(words), "#accounts-in", "ลงข้อมูล / แนบไฟล์")
+        out.append(set_aside(f) if held(b) else f)
+    # ---- Kaeng Khoi trip tables (no upload of their own yet: someone has to load them) -- only compared with the work table's ค่าเที่ยว
     trips = ctx["trips"]
-    f = _file("kk_trips", "ตารางเที่ยว แก่งคอย", "ok" if trips else "bad",
-              f"{len(trips)} ตาราง" if trips else "ยังไม่มีตารางเที่ยวงวดนี้ — ยังอัปโหลดเองไม่ได้ ต้องแจ้งให้ลงให้" if trips is not None else "โหลดไม่สำเร็จ")
+    f = _file("kk_trips", "ตารางเที่ยว แก่งคอย (ไว้เทียบ)", "ok" if trips else "info" if trips is not None else "bad",
+              f"{len(trips)} ตาราง" if trips else "ยังไม่มีตารางเที่ยวงวดนี้ — ไม่ใช้คิดเงิน (ค่าเที่ยวมาจากบันทึกการทำงาน) ใช้เทียบเท่านั้น" if trips is not None else "โหลดไม่สำเร็จ")
     out.append(set_aside(f) if held("แก่งคอย") else f)
     # ---- loans: "หักแล้ว"
     if src.get("loans") is None or src.get("loan_entries") is None:
@@ -2908,7 +3050,7 @@ def build(src: dict, month: str, today: date) -> dict:
                          "said": "" if state == "ok" else why, "from": "closed"}
     rules = {r["employee_id"]: r for r in src.get("rules") or []}
     refund_by = {pid: d for pid, r in rules.items() if (d := refund_decision(r, month))}       # the owner's ticks on leavers' savings
-    people, hq_paid = roster(employees, start, end, owed, {pid for pid, d in refund_by.items() if d["kind"] == "paid"})
+    people, hq_paid = roster(employees, start, end, owed, {pid for pid, d in refund_by.items() if settled(d)})
 
     rates = None
     if src.get("rates") is not None:
@@ -3181,9 +3323,10 @@ def _read(month: str) -> dict:
     back = add_month(month, -LOOK_BACK)                      # HQ's sheets: the last months whole, everything older only for the savings
 
     def rules_rows() -> list:
-        # the newest columns first; a schema file not run yet (v99: bonus_off, v96: paid_by, v98: the owner's settings) falls back to
+        # the newest columns first; a schema file not run yet (v102: savings_refund_note, v99: bonus_off, v96: paid_by, v98: the owner's
+        # settings) falls back to
         # the columns before it, and what it would carry waits
-        tiers = ("employee_pay_rules", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")
+        tiers = ("employee_pay_rules", "employee_pay_rules_v99", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")
         for i, key in enumerate(tiers):
             try:
                 return supabase.select_all("employee_pay_rules", {"select": SELECTS[key], "order": "employee_id.asc"})

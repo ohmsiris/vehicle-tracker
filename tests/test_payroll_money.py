@@ -454,7 +454,8 @@ def test_the_owners_truck_days_pay_each_date_at_its_rate():
     assert w["state"] == "miss" and w["value"] is None
 
 
-def test_a_held_branch_is_out_of_the_totals_and_the_fingerprint():
+def test_a_held_branch_is_out_of_the_totals_and_the_fingerprint(monkeypatch):
+    monkeypatch.setattr(pw, "HOLD_BRANCHES", ("แก่งคอย",))            # a branch set aside (แก่งคอย until 29 Nov 2026): the mechanism stays
     s = route_src(drove("D1", START, END))
     s["employees"].append(emp("K1", branch="แก่งคอย"))
     s["rules"].append(rule("K1"))
