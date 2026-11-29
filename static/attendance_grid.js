@@ -463,7 +463,10 @@ function atDayPanel(p, date) {
     d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null,
     d.suggest && !d.review ? el("span", { class: "badge warn", text: "ข้อเสนอ: ครึ่งวัน" }) : null);
   const note = d.review && d.review.note ? el("p", { class: "muted small atp-note", text: `หมายเหตุ: ${d.review.note}` }) : null;
-  const decide = d.flag === "ok" ? el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" }) : el("div", { class: "atp-row" }, atControls(p, d));
+  // a day the scans read as ควบกะ can be decided too: อนุมัติ = one day (often the morning scan of the night before, owner 29 Nov 2026)
+  const decide = d.flag === "ok" && !d.double ? el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" })
+    : el("div", {}, d.flag === "ok" ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" }) : null,
+        el("div", { class: "atp-row" }, atControls(p, d)));
   const truck = p.truck ? atTruckControls(p, d) : null;
   return [head, facts, p.truck ? atTruckChip(p, d) : null, note, decide, truck ? el("div", { class: "atp-row" }, truck) : null].filter(Boolean);
 }

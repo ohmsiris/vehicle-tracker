@@ -2304,7 +2304,9 @@ def count_attendance(person: dict, first: date, last: date) -> Optional[dict]:
             open_days.append(day)
             continue
         counts[kind] += 1
-        two = decision == "double" or (decision != "double" and two_shifts(d, expected))
+        # a long day the page reads as ควบกะ counts 2 unless the owner pressed อนุมัติ there, which means ONE day (owner,
+        # 29 Nov 2026, SB-FR009 25/11 08:05 -> 23:01: "not ควบกะ its the morning scan from the day before"); his ควบกะ decision means 2
+        two = decision == "double" or (decision != "approve" and two_shifts(d, expected))
         if decision == "double":                             # the owner's ควบกะ: already 2 (FRACTION), never doubled again
             double += 1
             total += worth

@@ -2164,3 +2164,12 @@ def test_the_owners_kuab_ka_decision_pays_two_days_once():
     got = pw.count_attendance(person, _date(2026, 10, 26), _date(2026, 11, 25))
     assert got["total"] == 3 and got["double"] == 1 and got["counts"]["double"] == 1
     assert pw.att_rules.FRACTION["double"] == 2.0 and "double" in pw.att_rules.DECISIONS
+
+
+def test_an_approved_long_day_is_one_day_not_kuab_ka():
+    """Owner, 29 Nov 2026 (SB-FR009 25/11 08:05 -> 23:01): the morning scan of the night before, not a ควบกะ -- อนุมัติ = 1 day."""
+    from datetime import date as _date
+    day = {"date": "2026-11-25", "flag": "ok", "minutes": 896, "double": True, "shifts": [{"in": "08:05", "out": "23:01", "minutes": 896}]}
+    undecided = pw.count_attendance({"expected": 540, "days": [dict(day, review=None)]}, _date(2026, 10, 26), _date(2026, 11, 25))
+    approved = pw.count_attendance({"expected": 540, "days": [dict(day, review={"decision": "approve"})]}, _date(2026, 10, 26), _date(2026, 11, 25))
+    assert undecided["total"] == 2 and approved["total"] == 1 and approved["double"] == 0
