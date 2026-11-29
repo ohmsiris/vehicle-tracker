@@ -106,13 +106,16 @@ BY_PAGE = "ตัวเลขตามหน้าคิดเงิน"
 # Arial bold as HQ's PDFs show them
 LF = "AngsanaUPC"
 NF = "Arial"
-LIST_MONEY = '#,##0;-#,##0;"-"'                   # whole baht, as HQ's lists
+LIST_MONEY = '#,##0;-#,##0;""'                    # whole baht, as HQ's lists; a net of 0 blank, as HQ's (SB-PD011 in 10/2569)
+LIST_TOTAL = '#,##0;-#,##0;"-"'
 COMPANY = "บจ. สระบุรีวารีเทพ"
 RED = "FF0000"                                    # HQ's remark colour (ไม่ให้เบี้ยขยัน)
 BLUE = "0000FF"                                   # HQ's sign sheet title
 CASH, SIGN = "cash", "sign"
 LIST_WIDTHS = [5.5, 11, 36, 16, 12.5, 30]         # ที่ | scan no. | รายชื่อ | แผนก / ตำแหน่ง | จำนวนเงิน | ลงชื่อ
-LIST_ROW_PT = 20.25                               # about 37 rows an A4 page under the repeated title and header
+LIST_ROW_PT = 20.25                               # รับสด: about 37 rows an A4 page under the repeated title and header (HQ's ~18 pt printed)
+SIGN_ROW_PT = 27                                  # เซ็นรับสลิป: room to sign, as HQ's (~23 pt printed after fit to width, 30 rows a page)
+NOTE_WIDTH = 22                                   # คำนวณ's หมายเหตุ: at most this wide, wrapped (the one-page print is not shrunk for it)
 med = Side(style="medium", color="000000")
 
 
@@ -230,6 +233,16 @@ def remarks(p: dict, paid_on: date) -> list[tuple[str, bool]]:
 def remark_text(rs: list[tuple[str, bool]]) -> str:
     """-ลาออก 20/11/69-ออกคืนสะสม 01/12/69: HQ writes its remarks after the name, each after a "-"."""
     return "".join(f"-{t}" for t, _red in rs)
+
+
+def remark_line(rs: list[tuple[str, bool]]) -> str:
+    """ลาออก 20/11/69 · ออกคืนสะสม 01/12/69: the same remarks on their own (คำนวณ's หมายเหตุ, the slip's หมายเหตุ line)."""
+    return " · ".join(t for t, _red in rs)
+
+
+def remark_red(rs: list[tuple[str, bool]]) -> bool:
+    """Is any of them in HQ's red (ไม่ให้เบี้ยขยัน)?"""
+    return any(red for _t, red in rs)
 
 
 def _font(c, bold=False, size=11, italic=False, color=None) -> None:
@@ -602,7 +615,7 @@ def _paint(c, info: dict, is_input: bool) -> None:
 def _person_texts(p: dict, n: int, form: str, paid_on: Optional[date] = None) -> dict:
     return {"n": n, "code": p.get("code") or "", "name": p.get("name") or "", "pos": p.get("position") or "", "grp": p.get("group") or "",
             "pay": PAY_TEXT.get(p["money"].get("paid_by"), PAY_TEXT[None]),
-            "note": " · ".join(t for t, _red in remarks(p, paid_on)) if paid_on else ""}
+            "note": remark_line(remarks(p, paid_on)) if paid_on else ""}
 
 
 def _write_calc(wb: Workbook, s: Sheet) -> None:
@@ -644,7 +657,9 @@ def _write_calc(wb: Workbook, s: Sheet) -> None:
                 v = texts[c.key]
                 cell = K.cell(r, i, v)
                 vals[c.key] = v
-                _font(cell, bold, color=RED if c.key == "note" and any(red for _t, red in remarks(p, s.paid_on)) else None)
+                _font(cell, bold, color=RED if c.key == "note" and remark_red(remarks(p, s.paid_on)) else None)
+                if c.key == "note":
+                    cell.alignment = Alignment(vertical="center", wrap_text=True)
             elif c.kind == "in":
                 info = infos[c.key]
                 v = info["value"]
@@ -685,6 +700,8 @@ def _write_calc(wb: Workbook, s: Sheet) -> None:
     _pay_summary(K, s, t + 2, last, fit)
     K.freeze_panes = "D4"
     fit.apply(K)
+    note = K.column_dimensions[s.col("note").letter]          # review, 29 Nov 2026: a long remark wraps, the page is not shrunk
+    note.width = min(note.width or NOTE_WIDTH, NOTE_WIDTH)
     K.sheet_view.zoomScale = 90
 
 
@@ -991,8 +1008,8 @@ def _vline(X, r1, r2, c):
 def zero_line(p: dict) -> bool:
     """Nothing paid and nothing taken (รวมรับ, รวมหัก and รับสุทธิ all 0): a leaver whose savings are not paid back (ไม่คืน, owner 29 Nov
     2026) -- on the sheet for the record, but no slip."""
-    m = p["money"]
-    return all((m[k].get("value") is not None and abs(m[k]["value"]) < 0.005) for k in ("income", "deductions", "net"))
+    m = p.get("money") or {}
+    return all(((m.get(k) or {}).get("value") is not None and abs(m[k]["value"]) < 0.005) for k in ("income", "deductions", "net"))
 
 
 def slip_people(s: Sheet) -> list[dict]:
@@ -1018,8 +1035,8 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
         rs = remarks(p, nxt)
         if rs:                                       # HQ's remark on the slip's top line, right (ไม่ให้เบี้ยขยัน red, as HQ's)
             X.merge_cells(start_row=r, start_column=7, end_row=r, end_column=10)
-            c = _slip_put(X, r, 7, "หมายเหตุ: " + " ".join(t for t, _red in rs), h="right")
-            if any(red for _t, red in rs):
+            c = _slip_put(X, r, 7, "หมายเหตุ: " + remark_line(rs), h="right")
+            if remark_red(rs):
                 c.font = Font(name=SF, size=11, bold=True, color=RED)
         _slip_put(X, r + 1, 1, "ประจำเดือน :", 12)
         _slip_put(X, r + 1, 2, month_name, 12)
@@ -1101,7 +1118,7 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
 def paid_people(s_people: list[dict], how: str) -> list[tuple[int, dict]]:
     """[(ที่, person)] of the people of a form paid by `how` (bank / cash): ที่ = his number on the whole form (คำนวณ's ลำดับ), so the
     list has gaps where the others are, as HQ's; someone with nothing paid nor taken (ไม่คืน, zero_line) is on no list."""
-    return [(n, p) for n, p in enumerate(s_people, 1) if p["money"].get("paid_by") == how and not zero_line(p)]
+    return [(n, p) for n, p in enumerate(s_people, 1) if (p.get("money") or {}).get("paid_by") == how and not zero_line(p)]
 
 
 def papers(form: str, people: list[dict]) -> list[tuple[str, str]]:
@@ -1113,6 +1130,15 @@ def papers(form: str, people: list[dict]) -> list[tuple[str, str]]:
     if form == "drv":
         return ([("เซ็นรับสลิป", SIGN)] if bank else []) + ([(cash_tab, CASH)] if cash else [])
     return [(cash_tab, CASH)] + ([("เซ็นรับสลิป", SIGN)] if bank else [])
+
+
+BOOK_TABS = ["สรุป", "วิธีคิด", "คำนวณ", "สลิป"]
+
+
+def tabs(form: str, people: list[dict]) -> list[str]:
+    """Every tab of a form's workbook, in order: v9's four, then HQ's papers (papers) -- what the file name and the pay page's export
+    card say it holds (review, 29 Nov 2026: the drivers' card said รับสด while no driver is paid in cash)."""
+    return BOOK_TABS + [tab for tab, _k in papers(form, people)]
 
 
 def _paper_title(s: Sheet, kind: str) -> str:
@@ -1154,11 +1180,12 @@ def _write_paper(wb: Workbook, s: Sheet, tab: str, kind: str) -> None:
     for n, p in who:
         rs = remarks(p, s.paid_on)
         amount = f"='คำนวณ'!{net}{s.rows[p['id']]}" if p["money"]["net"]["value"] is not None else None
-        rows.append((n, p.get("code") or "", (p.get("name") or "") + remark_text(rs), any(red for _t, red in rs), p.get("position") or "", amount))
+        rows.append((n, p.get("code") or "", (p.get("name") or "") + remark_text(rs), remark_red(rs), p.get("position") or "", amount))
     if kind == CASH:                                          # the petty cash paid back: the payment summary's own cells
         for i, (label, row) in enumerate(s.back, 1):
             rows.append((len(s.people) + i, "", label, False, "", f"='คำนวณ'!G{row}"))
     r = 2
+    tall = SIGN_ROW_PT if kind == SIGN else LIST_ROW_PT
     for n, code, name, red, pos, amount in rows:
         r += 1
         _paper_cell(X, r, 1, n, Font(name=NF, size=10, bold=True), "right")
@@ -1167,12 +1194,12 @@ def _write_paper(wb: Workbook, s: Sheet, tab: str, kind: str) -> None:
         _paper_cell(X, r, 4, pos, Font(name=LF, size=14, bold=True), shrink=True)
         _paper_cell(X, r, 5, amount, Font(name=NF, size=10, bold=True), "right", LIST_MONEY)
         _paper_cell(X, r, 6, None, Font(name=LF, size=16))
-        X.row_dimensions[r].height = LIST_ROW_PT
+        X.row_dimensions[r].height = tall
     last = r
     r += 1
     _paper_cell(X, r, 1, "รวม", Font(name=LF, size=16, bold=True), "center")
     X.merge_cells(start_row=r, start_column=1, end_row=r, end_column=4)
-    _paper_cell(X, r, 5, f"=SUM(E3:E{last})" if last >= 3 else 0, Font(name=NF, size=10, bold=True), "right", LIST_MONEY)
+    _paper_cell(X, r, 5, f"=SUM(E3:E{last})" if last >= 3 else 0, Font(name=NF, size=10, bold=True), "right", LIST_TOTAL)
     X.row_dimensions[r].height = 26
     # HQ's lines: thin inside, medium round the table and under the header
     for rr in range(2, r + 1):
@@ -1184,7 +1211,7 @@ def _write_paper(wb: Workbook, s: Sheet, tab: str, kind: str) -> None:
     unknown = [p for p in s.people if p["money"].get("paid_by") not in ("bank", "cash") and not zero_line(p)]
     notes = []
     if waiting:
-        notes.append(f"รับสุทธิยังไม่ครบ {len(waiting)} คน (จำนวนเงินว่างไว้ ดูแท็บ สรุป): " + ", ".join(p.get("code") or "" for p in waiting))
+        notes.append(f"รับสุทธิยังไม่ครบ {len(waiting)} คน (จำนวนเงินว่างไว้ ไม่อยู่ในยอดรวมใบนี้ ดูแท็บ สรุป): " + ", ".join(p.get("code") or "" for p in waiting))
     if unknown:
         notes.append(f"ยังไม่ระบุว่าจ่ายทางไหน {len(unknown)} คน (ไม่อยู่ในใบนี้): " + ", ".join(p.get("code") or "" for p in unknown))
     for t in notes:
@@ -1283,13 +1310,13 @@ def build(answer: dict, form: str, accounts: Optional[dict] = None, issued: Opti
 
 
 def filename(answer: dict, form: str, issued: Optional[dict] = None) -> str:
-    """เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · คำนวณ · สลิป · เซ็นรับสลิป.xlsx: the exported file and the papers in it (owner,
-    29 Nov 2026: "i need the full package"); a copy of HQ's month says (ตามใบ HQ), a draft (ร่าง)."""
+    """เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป · เซ็นรับสลิป.xlsx: the exported file and every tab in it
+    (tabs; owner, 29 Nov 2026: "i need the full package"); a copy of HQ's month says (ตามใบ HQ), a draft (ร่าง)."""
     f = FORMS[str(form).strip().lower()]
     end = date.fromisoformat(answer["end"])
     x = issued or {}
     tail = " (ตามใบ HQ)" if x.get("hq") else "" if x.get("at") else " (ร่าง)"
-    inside = " · ".join(["สรุป", "คำนวณ", "สลิป"] + [tab.split()[0] for tab, _k in papers(f, people_of(answer, f))])
+    inside = " · ".join(tab.split()[0] for tab in tabs(f, people_of(answer, f)))
     return f"เงินเดือน {pm.FORMS[f]} {end.month:02d}-{end.year + 543} · {inside}{tail}.xlsx"
 
 

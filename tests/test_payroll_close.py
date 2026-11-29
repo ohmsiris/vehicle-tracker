@@ -184,7 +184,7 @@ def test_the_export_records_the_lines_then_the_row_and_gives_the_final_file(db, 
     monkeypatch.setattr(loans, "apply_month", lambda month, note="": done.append((month, note)) or {"recorded": 0})
     fp = status()["fingerprint"]
     body, name, st = pe.export(MONTH, "drivers", fp, "เจ้าของ", AFTER, now=NOW)
-    assert name.startswith("เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · คำนวณ · สลิป") and "(" not in name and body[:2] == b"PK"                  # no "(ร่าง)": the final file
+    assert name.startswith("เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป") and "(" not in name and body[:2] == b"PK"                  # no "(ร่าง)": the final file
     assert done == [(MONTH, "หักเงินเดือน 2026-11 (บันทึกเมื่อส่งออก)")]
     # the new lines first, then this form's lines of people no longer on it, the row last (review, 29 Nov 2026: a failure halfway
     # never leaves the record before it short of lines)

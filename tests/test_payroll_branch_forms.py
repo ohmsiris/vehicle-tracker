@@ -182,12 +182,12 @@ def test_hqs_copy_says_withheld_without_the_owners_reason():
 
 def test_the_file_names_follow_the_three_forms():
     issued = {"at": "2026-11-30T03:05:00+00:00", "by": "เจ้าของ"}
-    assert pe.filename(answer([]), "kk", issued) == "เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด.xlsx"
-    assert pe.filename(answer([]), "kk") == "เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด (ร่าง).xlsx"
-    assert pe.filename(answer([]), "kk", {"hq": True}) == "เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด (ตามใบ HQ).xlsx"
-    assert pe.filename(answer([]), "drivers", issued) == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · คำนวณ · สลิป.xlsx"
-    assert pe.filename(answer([]), "workers", issued) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569 · สรุป · คำนวณ · สลิป · รับสด.xlsx"
-    assert pe.filename(answer(kk_people()), "kk", issued) == "เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด · เซ็นรับสลิป.xlsx"
+    assert pe.filename(answer([]), "kk", issued) == "เงินเดือน แก่งคอย 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป · รับสด.xlsx"
+    assert pe.filename(answer([]), "kk") == "เงินเดือน แก่งคอย 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป · รับสด (ร่าง).xlsx"
+    assert pe.filename(answer([]), "kk", {"hq": True}) == "เงินเดือน แก่งคอย 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป · รับสด (ตามใบ HQ).xlsx"
+    assert pe.filename(answer([]), "drivers", issued) == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป.xlsx"
+    assert pe.filename(answer([]), "workers", issued) == "เงินเดือน ช่าง+ออฟฟิศ+ฝ่ายผลิต สระบุรี 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป · รับสด.xlsx"
+    assert pe.filename(answer(kk_people()), "kk", issued) == "เงินเดือน แก่งคอย 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป · รับสด · เซ็นรับสลิป.xlsx"
     with pytest.raises(pw.PayrollError, match=r"drivers, workers หรือ kk"):
         pe.build(answer([]), "everyone")
 
@@ -354,7 +354,7 @@ def test_the_kk_download_is_recorded_under_kk_and_named_for_the_branch(monkeypat
         r = c.post("/api/payroll/export", json={"month": MONTH, "form": "kk", "fingerprint": ready["kk"]["fingerprint"]}, headers={"X-App-Token": "secret"})
         assert r.status_code == 200 and asked == [(MONTH, "kk")]
         from urllib.parse import quote
-        assert quote("เงินเดือน แก่งคอย 11-2569 · สรุป · คำนวณ · สลิป · รับสด · เซ็นรับสลิป.xlsx") in r.headers["content-disposition"]
+        assert quote("เงินเดือน แก่งคอย 11-2569 · สรุป · วิธีคิด · คำนวณ · สลิป · รับสด · เซ็นรับสลิป.xlsx") in r.headers["content-disposition"]
         wb = load_workbook(io.BytesIO(r.content))
         assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "รับสด แก่งคอย", "เซ็นรับสลิป"] and wb["สลิป"]["H4"].value == ACCOUNT
         assert not any(ACCOUNT in str(c.value) for t in ("รับสด แก่งคอย", "เซ็นรับสลิป") for row in wb[t].iter_rows() for c in row)

@@ -97,7 +97,7 @@ def test_the_workers_cash_list_is_hqs():
     assert any("SB-FR076" in x and "ยังไม่ครบ" in x for x in below) and any("SB-FR081" in x and "ยังไม่ระบุ" in x for x in below)
     assert X.print_area == f"'รับสด'!$A$1:$F${t}"
     # the money format: whole baht with thousands, as HQ's
-    assert X.cell(3, 5).number_format == pe.LIST_MONEY and X.cell(t, 5).number_format == pe.LIST_MONEY
+    assert X.cell(3, 5).number_format == pe.LIST_MONEY and X.cell(t, 5).number_format == pe.LIST_TOTAL
 
 
 def test_the_papers_print_like_hqs():
@@ -204,3 +204,69 @@ def test_an_empty_form_has_only_the_lists_it_needs():
     one = [person("b1", "SB-FR001", "DAY", "fac", items(wage=1000), {"days": 1.0, "truck": None, "rate": 1000.0, "rate2": None},
                   parts=[part(1, 1000, "2026-10-26", "2026-10-26")])]
     assert pe.papers("fac", one) == [("รับสด", "cash"), ("เซ็นรับสลิป", "sign")]
+
+
+# --------------------------------------------------------------------------------------------- review fixes (29 Nov 2026)
+def test_a_driver_with_a_net_of_0_keeps_his_row_with_a_blank_amount():
+    """HQ's sign sheet keeps SB-PD011 (10/2569: income 6,026, deductions 6,026) with an empty amount: his row stays, the formula stays
+    (an edit on คำนวณ flows), 0 shows blank -- the total's 0 still says "-"."""
+    zero = person("z1", "SB-PD077", "DRV-F", "drv", items(wage=6026, advance=6026), {"days": 15, "rate": 400}, position="พนักงานขับรถสาย")
+    assert not pe.zero_line(zero) and zero["money"]["net"]["value"] == 0
+    wb, s = wb_and_sheet([zero], "drv")
+    X = wb["เซ็นรับสลิป"]
+    rows = table(X)
+    assert [(r[0], r[1]) for r in rows] == [(1, "SB-PD077")] and rows[0][4] == f"='คำนวณ'!{s.col('net').letter}{s.rows['z1']}"
+    assert X["E3"].number_format.split(";")[2] == '""' and pe.LIST_TOTAL.split(";")[2] == '"-"'
+    assert X.cell(total_row(X), 5).number_format == pe.LIST_TOTAL
+
+
+def test_the_sign_sheet_has_room_to_sign():
+    wb, _s = wb_and_sheet(workers(), "fac")
+    sign, cash = wb["เซ็นรับสลิป"], wb["รับสด"]
+    assert sign.row_dimensions[3].height == pe.SIGN_ROW_PT == 27 and cash.row_dimensions[3].height == pe.LIST_ROW_PT
+    assert pe.SIGN_ROW_PT > pe.LIST_ROW_PT
+
+
+def test_a_long_remark_wraps_instead_of_shrinking_the_calc_print():
+    from tests.test_payroll_branch_forms import kk_people
+    people = kk_people()
+    resigned(people[1], "15/11/2026")
+    people[1]["money"]["items"]["refund"] = pm.item("ok", pm.dec(3000))
+    wb, s = wb_and_sheet(people, "kk")
+    K = wb["คำนวณ"]
+    note = s.col("note").letter
+    assert K.column_dimensions[note].width <= pe.NOTE_WIDTH
+    c = K[f"{note}{s.rows['k1']}"]
+    assert c.value == "ลาออก 15/11/69 · ออกคืนสะสม 01/12/69" and c.alignment.wrap_text
+
+
+def test_one_remark_line_on_calc_and_slip():
+    rs = [("ลาออก 20/11/69", False), ("ออกคืนสะสม 01/12/69", False), ("ไม่ให้เบี้ยขยัน", True)]
+    assert pe.remark_line(rs) == "ลาออก 20/11/69 · ออกคืนสะสม 01/12/69 · ไม่ให้เบี้ยขยัน" and pe.remark_red(rs)
+    assert pe.remark_line([]) == "" and not pe.remark_red(rs[:2])
+    people = drivers()
+    no_bonus(resigned(people[0]))
+    people[0]["money"]["items"]["refund"] = pm.item("ok", pm.dec(2500))
+    wb, s = wb_and_sheet(people, "drv")
+    S, K = wb["สลิป"], wb["คำนวณ"]
+    want = pe.remark_line(pe.remarks(s.people[1], s.paid_on))
+    assert S.cell(1 + pe.SLIP, 7).value == f"หมายเหตุ: {want}"
+    assert K[f"{s.col('note').letter}{s.rows['d1']}"].value == want
+
+
+def test_the_file_name_and_the_export_card_say_the_real_tabs():
+    from app import payroll as pw
+    assert pe.tabs("drv", drivers()) == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "เซ็นรับสลิป"]          # no driver paid in cash: no รับสด
+    assert pe.tabs("fac", workers()) == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "รับสด", "เซ็นรับสลิป"]
+    assert pe.tabs("kk", []) == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป", "รับสด แก่งคอย"]
+    for people, form in ((drivers(), "drv"), (workers(), "fac"), ([], "kk")):
+        wb, _s = wb_and_sheet(people, form)
+        assert wb.sheetnames == pe.tabs(form, people)
+        assert pe.filename(answer(people), form).endswith(" · ".join(t.split()[0] for t in pe.tabs(form, people)) + " (ร่าง).xlsx")
+    # the pay page's export status carries them (the card prints them; payroll.js pwExportTabs)
+    st = pw.export_status("2026-11", date(2026, 11, 29), "drv", drivers(), [], 0, set(), [])
+    assert st["tabs"] == pe.tabs("drv", [p for p in drivers() if not p.get("hold")])
+    hq = pw.export_status("2026-10", date(2026, 11, 29), "drv", [], [], 37, {"2026-10"}, [])
+    assert hq["hq"] and hq["tabs"] == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป"]
+    js = open("static/payroll.js", encoding="utf-8").read()
+    assert "pwExportTabs(d.export[f])" in js and "`ในไฟล์: ${inside}`" in js

@@ -4171,7 +4171,8 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
     """May the owner download this form of the month as the final file (owner, 29 Nov 2026: "i think it should wait til everything is
     ready? but like i think ปิดงวด sounds like i wont be able to fix anything. I think an export button with status telling me to clear
     undone items first would be more appropriate??")? Pure; the page shows it and POST /api/payroll/export checks the very same answer.
-    {form, label, hq, ok, fingerprint, undone: [...], n, exported, changed, button, say[, need]}.
+    {form, label, hq, ok, fingerprint, tabs, undone: [...], n, exported, changed, button, say[, need]}; tabs = the workbook's tabs
+    (payroll_export.tabs: HQ's papers only for the ways someone of the form is paid).
     undone, in the order to clear them: the month's own blockers -- the period has not ended, a source could not be read, the month
     before is neither exported (this form) nor HQ's (its สะสมยกไป is this month's สะสมยกมา: a stand-in until then) -- then every person
     of the form counted (แก่งคอย, set aside, is in no list, no total and no export) whose figures are not final: รับสุทธิติดลบ, not
@@ -4190,7 +4191,9 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
     every = [p for p in rows if p.get("money") and p["money"]["form"] == form]
     mine = [p for p in every if not p.get("hold")]
     fp = pm.fingerprint(mine)
-    base = {"form": form, "label": label, "fingerprint": fp, "people": len(mine)}
+    from app import payroll_export as px                      # (late: payroll_export reads this module)
+    # every tab the download holds (review, 29 Nov 2026: the card listed รับสด for drivers none of whom is paid in cash)
+    base = {"form": form, "label": label, "fingerprint": fp, "people": len(mine), "tabs": px.tabs(form, mine)}
     if hq_done and (not every or any(p["money"].get("source") == "hq" for p in every)):
         notes = pm.undone_people([p for p in mine if p["money"].get("source") != "hq"])
         say = f"งวด {my(month)} HQ คิดเงินเดือนแล้ว — ไฟล์เป็นสำเนาตามใบ HQ (ไม่บันทึกการส่งออก)"

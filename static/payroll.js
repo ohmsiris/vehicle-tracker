@@ -604,8 +604,10 @@ function pwPeriodNote(d) {
 // under it names each one (a person: a jump to his row, unfolded; the month before: a link to it). One part a form: สระบุรี's two, then
 // แก่งคอย's one (its own workbook, one sheet for everyone there).
 // what one download holds (owner, 29 Nov 2026: "i need the full package"): the v9 tabs, then HQ's own papers (รับสด: the cash pay list,
-// เซ็นรับสลิป: the slip sign sheet -- each only when someone of the form is paid that way; app/payroll_export.py papers)
+// เซ็นรับสลิป: the slip sign sheet -- each only when someone of the form is paid that way). The server's export status says the
+// form's own tabs (tabs: app/payroll_export.py tabs, as the file name); an older answer without them reads the whole set.
 const PW_EXPORT_TABS = "สรุป · วิธีคิด · คำนวณ · สลิป · รับสด · เซ็นรับสลิป";
+const pwExportTabs = (st) => (Array.isArray(st && st.tabs) && st.tabs.length ? st.tabs.join(" · ") : PW_EXPORT_TABS);
 
 function pwExportCard(d) {
   const owner = pwCanEdit();
@@ -613,6 +615,7 @@ function pwExportCard(d) {
   if (!month || !d.forms || !d.export) return null;
   const parts = PW_FORMS.filter((f) => d.forms[f] && d.export[f]).map((f) => {
     const v = pwExportView(d.export[f]);
+    const inside = pwExportTabs(d.export[f]);
     const item = (r) => el("li", {}, pwMark(r.tone), el("span", {}, r.id
       ? el("button", { class: "pw-inline pw-exp-who", type: "button", text: r.who || "ดูคนนี้", title: "ไปที่แถวของคนนี้", onclick: () => pwJumpTo(r.id) })
       : r.month ? el("a", { class: "pw-link", href: `#payroll/${r.month}`, text: `งวด ${pwMonthShort(r.month)}` }) : null,
@@ -631,9 +634,9 @@ function pwExportCard(d) {
         v.say ? el("span", { class: "small pw-sub", text: ` · ${v.say}` }) : null),
       owner ? el("button", { class: `btn small${v.enabled ? " primary" : ""}`, type: "button", text: pw_.exporting === f ? "กำลังเตรียมไฟล์…" : v.button,
         disabled: !on, "data-pw-exp": f, "data-ok": v.enabled ? "1" : "0", "data-text": v.button,
-        title: v.enabled ? `ชุดเต็มตามแบบ HQ (${d.forms[f].label || f}): ${PW_EXPORT_TABS} · กดแล้วบันทึกว่าส่งออก` : null,
+        title: v.enabled ? `ชุดเต็มตามแบบ HQ (${d.forms[f].label || f}): ${inside} · กดแล้วบันทึกว่าส่งออก` : null,
         onclick: v.enabled ? (e) => pwDownload(f, e.currentTarget) : null }) : v.enabled ? null : el("p", { class: "muted small", text: v.button }),
-      owner ? el("p", { class: "muted small pw-exp-tabs", text: `ในไฟล์: ${PW_EXPORT_TABS}` }) : null,
+      owner ? el("p", { class: "muted small pw-exp-tabs", text: `ในไฟล์: ${inside}` }) : null,
       list, rest, notes);
   });
   return parts.length ? el("div", { class: "pw-export" }, ...parts) : null;
