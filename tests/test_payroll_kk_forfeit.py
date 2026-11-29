@@ -36,6 +36,13 @@ def kk_page(rows, n=7, kind="advance"):
             "work_rows": [{"code": c, "name": nm, "days": d, "ot": o, "trip": t, "note": note, "unsure": u} for c, nm, d, o, t, note, u in rows]}
 
 
+def trip_page(n, code, name, days, trip, bonus="", ot="", note="", unsure=False):
+    """A driver's own trip sheet (ใบลงเวลา) as the reader reads it since 29 Nov 2026: page_kind trip_sheet, one row."""
+    return {"n": n, "page_kind": "trip_sheet", "title": "ใบลงเวลา – พนักงานขับรถ", "lines": [], "employee_codes": [code] if code else [],
+            "person": f"{name} ({code})" if code else name, "written_total": None,
+            "work_rows": [{"code": code, "name": name, "days": days, "ot": ot, "trip": trip, "note": note, "bonus": bonus, "unsure": unsure}]}
+
+
 def kk_file(*pages, status="read", name="เอกสาร 340.pdf"):
     return {"id": "f340", "file_name": name, "kind": "scan", "status": status, "month": MONTH, "branches": ["แก่งคอย"], "uploaded_at": "2026-11-29T08:57:00",
             "half": "end", "pages": list(pages)}
@@ -61,27 +68,31 @@ def kk_month():
     rates = [rate("SB-KK001", 440), rate("SB-KK013", 325), rate("SB-KK047", 325), rate("SB-KK090", 325), rate("S1")]
     rows = [("SB-KK001", "นายสายัณต์ พวนกิ่ง", "31", "", "10900", "เบี้ยขยัน", False), ("SB-KK013", "นายอาซู", "30", "48", "", "", False),
             ("SB-KK047", "นายอาธง", "", "", "", "", False)]
-    sheet = kk_page([("002", "สุบรรณ", "26", "", "11150", "", False), ("SB-KK001", "สายัณห์", "20", "", "999", "", False)], n=9, kind="memo")
+    sheet = trip_page(9, "001", "สายัณห์", "31", "10900", bonus="yes")                 # his own trip sheet: the same numbers
     punches = [{"employee_id": c, "punched_at": f"{(START + timedelta(days=i)).isoformat()}T08:00:00"} for i in range(31)
                for c in ("SB-KK001", "SB-KK013", "SB-KK047", "SB-KK090")]
     return src(employees=people, rules=rules, rates=rates, punches=punches, advance_files=[kk_file(kk_page(rows), sheet)],
                pay_prev=[prev("S1"), prev("SB-KK001"), prev("SB-KK013", parts={"ot": 2760})])
 
 
-def test_days_ot_and_trip_money_come_from_the_summary_only():
+def test_days_ot_and_trip_money_come_from_the_month_end_papers_only():
     out = pw.build(kk_month(), MONTH, TODAY)
     a, b = one(out, "SB-KK001"), one(out, "SB-KK013")
-    assert (a["cells"]["days"]["state"], a["cells"]["days"]["value"]) == ("ok", 31) and "เอกสาร 340 หน้า 7" in a["cells"]["days"]["note"]
+    # the driver: his trip sheet (page 9), the summary (page 7) agreeing with it -- green, both said
+    assert (a["cells"]["days"]["state"], a["cells"]["days"]["value"]) == ("ok", 31)
+    assert a["cells"]["days"]["note"].startswith("ตามใบลงเวลา (เอกสาร 340 หน้า 9) · ตรงกับบันทึกการทำงาน (เอกสาร 340 หน้า 7)")
     assert (a["cells"]["trip"]["value"], b["cells"]["ot"]["value"], b["cells"]["days"]["value"]) == (10900, 48, 30)
-    # the trip sheet (ใบลงเวลา, read as a memo page) says 20 days and 999: never used, and never a clash
-    assert pw.work_records([kk_file(kk_page([]), kk_page([("SB-KK001", "x", "20", "", "999", "", False)], n=9, kind="memo"))]) == {}
+    assert "ตามบันทึกการทำงาน (เอกสาร 340 หน้า 7)" in b["cells"]["days"]["note"]            # not a driver: the summary
+    # the summary reader never takes a trip sheet's row (and so never a "2 rows in one file" clash with it)
+    assert set(pw.work_records([kk_file(kk_page([]), trip_page(9, "SB-KK001", "x", "20", "999"))])) == set()
     assert a["cells"]["days"]["note"].count("ไม่ตรง") == 0
     # the money, HQ's way: 31 x 440 + 10,900 + เบี้ยขยัน as the table writes it; OT 48 h x 40
     m = a["money"]["items"]
     assert (m["wage"]["value"], m["trip"]["value"], m["bonus"]["value"]) == (13640, 10900, 1000) and m["trip"]["src"] == "บันทึกการทำงาน"
     assert b["money"]["items"]["ot"]["value"] == 1920 and b["money"]["items"]["ot"]["how"] == "48 ชม. × 40"
     # not the attendance page: no link to it for its days
-    assert all(r.get("to") != "attendance" for r in a["go"]["days"]) and {"to": "check", "file": "f340", "n": 7, "say": "บันทึกการทำงาน"} in a["go"]["days"]
+    assert all(r.get("to") != "attendance" for r in a["go"]["days"])
+    assert a["go"]["days"] == [{"to": "check", "file": "f340", "n": 9, "say": "ใบลงเวลา"}, {"to": "check", "file": "f340", "n": 7, "say": "บันทึกการทำงาน"}]
 
 
 def test_someone_the_table_does_not_give_is_red_with_why():
@@ -93,7 +104,7 @@ def test_someone_the_table_does_not_give_is_red_with_why():
     assert gone["days"]["state"] == "miss" and gone["days"]["note"] == "ไม่มีชื่อในบันทึกการทำงาน (เอกสาร 340 หน้า 7) — วันทำงาน / OT / ค่าเที่ยว แก่งคอยมาจากบันทึกนี้เท่านั้น"
     # the file line says the table, who is missing, and that the scans are no source
     f = file(out, "kk_work")
-    assert f["state"] == "bad" and f["summary"].startswith("เอกสาร 340 หน้า 7: 2 จาก 4 คน") and "SB-KK047 อาธง" in f["summary"]
+    assert f["state"] == "bad" and f["summary"].startswith("เอกสาร 340 หน้า 7 · ใบลงเวลา พขร. 1 ใบ (เอกสาร 340 หน้า 9): 2 จาก 4 คน") and "SB-KK047 อาธง" in f["summary"]
     assert file(out, "scan_kk")["state"] == "info" and "ไม่ใช้คิดเงิน" in file(out, "scan_kk")["summary"]
     # an unsure row is amber, never red and never green
     s = kk_month()
@@ -179,20 +190,22 @@ def test_a_drivers_blank_trip_cell_is_zero_to_check():
     assert (t["state"], t["value"]) == ("carry", 0) and "ช่องค่าเที่ยวว่าง" in t["note"]
 
 
-@pytest.mark.parametrize("note, days, value, state", [
-    ("เบี้ยขยัน", "27", 1000, "ok"),             # SB-KK057 11/2026: 27 days and the table says เบี้ยขยัน (HQ 10/2026 paid KK057 at 23 days)
-    ("เบี้ยขยัน ไม่ได้", "31", 0, "ok"),          # the trip sheets' own words
-    ("", "31", 1000, "carry"),                   # a full month with no word: the days rule, to check
-    # no word and short of a month: 0, but never final (review, 29 Nov 2026) -- HQ 10/2026 paid KK006 at 25 days, KK057 at 23, KK062 at
-    # 28, and not KK001 at 29: the days do not decide it, the owner does
-    ("", "29", 0, "carry"),
-    ("-", "24", 0, "carry"),
+@pytest.mark.parametrize("note, days, value", [
+    ("เบี้ยขยัน", "27", 1000),                   # SB-KK057 11/2026: 27 days and the table says เบี้ยขยัน -- 31 - 4 = 27 is enough
+    ("เบี้ยขยัน ไม่ได้", "31", 1000),             # the word says otherwise: only compared (said, amber)
+    ("", "31", 1000),
+    ("", "26", 0),                               # more than 4 days off (owner, 29 Nov 2026: "we allow for 4 rest days per month")
+    ("-", "24", 0),
 ])
-def test_bonus_follows_the_tables_own_word(note, days, value, state):
+def test_with_no_trip_sheet_the_bonus_is_the_four_rest_days_rule(note, days, value):
+    # owner, 29 Nov 2026: the tick on the driver's trip sheet decides (tests/test_kk_trip_sheets.py); with none, the 4-rest-days rule --
+    # amber here because his days are (a KK-DRV driver with no ใบลงเวลา), the summary's word only compared
     s = kk_month()
     s["advance_files"] = [kk_file(kk_page([("SB-KK001", "สายัณห์", days, "", "10900", note, False)]))]
     b = one(pw.build(s, MONTH, TODAY), "SB-KK001")["money"]["items"]["bonus"]
-    assert (b["value"], b["state"]) == (value, state)
+    assert (b["value"], b["state"], b["src"]) == (value, "carry", "วันทำงาน") and "(แก่งคอยหยุดได้ 4 วัน) · ไม่มีใบลงเวลา" in b["how"]
+    if note == "เบี้ยขยัน ไม่ได้":
+        assert "บันทึกการทำงาน (เอกสาร 340 หน้า 7) เขียน “เบี้ยขยัน ไม่ได้” แต่ตามวันทำงาน ได้ — ตรวจกระดาษ" in b["why"]
     assert pw.work_bonus(None) is None and pw.work_bonus({"note": "เบี้ยขยัน", "unsure": True})["state"] == "carry"
 
 

@@ -25,7 +25,7 @@ const ICK_TRUCK_ACC = ["6100", "6110", "6120", "6130"];
 
 // ---------------------------------------------------------------- pure helpers (tests/test_inbox_check_page.py runs them in Node)
 const ickNum = (v) => { const n = parseFloat(String(v ?? "").replace(/,/g, "")); return Number.isFinite(n) ? n : NaN; };
-const ickEmpty = () => ({ edits: {}, added: [], rows: {} });
+const ickEmpty = () => ({ edits: {}, added: [], rows: {}, work: {} });
 
 // a copy of preview.line_edits the page can change freely (rows: the per-person tables of the advance pages, owner 29 Nov 2026)
 function ickCopy(le) {
@@ -41,7 +41,8 @@ function ickCopy(le) {
     const drop = ickDropOf(pe);
     if (drop.length) rows[n].drop = drop;
   }
-  return { edits, added: (Array.isArray(src.added) ? src.added : []).filter((a) => a && typeof a === "object").map((a) => ({ ...a })), rows };
+  return { edits, added: (Array.isArray(src.added) ? src.added : []).filter((a) => a && typeof a === "object").map((a) => ({ ...a })), rows,
+    work: ickWorkCopy(src.work) };
 }
 
 // ---- the per-person table of an advance page (owner, 29 Nov 2026: "and how do I edit the numbers"; app/payroll.py edit_page)
@@ -107,7 +108,8 @@ function ickCanon(le) {
     }
     for (const j of ickDropOf(pe)) r[`${n}:-${j}`] = { drop: true };
   }
-  return JSON.stringify(Object.keys(r).length ? { e, a, r } : { e, a });
+  const w = ickWorkCanon(src.work);               // the work rows (บันทึกการทำงาน / ใบลงเวลา, 29 Nov 2026)
+  return JSON.stringify({ e, a, ...(Object.keys(r).length ? { r } : {}), ...(Object.keys(w).length ? { w } : {}) });
 }
 
 // how many lines differ between what is saved and what is on the screen
@@ -119,6 +121,8 @@ function ickCount(saved, draft) {
   for (const id of new Set([...sa.keys(), ...da.keys()])) if (sa.get(id) !== da.get(id)) n++;
   const sr = s.r || {}, dr = d.r || {};
   for (const k of new Set([...Object.keys(sr), ...Object.keys(dr)])) if (JSON.stringify(sr[k]) !== JSON.stringify(dr[k])) n++;
+  const sw = s.w || {}, dw = d.w || {};
+  for (const k of new Set([...Object.keys(sw), ...Object.keys(dw)])) if (JSON.stringify(sw[k]) !== JSON.stringify(dw[k])) n++;
   return n;
 }
 
@@ -144,6 +148,8 @@ function ickPayload(draft) {
     if (Object.keys(e).length || added.length || drop.length) rows[n] = { edits: e, added, ...(drop.length ? { drop } : {}) };
   }
   if (Object.keys(rows).length) out.rows = rows;
+  const work = ickWorkPayload(draft.work);
+  if (Object.keys(work).length) out.work = work;
   return out;
 }
 
@@ -368,6 +374,173 @@ const ickNewRowId = () => `r${Date.now().toString(36).slice(-6)}${Math.floor(Mat
 function ickAdvAdd(n) {
   const id = ickNewRowId();
   ickAdvPage(n).added.push({ id, code: "", name: "", amount: "", common: "", fault: "", other: "" });
+  return id;
+}
+
+// ---- the work rows: บันทึกการทำงาน (the summary table) and the drivers' ใบลงเวลา (owner, 29 Nov 2026: "there's no place for me to edit
+// what if it's wrong?"). The rows as the pay page reads them come from the server (inbox.get work_pages: app/payroll.py work_pages_view --
+// a trip sheet read before its table has one row made from what the reader found); the fixes are line_edits.work, by page and row
+// index, laid over them by app/payroll.py edit_work_rows.
+const ICK_WORK_NUMS = ["days", "ot", "trip"];
+const ICK_WORK_FIELDS = ["code", "name", ...ICK_WORK_NUMS, "note", "bonus"];
+const ICK_WORK_BONUS = [["", "ไม่ได้เขียน"], ["yes", "ได้"], ["no", "ไม่ได้"]];
+
+// a cell of a work row as it compares: numbers rounded (blank / a dash ""), a trip sheet's 1-3 digit number padded ("16" -> "016")
+function ickWorkNorm(f, v) {
+  if (ICK_WORK_NUMS.includes(f)) return ickRowNorm("amount", v);
+  if (f === "code") { const c = String(v ?? "").trim().toUpperCase(); return /^\d{1,3}$/.test(c) ? c.padStart(3, "0") : c; }
+  if (f === "name" || f === "note") return String(v ?? "").trim().replace(/\s+/g, " ");
+  if (f === "ok" || f === "delete") return !!v;
+  return String(v ?? "").trim();
+}
+const ickWorkEq = (f, a, b) => ickWorkNorm(f, a) === ickWorkNorm(f, b);
+
+function ickWorkCopy(src) {
+  const out = {};
+  for (const [n, pe] of Object.entries(src && typeof src === "object" ? src : {})) {
+    if (!pe || typeof pe !== "object") continue;
+    const e = {};
+    for (const [i, v] of Object.entries(pe.edits || {})) if (v && typeof v === "object") e[i] = { ...v };
+    out[n] = { edits: e, added: (Array.isArray(pe.added) ? pe.added : []).filter((a) => a && typeof a === "object").map((a) => ({ ...a })) };
+  }
+  return out;
+}
+
+// "<page>:<row index>" and "<page>:+<added id>" -> the fix, normalised (ickCanon)
+function ickWorkCanon(work) {
+  const w = {};
+  for (const n of Object.keys(work || {}).sort()) {
+    const pe = work[n] || {};
+    for (const i of Object.keys(pe.edits || {}).sort()) {
+      const x = pe.edits[i] || {}, o = {};
+      for (const f of Object.keys(x).sort()) { if ((f === "delete" || f === "ok") && !x[f]) continue; o[f] = ickWorkNorm(f, x[f]); }
+      if (Object.keys(o).length) w[`${n}:${i}`] = o;
+    }
+    for (const x of pe.added || []) {
+      if (!x || x._gone) continue;
+      const o = {};
+      for (const f of Object.keys(x).sort()) if (f !== "_gone" && f !== "id") o[f] = ickWorkNorm(f, x[f]);
+      w[`${n}:+${x.id}`] = o;
+    }
+  }
+  return w;
+}
+
+function ickWorkPayload(work) {
+  const out = {};
+  for (const [n, pe] of Object.entries(work || {})) {
+    const e = {};
+    for (const [i, v] of Object.entries((pe || {}).edits || {})) {
+      const o = {};
+      for (const [f, x] of Object.entries(v || {})) if (!((f === "delete" || f === "ok") && !x)) o[f] = x;
+      if (Object.keys(o).length) e[i] = o;
+    }
+    const added = ((pe || {}).added || []).filter((a) => a && !a._gone).map(({ _gone, ...a }) => a);
+    if (Object.keys(e).length || added.length) out[n] = { edits: e, added };
+  }
+  return out;
+}
+
+// the work page of a page as the server gives it ({ kind: "table" | "trip", rows, codes, compare, differ }), or null
+const ickWorkOf = (f, n) => (((f || {}).work_pages || {})[String(n)]) || null;
+
+// the work rows as the screen shows them: each row as read with the fixes not saved yet laid over it, then the rows the owner added --
+// as ickAdvView: v the values shown, chg the cells typed and not saved, edited a fix is saved, unsure read unsure (or made from the
+// page's description: derived) and nobody saved a fix, ok ถูกแล้ว pressed and not saved, state row / new / deleted; code = the staff
+// code the server matched the row to, compare = the other paper's figures for him (differ: they disagree).
+function ickWorkView(n, wp, draft, saved) {
+  const d = draft || ickEmpty(), s = saved || ick.saved || ickEmpty();
+  const dp = ((d.work || {})[n]) || {}, sp = ((s.work || {})[n]) || {};
+  const out = [];
+  const fieldsOf = (base, dE, sE) => {
+    const val = (e, f) => (e && e[f] !== undefined ? e[f] : base[f]);
+    return new Set(ICK_WORK_FIELDS.filter((f) => !ickWorkEq(f, val(dE, f), val(sE, f))));
+  };
+  const blank = { code: "", name: "", days: "", ot: "", trip: "", note: "", bonus: "" };
+  ((wp && wp.rows) || []).forEach((r, i) => {
+    if (!r || typeof r !== "object") return;
+    const base = { ...blank };
+    for (const f of ICK_WORK_FIELDS) if (r[f] !== undefined && r[f] !== null) base[f] = r[f];
+    const dE = (dp.edits || {})[String(i)], sE = (sp.edits || {})[String(i)];
+    const v = { ...base };
+    for (const f of ICK_WORK_FIELDS) if (dE && dE[f] !== undefined) v[f] = dE[f];
+    out.push({ key: String(i), i, added: false, base, v, chg: fieldsOf(base, dE, sE), edited: ickLive(sE), ok: !!(dE && dE.ok),
+      unsure: (!!r.unsure || !!r.derived || !!r.bonus_unsure) && !ickLive(sE), derived: !!r.derived, state: dE && dE.delete ? "deleted" : "row",
+      code: ((wp.codes || [])[i]) || "", compare: (wp.compare || {})[String(i)] || "", differ: !!(wp.differ || {})[String(i)] });
+  });
+  const savedAdded = (sp.added || []).filter((a) => a && typeof a === "object");
+  const seen = new Set();
+  for (const a of dp.added || []) {
+    if (!a || typeof a !== "object") continue;
+    seen.add(a.id);
+    const sa = savedAdded.find((x) => x.id === a.id) || null;
+    if (a._gone && !sa) continue;
+    const v = { ...blank };
+    for (const f of ICK_WORK_FIELDS) if (a[f] !== undefined) v[f] = a[f];
+    out.push({ key: `+${a.id}`, id: a.id, added: true, saved: sa, base: sa ? { ...blank, ...sa } : blank, v,
+      chg: sa ? fieldsOf({ ...blank, ...sa }, a, sa) : new Set(ICK_WORK_FIELDS), edited: !!sa, ok: false, unsure: false, derived: false,
+      state: a._gone ? "deleted" : sa ? "row" : "new", code: "", compare: "", differ: false });
+  }
+  for (const sa of savedAdded) {
+    if (seen.has(sa.id)) continue;
+    out.push({ key: `+${sa.id}`, id: sa.id, added: true, saved: sa, base: { ...blank, ...sa }, v: { ...blank, ...sa }, chg: new Set(), edited: true,
+      ok: false, unsure: false, derived: false, state: "deleted", code: "", compare: "", differ: false });
+  }
+  return out;
+}
+
+function ickWorkPage(n) {
+  const d = ick.draft;
+  d.work = d.work || {};
+  return d.work[n] || (d.work[n] = { edits: {}, added: [] });
+}
+
+function ickWorkTidy(n) {
+  const pe = (ick.draft.work || {})[n];
+  if (pe && !Object.keys(pe.edits || {}).length && !(pe.added || []).length) delete ick.draft.work[n];
+}
+
+// a cell typed: kept as a fix of that row (typed back to what it was, the fix goes away)
+function ickWorkSet(n, view, f, value) {
+  const pe = ickWorkPage(n);
+  if (view.added) {
+    const a = pe.added.find((x) => x.id === view.id);
+    if (a) a[f] = value;
+    else if (view.saved) pe.added.push({ ...view.saved, [f]: value });
+  } else {
+    const e = { ...(pe.edits[view.key] || {}) };
+    const saved = ((((ick.saved.work || {})[n] || {}).edits || {})[view.key] || {})[f];
+    if (saved !== undefined && ickWorkEq(f, value, saved)) e[f] = saved;
+    else if (saved === undefined && ickWorkEq(f, value, view.base[f])) delete e[f];
+    else e[f] = value;
+    if (Object.keys(e).length) pe.edits[view.key] = e; else delete pe.edits[view.key];
+  }
+  ickWorkTidy(n);
+}
+
+function ickWorkFlag(n, view, flag, on) {
+  const pe = ickWorkPage(n);
+  const e = { ...(pe.edits[view.key] || {}) };
+  if (on) e[flag] = true; else delete e[flag];
+  if (Object.keys(e).length) pe.edits[view.key] = e; else delete pe.edits[view.key];
+  ickWorkTidy(n);
+}
+
+function ickWorkToggle(n, view) {
+  if (!view.added) { ickWorkFlag(n, view, "delete", view.state !== "deleted"); return; }
+  const pe = ickWorkPage(n);
+  const a = pe.added.find((x) => x.id === view.id);
+  if (!view.saved) pe.added = pe.added.filter((x) => x.id !== view.id);
+  else if (a) { if (a._gone) delete a._gone; else a._gone = true; }
+  else pe.added.push({ ...view.saved });
+  ickWorkTidy(n);
+}
+
+const ickNewWorkId = () => `w${Date.now().toString(36).slice(-6)}${Math.floor(Math.random() * 1296).toString(36).padStart(2, "0")}`;
+
+function ickWorkAdd(n) {
+  const id = ickNewWorkId();
+  ickWorkPage(n).added.push({ id, code: "", name: "", days: "", ot: "", trip: "", note: "", bonus: "" });
   return id;
 }
 
@@ -668,8 +841,9 @@ function ickPageEl(pg) {
     : pg.canAdd && ick.editable ? el("div", { class: "ick-stack" }, ickCard(pg), ickTable(pg)) : ickCard(pg);
   const onPage = ickHrSplit(ick.f, pg).onPage;              // บันทึกในพนักงาน of a memo page (a loan line's sits under its line)
   const adv = pg.read_kind === "advance" ? ickAdvEl(pg) : null;   // the list's ส่วนกลาง / ความผิด / อุปกรณ์ per person (28 Nov 2026)
+  const work = ickWorkEl(pg);                                     // บันทึกการทำงาน / ใบลงเวลา: วัน / OT / ค่าเที่ยว per person (29 Nov 2026)
   return el("section", { class: "ick-page", id: `ickP${pg.n}`, "data-page": String(pg.n) }, head,
-    el("div", { class: "ick-grid" }, ickScan(pg), onPage.length || adv ? el("div", { class: "ick-stack" }, side, adv, ...onPage.map(ickHrEl)) : side));
+    el("div", { class: "ick-grid" }, ickScan(pg), onPage.length || adv || work ? el("div", { class: "ick-stack" }, side, adv, work, ...onPage.map(ickHrEl)) : side));
 }
 
 // ---------------------------------------------------------------- ใบเบิกกลางเดือน: the per-person table (owner, 28 Nov 2026; editable 29 Nov 2026)
@@ -835,11 +1009,121 @@ function ickAdvSync(pg) {
   ickRefresh();
 }
 
-async function ickReread(pg) {
+// ---------------------------------------------------------------- บันทึกการทำงาน / ใบลงเวลา: the work rows (owner, 29 Nov 2026)
+// "there's no place for me to edit what if it's wrong?" -- beside the scan, like the advance table: the summary page's วัน / OT / ค่าเที่ยว
+// / หมายเหตุ per person, a driver's trip sheet's รหัส / ชื่อ / วัน / ค่าเที่ยว / OT / เบี้ยขยัน (ได้ / ไม่ได้ / ไม่ได้เขียน). Each row says what the
+// other paper writes for the same person (app/payroll.py work_pages_view) -- for แก่งคอย's drivers the trip sheet is what the pay page
+// uses and the summary is compared. Saved with the other fixes by บันทึกการแก้ (Ctrl+S) as line_edits.work (app/inbox_ai.clean_work_edits),
+// read straight by the pay page (app/payroll.py edit_work_rows). Only who may see pay fixes them (inbox.get can_edit_rows).
+const ICK_WORK_TITLE = { table: "บันทึกการทำงาน รายคน: วัน / OT / ค่าเที่ยว (แก้ได้ เทียบกับรูป)",
+  trip: "ใบลงเวลา พขร.: วัน / ค่าเที่ยว / OT / เบี้ยขยัน (แก้ได้ เทียบกับรูป)" };
+const ICK_WORK_COLS = {             // [field, header, input attributes]
+  table: [["days", "วัน"], ["ot", "OT ชม."], ["trip", "ค่าเที่ยว"], ["note", "หมายเหตุ"]],
+  trip: [["days", "วัน"], ["trip", "ค่าเที่ยว"], ["ot", "OT ชม."], ["bonus", "เบี้ยขยัน"]],
+};
+
+function ickWorkEl(pg) {
+  const wp = ickWorkOf(ick.f, pg.n);
+  if (!wp) return null;
+  const kind = wp.kind === "trip" ? "trip" : "table";
+  const cols = ICK_WORK_COLS[kind];
+  const view = ickWorkView(pg.n, wp, ick.draft);
+  const body = el("tbody", {}, ...view.map((v) => ickWorkRowEl(pg, wp, v, cols)));
+  const table = el("div", { class: "ick-adv-wrap" }, el("table", { class: "ick-adv edit ick-work" },
+    el("thead", {}, el("tr", {}, ...["รหัส", "ชื่อ", ...cols.map((c) => c[1]), ""].map((t) => el("th", { text: t })))), body));
+  const unsure = view.filter((v) => v.unsure && !v.ok && v.state !== "deleted" && !v.chg.size);
+  const allOk = ickRowsEd() && unsure.length ? el("button", { class: "btn small", type: "button", text: `ถูกแล้วทั้งตาราง (${unsure.length} แถวต้องตรวจ)`,
+    title: "ดูกับรูปแล้ว ทุกแถวที่ต้องตรวจในตารางนี้ถูกต้อง", onclick: () => { for (const v of unsure) ickWorkFlag(pg.n, v, "ok", true); ickRepaint(pg.n); } }) : null;
+  const add = ickRowsEd() && kind === "table" ? el("button", { class: "btn small", type: "button", text: "+ เพิ่มคน", onclick: () => {
+    const id = ickWorkAdd(pg.n);
+    ickRepaint(pg.n);
+    const box = document.querySelector(`#inboxCheckView [data-work-key="${pg.n}:+${id}"] input`);
+    if (box) box.focus();
+  } }) : null;
+  const derived = view.some((v) => v.derived && v.state !== "deleted");
+  const unchecked = view.some((v) => v.derived && !v.edited && v.state !== "deleted");      // made from the description, nobody checked it
+  const busy = ick.rereading === pg.n;
+  const again = kind === "trip" && derived && ick.editable && pg.image ? el("button", { class: "btn small", type: "button", "data-ibx-file": ick.f.id,
+    disabled: !!ick.rereading, text: busy ? "กำลังอ่านใหม่…" : "อ่านหน้านี้ใหม่ (เอาตารางใบลงเวลา)", onclick: () => ickReread(pg, "ตารางใบลงเวลา (วัน / ค่าเที่ยว / เบี้ยขยัน)") }) : null;
+  return el("div", { class: "ick-card ick-adv-card" }, el("strong", { text: ICK_WORK_TITLE[kind] }),
+    unchecked ? el("p", { class: "small warn-text", text: "หน้านี้อ่านก่อนมีตารางใบลงเวลา — แถวนี้ทำจากคำอธิบายหน้า ตรวจกับรูปแล้วกด ถูกแล้ว หรือแก้ตัวเลข หรืออ่านหน้านี้ใหม่" }) : null,
+    view.length ? table : el("p", { class: "small muted", text: "ไม่มีแถว — กด + เพิ่มคน" }),
+    el("div", { class: "ick-footbtns" }, allOk, add),
+    el("p", { class: "small muted", text: kind === "trip"
+      ? "หน้าคำนวณเงินเดือนใช้ใบลงเวลานี้เป็นหลักสำหรับ พขร. แก่งคอย (บันทึกการทำงานไว้เทียบ ไม่ตรงกัน = ให้ตรวจ) · เบี้ยขยัน ตามติ๊ก ถ้าไม่ได้ติ๊ก หยุดได้ 4 วัน"
+      : "หน้าคำนวณเงินเดือนใช้ตารางนี้ (พขร. ที่มีใบลงเวลา ใช้ใบลงเวลาเป็นหลัก ตารางนี้ไว้เทียบ)" }),
+    el("p", { class: "small muted", text: ickRowsEd() ? "แก้แล้วกด บันทึกการแก้ (Ctrl+S)"
+      : ick.editable ? "แก้ตารางนี้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)" : "" }), again);
+}
+
+function ickWorkRowEl(pg, wp, v0, cols) {
+  let v = v0;
+  const ro = !ickRowsEd() || v.state === "deleted";
+  const refresh = () => { v = ickWorkView(pg.n, ickWorkOf(ick.f, pg.n), ick.draft).find((x) => x.key === v.key) || v; };
+  const inp = (f, attrs) => {
+    const x = el("input", { type: "text", value: String(v.v[f] ?? ""), ...attrs });
+    x.disabled = ro;
+    return x;
+  };
+  const trip = wp.kind === "trip";
+  const code = inp("code", { maxlength: "12", placeholder: trip ? "016" : "SB-XX000", "aria-label": "รหัส", class: "code" });
+  const name = trip || v.added ? inp("name", { maxlength: "100", placeholder: "ชื่อ", "aria-label": "ชื่อ" }) : null;
+  const boxes = {};
+  for (const [f, label] of cols) {
+    if (f === "bonus") {
+      const sel = el("select", { "aria-label": "เบี้ยขยัน" }, ...ICK_WORK_BONUS.map(([val, t]) => el("option", { value: val, text: t })));
+      sel.value = String(v.v.bonus ?? "");
+      sel.disabled = ro;
+      boxes[f] = sel;
+    } else if (f === "note") boxes[f] = inp(f, { maxlength: "100", "aria-label": label, class: "note" });
+    else boxes[f] = inp(f, { inputmode: "decimal", "aria-label": label, class: f === "trip" ? "num" : "num days" });
+  }
+  // the staff code the pay page matched the row to ("016" on a แก่งคอย sheet = SB-KK016), until the code is retyped
+  const who = v.code && v.code !== ickWorkNorm("code", v.v.code) ? el("span", { class: "small muted", text: ` = ${v.code}` }) : null;
+  const cmp = v.compare ? el("span", { class: `ick-work-cmp small ${v.differ ? "warn-text" : "muted"}`,
+    text: `${v.differ ? "ไม่ตรงกับ " : ""}${v.compare}` }) : null;
+  const flagText = el("span", {});
+  const okBtn = !ro && !v.added ? el("button", { class: "linkbtn small ick-okbtn", type: "button" }) : null;
+  const flag = !v.added ? el("span", { class: "ick-flag" }, flagText, okBtn) : null;
+  const del = el("button", { class: "linkbtn small", type: "button", text: v.state === "deleted" ? "เอาคืน" : "ลบ",
+    "aria-label": v.state === "deleted" ? "เอาแถวนี้คืน" : "ลบแถวนี้" });
+  del.disabled = !ickRowsEd();
+  const cells = { code: el("td", {}, code, who), name: el("td", {}, name || el("span", { text: v.v.name || "–" }), flag, cmp) };
+  for (const [f] of cols) cells[f] = el("td", { class: f === "note" || f === "bonus" ? "" : "num" }, boxes[f]);
+  const row = el("tr", { "data-work-key": `${pg.n}:${v.key}` }, cells.code, cells.name, ...cols.map(([f]) => cells[f]), el("td", {}, del));
+  const paint = () => {
+    const unsure = v.unsure && !v.chg.size && v.state !== "deleted";
+    row.className = [v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
+    for (const f of ICK_WORK_FIELDS) if (cells[f]) cells[f].classList.toggle("chg", v.state !== "new" && v.chg.has(f));
+    if (who) who.hidden = v.chg.has("code");
+    if (flag) {
+      flag.hidden = !unsure;
+      flagText.className = v.ok ? "ok-text" : "warn-text";
+      flagText.textContent = v.ok ? "ถูกแล้ว (รอบันทึก) " : v.derived ? "ทำจากคำอธิบายหน้า " : "อ่านไม่ชัด ";
+      if (okBtn) okBtn.textContent = v.ok ? "ยกเลิก" : "ถูกแล้ว";
+    }
+  };
+  const on = (f, input, ev = "input") => input && input.addEventListener(ev, () => {
+    ickWorkSet(pg.n, v, f, input.value);
+    refresh();
+    paint();
+    ickRefresh();
+  });
+  on("code", code);
+  on("name", name);
+  for (const [f] of cols) on(f, boxes[f], f === "bonus" ? "change" : "input");
+  if (okBtn) okBtn.onclick = () => { ickWorkFlag(pg.n, v, "ok", !v.ok); refresh(); paint(); ickRefresh(); };
+  del.onclick = () => { ickWorkToggle(pg.n, v); ickRepaint(pg.n); };
+  paint();
+  return row;
+}
+
+async function ickReread(pg, what = "ช่องส่วนกลาง / ความผิด / อุปกรณ์ รายคน") {
   const f = ick.f;
   if (!f || ick.rereading) return;
   if (ickDirty()) { ickSay("มีการแก้ที่ยังไม่ได้บันทึก — บันทึกการแก้ก่อน แล้วค่อยอ่านหน้านี้ใหม่", true); return; }
-  if (!confirm(`อ่านหน้า ${pg.n} ใหม่ด้วย AI เพื่อเอาช่องส่วนกลาง / ความผิด / อุปกรณ์ รายคน?\nใช้ค่า AI 1 ครั้ง (1 หน้า) · บรรทัดของหน้านี้จะอ่านใหม่ด้วย${(ick.saved.rows || {})[pg.n] ? " · การแก้ตารางรายคนของหน้านี้ที่บันทึกไว้จะหายไป" : ""}${f.status === "booked" ? " และไฟล์นี้จะลงบัญชีใหม่ทันที" : ""}`)) return;
+  const gone = (ick.saved.rows || {})[pg.n] || (ick.saved.work || {})[pg.n];
+  if (!confirm(`อ่านหน้า ${pg.n} ใหม่ด้วย AI เพื่อเอา${what}?\nใช้ค่า AI 1 ครั้ง (1 หน้า) · บรรทัดของหน้านี้จะอ่านใหม่ด้วย${gone ? " · การแก้ตารางของหน้านี้ที่บันทึกไว้จะหายไป" : ""}${f.status === "booked" ? " และไฟล์นี้จะลงบัญชีใหม่ทันที" : ""}`)) return;
   ick.rereading = pg.n;
   ickRender();
   await ibxRun(f.id, async () => {

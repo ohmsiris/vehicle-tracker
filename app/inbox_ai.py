@@ -106,9 +106,11 @@ PARTY = {"1500": "เบิกกลางเดือน", "1510": "เงิ�
          "7120": "แรงงานต่างด้าว", "7200": "โทรศัพท์ / อินเทอร์เน็ต", "7300": "เครื่องเขียน / เอกสาร", "7400": "ค่าห้อง / บ้านเช่า",
          "7500": "ธนาคาร (ค่าธรรมเนียม)", "7600": "ค่าทำบัญชี", "7900": "อื่นๆ", "7910": "ส่วย (ตำรวจ / ตม. / ตลาด)"}
 WAGES = {"5400", "5410", "6200", "7100"}
-PAGE_KINDS = ["cover", "expense", "fuel", "fuel_table", "advance", "memo", "payslip", "bill", "other"]
+# trip_sheet (owner, 29 Nov 2026): one แก่งคอย driver's ใบลงเวลา -- his days, ค่าเที่ยว and เบี้ยขยัน tick, the pay page's main source for
+# him (app/payroll.py trip_records); pages read before it were memos, which the pay page still knows by their title
+PAGE_KINDS = ["cover", "expense", "fuel", "fuel_table", "advance", "trip_sheet", "memo", "payslip", "bill", "other"]
 KIND_TH = {"cover": "ใบปก / สรุปค่าใช้จ่าย", "expense": "รายการเบิก", "fuel": "เบิกค่าน้ำมัน", "fuel_table": "ตารางค่าน้ำมัน (พิมพ์)",
-           "advance": "เบิกกลางเดือน", "memo": "บันทึก / เอกสาร HR", "payslip": "สลิปเงินเดือน", "bill": "บิล / ใบแจ้งหนี้",
+           "advance": "เบิกกลางเดือน", "trip_sheet": "ใบลงเวลา พขร.", "memo": "บันทึก / เอกสาร HR", "payslip": "สลิปเงินเดือน", "bill": "บิล / ใบแจ้งหนี้",
            "other": "อื่นๆ", "error": "อ่านไม่สำเร็จ"}
 HALF_TH = {"mid": "กลางเดือน (26-10)", "end": "ปลายเดือน (11-25)"}
 BILL_FEEDS = [(re.compile(r"ชลประทาน"), "water_irrigation", "5200"), (re.compile(r"ประปา"), "water_city", "5210"),
@@ -134,19 +136,22 @@ _LINE = {
     "required": ["date", "text", "amount", "plate", "truck_number", "account", "unsure"],
 }
 # a row of a branch's work record (บันทึกการทำงาน+เบิกกลางเดือน, แก่งคอย's end-of-month copy: owner, 28 Nov 2026 -- the source of
-# แก่งคอย's days, OT and ค่าเที่ยว on the pay page). Numbers come as written (text): a blank cell is "", never a guess.
+# แก่งคอย's days, OT and ค่าเที่ยว on the pay page) -- and the one row of a driver's trip sheet (ใบลงเวลา, page_kind trip_sheet; owner,
+# 29 Nov 2026: the main source for a driver, the summary compared). Numbers come as written (text): a blank cell is "", never a guess.
 _WORK = {
     "type": "object", "additionalProperties": False,
     "properties": {
-        "code": {"type": "string", "description": "the staff code as printed, e.g. SB-KK001"},
+        "code": {"type": "string", "description": "the staff code as printed, e.g. SB-KK001; on a trip sheet the staff number as written, e.g. 016"},
         "name": {"type": "string", "description": "the name as printed"},
         "days": {"type": "string", "description": "วัน (days worked) as written, e.g. '31'; '' when blank"},
         "ot": {"type": "string", "description": "OT hours as written when a number, e.g. '15'; '' when blank or a word"},
         "trip": {"type": "string", "description": "ค่าเที่ยว (trip money, baht) as written, e.g. '10900'; '' when blank"},
         "note": {"type": "string", "description": "any word written in these cells instead of a number, e.g. 'เบี้ยขยัน'; else ''"},
-        "unsure": {"type": "boolean", "description": "true if days, OT or ค่าเที่ยว could not be read with confidence"},
+        "bonus": {"type": "string", "enum": ["yes", "no", ""],
+                  "description": "trip sheet only: the เบี้ยขยัน box ticked ได้ = yes, ไม่ได้ = no, neither ticked = ''; always '' on the summary table"},
+        "unsure": {"type": "boolean", "description": "true if the code, days, OT, ค่าเที่ยว or the tick could not be read with confidence"},
     },
-    "required": ["code", "name", "days", "ot", "trip", "note", "unsure"],
+    "required": ["code", "name", "days", "ot", "trip", "note", "bonus", "unsure"],
 }
 # a row of a mid-month advance list (รายการเบิกกลางเดือน: ลำดับ, Scan No., รายชื่อ, แผนก, จำนวนเงิน, ลงชื่อ, ส่วนกลาง, ความผิด, อุปกรณ์/อื่นๆ;
 # owner, 28 Nov 2026 -- the source of each person's ส่วนกลาง, ความผิด and อุปกรณ์ on the pay page). As with _WORK, numbers come as written
@@ -186,7 +191,8 @@ PAGE_SCHEMA = {
                                 "account": {"type": "string", "enum": ACCOUNTS}},
                  "required": ["party", "doc_no", "date", "period_month", "total", "what", "account"]},
         "work_rows": {"type": "array", "items": _WORK,
-                      "description": "ONLY for a per-person work record table (บันทึกการทำงาน) with วันทำงาน / OT / ค่าเที่ยว columns; else []"},
+                      "description": "a per-person work record table (บันทึกการทำงาน) with วันทำงาน / OT / ค่าเที่ยว columns: one row per person; "
+                                     "page_kind trip_sheet: exactly ONE row; else []"},
         "advance_rows": {"type": "array", "items": _ADV,
                          "description": "ONLY for page_kind advance: one row per person of the list, with its deduction columns; else []"},
         "summary": {"type": "string", "description": "one short Thai line: what this page is"},
@@ -210,8 +216,10 @@ page_kind:
 - fuel_table: a TYPED table of fuel per truck for the month (a summary of the fuel lists).
 - advance: a list of employees taking their mid-month advance (เบิกกลางเดือน), one line per person (or its typed total); also the signed
   copy of that list with deductions (หักส่วนกลาง, ค่าความผิด).
+- trip_sheet: ONE driver's own time sheet "ใบลงเวลา – พนักงานขับรถ": a day-by-day grid of his trips with a rate per trip, totals such
+  as รวมค่าเที่ยว and จำนวนวันทำงาน, a เบี้ยขยัน box ได้ / ไม่ได้, signatures. Never a memo.
 - memo: an HR or office paper with no money to book: memo (บันทึกข้อความ), warning letter, resignation, attendance / fingerprint record,
-  per-person daily work grid, sack report.
+  per-person daily work grid that is not a driver's ใบลงเวลา, sack report.
 - payslip: a pay slip or a salary sheet.
 - bill: a bill, receipt, tax invoice or statement from a shop or a utility.
 - other: anything else.
@@ -230,10 +238,16 @@ written_total: the total written on the page as written (often red ink at the bo
 branch_hints: copy exactly any text that names the BRANCH the paper belongs to ("สาขาเมืองสระบุรี", "[SRB]", "สาขาแก่งคอย", "KK").
   Not the company name สระบุรีวารีเทพ on its own, not a province in an address.
 employee_codes: every employee code on the page (SB-FR076, SB-PD042, SB-KK012 ...).
-work_rows: ONLY on a per-person table with a วันทำงาน column (days) and OT / ค่าเที่ยว columns -- "บันทึกการทำงาน" (often together with
+work_rows: on a per-person table with a วันทำงาน column (days) and OT / ค่าเที่ยว columns -- "บันทึกการทำงาน" (often together with
   เบิกกลางเดือน). One row per person, top to bottom: code, name, days, ot, trip as WRITTEN (handwritten digits; "" for a blank cell;
-  a word such as "เบี้ยขยัน" or "-" in a cell goes to note, not to the number). Such a page is still page_kind advance when it has the
-  advance column. Every other page: [].
+  a word such as "เบี้ยขยัน" or "-" in a cell goes to note, not to the number); bonus "". Such a page is still page_kind advance when it
+  has the advance column.
+  On a trip_sheet ALWAYS exactly one row, even when hard to read (then unsure true): code = the 3-digit staff number as written on the
+  sheet (e.g. "016"; "" if none -- never invent one), name = the driver's name as written, days = จำนวนวันทำงาน as written, trip =
+  รวมค่าเที่ยว (the total written on the sheet, not your own sum of the grid), ot = OT HOURS only when written as hours ("" when OT is
+  written as baht: put e.g. "OT 120 บาท" in note), bonus = the เบี้ยขยัน box: "yes" when ได้ is ticked, "no" when ไม่ได้ is ticked, ""
+  when neither. Read each sheet on its own: never copy a figure from another page. person = the name with the number, e.g.
+  "ไม (016)"; written_total = รวมค่าเที่ยว. Every other page: [].
 advance_rows: ONLY on page_kind advance (a mid-month advance list, รายการเบิกกลางเดือน, or its signed copy). One row per person printed
   on the list, top to bottom -- also a person printed with no amount: code = the Scan No. column (SB-FR001 ...), name = รายชื่อ, amount =
   จำนวนเงิน, and the deduction columns when the list has them: common = ส่วนกลาง (often handwritten in red), fault = ความผิด, other =
@@ -590,6 +604,12 @@ def reread_pages(preview: dict, pages, choices: Optional[dict] = None, fetch: Op
         if rows_gone:
             rest = {k: v for k, v in edits["rows"].items() if k not in rows_gone}
             edits = {**{k: v for k, v in edits.items() if k != "rows"}, **({"rows": rest} if rest else {})}
+    work_gone: dict = {}                              # the work rows' fixes (line_edits["work"]): by row index too -- they go as well
+    if edits and isinstance(edits.get("work"), dict) and edits["work"]:
+        work_gone = {k: v for k, v in edits["work"].items() if str(k).isdigit() and int(k) in done}
+        if work_gone:
+            rest = {k: v for k, v in edits["work"].items() if k not in work_gone}
+            edits = {**{k: v for k, v in edits.items() if k != "work"}, **({"work": rest} if rest else {})}
     reads = [done.get(r.get("n"), r) for r in reads]
     out = from_pages(reads, preview.get("file_name") or "", dict(choices or {}), usage=usage, images=images,
                      line_edits=edits if has_edits(edits) else None)
@@ -602,6 +622,10 @@ def reread_pages(preview: dict, pages, choices: Optional[dict] = None, fetch: Op
         pe = rows_gone[k] if isinstance(rows_gone[k], dict) else {}
         n_fix = len(pe.get("edits") or {}) + len(pe.get("added") or [])
         notes.append(f"หน้า {k} อ่านใหม่ด้วย AI แล้ว — การแก้ตารางรายคนของหน้านี้ที่บันทึกไว้ {n_fix} แถวถูกเอาออก ตรวจกับรูปอีกครั้ง")
+    for k in sorted(work_gone, key=int):
+        pe = work_gone[k] if isinstance(work_gone[k], dict) else {}
+        n_fix = len(pe.get("edits") or {}) + len(pe.get("added") or [])
+        notes.append(f"หน้า {k} อ่านใหม่ด้วย AI แล้ว — การแก้วัน / ค่าเที่ยวของหน้านี้ที่บันทึกไว้ {n_fix} แถวถูกเอาออก ตรวจกับรูปอีกครั้ง")
     out["flags"] = notes + list(out.get("flags") or [])
     out["reread"] = {"pages": sorted(done), "failed": [n for n, _ in failed]}
     return out
@@ -912,8 +936,8 @@ def table_line_edits(line_edits: Optional[dict], reads: list[dict]) -> tuple[Opt
 
 
 def has_edits(le) -> bool:
-    """Does preview["line_edits"] hold any fix (of a line, an added line, or a per-person row)?"""
-    return isinstance(le, dict) and bool(le.get("edits") or le.get("added") or le.get("rows"))
+    """Does preview["line_edits"] hold any fix (of a line, an added line, a per-person row, or a work row)?"""
+    return isinstance(le, dict) and bool(le.get("edits") or le.get("added") or le.get("rows") or le.get("work"))
 
 
 def account_name(code: str) -> str:
@@ -1082,6 +1106,8 @@ def clean_line_edits(preview: dict, line_edits, vehicles: list[dict]) -> dict:
         raise ValueError("ข้อมูลที่แก้ไม่ถูกต้อง")
     rows = clean_row_edits(preview, line_edits.get("rows"))
     n_rows = sum(len(p["edits"]) + len(p["added"]) + len(p.get("drop") or []) for p in rows.values())
+    work = clean_work_edits(preview, line_edits.get("work"))
+    n_rows += sum(len(p["edits"]) + len(p["added"]) for p in work.values())
     if len(edits_in) + len(added_in) + n_rows > MAX_EDITS:
         raise ValueError(f"แก้ได้ครั้งละไม่เกิน {MAX_EDITS} บรรทัด")
     batch = preview.get("acc_docs_batch") or {}
@@ -1186,7 +1212,7 @@ def clean_line_edits(preview: dict, line_edits, vehicles: list[dict]) -> dict:
                                      "แก้ยอดหรือลบบรรทัดรวมนี้ไม่ได้")
         if ch:
             edits[key] = ch
-    return {"edits": edits, "added": added, **({"rows": rows} if rows else {})}
+    return {"edits": edits, "added": added, **({"rows": rows} if rows else {}), **({"work": work} if work else {})}
 
 
 def _amount_eq(a, b) -> bool:
@@ -1293,6 +1319,111 @@ def clean_row_edits(preview: dict, rows) -> dict:
             drop.add(j)
         if edits or added or drop:
             out[str(n)] = {"edits": edits, "added": added, **({"drop": sorted(drop)} if drop else {})}
+    return out
+
+
+# the work rows of a work page -- the summary table (บันทึกการทำงาน) or a driver's trip sheet (ใบลงเวลา); owner, 29 Nov 2026: "there's no
+# place for me to edit what if it's wrong?": line_edits["work"] = {"<page>": {"edits": {"<row index>": {code?, name?, days?, ot?, trip?,
+# note?, bonus?, ok?, delete?}}, "added": [{"id": "w1", code, name, days, ot, trip, note, bonus}]}}, by the row's place in the page's
+# rows as read (app/payroll.py work_rows_of -- a trip sheet with none has one, made from what the reader found), laid over them by
+# app/payroll.py edit_work_rows for the pay page. Pay data: only who may see pay saves them (app/inbox.py save_edits).
+_WORK_EDIT_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus", "ok", "delete"}
+_WORK_ADD_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus"}
+_WORK_ID_RE = re.compile(r"^w[0-9a-z]{1,12}$")
+_WORK_NUM = {"days": ("วันทำงาน", 62), "ot": ("ชม. OT", 1000), "trip": ("ค่าเที่ยว", MAX_ROW_AMOUNT - 1)}
+_WORK_NUMBER_RE = re.compile(r"^\d{1,3}$")
+
+
+def _work_fields(e, where: str, allowed: set) -> dict:
+    if not isinstance(e, dict):
+        raise ValueError(f"{where}: ข้อมูลไม่ถูกต้อง")
+    bad = set(e) - allowed
+    if bad:
+        raise ValueError(f"{where}: แก้ช่อง {', '.join(sorted(bad))} ไม่ได้")
+    out: dict = {}
+    if e.get("code") is not None:
+        c = str(e["code"]).strip().upper()
+        if _WORK_NUMBER_RE.match(c):
+            c = f"{int(c):03d}"                        # the number on a trip sheet ("16" -> "016"): the file's branch's code
+        elif c and not _ROW_CODE_RE.match(c):
+            raise ValueError(f"{where}: รหัสพนักงานต้องเป็นแบบ SB-XX000 หรือเลข 3 หลักตามใบลงเวลา (เช่น 016) หรือเว้นว่าง")
+        out["code"] = c
+    for f in ("name", "note"):
+        if e.get(f) is not None:
+            t = " ".join(str(e[f]).split())
+            if len(t) > 100:
+                raise ValueError(f"{where}: {'ชื่อ' if f == 'name' else 'หมายเหตุ'}ยาวได้ไม่เกิน 100 ตัวอักษร")
+            out[f] = t
+    for f, (th, top) in _WORK_NUM.items():
+        if e.get(f) is None:
+            continue
+        v = e[f]
+        if isinstance(v, bool):
+            raise ValueError(f"{where}: {th}ต้องเป็นตัวเลข หรือเว้นว่าง")
+        t = re.sub(r"[,\s]", "", str(v))
+        if t.strip("-–—") == "":
+            out[f] = ""
+            continue
+        try:
+            x = round(float(t), 2)
+        except ValueError:
+            raise ValueError(f"{where}: {th}ต้องเป็นตัวเลข หรือเว้นว่าง")
+        if x != x or not 0 <= x <= top:
+            raise ValueError(f"{where}: {th}ต้องไม่ติดลบและไม่เกิน {top:,}")
+        out[f] = x
+    if e.get("bonus") is not None:
+        if e["bonus"] not in ("yes", "no", ""):
+            raise ValueError(f"{where}: เบี้ยขยันต้องเป็น ได้ / ไม่ได้ / ไม่ได้เขียน")
+        out["bonus"] = e["bonus"]
+    if e.get("ok"):
+        out["ok"] = True
+    if e.get("delete"):
+        out["delete"] = True
+    return out
+
+
+def clean_work_edits(preview: dict, work) -> dict:
+    """The owner's fixes of the work rows (line_edits["work"], see above), checked strictly (ValueError in Thai): only a work page (the
+    summary read with its work rows, or a trip sheet), a row number its rows have, วันทำงาน 0-62 / ชม. OT 0-1,000 / ค่าเที่ยว 0 to
+    999,999 or blank, a staff code SB-XX000 or a trip sheet's 3-digit number or blank, เบี้ยขยัน yes / no / "", an added row with a
+    code or a name. Returns {"<page>": {"edits": {...}, "added": [...]}} -- pages with a fix only."""
+    from app import payroll
+    if work in (None, {}):
+        return {}
+    if not isinstance(work, dict):
+        raise ValueError("ข้อมูลที่แก้ในตารางวันทำงานไม่ถูกต้อง")
+    pages = {r.get("n"): r for r in preview.get("ai_pages") or [] if isinstance(r, dict)}
+    out: dict = {}
+    for k, pe in work.items():
+        n = int(k) if str(k).isdigit() else None
+        page = pages.get(n)
+        if page is None or not payroll.is_work_page(page):
+            raise ValueError(f"แก้วันทำงาน / ค่าเที่ยวได้เฉพาะหน้าบันทึกการทำงานหรือใบลงเวลา (หน้า {k})")
+        if not isinstance(pe, dict) or set(pe) - {"edits", "added"}:
+            raise ValueError(f"หน้า {n}: ข้อมูลที่แก้ในตารางวันทำงานไม่ถูกต้อง")
+        e_in, a_in = pe.get("edits") or {}, pe.get("added") or []
+        if not isinstance(e_in, dict) or not isinstance(a_in, list):
+            raise ValueError(f"หน้า {n}: ข้อมูลที่แก้ในตารางวันทำงานไม่ถูกต้อง")
+        have = len(payroll.work_rows_of(page))
+        edits: dict = {}
+        for i, e in e_in.items():
+            if not str(i).isdigit() or int(i) >= have:
+                raise ValueError(f"หน้า {n}: ไม่พบแถวที่ {i} ในตารางวันทำงาน — เปิดหน้าตรวจใหม่")
+            ch = _work_fields(e, f"หน้า {n} แถว {int(i) + 1}", _WORK_EDIT_FIELDS)
+            if ch:
+                edits[str(int(i))] = ch
+        added, ids = [], set()
+        for a in a_in:
+            aid = str(a.get("id") or "") if isinstance(a, dict) else ""
+            if not _WORK_ID_RE.match(aid) or aid in ids:
+                raise ValueError(f"หน้า {n}: แถวที่เพิ่ม รหัสแถวไม่ถูกต้อง")
+            ids.add(aid)
+            ch = _work_fields({k2: v for k2, v in a.items() if k2 != "id"}, f"หน้า {n} แถวที่เพิ่ม", _WORK_ADD_FIELDS)
+            if not ch.get("code") and not ch.get("name"):
+                raise ValueError(f"หน้า {n} แถวที่เพิ่ม: ใส่รหัสพนักงานหรือชื่อ")
+            added.append({"id": aid, **{f: ch.get(f, "") for f in ("code", "name", "days", "ot", "trip", "note", "bonus")}})
+        if edits or added:
+            out[str(n)] = {"edits": edits, "added": added}
     return out
 
 
@@ -1424,6 +1555,11 @@ def _expense_preview(reads: list[dict], name: str, choices: dict, vehicles: list
         usable = {str(r.get("n")) for r in reads if r.get("page_kind") == "advance" and "advance_rows" in r}
         for k in sorted((k for k in row_fix if k not in usable), key=lambda k: int(k) if str(k).isdigit() else 0):
             pv["flags"].append(f"การแก้ตารางรายคนที่บันทึกไว้ของหน้า {k} ใช้ไม่ได้ (หน้านี้ไม่ใช่ใบเบิกกลางเดือนที่มีตารางรายคนแล้ว) — ไม่ได้ใช้")
+    work_fix = line_edits.get("work") if isinstance(line_edits, dict) and isinstance(line_edits.get("work"), dict) else None
+    if work_fix:                                     # the work rows' fixes (line_edits["work"]): only on a page that still is a work page
+        usable = {str(r.get("n")) for r in reads if payroll.is_work_page(r)}
+        for k in sorted((k for k in work_fix if k not in usable), key=lambda k: int(k) if str(k).isdigit() else 0):
+            pv["flags"].append(f"การแก้วัน / ค่าเที่ยวที่บันทึกไว้ของหน้า {k} ใช้ไม่ได้ (หน้านี้ไม่ใช่บันทึกการทำงานหรือใบลงเวลาแล้ว) — ไม่ได้ใช้")
     booked_reads = payroll.edited_pages(reads, row_fix)
     pairs = advance_pairs(reads)
     if pairs:
@@ -1527,9 +1663,12 @@ def _expense_preview(reads: list[dict], name: str, choices: dict, vehicles: list
     if not pv["note"]:
         pv["note"] = (f"{len(reads)} หน้า: " + ", ".join(f"{KIND_TH.get(k, k)} {n}" for k, n in Counter(r.get('page_kind') for r in reads).most_common())
                       + " — ทุกหน้าที่มีเงินเทียบยอดที่เขียนไว้กับยอดที่อ่านได้")
-    worked = sum(len(r.get("work_rows") or []) for r in reads)
+    worked = sum(len(r.get("work_rows") or []) for r in reads if not payroll.is_trip_sheet(r))
     if worked:                                       # the work record's days / OT / ค่าเที่ยว: used by the pay page, not booked here
         pv["note"] = (pv.get("note") or "") + f" · บันทึกการทำงาน {worked} คน (วัน / OT / ค่าเที่ยว) ใช้ในหน้าคำนวณเงินเดือน"
+    sheets = sum(1 for r in reads if payroll.is_trip_sheet(r))
+    if sheets:                                       # the drivers' trip sheets: the pay page's main source for them (29 Nov 2026)
+        pv["note"] = (pv.get("note") or "") + f" · ใบลงเวลา พขร. {sheets} ใบ (วัน / ค่าเที่ยว / เบี้ยขยัน) ใช้ในหน้าคำนวณเงินเดือน"
     listed = sum(len(r.get("advance_rows") or []) for r in booked_reads if r.get("page_kind") == "advance")
     if listed:                                       # the advance lists' ส่วนกลาง / ความผิด / อุปกรณ์: used by the pay page, not booked here
         pv["note"] = (pv.get("note") or "") + f" · ใบเบิกกลางเดือน {listed} คน (ส่วนกลาง / ความผิด / อุปกรณ์) ใช้ในหน้าคำนวณเงินเดือน"
@@ -1645,7 +1784,7 @@ def _batch(reads: list[dict], name: str, key: str, month: str, branch: str, half
                     ft["written_total"] = max(float(ft["written_total"] or 0), float(r["written_total"]))      # the grand total is on the last page
                 memo(r, "other", (r.get("title") or KIND_TH["fuel_table"]) + " (ต่อ)", f"รวมอยู่ในหน้า {ft['page']}")
         else:
-            memo(r, "memo" if k in ("memo", "payslip") else "other")
+            memo(r, "memo" if k in ("memo", "payslip", "trip_sheet") else "other")
     if ft:
         if ft["written_total"] is None:
             ft["written_total"] = round(sum(ft["by_truck"].values()), 2)

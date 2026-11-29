@@ -2985,6 +2985,12 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-adv.edit tr.loose.chg td:last-child { box-shadow: inset 3px 0 0 var(--warn); }
 .ick-adv.edit td.num > .linkbtn { display: block; margin-left: auto; }
 .ick-adv-card > .ick-footbtns { justify-self: start; }
+/* บันทึกการทำงาน / ใบลงเวลา: the work rows (29 Nov 2026) */
+.ick-adv.edit input.days { width: 58px; }
+.ick-adv.edit input.note { width: 120px; }
+.ick-adv.edit select { font: inherit; font-size: 13px; padding: 3px 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface, transparent); color: inherit; }
+.ick-adv.edit td.chg select { border-color: var(--warn); background: var(--warn-soft); }
+.ick-work-cmp { display: block; margin-top: 2px; white-space: normal; }
 /* a narrower column (a laptop with the sidebar open): each line on two rows, and the column names on the same two rows above them */
 @container (max-width: 760px) {
   .ick-r { grid-template-columns: 128px minmax(0, 1fr) minmax(0, 1fr) 96px 44px; grid-template-areas: "date text text amt act" "acc acc veh dest dest"; }

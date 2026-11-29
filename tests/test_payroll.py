@@ -812,8 +812,9 @@ def test_the_rules_are_shown_as_the_workbook_writes_them():
     assert g[2] == "เบี้ยขยัน 1,000 บาท: เฉพาะพนักงานขับรถ เมื่อมาทำงานครบ 31 วันของงวด และไม่ถูกงด"
     assert "กลุ่ม A, B, C" in g[3] and "หักค่าน้ำมันรถออกจากยอดขายก่อนคิดค่าคอม" in g[3] and "จำนวนซอง − ค่าน้ำมัน ÷ 140" in g[3]
     assert g[4].startswith("พนักงานผลิตที่ออกรถด้วย (2 อัตรา): ") and "วันออกรถอย่างเดียวจ่ายอัตราที่สอง" in g[4] and "OT สระบุรี" in g[5] and "ไม่รวมในเงินเดือน" in g[5]
-    # แก่งคอย (owner, 29 Nov 2026): from the work table only
-    assert g[6].startswith("แก่งคอย: วันทำงาน ชม. OT และค่าเที่ยว ตามบันทึกการทำงานในเอกสารสิ้นเดือนเท่านั้น") and "เบี้ยขยัน พขร. แก่งคอย ตามที่เขียนในบันทึก" in g[6]
+    # แก่งคอย (owner, 29 Nov 2026): from the month-end papers only -- a driver's trip sheet first, the summary compared; 4 rest days
+    assert g[6].startswith("แก่งคอย: วันทำงาน ชม. OT และค่าเที่ยว ตามเอกสารสิ้นเดือนเท่านั้น (ไม่ใช้สแกนนิ้ว): พขร. ตามใบลงเวลารายคน")
+    assert "เบี้ยขยัน พขร. แก่งคอย ตามติ๊ก ได้ / ไม่ได้ ในใบลงเวลา ถ้าไม่ได้ติ๊ก ได้เมื่อหยุดไม่เกิน 4 วันในงวด" in g[6]
     assert g[7] == "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย" and "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง" == g[8] and g[9].startswith("คืนสะสม: เจ้าของกด คืนในงวดนี้") and "สะสมยกไปของงวดที่ส่งออกแล้วล่าสุด" in g[9]
     assert "ไม่คืน (ต้องใส่เหตุผล)" in g[9] and "เดือนที่ลาออก ไม่หักสะสม" in g[9]
     assert g[10].startswith("วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ") and "ควบกะ = 2 วัน" in g[10] and "ครึ่งวัน = 0.5" in g[10]
@@ -1459,7 +1460,8 @@ def test_the_loader_reads_the_lists_from_the_drop_box(monkeypatch):
     assert asked == [{"select": pw.SELECTS["advance_files"], "month": "eq.2026-11", "kind": "eq.scan", "status": "in.(read,booked)", "order": "uploaded_at.desc,id.asc"}]
     cols = [c.split(":")[-1] for c in pw.SELECTS["advance_files"].split(",")]
     assert cols == ["id", "file_name", "kind", "status", "month", "branches", "uploaded_at", "booked_at", "preview->half", "preview->ai_pages",
-                    "preview->line_edits->rows"]          # the owner's fixes of the per-person tables (29 Nov 2026)
+                    "preview->line_edits->rows",          # the owner's fixes of the per-person tables (29 Nov 2026)
+                    "preview->line_edits->work"]          # ... and of the work rows (summary and trip sheets, 29 Nov 2026)
     assert s["failed"] == [] and one(pw.build(s, MONTH, TODAY), "SB-FR001")["cells"]["advance"]["state"] == "ok"
 
     def down(table, params=None, page=1000):
@@ -1638,8 +1640,9 @@ def test_the_kk_work_record_gives_days_ot_and_trip_money():
     out = pw.build(src(employees=people, rules=rules, rates=[rate(p["id"]) for p in people], advance_files=[_work_file(rows)], trips=trips), MONTH, TODAY)
     a, b, c, d = (one(out, x)["cells"] for x in ("SB-KK001", "SB-KK013", "SB-KK030", "SB-KK022"))
     said = "ตามบันทึกการทำงาน"
-    assert (a["days"]["state"], a["days"]["value"]) == ("ok", 31) and said in a["days"]["note"] and "เบี้ยขยัน" in a["days"]["note"]
-    assert (a["trip"]["state"], a["trip"]["value"]) == ("ok", 10900)
+    # a KK-DRV driver on ค่าเที่ยว with no trip sheet (ใบลงเวลา) in the file: the summary is used, amber (owner, 29 Nov 2026)
+    assert (a["days"]["state"], a["days"]["value"]) == ("carry", 31) and said in a["days"]["note"] and "เบี้ยขยัน" in a["days"]["note"]
+    assert "ไม่มีใบลงเวลา" in a["days"]["note"] and (a["trip"]["state"], a["trip"]["value"]) == ("carry", 10900)
     assert (b["days"]["value"], b["ot"]["state"], b["ot"]["value"]) == (30, "ok", 48)
     # 32 in a 31-day period: how HQ pays a day off worked (10/2026: KK043 31 of 30) -- said; amber only because the row was unsure
     assert c["days"]["state"] == "carry" and "มากกว่า 31 วันของงวด" in c["days"]["note"] and c["ot"]["state"] == "carry"

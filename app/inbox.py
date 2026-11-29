@@ -585,6 +585,11 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
             out["vehicles"] = [{k: v.get(k) for k in ("id", "vehicle_number", "plate_number", "branch")} for v in ai._vehicles()]
         out["edits_version"] = edits_version(out["preview"])
         out["can_edit_rows"] = bool(see_pay)        # the per-person tables are pay data (review, 29 Nov 2026): save_edits refuses them
+        # the work rows of the summary and the drivers' trip sheets as the pay page reads them (owner, 29 Nov 2026) -- worked out here,
+        # nothing written: the rows as read, the staff code each is, the other paper's figures for the same person
+        pw = _optional("payroll")
+        if pw is not None and hasattr(pw, "work_pages_view"):
+            out["work_pages"] = pw.work_pages_view(out["preview"], row.get("branches"))
         hr_mod = _optional("inbox_hr")
         if hr_mod is not None:
             out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())
@@ -595,7 +600,7 @@ def edits_version(preview: dict) -> str:
     """A fingerprint of the fixes saved on a file (preview["line_edits"]): the check page sends back the one it opened with, so a tab
     opened before someone else saved cannot wipe their fixes (28 Nov 2026)."""
     le = preview.get("line_edits") if isinstance(preview.get("line_edits"), dict) else {}
-    if not le.get("edits") and not le.get("added") and not le.get("rows"):      # rows: the per-person tables (29 Nov 2026)
+    if not le.get("edits") and not le.get("added") and not le.get("rows") and not le.get("work"):    # rows / work: per person (29 Nov 2026)
         le = {}
     return hashlib.sha256(json.dumps(le, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]
 
@@ -654,23 +659,26 @@ def save_edits(file_id: str, line_edits: dict, see_pay: bool = True, version: Op
 
 
 ROWS_HIDDEN = "ตารางรายคน (ยอดเบิก / ส่วนกลาง / ความผิด / อุปกรณ์) แก้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)"
+WORK_HIDDEN = "ตารางวันทำงาน / ค่าเที่ยว (บันทึกการทำงาน / ใบลงเวลา) แก้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)"
 
 
 def _keep_rows(ai, base: dict, line_edits, clean: dict) -> None:
-    """For a caller who may not see pay: the per-person table fixes stay exactly as saved (IN PLACE on clean). Sent back unchanged --
-    or not sent at all -- they are kept; anything else is refused (Forbidden)."""
+    """For a caller who may not see pay: the per-person table fixes -- and the work rows' (line_edits["work"], 29 Nov 2026) -- stay
+    exactly as saved (IN PLACE on clean). Sent back unchanged -- or not sent at all -- they are kept; anything else is refused
+    (Forbidden)."""
     le = base.get("line_edits") if isinstance(base.get("line_edits"), dict) else {}
-    saved = le.get("rows") if isinstance(le.get("rows"), dict) else {}
-    try:
-        was = ai.clean_row_edits(base, saved) if saved else {}
-    except ValueError:
-        was = saved
-    sent = line_edits.get("rows") if isinstance(line_edits, dict) else None
-    if sent is not None and (clean.get("rows") or {}) != was:
-        raise Forbidden(ROWS_HIDDEN)
-    clean.pop("rows", None)
-    if saved:
-        clean["rows"] = saved
+    for key, check, hidden in (("rows", ai.clean_row_edits, ROWS_HIDDEN), ("work", getattr(ai, "clean_work_edits", None), WORK_HIDDEN)):
+        saved = le.get(key) if isinstance(le.get(key), dict) else {}
+        try:
+            was = check(base, saved) if saved and check else saved
+        except ValueError:
+            was = saved
+        sent = line_edits.get(key) if isinstance(line_edits, dict) else None
+        if sent is not None and (clean.get(key) or {}) != was:
+            raise Forbidden(hidden)
+        clean.pop(key, None)
+        if saved:
+            clean[key] = saved
 
 
 def reread_pages(file_id: str, pages, see_pay: bool = True, hr: str = "none") -> dict:

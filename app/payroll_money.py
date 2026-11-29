@@ -325,26 +325,26 @@ def full_days(dated: Optional[list[tuple]], days: Optional[float], start: date, 
 def bonus_item(group: str, rule: dict, cells: dict, dated: Optional[list[tuple]], start: date, end: date, first, last,
                off: Optional[str], work: Optional[dict] = None) -> dict:
     """เบี้ยขยัน 1,000: drivers only (owner, 27 Nov 2026) whose rule gives it, when they worked every date of the period, and not withheld
-    by the owner (งดเบี้ยขยัน -- off = his reason). แก่งคอย (work = payroll.work_bonus of his row): the work table's own word decides --
-    HQ's 10/2026 sheet paid it to KK006 (25 of 30 days) and KK057 (23) and not to KK001 (29), so it is not the days; with no word, the
-    days give 1,000 to someone who worked every day and 0 to the others, always amber (the table did not say)."""
+    by the owner (งดเบี้ยขยัน -- off = his reason). แก่งคอย (work = payroll.kk_bonus; owner, 29 Nov 2026): the ได้ / ไม่ได้ tick on the
+    driver's trip sheet, else "we allow for 4 rest days per month" -- the summary's word only compared (amber when it says otherwise).
+    kk / short ride along for the งดเบี้ยขยัน line (payroll.no_bonus_words)."""
     if group not in pw.DRIVER_GROUPS or not rule.get("bonus"):
         return item("na", None)
     if off is not None:
         return item("ok", Z, how="งดเบี้ยขยัน" + (f": {off}" if off else ""), src="เจ้าของ")
-    if work and work.get("give") is not None:
-        st = work.get("state") or "ok"
-        why = "บันทึกการทำงานอ่านไม่ชัด ดูกระดาษ" if st != "ok" else ""
-        return item(st, dec(pw.BONUS_BAHT) if work["give"] else Z, how=f"บันทึกการทำงาน ({work.get('where')}): {work.get('say')}", why=why, src="บันทึกการทำงาน")
+    if work and work.get("kk"):
+        if work.get("give") is None:
+            return item("miss", None, why=work.get("why") or "ยังไม่รู้วันทำงาน", src=work.get("src") or "วันทำงาน", kk=True, short="")
+        state, why = work.get("state") or "ok", work.get("why") or ""
+        if work.get("by_days"):                              # the days decide: as sure as the days cell is
+            dstate, dwhy = _dep(cells, ("days",))
+            state, why = worst(state, dstate), " · ".join(x for x in (dwhy, why) if x)
+        return item(state, dec(pw.BONUS_BAHT) if work["give"] else Z, how=work.get("how") or "", why=why, src=work.get("src") or "",
+                    kk=True, short=work.get("short") or "")
     state, why = _dep(cells, ("days",))
     if state == "miss":
         return item("miss", None, why=why or "ยังไม่รู้วันทำงาน", src="วันทำงาน")
     full, said = full_days(dated, _num((cells.get("days") or {}).get("value")), start, end, first, last)
-    if work is not None:
-        # the table said nothing: never final, whatever the days (review, 29 Nov 2026: HQ's 10/2026 paid KK006 at 25 days, KK057 at 23 and
-        # KK062 at 28, so a short month is no "no") -- the days give the figure shown until the owner looks at the paper
-        return item("carry", dec(pw.BONUS_BAHT) if full else Z, how=f"มาครบ {(end - start).days + 1} วัน" if full else said,
-                    why=" · ".join(x for x in (why, f"บันทึกการทำงาน ({work.get('where')}) ไม่ได้เขียนเบี้ยขยัน — ตรวจกระดาษ") if x), src="วันทำงาน")
     return item(state, dec(pw.BONUS_BAHT) if full else Z, how=f"มาครบ {(end - start).days + 1} วัน" if full else said, why=why, src="วันทำงาน")
 
 
