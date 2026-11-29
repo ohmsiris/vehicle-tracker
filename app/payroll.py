@@ -2255,7 +2255,7 @@ def build_rules(rows: list[dict], ctx: dict) -> dict:
 # fine; a ควบกะ day (two shifts) counts 2 at สระบุรี. A flagged day with no decision yet is not counted, and the cell waits for it.
 ATT_BRANCH = "สระบุรี"
 ATT_KINDS = [("ok", "ครบกะ"), ("approve", "อนุมัติ"), ("manual", "เพิ่มเอง"), ("full_penalty", "ค่าแรงเต็ม + หักเงิน"), ("half", "ครึ่งวัน"),
-             ("unpaid", "ไม่จ่าย")]
+             ("unpaid", "ไม่จ่าย"), ("double", "ควบกะ (2 วัน)")]
 ATT_SOURCE = "ตามเวลาทำงาน"
 
 
@@ -2304,7 +2304,12 @@ def count_attendance(person: dict, first: date, last: date) -> Optional[dict]:
             open_days.append(day)
             continue
         counts[kind] += 1
-        two = two_shifts(d, expected)
+        two = decision == "double" or (decision != "double" and two_shifts(d, expected))
+        if decision == "double":                             # the owner's ควบกะ: already 2 (FRACTION), never doubled again
+            double += 1
+            total += worth
+            counted.append({"day": day, "worth": worth, "double": True, "minutes": int(d.get("minutes") or 0), "flag": d.get("flag"), "kind": kind})
+            continue
         if two:                                              # ควบกะ: two days' wage at สระบุรี (owner, 27 Nov 2026)
             worth *= 2
             double += 1 if worth else 0

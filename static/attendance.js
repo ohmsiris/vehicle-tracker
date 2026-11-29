@@ -21,7 +21,8 @@ const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo:
   // buttons wait until then after it moved on by itself (atCalm); panelH: the room kept under the grid (atReserve); narrow: atNarrow
   view: "grid", span: null, anchor: "", sel: null, rowIds: null, only: null, onlyName: null, also: null, calmUntil: 0, panelH: 0, narrow: false };
 
-const AT_DECISIONS = [["approve", "อนุมัติ"], ["half", "ครึ่งวัน"], ["full_penalty", "เต็ม + ใบเตือน + หักเงิน"], ["unpaid", "ไม่จ่าย"]];
+const AT_DECISIONS = [["approve", "อนุมัติ"], ["half", "ครึ่งวัน"], ["full_penalty", "เต็ม + ใบเตือน + หักเงิน"], ["unpaid", "ไม่จ่าย"],
+  ["double", "ควบกะ (2 วัน)"]];                       // owner, 29 Nov 2026: a ควบกะ the scans do not show -- twice the pay
 const AT_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 const atMoney = (n) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 const atHM = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;

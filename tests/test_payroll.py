@@ -2152,3 +2152,15 @@ def test_the_drivers_without_bonus_are_listed_with_why():
     got = pw.no_bonus_words(rows)
     assert got == "งวดนี้คนขับที่ไม่ได้เบี้ยขยัน — เจ้าของงด 1 คน: D3 คน D3 · มาไม่ครบ 1 คน: D2 คน D2 (ขาด 07/11, 08/11)"
     assert pw.no_bonus_words([row("D1", "DRV-A", 1000)]) == ""
+
+
+def test_the_owners_kuab_ka_decision_pays_two_days_once():
+    """Owner, 29 Nov 2026 (SB-FR008, 14/11): "this one is a ควบกะ ... twice the pay" -- a day decided ควบกะ is worth 2, never 4."""
+    from datetime import date as _date
+    person = {"expected": 540, "days": [
+        {"date": "2026-11-14", "flag": "single", "minutes": 408, "double": False, "review": {"decision": "double"},
+         "shifts": [{"in": "00:01", "out": "06:49", "minutes": 408}, {"in": "16:22", "out": None, "minutes": 0}]},
+        {"date": "2026-11-15", "flag": "ok", "minutes": 540, "double": False, "review": None, "shifts": [{"in": "14:50", "out": "00:10", "minutes": 560}]}]}
+    got = pw.count_attendance(person, _date(2026, 10, 26), _date(2026, 11, 25))
+    assert got["total"] == 3 and got["double"] == 1 and got["counts"]["double"] == 1
+    assert pw.att_rules.FRACTION["double"] == 2.0 and "double" in pw.att_rules.DECISIONS

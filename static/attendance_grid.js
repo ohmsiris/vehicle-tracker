@@ -58,7 +58,7 @@ const atPageOf = (pages, date) => Math.max(0, pages.findIndex((g) => g.dates.inc
 
 // ------------------------------------------------------------------ one cell (pure)
 const atDayMap = (p) => { const m = {}; for (const d of p.days || []) m[d.date] = d; return m; };
-const AT_SHORT = { approve: "อนุมัติ", half: "½", full_penalty: "หัก", unpaid: "ไม่จ่าย" };
+const AT_SHORT = { approve: "อนุมัติ", half: "½", full_penalty: "หัก", unpaid: "ไม่จ่าย", double: "ควบกะ ×2" };
 
 // What a cell shows of one person's date (d = his day, or null: no scans, no review):
 //   st    empty (no record) | unpaid (ไม่จ่าย) | need (a flag nobody decided: amber) | tauto (an automatic เด็กรถ day not checked yet:
@@ -88,6 +88,7 @@ function atCell(p, d, date) {
   else if (r === "half" || r === "full_penalty") Object.assign(c, { l3: AT_SHORT[r], tone: "warn" });
   else if (truck) Object.assign(c, { l3: rate, tone: "truck" });
   else if (r === "approve") Object.assign(c, { l3: AT_SHORT.approve, tone: "ok" });
+  else if (r === "double") Object.assign(c, { l3: AT_SHORT.double, tone: "ok" });
   else if (d.double) c.l3 = "ควบกะ";
   else c.l3 = sh.some((s) => s.out) ? atHM(d.minutes) : "";
   c.st = r === "unpaid" ? "unpaid" : flagOpen ? "need" : tAuto ? "tauto" : truck ? "truck" : "norm";
