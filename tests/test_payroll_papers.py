@@ -81,7 +81,8 @@ def test_the_workers_cash_list_is_hqs():
     rows = table(X)
     net = s.col("net").letter
     # only the people paid in cash; ที่ is his number on the whole form (FR001 is paid by bank: no 1; FR081 is not said: no 4)
-    assert [(r[0], r[1]) for r in rows] == [(2, "SB-FR034"), (3, "SB-FR076"), (5, "SB-FR095"), (6, None), (7, None)]
+    # numbered 1, 2, 3 on the list itself, in code order (owner, 29 Nov 2026: not HQ's gaps); the pay-back rows follow on
+    assert [(r[0], r[1]) for r in rows] == [(1, "SB-FR034"), (2, "SB-FR076"), (3, "SB-FR095"), (4, None), (5, None)]
     assert rows[0][5] == f"='คำนวณ'!{net}{s.rows['f2']}" and rows[2][5] == f"='คำนวณ'!{net}{s.rows['f5']}"
     assert rows[1][5] is None                                                    # not final: empty, on สรุป's ยังไม่ออกสลิป
     # HQ's remark in หมายเหตุ right after the name (owner, 29 Nov 2026), the name plain
@@ -130,14 +131,14 @@ def test_the_drivers_sign_sheet_is_hqs():
     assert [X.cell(2, c).value for c in range(1, 8)] == ["ที่", "scan no.", "รายชื่อ", "หมายเหตุ", None, "จำนวนเงิน", "ลงชื่อ"]
     rows = table(X)
     net = s.col("net").letter
-    assert [r[1] for r in rows] == ["SB-PD002", "SB-PD001", "SB-PD011", "SB-PD050"] and [r[0] for r in rows] == [1, 2, 3, 4]
+    assert [r[1] for r in rows] == ["SB-PD001", "SB-PD002", "SB-PD011", "SB-PD050"] and [r[0] for r in rows] == [1, 2, 3, 4]
     # the remark in หมายเหตุ, red as HQ's; the name plain
-    assert rows[1][2] == "ทวาย กำจันทร์" and rows[1][3] == "ไม่ให้เบี้ยขยัน" and X["D4"].font.color.rgb.endswith(pe.RED)
-    assert X["C4"].font.color is None or not str(X["C4"].font.color.rgb).endswith(pe.RED)
-    assert rows[0][3] is None and (X["D3"].font.color is None or not str(X["D3"].font.color.rgb).endswith(pe.RED))
-    assert rows[1][5] == f"='คำนวณ'!{net}{s.rows['d1']}" and rows[0][5] == f"='คำนวณ'!{net}{s.rows['d3']}"
+    assert rows[0][2] == "ทวาย กำจันทร์" and rows[0][3] == "ไม่ให้เบี้ยขยัน" and X["D3"].font.color.rgb.endswith(pe.RED)
+    assert X["C3"].font.color is None or not str(X["C3"].font.color.rgb).endswith(pe.RED)
+    assert rows[1][3] is None and (X["D4"].font.color is None or not str(X["D4"].font.color.rgb).endswith(pe.RED))
+    assert rows[0][5] == f"='คำนวณ'!{net}{s.rows['d1']}" and rows[1][5] == f"='คำนวณ'!{net}{s.rows['d3']}"
     assert rows[3][5] is None                                                    # SB-PD050 not final: a row with an empty amount
-    assert rows[0][4] == "พนักงานขับรถสาย"
+    assert rows[1][4] == "พนักงานขับรถสาย"
     t = total_row(X)
     assert X.cell(t, 6).value == "=SUM(F3:F6)"
     # the same remark on คำนวณ's หมายเหตุ (red) and on the slip's top line
@@ -159,9 +160,9 @@ def test_a_driver_paid_in_cash_brings_the_drivers_cash_list():
     people[1]["money"]["paid_by"] = "cash"                                       # SB-PD011
     wb, s = wb_and_sheet(people, "drv")
     assert wb.sheetnames[4:] == ["เซ็นรับสลิป", "รับสด"]
-    assert [r[1] for r in table(wb["รับสด"])] == ["SB-PD011"] and [r[0] for r in table(wb["รับสด"])] == [3]
+    assert [r[1] for r in table(wb["รับสด"])] == ["SB-PD011"] and [r[0] for r in table(wb["รับสด"])] == [1]
     assert wb["รับสด"]["A1"].value == "บจ. สระบุรีวารีเทพ  รับเงินสด พนักงานขับรถ เดือน พฤศจิกายน 2569"
-    assert [r[1] for r in table(wb["เซ็นรับสลิป"])] == ["SB-PD002", "SB-PD001", "SB-PD050"]          # gaps, as HQ's
+    assert [r[1] for r in table(wb["เซ็นรับสลิป"])] == ["SB-PD001", "SB-PD002", "SB-PD050"]          # 1, 2, 3 in code order
     assert s.back == []                                                          # no pay-back rows on the drivers' form
 
 
@@ -179,7 +180,7 @@ def test_a_leaver_paid_back_in_the_period_and_the_kk_lists():
     assert [r[1] for r in rows] == ["SB-KK013", None, None]
     assert [r[2] for r in rows[1:]] == ["ค่าใช้จ่าย 11–25/11/2569", "ค่าน้ำมัน จ่ายสด 11–25/11/2569"]
     assert [wb["คำนวณ"].cell(r, 7).value for _l, r in s.back] == [13414.0, 113900.0]
-    assert rows[1][0] == len(s.people) + 1
+    assert rows[1][0] == 2                                                       # the pay-back rows follow the list's own numbers
     sign = table(wb["เซ็นรับสลิป"])
     # the leaver whose savings are not paid back (ไม่คืน, all 0) is on no list; the one who left in the period says so
     assert [r[1] for r in sign] == ["SB-KK001", "SB-KK004", "SB-KK060"]

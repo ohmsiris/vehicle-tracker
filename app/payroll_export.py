@@ -1113,9 +1113,11 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
 
 # --------------------------------------------------------------------------------------------- HQ's papers: รับสด, เซ็นรับสลิป
 def paid_people(s_people: list[dict], how: str) -> list[tuple[int, dict]]:
-    """[(ที่, person)] of the people of a form paid by `how` (bank / cash): ที่ = his number on the whole form (คำนวณ's ลำดับ), so the
-    list has gaps where the others are, as HQ's; someone with nothing paid nor taken (ไม่คืน, zero_line) is on no list."""
-    return [(n, p) for n, p in enumerate(s_people, 1) if (p.get("money") or {}).get("paid_by") == how and not zero_line(p)]
+    """[(ที่, person)] of the people of a form paid by `how` (bank / cash), in staff-code order and numbered 1, 2, 3 ... on the list itself
+    (owner, 29 Nov 2026: "why is ที่ like that? ... dont" -- not HQ's gaps); someone with nothing paid nor taken (ไม่คืน, zero_line) is on no
+    list."""
+    who = sorted((p for p in s_people if (p.get("money") or {}).get("paid_by") == how and not zero_line(p)), key=lambda p: str(p.get("code") or ""))
+    return list(enumerate(who, 1))
 
 
 def papers(form: str, people: list[dict]) -> list[tuple[str, str]]:
@@ -1180,7 +1182,7 @@ def _write_paper(wb: Workbook, s: Sheet, tab: str, kind: str) -> None:
         rows.append((n, p.get("code") or "", p.get("name") or "", remark_line(rs), remark_red(rs), p.get("position") or "", amount))
     if kind == CASH:                                          # the petty cash paid back: the payment summary's own cells
         for i, (label, row) in enumerate(s.back, 1):
-            rows.append((len(s.people) + i, "", label, "", False, "", f"='คำนวณ'!G{row}"))
+            rows.append((len(who) + i, "", label, "", False, "", f"='คำนวณ'!G{row}"))
     r = 2
     tall = SIGN_ROW_PT if kind == SIGN else LIST_ROW_PT
     for n, code, name, note, red, pos, amount in rows:
