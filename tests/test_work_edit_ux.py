@@ -346,3 +346,14 @@ def test_a_name_misread_stops_being_a_doubt_once_the_owner_checked_his_row():
     assert first["state"] == "carry" and "ไม่ตรงกับชื่อในระบบ หล่ายเมียววิน" in first["note"]
     assert run({**row, "edited": True})["state"] == "ok"
     assert run({**row, "table": {"edited": True}})["state"] == "ok"
+
+
+def test_a_month_of_no_work_needs_no_trip_money():
+    """SB-KK047, 11/2026: left without working (owner, 29 Nov 2026) -- 0 days, an empty ค่าเที่ยว is not a doubt."""
+    from datetime import date
+    from app import payroll as pw
+    row = {"code": "SB-KK047", "name": "นายอาธง", "days": 0.0, "ot": None, "trip": None, "note": "", "unsure": False, "clash": "",
+           "short": "เอกสาร 340", "page": 7, "edited": True}
+    cells = {"days": pw.NA, "ot": pw.NA, "trip": pw.cell("ok", 0, "0")}
+    pw.apply_work(cells, row, date(2026, 10, 26), date(2026, 11, 25), {}, {"full_name": "อาธง"})
+    assert cells["days"]["state"] == "ok" and cells["trip"]["state"] == "ok"

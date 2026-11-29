@@ -2975,7 +2975,8 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
         cells["ot"] = cell(st, w["ot"], f"{num(w['ot'])} ชม.", " · ".join(notes))
     elif cells["ot"]["state"] != "na" and w["days"] is not None:      # an OT person with his days filled and the OT cell blank: none
         cells["ot"] = cell(state, 0, "0 ชม.", " · ".join([said, "ช่อง OT ว่าง", *doubt]))
-    if (w["trip"] is None or w["trip"] <= 0) and cells["trip"]["state"] != "na" and w["days"] is not None:
+    if (w["trip"] is None or w["trip"] <= 0) and cells["trip"]["state"] != "na" and w["days"] is not None and w["days"] > 0:
+        # (a month of 0 days has no trips to pay: SB-KK047, 11/2026, left without working -- owner 29 Nov 2026)
         # a driver (or someone HQ paid ค่าเที่ยว last) with the cell blank: 0, to be looked at -- a driver never has a month of no trips
         cells["trip"] = cell("carry", 0, "0", " · ".join([said, "ช่องค่าเที่ยวว่าง — ตรวจกระดาษ", *doubt]))
     if w["trip"] is not None and w["trip"] > 0:
