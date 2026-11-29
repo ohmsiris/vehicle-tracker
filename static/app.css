@@ -461,17 +461,33 @@ table.ro .n { color: var(--muted); width: 34px; font-variant-numeric: tabular-nu
 table.ro .d { font-weight: 550; }
 table.ro tr.lowconf td.d { box-shadow: inset 3px 0 0 var(--flag-line); }
 .catchip { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
-/* เติม | เปลี่ยนใหม่ on a bill's oil / fluid line (beside the หมวด tag) */
-.fl-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
-.fl-switch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 999px; overflow: hidden; }
+/* เติม | เปลี่ยนใหม่ on a bill's oil / fluid line: beside the หมวด tag, under the description on a phone (the table scrolls sideways there) */
+.fl-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; font-weight: 400; }
+.fl-cell.at-desc { display: none; }
+@media (max-width: 700px) { .fl-cell.at-desc { display: flex; } .fl-cell.at-cat { display: none; } }
+.fl-switch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 999px; }
 .fl-opt { font: inherit; font-size: 12px; padding: 2px 10px; border: 0; background: var(--surface); color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.fl-opt:first-child { border-radius: 999px 0 0 999px; }
+.fl-opt:last-child { border-radius: 0 999px 999px 0; }
 .fl-opt + .fl-opt { border-left: 1px solid var(--line-strong); }
 .fl-opt.on { background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .fl-opt:disabled { cursor: default; opacity: .85; }
-.fl-opt:focus-visible, .fl-note:focus-visible { outline: none; box-shadow: var(--ring); }
+.fl-cell.busy .fl-opt { opacity: .6; }
+/* the switch's pill edge would clip an outer ring: an inset one stays visible in both themes */
+.fl-opt:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.fl-opt.on:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-text); }
+.fl-note:focus-visible, .fl-reset:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 4px; }
 .fl-note { font: inherit; font-size: 12px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; text-decoration: underline dotted; }
-.fl-why { flex-basis: 100%; }
+span.fl-note { cursor: default; text-decoration: none; }
+.fl-why { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.fl-reset { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--text-2); cursor: pointer; }
 .fl-rule { margin: 6px 0 0; }
+/* a finger needs a bigger target than the 12px pills (and the note sits next to a button that saves at once) */
+@media (pointer: coarse) {
+  .fl-opt, .fl-reset { min-height: 32px; padding: 6px 12px; }
+  .fl-note { min-height: 32px; padding: 6px 4px; }
+  .fl-cell { gap: 6px 10px; }
+}
 .paper-total { display: flex; justify-content: flex-end; align-items: baseline; gap: 20px; padding: 16px 8px 4px; font-size: 18px; }
 .paper-total strong { font-size: 28px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .paper-note { text-align: right; margin: 4px 8px 0; }

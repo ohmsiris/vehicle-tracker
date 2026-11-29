@@ -2267,7 +2267,7 @@ def api_event(event_id: str, x_app_token: str = Header(default=""), token: str =
     """One confirmed event in full: header, every line, files, and the board requests it closed -- and, for its oil / fluid lines,
     whether each is เติม or เปลี่ยนใหม่ (the owner's choice or the guess: service_plan.bill_fluids). Reads only."""
     _check_token(x_app_token, token)
-    ready = supabase.configured() and service_plan.has_v105()
+    ready = _history_call(service_plan.has_v105)          # a failed probe is a 502 like the bill itself, never "v105 not run" (that hides the choices)
     d = _history_call(history.event_detail, event_id, ready)
     d["fluid"] = service_plan.event_fluids(d["lines"], d["event"].get("source"), ready=ready)
     return d

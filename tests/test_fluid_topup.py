@@ -53,7 +53,7 @@ def test_three_or_more_other_fluids_on_one_bill_is_the_rounds_fluid_job_not_a_fi
     # #8 83-5687, ชมรมย์การช่าง 13/10/2569: no engine oil on the bill, but five fluids, 2-20 litres -- the 40,000 km items on a visit of their own
     job = [L("น้ำมันเฟืองท้าย", 10, "ลิตร"), L("น้ำมันเกียร์", 9, "ลิตร"), L("น้ำมันคลัช", 2, "ลิตร"), L("น้ำมันเพาเวอร์", 4, "ลิตร"), L("น้ำยาหล่อเย็นหม้อน้ำ", 20, "ลิตร")]
     got = sp.bill_fluids(job)
-    assert [f["action"] for f in got] == ["change"] * 5 and got[0]["reason"].startswith("บิลนี้เปลี่ยนน้ำมัน/น้ำยา 5 อย่าง")
+    assert [f["action"] for f in got] == ["change"] * 5 and got[0]["reason"] == "บิลนี้มีน้ำมัน/น้ำยา 5 อย่าง (งานตามระยะ ไม่ใช่ซ่อมเล็ก) — เดาว่าเปลี่ยนใหม่"
     three = [L("น้ำมันเกียร์ #90"), L("น้ำมันเฟืองท้าย #140"), L("น้ำมันเบรค+ครัช")]
     assert [f["action"] for f in sp.bill_fluids(three)] == ["change"] * 3
     two_kinds = [L("น้ำมันเบรคเล็ก", 1, "ก.ป"), L("น้ำมันเบรค", 1, "ก.ป"), L("น้ำมันเพาเวอร์", 1, "ก.ป")]            # brake twice = one fluid: 2 kinds
@@ -111,6 +111,66 @@ def test_fluid_keys_read_a_top_up_line_but_classify_line_still_ignores_it():
 
 def test_the_rule_is_said_in_the_ui_text():
     assert "เติม" in sp.FLUID_RULE and "4 ลิตร" in sp.FLUID_RULE and "เฉพาะ “เปลี่ยนใหม่” ที่นับรอบ" in sp.FLUID_RULE
+
+
+def test_a_full_system_of_gearbox_or_diff_oil_or_coolant_is_a_change_but_brake_and_power_steering_cans_stay_top_ups():
+    # review, 29 Nov 2026 -- #24 86-0974, ชมรมย์การช่าง 16/11/2569: a gearbox rebuild and "น้ำมันเกียร์ 4.0 ลิตร" (drained and filled)
+    rebuild = [L("ซีลท้ายเกียร์", 1, "ตัว"), L("เฟืองเกียร์ทองเหลือง", 1, "ตัว"), L("น้ำมันเกียร์", 4, "ลิตร"), L("ค่าแรงซ่อม", 1, "งาน")]
+    got = sp.bill_fluids(rebuild)[2]
+    assert (got["action"], got["reason"]) == ("change", "น้ำมันเกียร์ 4 ลิตร — เต็มระบบ เดาว่าเปลี่ยนใหม่")
+    # #4 1ฒถ 8967, dealer 13/10/2569: a new radiator and two 5-litre jugs of coolant
+    assert sp.bill_fluids([L("เปลี่ยนหม้อน้ำ", 1, "งาน"), L("น้ำยาหล่อเย็น 5 ลิตร", 2, None)])[1]["action"] == "change"
+    assert sp.bill_fluids([L("น้ำยาหล่อเย็น 5 ลิตร", 1, None)])[0]["action"] == "topup"                    # one jug: a top-up (a leak?)
+    assert [f["action"] for f in sp.bill_fluids([L("น้ำมันเกียร์", 3, "ลิตร"), L("น้ำมันเฟืองท้าย", 3, "ลิตร")])] == ["change", "change"]   # a 40,000 km visit
+    assert sp.bill_fluids([L("น้ำมันเกียร์", 1, "ลิตร")])[0]["action"] == "topup"
+    assert sp.bill_fluids([L("น้ำมันเกียร์", 1, "แกลลอน")])[0]["action"] == "topup"                       # litres not known: no full system
+    # the owner's own bill is untouched: 2 cans of power-steering oil and 1 of brake fluid have no full-system amount
+    assert [f["action"] for f in sp.bill_fluids(CHOMROM) if f] == ["topup", "topup"]
+    assert [f["action"] for f in sp.bill_fluids([L("น้ำมันเพาเวอร์", 4, "ลิตร"), L("น้ำมันเบรค", 3, "ก.ป")])] == ["topup", "topup"]
+
+
+def test_a_drum_or_pail_in_the_text_is_where_it_was_drawn_from_so_the_quantity_is_the_litres():
+    # review, 29 Nov 2026: "209L" x 2.5 was read as 522.5 litres
+    assert sp.line_litres(L("น้ำมันเฟืองท้าย 85W-140 GL5 209L(ตรีเพชร)(ใหม่)", 2.5)) == 2.5
+    assert sp.line_litres(L("น้ำมันเกียร์สไปแรกซ์ 80W-90 API GL4 20L(ตรีเพชร)(ใหม่)-ZC", 14)) == 14
+    assert sp.line_litres(L("น้ำมันเครื่อง (EXPERT21)15W40 (205L)", 10)) == 10
+    assert sp.line_litres(L("น้ำมันเครื่อง (EXPERT21)15W40 (205L)")) is None                           # no quantity: not known
+    assert sp.line_litres(L("น้ำมันเครื่อง SHELL 6L", 1)) == 6 and sp.line_litres(L("น้ำมันเครื่อง-เกียร์15W40 CI4 1L", 3)) == 3
+    assert sp.line_litres(L("น้ำยาหล่อเย็น 5 ลิตร", 2)) == 10
+    drum = sp.bill_fluids([L("น้ำมันเครื่อง (EXPERT21)15W40 (205L)", 2)])[0]                              # 2 litres from the drum, no filter
+    assert (drum["action"], drum["reason"]) == ("topup", "น้ำมันเครื่องแค่ 2 ลิตร ไม่มีกรองน้ำมันเครื่องในบิลนี้ — เดาว่าเติม")
+    assert sp.bill_fluids([L("น้ำมันเครื่อง (EXPERT21)15W40 (205L)", 10)])[0]["action"] == "change"
+
+
+def test_a_labour_line_that_says_change_makes_the_parts_line_of_the_same_fluid_a_change():
+    # the dealer writes the work ("เปลี่ยนน้ำมันเกียร์") and the oil (a parts line) apart
+    got = sp.bill_fluids([L("เปลี่ยนน้ำมันเกียร์", 1, "งาน"), L("น้ำมันเกียร์ 80W-90 1L", 2), L("น้ำมันเบรค", 1, "ก.ป")])
+    assert [f["action"] for f in got] == ["change", "change", "topup"]                                   # brake fluid: no change word for it
+    assert got[1]["reason"] == "บิลนี้มีบรรทัด “เปลี่ยน/ถ่ายน้ำมันเกียร์” — เปลี่ยนใหม่"
+    oil = sp.bill_fluids([L("เปลี่ยนถ่ายน้ำมันเครื่อง", 1, "งาน"), L("น้ำมันเครื่อง 1L", 2)])
+    assert [f["action"] for f in oil] == ["change", "change"]
+    assert sp.bill_fluids([L("เติมน้ำมันเกียร์"), L("น้ำมันเกียร์", 1, "ลิตร")])[1]["action"] == "topup"   # a เติม line says nothing for the others
+
+
+@pytest.mark.parametrize("desc,key", [
+    ("เปลี่ยนถ่ายน้ำมันเครื่อง", "engine_oil"), ("เปลี่ยนถ่ายน้ำมันเกียร์", "gearbox_oil"), ("เปลี่ยนถ่ายน้ำมันเบรก", "brake_clutch_fluid"),
+    ("เปลี่ยนน้ำมันพวงมาลัยเพาเวอร์", "power_steering"), ("น้ำมันพวงมาลัยพาวเวอร์ ATF", "power_steering"), ("ค่าเปลี่ยนน้ำมันเกียร์", "gearbox_oil"),
+])
+def test_both_change_words_and_the_dealers_power_steering_wording_are_read(desc, key):
+    assert sp.classify_line(desc) == key and sp.fluid_keys(desc) == [key]
+    assert sp.bill_fluids([L(desc)])[0]["action"] == ("change" if "เปลี่ยน" in desc else "topup")      # alone, a can of it is a top-up
+
+
+def test_the_isuzu_engine_and_gearbox_oil_stays_the_engine_oil():
+    # review finding 6 rejected: "น้ำมันเครื่อง-เกียร์15W40" is Isuzu's engine oil (sold for both); on the live dealer bills it is the oil change
+    # itself -- 6L + 1L beside "เปลี่ยนน้ำมันเครื่อง, กรองเครื่อง" -- so reading it as gearbox oil would lose the engine oil
+    bill = [L("เปลี่ยนน้ำมันเครื่อง, กรองเครื่อง", 1, "งาน"), L("น้ำมันเครื่อง-เกียร์15W40 CI4 6L(ตรีเพชร)(ใหม่)", 1), L("น้ำมันเครื่อง-เกียร์15W40 CI4 1L(ตรีเพชร)(ใหม่)", 1)]
+    assert [(f["keys"], f["action"]) for f in sp.bill_fluids(bill)] == [(["engine_oil"], "change")] * 3
+
+
+def test_the_rule_text_names_the_flush_the_full_system_and_the_labour_line():
+    assert "ฟลัชชิ่ง" in sp.FLUID_RULE and "เต็มระบบ" in sp.FLUID_RULE and "2.5 ลิตร" in sp.FLUID_RULE and "6 ลิตร" in sp.FLUID_RULE
+    assert "ตัวเดียวกันในบิลนั้นด้วย" in sp.FLUID_RULE and sp.FLUID_RULE.count("เดาอัตโนมัติ") == 1
 
 
 # ------------------------------------------------------------------ the plan
@@ -184,13 +244,46 @@ def test_the_plan_reads_bills_without_fluid_action_until_v105_is_run(monkeypatch
 
 def test_the_v105_probe_says_no_when_the_column_is_missing(monkeypatch):
     def missing(table, params):
-        raise supabase.SupabaseError("column bill_line_items.fluid_action does not exist")
+        raise supabase.SupabaseError('select bill_line_items failed: HTTP 400 {"code":"42703","message":"column bill_line_items.fluid_action does not exist"}')
     monkeypatch.setattr(sp.supabase, "select", missing)
     monkeypatch.setitem(sp._v105, "at", 0.0)
+    monkeypatch.setitem(sp._v105, "ok", False)
     assert sp.has_v105() is False
     monkeypatch.setattr(sp.supabase, "select", lambda table, params: [])
     monkeypatch.setitem(sp._v105, "at", 0.0)
     assert sp.has_v105() is True
+
+
+def test_the_v105_probe_raises_a_passing_failure_and_never_keeps_it_as_not_run(monkeypatch):
+    # review, 29 Nov 2026: a 504 kept as "not run" for 30 s hid the owner's choices and a bill edited then sent them back empty
+    calls = []
+
+    def down(table, params):
+        calls.append(1)
+        raise supabase.SupabaseError("select bill_line_items failed: HTTP 504 upstream timed out")
+    monkeypatch.setattr(sp.supabase, "select", down)
+    monkeypatch.setitem(sp._v105, "at", 0.0)
+    monkeypatch.setitem(sp._v105, "ok", False)
+    with pytest.raises(supabase.SupabaseError):
+        sp.has_v105()
+    assert sp._v105["at"] == 0.0                                             # nothing kept: the next call asks again
+    with pytest.raises(supabase.SupabaseError):
+        sp.has_v105()
+    assert len(calls) == 2
+    monkeypatch.setattr(sp.supabase, "select", lambda table, params: [])
+    assert sp.has_v105() is True
+    monkeypatch.setattr(sp.supabase, "select", down)
+    assert sp.has_v105() is True and len(calls) == 2                         # once there it stays: a column does not go away
+
+
+def test_the_bill_page_get_is_a_502_when_the_probe_fails_not_a_page_without_the_choices(monkeypatch):
+    main, c = _client(monkeypatch)
+
+    def down():
+        raise supabase.SupabaseError("HTTP 503")
+    monkeypatch.setattr(main.service_plan, "has_v105", down)
+    monkeypatch.setattr(main.history, "event_detail", lambda *a: (_ for _ in ()).throw(AssertionError("read without knowing v105")))
+    assert c.get(f"/api/events/{EID}?token=secret").status_code == 502
 
 
 # ------------------------------------------------------------------ saving the switch
@@ -346,7 +439,7 @@ const ctx = vm.createContext({ console, JSON, Date, Number, Math, Object, Array,
 ctx.globalThis = ctx;
 vm.runInContext(fleet, ctx, { filename: "fleet.js" });
 vm.runInContext(plan, ctx, { filename: "plan.js" });
-process.stdout.write(JSON.stringify(vm.runInContext(test, ctx)));
+Promise.resolve(vm.runInContext(test, ctx)).then((r) => process.stdout.write(JSON.stringify(r)));     // a test may be async
 """
 
 
@@ -375,6 +468,91 @@ def test_page_helpers(tmp_path):
     assert got["auto"] == {"on": "topup", "auto": True, "note": "(อัตโนมัติ)", "why": "ไม่มีถ่ายน้ำมันเครื่องในบิลนี้ — เดาว่าเติม"}
     assert got["set"]["on"] == "change" and got["set"]["note"] == "(เลือกเอง)" and "ถ้าให้ระบบเดาจะเป็น “เติม”" in got["set"]["why"]
     assert got["none"] is None and got["merged"] == ["R", ["a"]]
-    assert got["chips"] == [{"text": "น้ำมันพาวเวอร์ เติม 2 ครั้งใน 90 วัน — รั่วไหม?", "warn": True, "title": "ครั้งล่าสุด 28/11/2569"},
-                            {"text": "น้ำมันเบรก / คลัตช์ เติม 1 ครั้งใน 90 วัน", "warn": False, "title": "ครั้งล่าสุด 28/11/2569"}]
+    assert got["chips"] == [{"text": "น้ำมันพาวเวอร์ เติม 2 ครั้งใน 90 วัน — รั่วไหม? (ล่าสุด 28/11/2569)", "warn": True},     # the date in the text: seen on a phone
+                            {"text": "น้ำมันเบรก / คลัตช์ เติม 1 ครั้งใน 90 วัน (ล่าสุด 28/11/2569)", "warn": False}]
     assert got["nochips"] == []
+
+
+def _run_page(tmp_path, test):
+    files = []
+    for name, text in (("runner.js", RUNNER), ("test.js", test)):
+        p = tmp_path / name
+        p.write_text(text, encoding="utf-8")
+        files.append(p)
+    out = subprocess.run([NODE, str(files[0]), str(STATIC / "fleet.js"), str(STATIC / "plan.js"), str(files[1])],
+                         capture_output=True, text=True, encoding="utf-8", env={**os.environ, "TZ": "Asia/Bangkok"}, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+# a stand-in for app.js's el(): a plain tree, so the switch can be looked at without a browser
+FAKE_EL = """
+globalThis.el = (tag, props = {}, ...children) => ({ tag, props, children: children.filter((c) => c != null) });
+const walk = (n, f, out = []) => { if (n && typeof n === "object") { if (f(n)) out.push(n); (n.children || []).forEach((c) => walk(c, f, out)); } return out; };
+const cls = (n) => String((n.props && n.props.class) || "");
+const opts = (n) => walk(n, (x) => cls(x).split(" ").includes("fl-opt"));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_a_switch_click_also_updates_the_lines_so_a_later_edit_keeps_it(tmp_path):
+    # review, 29 Nov 2026: tap เปลี่ยนใหม่, then แก้ไข without reloading -> startEdit seeded the old (null) choice and the edit erased it
+    got = _run_page(tmp_path, FAKE_EL + """(async () => {
+      const row = (set, guess) => ({ keys: ["power_steering"], set, guess, reason: "r", action: set || guess });
+      const d = { event: { id: "E" }, lines: [{ id: "a", description: "น้ำมันเพาเวอร์", fluid_action: null },
+                                              { id: "b", description: "น้ำมันเบรคใหญ่", fluid_action: "change" },
+                                              { id: "c", description: "ผ้าเบรคหน้า" }],
+                  fluid: { ready: true, rule: "R", lines: { a: row(null, "topup"), b: row("change", "topup") } } };
+      fleet.event = d; fleet.editing = false;
+      const seen = [], sent = [];
+      renderPaper = (x) => seen.push(JSON.stringify(x.fluidUi || null));
+      api = async (path, opts) => { sent.push([path, opts.method, opts.body]);
+        return { ready: true, lines: { a: row("change", "topup"), b: row(null, "topup") } }; };
+      const p = saveFluid(d, d.lines[0], "change");
+      const busy = seen.slice();
+      await saveFluid(d, d.lines[1], "topup");                                  // a second tap while the first saves: refused, and the page shows why
+      await p;
+      const after = d.lines.map((l) => l.fluid_action);
+      // a failed save: the message is kept for that line, beside its switch
+      api = async () => { const e = new Error("ต้องรัน schema_v105.sql"); e.status = 503; throw e; };
+      await saveFluid(d, d.lines[0], "topup");
+      return { sent, busy, after, ui: d.fluidUi, sync: fluidSync([{ id: "x", fluid_action: "topup" }, { id: "y" }], { lines: { x: { set: null } } }) };
+    })()""")
+    assert got["sent"] == [["/api/events/E/lines/a/fluid", "PATCH", '{"action":"change"}']]
+    assert got["busy"] == ['{"busy":"a","errors":{}}']
+    assert got["after"] == ["change", None, None]                                # what startEdit will send back with each line
+    assert got["ui"] == {"busy": None, "errors": {"a": "บันทึกไม่สำเร็จ: ต้องรัน schema_v105.sql"}}
+    assert got["sync"] == [{"id": "x", "fluid_action": None}, {"id": "y"}]
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_switch_disables_while_saving_shows_its_error_and_keeps_the_reset_inside_the_reason(tmp_path):
+    got = _run_page(tmp_path, FAKE_EL + """(() => {
+      const row = { keys: ["power_steering"], set: "change", guess: "topup", reason: "ไม่มีถ่ายน้ำมันเครื่องในบิลนี้ — เดาว่าเติม", action: "change" };
+      const d = { event: { id: "E" }, lines: [], fluid: { ready: true, lines: { a: row, b: { ...row, set: null, action: "topup" } } } };
+      const idle = fluidCell(d, { id: "a" }, "desc");
+      d.fluidUi = { busy: "b", errors: {} };
+      const busyOther = fluidCell(d, { id: "a" });
+      const busyMine = fluidCell(d, { id: "b" });
+      d.fluidUi = { busy: null, errors: { a: "บันทึกไม่สำเร็จ: x" } };
+      const failed = fluidCell(d, { id: "a" });
+      const notReady = fluidCell({ ...d, fluidUi: null, fluid: { ...d.fluid, ready: false } }, { id: "a" });
+      const why = (n) => walk(n, (x) => cls(x).startsWith("fl-why muted"))[0];
+      return {
+        idle: [cls(idle), opts(idle).map((o) => [o.children.length ? "" : o.props.text, !!o.props.disabled, cls(o)]),
+               walk(idle, (x) => cls(x) === "fl-note").map((n) => n.props.text),
+               why(idle).props.hidden, walk(why(idle), (x) => cls(x) === "fl-reset").map((n) => n.props.text)],
+        busyOther: opts(busyOther).map((o) => !!o.props.disabled),
+        busyMine: [cls(busyMine), walk(busyMine, (x) => cls(x) === "fl-note").map((n) => [n.tag, n.props.text])],
+        failed: walk(failed, (x) => cls(x) === "fl-why error small").map((n) => [n.props.role, n.props.text]),
+        notReady: [opts(notReady).map((o) => !!o.props.disabled), walk(notReady, (x) => cls(x) === "fl-reset").length],
+      };
+    })()""")
+    assert got["idle"][0] == "fl-cell at-desc"                                   # the copy under the description (shown on a phone)
+    assert got["idle"][1] == [["เติม", False, "fl-opt"], ["เปลี่ยนใหม่", False, "fl-opt on"]]
+    assert got["idle"][2] == ["(เลือกเอง)"] and got["idle"][3] is True             # "ให้ระบบเดา" is no longer next to the note ...
+    assert got["idle"][4] == ["ให้ระบบเดา"]                                        # ... but inside the reason, opened on purpose
+    assert got["busyOther"] == [True, True]                                      # another line saving: this one cannot be tapped (no lost tap)
+    assert got["busyMine"] == ["fl-cell at-cat busy", [["span", "กำลังบันทึก…"]]]
+    assert got["failed"] == [["alert", "บันทึกไม่สำเร็จ: x"]]
+    assert got["notReady"] == [[True, True], 0]

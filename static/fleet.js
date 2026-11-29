@@ -220,39 +220,55 @@ function fluidMerge(fluid, res) {
   return { ...(fluid || {}), ...(res || {}), lines: { ...((res && res.lines) || {}) } };
 }
 
-function fluidCell(d, line) {
-  const st = fluidState(d.fluid && d.fluid.lines ? d.fluid.lines[line.id] : null);
-  if (!st) return null;
-  const ready = !!d.fluid.ready;
-  const why = el("div", { class: "fl-why muted small", text: st.why, hidden: true });
-  const opt = (action) => el("button", { type: "button", class: "fl-opt" + (st.on === action ? " on" : ""), text: FLUID_TEXT[action],
-    "aria-pressed": st.on === action ? "true" : "false", disabled: !ready,
-    title: ready ? `${FLUID_TEXT[action]} — บันทึกทันที` : "ต้องรัน schema_v105.sql ก่อน จึงจะเลือกเองได้",
-    onclick: () => saveFluid(d, line, action) });
-  return el("div", { class: "fl-cell", title: st.why },
-    el("span", { class: "fl-switch", role: "group", "aria-label": "เติม หรือ เปลี่ยนใหม่" }, opt("topup"), opt("change")),
-    el("button", { type: "button", class: "fl-note", text: st.note, title: st.why, onclick: () => { why.hidden = !why.hidden; } }),
-    !st.auto && ready ? el("button", { type: "button", class: "fl-note", text: "ให้ระบบเดา", title: "กลับไปใช้การเดาอัตโนมัติ", onclick: () => saveFluid(d, line, null) }) : null,
-    why);
+// After a save the lines themselves carry the choice too: a bill edit started without reloading sends each line's fluid_action back
+// (startEdit -> readEdit -> update_maintenance_event re-inserts every line), so a stale value there would erase the choice (review, 29 Nov 2026).
+function fluidSync(lines, fluid) {
+  const rows = (fluid && fluid.lines) || {};
+  (lines || []).forEach((l) => { const r = rows[l.id]; if (r) l.fluid_action = r.set === "topup" || r.set === "change" ? r.set : null; });
+  return lines;
 }
 
-let savingFluid = false;
+// One fluid line's เติม | เปลี่ยนใหม่. `where`: "cat" beside the หมวด tag, "desc" under the description -- on a phone the table scrolls
+// sideways and the last column is off-screen, so the CSS shows the one under the description there instead.
+function fluidCell(d, line, where = "cat") {
+  const st = fluidState(d.fluid && d.fluid.lines ? d.fluid.lines[line.id] : null);
+  if (!st) return null;
+  const ui = d.fluidUi || {};
+  const ready = !!d.fluid.ready, busy = !!ui.busy, mine = ui.busy === line.id;
+  const err = (ui.errors || {})[line.id];
+  const why = el("div", { class: "fl-why muted small", hidden: true },
+    el("span", { text: st.why }),
+    // "ให้ระบบเดา" saves at once and drops the owner's choice: it lives in the opened reason, not beside the note
+    !st.auto && ready ? el("button", { type: "button", class: "fl-reset", text: "ให้ระบบเดา", title: "กลับไปใช้การเดาอัตโนมัติ — บันทึกทันที",
+      disabled: busy, onclick: () => saveFluid(d, line, null) }) : null);
+  const opt = (action) => el("button", { type: "button", class: "fl-opt" + (st.on === action ? " on" : ""), text: FLUID_TEXT[action],
+    "aria-pressed": st.on === action ? "true" : "false", disabled: !ready || busy,
+    title: ready ? `${FLUID_TEXT[action]} — บันทึกทันที` : "ต้องรัน schema_v105.sql ก่อน จึงจะเลือกเองได้",
+    onclick: () => saveFluid(d, line, action) });
+  return el("div", { class: `fl-cell at-${where}` + (mine ? " busy" : ""), title: st.why },
+    el("span", { class: "fl-switch", role: "group", "aria-label": "เติม หรือ เปลี่ยนใหม่" }, opt("topup"), opt("change")),
+    mine ? el("span", { class: "fl-note", text: "กำลังบันทึก…", role: "status" })
+      : el("button", { type: "button", class: "fl-note", text: st.note, title: st.why, "aria-expanded": "false",
+          onclick: (ev) => { why.hidden = !why.hidden; ev.currentTarget.setAttribute("aria-expanded", why.hidden ? "false" : "true"); } }),
+    why,
+    err ? el("div", { class: "fl-why error small", role: "alert", text: err }) : null);
+}
 
 async function saveFluid(d, line, action) {
-  if (savingFluid || fleet.editing) return;
-  savingFluid = true;
-  showErr("eventError", "");
+  if (fleet.editing || (d.fluidUi && d.fluidUi.busy)) return;   // every switch is disabled while one saves, so no tap is lost unseen
+  d.fluidUi = { busy: line.id, errors: {} };
+  renderPaper(d);
   try {
     const res = await api(`/api/events/${d.event.id}/lines/${line.id}/fluid`, { method: "PATCH", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action }) });
-    if (fleet.event !== d) return;                       // the page moved on
     d.fluid = fluidMerge(d.fluid, res);
-    renderPaper(d);
+    fluidSync(d.lines, d.fluid);
+    d.fluidUi = null;
   } catch (err) {
-    showErr("eventError", `บันทึก เติม / เปลี่ยนใหม่ ไม่สำเร็จ: ${err.message}`);
-  } finally {
-    savingFluid = false;
+    // the message goes beside the switch that was tapped (on a phone the page's error box is far above it)
+    d.fluidUi = { busy: null, errors: { [line.id]: `บันทึกไม่สำเร็จ: ${err.message}` } };
   }
+  if (fleet.event === d && !fleet.editing) renderPaper(d);       // unless the page moved on
 }
 
 function renderPaper(d) {
@@ -266,12 +282,12 @@ function renderPaper(d) {
     el("thead", {}, el("tr", {}, ...["#", "รายการ", "จำนวน", "หน่วย", "ราคา/หน่วย", "รวม", "หมวด"].map((t, i) => el("th", { class: i >= 2 && i <= 5 ? "r" : "", text: t })))),
     el("tbody", {}, ...d.lines.map((l) => el("tr", { class: l.was_low_confidence ? "lowconf" : "" },
       el("td", { class: "n", text: String(l.line_number) }),
-      el("td", { class: "d", text: l.description }),
+      el("td", { class: "d" }, l.description || "", fluidCell(d, l, "desc")),
       el("td", { class: "r", text: qtyText(l.quantity) }),
       el("td", { text: l.unit || "" }),
       el("td", { class: "r", text: moneyText(l.unit_cost) }),
       el("td", { class: "r", text: moneyText(l.line_total) }),
-      el("td", {}, l.category ? el("span", { class: "catchip", text: l.category }) : null, fluidCell(d, l))))));
+      el("td", {}, l.category ? el("span", { class: "catchip", text: l.category }) : null, fluidCell(d, l, "cat"))))));
   const hasFluid = d.fluid && d.fluid.lines && Object.keys(d.fluid.lines).length > 0;
 
   // a click opens the same pop-up as the purchase bills (turn, zoom, Esc to close); the link underneath still works in a new tab
@@ -283,7 +299,7 @@ function renderPaper(d) {
         el("span", { class: "filetag", text: a.type === "bill" ? "บิล" : "รูปอื่นๆ" })));
 
   fleet.editing = false;
-  $("evEdit").disabled = false;
+  $("evEdit").disabled = !!(d.fluidUi && d.fluidUi.busy);   // not while a เติม / เปลี่ยนใหม่ is being saved (the edit would start from the old choice)
   $("evDelete").hidden = e.source !== "manual";           // only a record entered by hand can be deleted (never a bill)
   fill($("evPaper"),
     e.needs_review ? el("div", { class: "warnings" }, el("strong", { text: "ควรตรวจบิลนี้" }), el("ul", {}, ...e.review_reasons.map((r) => el("li", { text: r })))) : null,
@@ -303,7 +319,7 @@ function renderPaper(d) {
         kv("ผู้ซ่อม", e.performed_by),
         kv("สาขา", e.branch)),
       el("div", { class: "tablewrap" }, table),
-      hasFluid ? el("p", { class: "muted small fl-rule", text: `น้ำมัน / น้ำยา: ${d.fluid.rule}${d.fluid.ready ? "" : " · ต้องรัน schema_v105.sql ก่อน จึงจะเลือกเองได้"}` }) : null,
+      hasFluid ? el("p", { class: "muted small fl-rule", text: `${d.fluid.rule}${d.fluid.ready ? "" : " · ต้องรัน schema_v105.sql ก่อน จึงจะเลือกเองได้"}` }) : null,
       el("div", { class: "paper-total" },
         el("span", { text: "รวมทั้งสิ้น" }), el("strong", { text: `${fmtMoney(total)} ฿` })),
       Math.abs(lineSum - total) > 1 && d.lines.length
@@ -375,7 +391,7 @@ function startEdit() {
       category: l.category, low_confidence_fields: l.low_confidence_fields || [],
     }, editHooks);
     tr.dataset.attachment = l.attachment_id || "";
-    tr.dataset.fluid = l.fluid_action || "";            // the owner's เติม / เปลี่ยนใหม่ goes with the line through the edit
+    tr.dataset.fluid = l.fluid_action || "";            // the owner's เติม / เปลี่ยนใหม่ goes with the line through the edit (kept fresh by fluidSync)
     tr._flags = l.low_confidence_fields || [];
     tbody.append(tr);
   });

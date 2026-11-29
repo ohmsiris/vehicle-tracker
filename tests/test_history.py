@@ -177,6 +177,7 @@ def test_history_endpoints_auth_and_error_mapping(monkeypatch):
 
     def missing(*a): raise main.history.NotFound()
     monkeypatch.setattr(main.history, "event_detail", missing)
+    monkeypatch.setattr(main.service_plan, "has_v105", lambda: False)        # the bill page's v105 probe (a failed probe is a 502 now, not "not run")
     assert client.get(f"/api/events/{uuid.uuid4()}?token=secret").status_code == 404
 
     def boom(*a): raise supabase.SupabaseError("secret internals")

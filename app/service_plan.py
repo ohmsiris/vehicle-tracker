@@ -245,9 +245,10 @@ def rule_set_items(rule_set: str, overrides: Optional[list[dict]] = None) -> lis
 
 
 # ------------------------------------------------- reading bills for history
-# Matched at the START of a bill line (after an optional "ถ่าย/เปลี่ยน/อัด/ไส้" prefix) so that "สกรูแรงดันน้ำมันเครื่อง",
-# "เข็มขัดรัดท่อยางน้ำมันพาวเวอร์" or "เหล็กยึดท่อกรองอากาศ" -- parts, not the service -- are left alone.
-_PREFIX = r"^\s*(?:ถ่าย|เปลี่ยน|ล้าง|อัด|ไส้|ค่า)?\s*"
+# Matched at the START of a bill line (after an optional "ถ่าย/เปลี่ยน/เปลี่ยนถ่าย/อัด/ไส้" prefix) so that "สกรูแรงดันน้ำมันเครื่อง",
+# "เข็มขัดรัดท่อยางน้ำมันพาวเวอร์" or "เหล็กยึดท่อกรองอากาศ" -- parts, not the service -- are left alone. "เปลี่ยนถ่ายน้ำมันเกียร์" (both words) is
+# read too (review, 29 Nov 2026).
+_PREFIX = r"^\s*(?:ค่า\s*)?(?:เปลี่ยน\s*ถ่าย|ถ่าย|เปลี่ยน|ล้าง|อัด|ไส้)?\s*"
 _LINE_RULES = [
     ("engine_filter", r"กรอง(?:น้ำมัน)?เครื่อง"),
     ("fuel_filter", r"กรอง(?:โซล่า|โซลา|ดีเซล|ดักน้ำ|น้ำมันเชื้อเพลิง|เชื้อเพลิง|น้ำมันโซล่า)"),
@@ -256,7 +257,7 @@ _LINE_RULES = [
     ("gearbox_oil", r"น้ำมันเกียร์"),
     ("diff_oil", r"(?:น้ำมัน)?เฟืองท้าย"),
     ("brake_clutch_fluid", r"น้ำมัน(?:เบรก|เบรค|คลัช|คลัทช์|คลัตช์)"),
-    ("power_steering", r"น้ำมัน(?:พาวเวอร์|เพาเวอร์|พาวเวอ|เพาเวอ)"),
+    ("power_steering", r"น้ำมัน(?:พวงมาลัย\s*)?(?:พาวเวอร์|เพาเวอร์|พาวเวอ|เพาเวอ)"),    # also the dealer's "เปลี่ยนน้ำมันพวงมาลัยเพาเวอร์"
     ("coolant", r"น้ำยา(?:หล่อเย็น|หม้อน้ำ)"),
     ("wheel_grease", r"จา(?:ร|ระ)บี\s*(?:ลูกปืน)?ล้อ"),
     ("valve_adjust", r"(?:ปรับ)?ตั้งวาล์ว|ปรับวาล์ว|(?:เช็[คก]|ตรวจ(?:เช็[คก]|สอบ)?)\s*(?:ระยะ(?:ห่าง)?\s*)?วาล์ว"
@@ -366,9 +367,17 @@ FLUID_JOB_COUNT = 3                  # a bill that has this many different oils 
                                      # the 40,000 km items are often done on a visit of their own (live bills, Jun-Nov 2026: 5 fluids, 10-20 litres)
 LEAK_DAYS = 90                       # top-ups of one item within this many days ...
 LEAK_COUNT = 2                       # ... this many or more: amber (a leak?)
-FLUID_RULE = ("เดาอัตโนมัติ: บรรทัดเขียนว่า “เติม” = เติม · เขียนว่า “เปลี่ยน” หรือ “ถ่าย” = เปลี่ยนใหม่ · น้ำมันเครื่อง = เปลี่ยนใหม่ "
-              f"เว้นแต่ไม่มีกรองน้ำมันเครื่องในบิลและจำนวนไม่ถึง {TOPUP_MAX_LITRES} ลิตร (= เติม) · น้ำมัน/น้ำยาอื่น = เปลี่ยนใหม่เมื่อบิลเดียวกันมีถ่ายน้ำมันเครื่อง "
-              f"หรือมีน้ำมัน/น้ำยาอื่นตั้งแต่ {FLUID_JOB_COUNT} อย่างขึ้นไป (งานตามระยะ) ไม่อย่างนั้น = เติม · บันทึกที่กรอกเอง = เปลี่ยนใหม่ · เฉพาะ “เปลี่ยนใหม่” ที่นับรอบในแผนซ่อมบำรุง")
+FULL_FILL_LITRES = {"gearbox_oil": 2.5, "diff_oil": 2.5, "coolant": 6}
+                                     # a quantity this big of one of these is a full system (drained and filled), not a top-up (review, 29 Nov 2026:
+                                     # a gearbox rebuild with "น้ำมันเกียร์ 4 ลิตร", a new radiator with 10 litres of coolant). The dealer's diff change is
+                                     # 2.5-3.5 litres; one 5-litre jug of coolant is still a top-up. Brake and power-steering fluid have none: their cans are small.
+BULK_LITRES = 18                     # a pack size this big in the text ("209L" drum, "20L" pail) is where it is drawn from: the quantity is the litres
+FLUID_RULE = ("เดาอัตโนมัติ (ถ้ายังไม่ได้เลือกเอง): บรรทัดเขียนว่า “เติม” = เติม · เขียนว่า “เปลี่ยน” หรือ “ถ่าย” = เปลี่ยนใหม่ "
+              "(บรรทัดอื่นของน้ำมัน/น้ำยาตัวเดียวกันในบิลนั้นด้วย) · น้ำมันเครื่อง = เปลี่ยนใหม่ "
+              f"เว้นแต่ไม่มีกรองน้ำมันเครื่องหรือฟลัชชิ่งในบิล และจำนวนไม่ถึง {TOPUP_MAX_LITRES} ลิตร (= เติม) · น้ำมัน/น้ำยาอื่น = เปลี่ยนใหม่เมื่อบิลเดียวกันมีถ่ายน้ำมันเครื่อง "
+              f"หรือมีน้ำมัน/น้ำยาอื่นตั้งแต่ {FLUID_JOB_COUNT} อย่าง (งานตามระยะ) หรือจำนวนเต็มระบบ (น้ำมันเกียร์ / เฟืองท้ายตั้งแต่ "
+              f"{FULL_FILL_LITRES['gearbox_oil']:g} ลิตร, น้ำยาหล่อเย็นตั้งแต่ {FULL_FILL_LITRES['coolant']:g} ลิตร) ไม่อย่างนั้น = เติม · "
+              "บันทึกที่กรอกเอง = เปลี่ยนใหม่ · เฉพาะ “เปลี่ยนใหม่” ที่นับรอบในแผนซ่อมบำรุง")
 _CHANGE_WORD = re.compile(r"เปลี่ยน|ถ่าย")
 _LITRE_UNIT = re.compile(r"^\s*(?:ลิตร|ลิ|l|lt|ltr)\s*\.?\s*$", re.I)
 _BOTTLE_UNIT = re.compile(r"^\s*(?:ขวด|กระป๋อง|กป|ก\s*\.\s*ป)\s*\.?\s*$")          # a bottle / can of oil is a litre
@@ -394,12 +403,16 @@ def _number(value) -> Optional[float]:
 
 
 def line_litres(line: dict) -> Optional[float]:
-    """How many litres a line is, when it says: a size in the text ("6L", "5 ลิตร") times the quantity, else a quantity in litres /
-    bottles / cans. None = not known (a gallon, a set, no quantity)."""
+    """How many litres a line is, when it says: a bottle size in the text ("6L", "5 ลิตร") times the quantity, else a quantity in litres /
+    bottles / cans. A drum or pail in the text (BULK_LITRES or more: "209L", "(205L)", "20L") is where the oil was drawn from, so the quantity
+    is the litres ("น้ำมันเฟืองท้าย 85W-140 GL5 209L" x 2.5 = 2.5 litres; review, 29 Nov 2026). None = not known (a gallon, a set, no quantity)."""
     q = _number(line.get("quantity"))
     m = _LITRES_IN_TEXT.search(strip_type_word(line.get("description"))[0] or "")
-    if m and _number(m.group(1)):
-        return float(m.group(1)) * (q or 1)
+    size = _number(m.group(1)) if m else None
+    if size and size >= BULK_LITRES:
+        return q
+    if size:
+        return size * (q or 1)
     if q and (_LITRE_UNIT.match(str(line.get("unit") or "")) or _BOTTLE_UNIT.match(str(line.get("unit") or ""))):
         return q
     return None
@@ -419,14 +432,20 @@ def _litres_text(n: float) -> str:
     return f"{n:g}"
 
 
-def _oil_guess(line: dict, text: str, has_filter: bool, manual: bool) -> tuple[str, str]:
+def _labels(keys: list[str]) -> str:
+    return " / ".join(ITEMS[k][0] for k in keys)
+
+
+def _oil_guess(line: dict, text: str, has_filter: bool, manual: bool, said_change: bool) -> tuple[str, str]:
     said = _says(text)
     if said:
         return said
     if manual:
         return "change", "บันทึกที่กรอกเอง — ถือว่าเปลี่ยนใหม่"
+    if said_change:
+        return "change", "บิลนี้มีบรรทัด “เปลี่ยน/ถ่ายน้ำมันเครื่อง” — เปลี่ยนใหม่"
     if has_filter:
-        return "change", "มีกรองน้ำมันเครื่องในบิลนี้ — ถือว่าถ่ายน้ำมันเครื่อง"
+        return "change", "มีกรองน้ำมันเครื่องหรือฟลัชชิ่งในบิลนี้ — ถือว่าถ่ายน้ำมันเครื่อง"
     litres = line_litres(line)
     if litres is not None and litres < TOPUP_MAX_LITRES:
         return "topup", f"น้ำมันเครื่องแค่ {_litres_text(litres)} ลิตร ไม่มีกรองน้ำมันเครื่องในบิลนี้ — เดาว่าเติม"
@@ -435,27 +454,36 @@ def _oil_guess(line: dict, text: str, has_filter: bool, manual: bool) -> tuple[s
     return "change", "ไม่ได้บอกว่ากี่ลิตร — ถือว่าถ่ายน้ำมันเครื่อง"
 
 
-def _other_guess(text: str, oil_changed: bool, fluids: int, manual: bool) -> tuple[str, str]:
+def _other_guess(line: dict, text: str, keys: list[str], oil_changed: bool, fluids: int, manual: bool, said_change: list[str]) -> tuple[str, str]:
     said = _says(text)
     if said:
         return said
     if manual:
         return "change", "บันทึกที่กรอกเอง — ถือว่าเปลี่ยนใหม่"
+    if said_change:
+        return "change", f"บิลนี้มีบรรทัด “เปลี่ยน/ถ่าย{_labels(said_change)}” — เปลี่ยนใหม่"
     if oil_changed:
         return "change", "ทำพร้อมถ่ายน้ำมันเครื่องในบิลนี้ — เดาว่าเปลี่ยนใหม่"
     if fluids >= FLUID_JOB_COUNT:
-        return "change", f"บิลนี้เปลี่ยนน้ำมัน/น้ำยา {fluids} อย่าง (งานตามระยะ ไม่ใช่ซ่อมเล็ก) — เดาว่าเปลี่ยนใหม่"
+        return "change", f"บิลนี้มีน้ำมัน/น้ำยา {fluids} อย่าง (งานตามระยะ ไม่ใช่ซ่อมเล็ก) — เดาว่าเปลี่ยนใหม่"
+    litres = line_litres(line)
+    full = [k for k in keys if k in FULL_FILL_LITRES and litres is not None and litres >= FULL_FILL_LITRES[k]]
+    if full:
+        return "change", f"{_labels(full)} {_litres_text(litres)} ลิตร — เต็มระบบ เดาว่าเปลี่ยนใหม่"
     return "topup", "ไม่มีถ่ายน้ำมันเครื่องในบิลนี้ — เดาว่าเติม"
 
 
 def bill_fluids(lines: list[dict], source: Optional[str] = None, rule_set: Optional[str] = None) -> list[Optional[dict]]:
     """For each line of ONE bill (description, quantity, unit, fluid_action), None when it is no fluid item, else
     {keys, labels, set: the owner's choice or None, guess, reason, action: what counts (his choice, else the guess)}.
-    The engine oil is decided first (it changes the guess for the rest of the bill); a bill with FLUID_JOB_COUNT different other fluids is
-    their change too (the owner: "if its like a small fix like this its a เติม" -- five fluids is no small fix)."""
+    A line that says เปลี่ยน / ถ่าย for an item makes the bill's other lines of that item a change too (the dealer's labour line
+    "เปลี่ยนน้ำมันเกียร์" next to the parts line "น้ำมันเกียร์ 4 ลิตร"). The engine oil is decided next (it changes the guess for the rest of the
+    bill); a bill with FLUID_JOB_COUNT different other fluids is their change too (the owner: "if its like a small fix like this its a เติม" --
+    five fluids is no small fix), and so is a full system's worth of gearbox / diff oil or coolant (FULL_FILL_LITRES)."""
     keys = [fluid_keys(ln.get("description"), rule_set) for ln in lines]
     texts = [re.sub(r"\s+", " ", strip_type_word(ln.get("description"))[0]).strip() for ln in lines]
     has_filter = any({"engine_filter", "engine_flush"} & set(classify_items(ln.get("description"), rule_set)) for ln in lines)
+    said_change = {k for ks, t in zip(keys, texts) if ks and (_says(t) or ("", ""))[0] == "change" for k in ks}
     manual = source == "manual"
     out: list[Optional[dict]] = [None] * len(lines)
 
@@ -467,12 +495,12 @@ def bill_fluids(lines: list[dict], source: Optional[str] = None, rule_set: Optio
 
     for i, ln in enumerate(lines):
         if "engine_oil" in keys[i]:
-            put(i, *_oil_guess(ln, texts[i], has_filter, manual))
+            put(i, *_oil_guess(ln, texts[i], has_filter, manual, "engine_oil" in said_change))
     oil_changed = any(o and o["action"] == "change" for o in out)
     fluids = len({k for ks in keys for k in ks if k != "engine_oil"})
-    for i in range(len(lines)):
+    for i, ln in enumerate(lines):
         if keys[i] and out[i] is None:
-            put(i, *_other_guess(texts[i], oil_changed, fluids, manual))
+            put(i, *_other_guess(ln, texts[i], keys[i], oil_changed, fluids, manual, [k for k in keys[i] if k in said_change]))
     return out
 
 
@@ -1148,21 +1176,28 @@ def options() -> dict:
 
 
 _v105 = {"at": 0.0, "ok": False}
+_NO_COLUMN = ("42703", "PGRST204", "does not exist")          # PostgREST / Postgres: the column is not there (the schema file not run yet)
 
 
 def has_v105() -> bool:
-    """True once schema_v105.sql has been run: bill_line_items.fluid_action (the owner's เติม / เปลี่ยนใหม่) exists. Probed, kept 30 s;
-    until then every fluid line goes by the guess and the switch on the bill page cannot be saved."""
+    """True once schema_v105.sql has been run: bill_line_items.fluid_action (the owner's เติม / เปลี่ยนใหม่) exists. Probed, a no kept 30 s;
+    until then every fluid line goes by the guess and the switch on the bill page cannot be saved.
+    Once seen it stays True (a column does not go away). Only "no such column" is a no; any other failure (a 5xx, a time-out) is raised and
+    not kept -- read as "not run", it would hide the owner's choices and a bill edited then would send them back empty (review, 29 Nov 2026)."""
+    if _v105["ok"]:
+        return True
     now = time.time()
     if now - _v105["at"] < 30:
-        return _v105["ok"]
+        return False
     try:
         supabase.select("bill_line_items", {"select": "fluid_action", "limit": "1"})
-        ok = True
-    except supabase.SupabaseError:
-        ok = False
-    _v105.update(at=now, ok=ok)
-    return ok
+    except supabase.SupabaseError as exc:
+        if not any(code in str(exc) for code in _NO_COLUMN):
+            raise
+        _v105.update(at=now, ok=False)
+        return False
+    _v105.update(at=now, ok=True)
+    return True
 
 
 def event_select() -> str:
