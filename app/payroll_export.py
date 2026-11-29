@@ -77,6 +77,16 @@ INPUT = PatternFill("solid", fgColor="FFF2CC")    # what the system read: the ow
 AMBER = PatternFill("solid", fgColor="FCE4D6")    # to check (carry)
 MONEY = '#,##0.00;(#,##0.00);"-"'
 COUNT = '#,##0.##;-#,##0.##;"-"'
+COUNT_WHOLE = '#,##0;-#,##0;"-"'                     # a whole count: Excel shows "31." under COUNT (owner, 29 Nov 2026)
+COUNT_PART = '#,##0.0#;-#,##0.0#;"-"'                # a count with a half day in it
+
+
+def count_fmt(v) -> str:
+    """The number format of a count cell for the value it shows: whole numbers without Excel's trailing "." ("31." under #,##0.##)."""
+    try:
+        return COUNT_WHOLE if v is None or float(v).is_integer() else COUNT_PART
+    except (TypeError, ValueError):
+        return COUNT_WHOLE
 PCT = "0.0%"
 SLIP_MONEY = '#,##0;(#,##0);"-"'                  # v9's slip items
 SLIP_TOTAL = '#,##0.00;-#,##0.00;"-"'
@@ -569,7 +579,7 @@ def _write_calc(wb: Workbook, s: Sheet) -> None:
                 if note and cell.comment is None:
                     _note(cell, note)
             cell.border = BOX
-            cell.number_format = c.fmt if c.kind != "t" or c.key == "n" else "General"
+            cell.number_format = (count_fmt(vals[c.key]) if c.fmt == COUNT else c.fmt) if c.kind != "t" or c.key == "n" else "General"
             if c.kind != "h":
                 fit.note(r, i, shown(vals[c.key], cell.number_format), bold)
         s.values[p["id"]] = vals
@@ -581,13 +591,13 @@ def _write_calc(wb: Workbook, s: Sheet) -> None:
         cell = K.cell(t, i)
         if i > 6 and c.total and s.people:
             cell.value = f"=SUM({c.letter}{FIRST}:{c.letter}{last})"
-            cell.number_format = COUNT if c.fmt == COUNT else MONEY
             total = sum(_v(s.values[p["id"]], c.key) for p in s.people)
+            cell.number_format = count_fmt(total) if c.fmt == COUNT else MONEY
             if c.kind != "h":
                 fit.note(t, i, shown(total, cell.number_format), True)
         _font(cell, True)
         cell.border = BOX
-    _pay_summary(K, s, t + 2, last)
+    _pay_summary(K, s, t + 2, last, fit)
     K.freeze_panes = "D4"
     fit.apply(K)
     K.sheet_view.zoomScale = 90
@@ -647,7 +657,7 @@ def _num(x) -> Optional[float]:
         return None
 
 
-def _pay_summary(K, s: Sheet, row: int, last: int) -> None:
+def _pay_summary(K, s: Sheet, row: int, last: int, fit=None) -> None:
     """สรุปการจ่าย (HQ's summary sheet): โอนธนาคาร / เงินสด by จ่ายโดย; the workers' file also has HQ's คืนสำรอง lines -- empty yellow,
     IceBox has no source for them yet -- and the cash to draw."""
     pay = s.col("pay").letter
@@ -667,6 +677,9 @@ def _pay_summary(K, s: Sheet, row: int, last: int) -> None:
         K.cell(row, 7).number_format = MONEY
         for c in (1, 5, 7):
             _font(K.cell(row, c))
+        if fit is not None:                                  # the amount sits in a narrow column: make it wide enough (no "####")
+            amt = sum(float(p["money"]["net"]["value"] or 0) for p in s.people if PAY_TEXT.get(p["money"].get("paid_by"), PAY_TEXT[None]) == said)
+            fit.note(row, 7, shown(amt, MONEY), True)
         rows[said] = row
         row += 1
     if s.form in ("fac", "kk"):
@@ -694,6 +707,8 @@ def _pay_summary(K, s: Sheet, row: int, last: int) -> None:
     else:
         parts = [f"G{r}" for r in rows.values()]
     K.cell(row, 1, "รวมทั้งหมด")
+    if fit is not None:
+        fit.note(row, 7, shown(sum(float(p["money"]["net"]["value"] or 0) for p in s.people), MONEY), True)
     K.cell(row, 7, "=" + "+".join(parts))
     K.cell(row, 7).number_format = MONEY
     _font(K.cell(row, 1), True)
@@ -735,7 +750,7 @@ def _write_summary(wb: Workbook, s: Sheet) -> None:
                 if e["value"] is None:
                     c.fill = GREY
             elif key == "days":
-                c.number_format = COUNT
+                c.number_format = count_fmt(vals.get(key))
             fit.note(r, i, shown(vals.get(key), c.number_format))
         st = m["state"]
         said = "ครบ" if st == "ok" else f"{TO_CHECK}: {pm._reasons(m, 'carry')}" if st == "carry" else f"{NOT_FINAL}: {' · '.join(m.get('missing') or [])}"
@@ -750,7 +765,7 @@ def _write_summary(wb: Workbook, s: Sheet) -> None:
     S.cell(rr, 1, "รวม")
     for i in range(5, 9):
         S.cell(rr, i, f"=SUM({L(i)}4:{L(i)}{rr - 1})" if s.people else 0)
-        S.cell(rr, i).number_format = MONEY if i > 5 else COUNT
+        S.cell(rr, i).number_format = MONEY if i > 5 else count_fmt(sum(_v(s.values[p["id"]], keys[i - 1]) for p in s.people))
         fit.note(rr, i, shown(sum(_v(s.values[p["id"]], keys[i - 1]) for p in s.people), MONEY), True)
     for i in range(1, 10):
         _font(S.cell(rr, i), True)
