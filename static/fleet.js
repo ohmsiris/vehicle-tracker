@@ -200,6 +200,61 @@ async function openEvent(id) {
 const qtyText = (q) => (q === null || q === undefined ? "" : Number(q).toLocaleString("th-TH", { maximumFractionDigits: 3 }));
 const moneyText = (n) => (n === null || n === undefined ? "" : fmtMoney(n));
 
+// ---- เติม / เปลี่ยนใหม่ on the oil / fluid lines (owner, 29 Nov 2026: "how can we know if its a เติม or completely new ... maybe a tick?").
+// The server says, per fluid line, the owner's choice (set) or the guess with its one-line reason (service_plan.bill_fluids). Only เปลี่ยนใหม่
+// resets the item in the maintenance plan; a click saves at once (PATCH .../fluid) and the server answers the bill's fluid lines again
+// (one choice can change the guess of the others).
+const FLUID_TEXT = { topup: "เติม", change: "เปลี่ยนใหม่" };
+
+function fluidState(info) {
+  if (!info) return null;
+  const set = info.set === "topup" || info.set === "change" ? info.set : null;
+  return {
+    on: set || info.guess, auto: !set, note: set ? "(เลือกเอง)" : "(อัตโนมัติ)",
+    why: set ? `เลือกเองแล้ว · ถ้าให้ระบบเดาจะเป็น “${FLUID_TEXT[info.guess] || ""}” (${info.reason})` : info.reason,
+  };
+}
+
+// d.fluid after a save: the answer replaces the bill's fluid lines (and keeps the rule text)
+function fluidMerge(fluid, res) {
+  return { ...(fluid || {}), ...(res || {}), lines: { ...((res && res.lines) || {}) } };
+}
+
+function fluidCell(d, line) {
+  const st = fluidState(d.fluid && d.fluid.lines ? d.fluid.lines[line.id] : null);
+  if (!st) return null;
+  const ready = !!d.fluid.ready;
+  const why = el("div", { class: "fl-why muted small", text: st.why, hidden: true });
+  const opt = (action) => el("button", { type: "button", class: "fl-opt" + (st.on === action ? " on" : ""), text: FLUID_TEXT[action],
+    "aria-pressed": st.on === action ? "true" : "false", disabled: !ready,
+    title: ready ? `${FLUID_TEXT[action]} — บันทึกทันที` : "ต้องรัน schema_v105.sql ก่อน จึงจะเลือกเองได้",
+    onclick: () => saveFluid(d, line, action) });
+  return el("div", { class: "fl-cell", title: st.why },
+    el("span", { class: "fl-switch", role: "group", "aria-label": "เติม หรือ เปลี่ยนใหม่" }, opt("topup"), opt("change")),
+    el("button", { type: "button", class: "fl-note", text: st.note, title: st.why, onclick: () => { why.hidden = !why.hidden; } }),
+    !st.auto && ready ? el("button", { type: "button", class: "fl-note", text: "ให้ระบบเดา", title: "กลับไปใช้การเดาอัตโนมัติ", onclick: () => saveFluid(d, line, null) }) : null,
+    why);
+}
+
+let savingFluid = false;
+
+async function saveFluid(d, line, action) {
+  if (savingFluid || fleet.editing) return;
+  savingFluid = true;
+  showErr("eventError", "");
+  try {
+    const res = await api(`/api/events/${d.event.id}/lines/${line.id}/fluid`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }) });
+    if (fleet.event !== d) return;                       // the page moved on
+    d.fluid = fluidMerge(d.fluid, res);
+    renderPaper(d);
+  } catch (err) {
+    showErr("eventError", `บันทึก เติม / เปลี่ยนใหม่ ไม่สำเร็จ: ${err.message}`);
+  } finally {
+    savingFluid = false;
+  }
+}
+
 function renderPaper(d) {
   const e = d.event, v = d.vehicle;
   const lineSum = d.lines.reduce((s, l) => s + Number(l.line_total || 0), 0);
@@ -216,7 +271,8 @@ function renderPaper(d) {
       el("td", { text: l.unit || "" }),
       el("td", { class: "r", text: moneyText(l.unit_cost) }),
       el("td", { class: "r", text: moneyText(l.line_total) }),
-      el("td", {}, l.category ? el("span", { class: "catchip", text: l.category }) : null)))));
+      el("td", {}, l.category ? el("span", { class: "catchip", text: l.category }) : null, fluidCell(d, l))))));
+  const hasFluid = d.fluid && d.fluid.lines && Object.keys(d.fluid.lines).length > 0;
 
   // a click opens the same pop-up as the purchase bills (turn, zoom, Esc to close); the link underneath still works in a new tab
   const popup = (a, i) => (ev) => { ev.preventDefault(); buView(a.url, a.mime_type, `${e.vendor || "บิล"} · ${a.type === "bill" ? "บิล" : "ไฟล์"} ${i + 1}`); };
@@ -247,6 +303,7 @@ function renderPaper(d) {
         kv("ผู้ซ่อม", e.performed_by),
         kv("สาขา", e.branch)),
       el("div", { class: "tablewrap" }, table),
+      hasFluid ? el("p", { class: "muted small fl-rule", text: `น้ำมัน / น้ำยา: ${d.fluid.rule}${d.fluid.ready ? "" : " · ต้องรัน schema_v105.sql ก่อน จึงจะเลือกเองได้"}` }) : null,
       el("div", { class: "paper-total" },
         el("span", { text: "รวมทั้งสิ้น" }), el("strong", { text: `${fmtMoney(total)} ฿` })),
       Math.abs(lineSum - total) > 1 && d.lines.length
@@ -318,6 +375,7 @@ function startEdit() {
       category: l.category, low_confidence_fields: l.low_confidence_fields || [],
     }, editHooks);
     tr.dataset.attachment = l.attachment_id || "";
+    tr.dataset.fluid = l.fluid_action || "";            // the owner's เติม / เปลี่ยนใหม่ goes with the line through the edit
     tr._flags = l.low_confidence_fields || [];
     tbody.append(tr);
   });
@@ -401,6 +459,7 @@ function readEdit() {
         quantity: num(g("quantity")) || null, unit: g("unit") || null, unit_cost: num(g("unit_cost")) || null, line_total: num(g("line_total")) || null,
         // lines nobody touched keep the AI's "not sure" flags; edited lines are now human-checked
         low_confidence_fields: tr.dataset.edited === "1" ? [] : tr._flags || [],
+        fluid_action: tr.dataset.fluid || null,
       }];
     }),
   };

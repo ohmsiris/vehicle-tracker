@@ -2264,9 +2264,36 @@ def api_vehicle_mileage(vehicle_id: str, x_app_token: str = Header(default=""), 
 
 @app.get("/api/events/{event_id}")
 def api_event(event_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
-    """One confirmed event in full: header, every line, files, and the board requests it closed."""
+    """One confirmed event in full: header, every line, files, and the board requests it closed -- and, for its oil / fluid lines,
+    whether each is เติม or เปลี่ยนใหม่ (the owner's choice or the guess: service_plan.bill_fluids). Reads only."""
     _check_token(x_app_token, token)
-    return _history_call(history.event_detail, event_id)
+    ready = supabase.configured() and service_plan.has_v105()
+    d = _history_call(history.event_detail, event_id, ready)
+    d["fluid"] = service_plan.event_fluids(d["lines"], d["event"].get("source"), ready=ready)
+    return d
+
+
+@app.patch("/api/events/{event_id}/lines/{line_id}/fluid")
+def api_event_line_fluid(event_id: str, line_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The owner's เติม / เปลี่ยนใหม่ for one oil / fluid line of a saved bill ({"action": "topup" | "change" | null = back to the guess}).
+    Whoever may edit bills may set it (the bill menus' /api/events). Only เปลี่ยนใหม่ resets the item in the maintenance plan."""
+    _check_token(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    try:
+        out = service_plan.set_fluid_action(event_id, line_id, (body or {}).get("action"))
+    except service_plan.NeedsSchema as exc:
+        raise HTTPException(503, str(exc))
+    except service_plan.InvalidPlan as exc:
+        raise HTTPException(422, str(exc))
+    except service_plan.NotFound:
+        raise HTTPException(404, "ไม่พบรายการนี้")
+    except supabase.SupabaseError:
+        logger.exception("saving a fluid line's top-up / change failed")
+        raise HTTPException(502, "บันทึกไม่สำเร็จ ลองอีกครั้ง")
+    logsource.invalidate()
+    home.forget_part("plan")                   # the home page's copy of the plan follows at once
+    return out
 
 
 @app.delete("/api/events/{event_id}")

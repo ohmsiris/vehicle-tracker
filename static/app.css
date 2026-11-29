@@ -461,6 +461,17 @@ table.ro .n { color: var(--muted); width: 34px; font-variant-numeric: tabular-nu
 table.ro .d { font-weight: 550; }
 table.ro tr.lowconf td.d { box-shadow: inset 3px 0 0 var(--flag-line); }
 .catchip { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+/* เติม | เปลี่ยนใหม่ on a bill's oil / fluid line (beside the หมวด tag) */
+.fl-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
+.fl-switch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 999px; overflow: hidden; }
+.fl-opt { font: inherit; font-size: 12px; padding: 2px 10px; border: 0; background: var(--surface); color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.fl-opt + .fl-opt { border-left: 1px solid var(--line-strong); }
+.fl-opt.on { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.fl-opt:disabled { cursor: default; opacity: .85; }
+.fl-opt:focus-visible, .fl-note:focus-visible { outline: none; box-shadow: var(--ring); }
+.fl-note { font: inherit; font-size: 12px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; text-decoration: underline dotted; }
+.fl-why { flex-basis: 100%; }
+.fl-rule { margin: 6px 0 0; }
 .paper-total { display: flex; justify-content: flex-end; align-items: baseline; gap: 20px; padding: 16px 8px 4px; font-size: 18px; }
 .paper-total strong { font-size: 28px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .paper-note { text-align: right; margin: 4px 8px 0; }
@@ -762,6 +773,12 @@ button.btn.danger { color: var(--bad); }
 .pl-hist summary { cursor: pointer; font-weight: 600; }
 .pl-hrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); margin-top: 7px; }
 .pl-hrow .muted { flex: 1; }
+/* a top-up (เติม) in the truck's history: never resets the item; 2+ in 90 days = amber (a leak?) */
+.pl-hrow.topup strong { font-weight: 500; }
+.pl-topup-tag { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line-strong); }
+.pl-leaks { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.pl-leak { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line); }
+.pl-leak.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); font-weight: 600; }
 .pl-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; margin: 10px 0 4px; }
 .pl-pick { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
 .pl-pick input { width: auto; margin: 0; }

@@ -415,6 +415,20 @@ async function renderTruckPlan(v, editing) {
   fill(box, ...truckPlanNodes(d));
 }
 
+// Top-ups (เติม) of each oil / fluid in the last 90 days: 2 or more is amber -- a leak to look at (owner, 29 Nov 2026). Pure: tested in Node.
+function plTopUpChips(d) {
+  const days = d.leak_days || 90, many = d.leak_count || 2;
+  return (d.top_ups || []).map((t) => ({ text: `${t.label} เติม ${t.count} ครั้งใน ${days} วัน${t.count >= many ? " — รั่วไหม?" : ""}`, warn: t.count >= many,
+    title: `ครั้งล่าสุด ${plDmy(t.last_date)}` }));
+}
+
+const plDmy = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? `${m[3]}/${m[2]}/${Number(m[1]) + 543}` : ""; };    // DD/MM/YYYY (พ.ศ.)
+
+function plTopUps(d) {
+  const chips = plTopUpChips(d);
+  return chips.length ? el("div", { class: "pl-leaks" }, ...chips.map((c) => el("span", { class: "pl-leak" + (c.warn ? " warn" : ""), text: c.text, title: c.title }))) : null;
+}
+
 const plRefreshTruck = () => (tk.v ? renderTruckPlan(tk.v, tk.editing) : null);
 
 function truckPlanNodes(d) {
@@ -442,9 +456,10 @@ function truckPlanNodes(d) {
   const odo = d.odometer ? ` · เลขไมล์ล่าสุด ${plKm(d.odometer.km)} (${beDate(d.odometer.date)})` : "";
   // History = the repair records themselves (bills and jobs recorded by hand): the same records as สมุดงานซ่อม, edited there.
   const history = d.history.length ? el("details", { class: "card pl-hist", open: true }, el("summary", { text: `ประวัติที่ทำแล้ว (${d.history.length})` }),
-    el("p", { class: "muted small", text: "ทุกรายการอยู่ใน “สมุดงานซ่อม” ด้วย — กด “ดู / แก้ไข” เพื่อแก้วันที่ รายการ หรือลบ (ถ้ากดผิด)" }),
-    ...d.history.map((h) => el("div", { class: "pl-hrow" },
-      el("span", { text: beDate(h.done_date) }), el("strong", { text: h.label }),
+    el("p", { class: "muted small", text: "ทุกรายการอยู่ใน “สมุดงานซ่อม” ด้วย — กด “ดู / แก้ไข” เพื่อแก้วันที่ รายการ หรือลบ (ถ้ากดผิด) · “เติม” ไม่นับเป็นรอบ (เปลี่ยนเป็น เปลี่ยนใหม่ ได้ที่บิล)" }),
+    plTopUps(d),
+    ...d.history.map((h) => el("div", { class: "pl-hrow" + (h.top_up ? " topup" : "") },
+      el("span", { text: beDate(h.done_date) }), el("strong", { text: h.label }), h.top_up ? el("span", { class: "pl-topup-tag", text: "เติม" }) : null,
       el("span", { class: "muted small", text: [h.odometer_km ? plKm(h.odometer_km) : null, plSourceText(h.source), h.notes].filter(Boolean).join(" · ") }),
       h.event_id ? el("a", { class: "btn small", href: `#event=${h.event_id}`, text: "ดู / แก้ไข" })
         : h.kind === "tyre" ? el("span", { class: "muted small", text: "แก้ที่ส่วน ยาง" })

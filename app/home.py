@@ -767,6 +767,11 @@ def forget() -> None:
     _parts.clear()
 
 
+def forget_part(name: str) -> None:
+    """Drop one kept part (a change elsewhere that it shows: the plan after a bill line's เติม / เปลี่ยนใหม่)."""
+    _parts.pop(name, None)
+
+
 # ------------------------------------------------------------------ loaders (thin: fetch rows; no existence probes of their own)
 def _src_requests(today: date, fresh: bool) -> list[dict]:
     return supabase.select_all("repair_requests", {

@@ -75,6 +75,10 @@ class NotFound(Exception):
     pass
 
 
+class NeedsSchema(InvalidPlan):
+    """A schema file has not been run yet; str() says which."""
+
+
 # ----------------------------------------------------------------- the plan
 # key -> (label, group). The order here is the order everywhere.
 ITEMS = {
@@ -349,17 +353,163 @@ def classify_items(description: Optional[str], rule_set: Optional[str] = None) -
     return [k for k in ITEMS if k in found]
 
 
-def bill_hits(events: list[dict], rule_sets: Optional[dict] = None) -> list[dict]:
-    """Confirmed events (each {vehicle_id, event_date, mileage, source, bill_line_items: [{description}]}) -> one hit per
-    (truck, item, day): {vehicle_id, item_key, done_date, odometer_km, source: 'bill' or 'manual', event_id}.
-    An event is a bill, or a job recorded by hand (including from this programme). `rule_sets` = {vehicle_id: rule set} for the lines that count only for
-    one kind of truck."""
-    seen, out = {}, []
+# ------------------------------------------- a fluid: topped up or changed (owner, 29 Nov 2026)
+# "how can we know if its a เติม or completely new ... maybe a tick? like เติม/เปลี่ยนใหม่ if its done with an oil change, automatically assume
+# เปลี่ยนใหม่ but if its like a small fix like this its a เติม". Every bill line that is one of these items gets เติม / เปลี่ยนใหม่: the owner's own
+# choice (bill_line_items.fluid_action, schema_v105.sql) or, while he has not chosen, the guess below (bill_fluids). Only เปลี่ยนใหม่ counts as the
+# item done in the plan; a เติม shows in the truck's history as เติม (2+ in 90 days: a leak?) and never resets anything.
+FLUID_KEYS = ("engine_oil", "gearbox_oil", "diff_oil", "brake_clutch_fluid", "power_steering", "coolant")
+FLUID_ACTIONS = ("topup", "change")
+FLUID_ACTION_TEXT = {"topup": "เติม", "change": "เปลี่ยนใหม่"}
+TOPUP_MAX_LITRES = 4                 # engine oil under this many litres, with no engine-oil filter on the bill, is a top-up (an oil change is 6-9 litres)
+FLUID_JOB_COUNT = 3                  # a bill that has this many different oils / fluids (engine oil not counted) is the round's fluid job, not a fix:
+                                     # the 40,000 km items are often done on a visit of their own (live bills, Jun-Nov 2026: 5 fluids, 10-20 litres)
+LEAK_DAYS = 90                       # top-ups of one item within this many days ...
+LEAK_COUNT = 2                       # ... this many or more: amber (a leak?)
+FLUID_RULE = ("เดาอัตโนมัติ: บรรทัดเขียนว่า “เติม” = เติม · เขียนว่า “เปลี่ยน” หรือ “ถ่าย” = เปลี่ยนใหม่ · น้ำมันเครื่อง = เปลี่ยนใหม่ "
+              f"เว้นแต่ไม่มีกรองน้ำมันเครื่องในบิลและจำนวนไม่ถึง {TOPUP_MAX_LITRES} ลิตร (= เติม) · น้ำมัน/น้ำยาอื่น = เปลี่ยนใหม่เมื่อบิลเดียวกันมีถ่ายน้ำมันเครื่อง "
+              f"หรือมีน้ำมัน/น้ำยาอื่นตั้งแต่ {FLUID_JOB_COUNT} อย่างขึ้นไป (งานตามระยะ) ไม่อย่างนั้น = เติม · บันทึกที่กรอกเอง = เปลี่ยนใหม่ · เฉพาะ “เปลี่ยนใหม่” ที่นับรอบในแผนซ่อมบำรุง")
+_CHANGE_WORD = re.compile(r"เปลี่ยน|ถ่าย")
+_LITRE_UNIT = re.compile(r"^\s*(?:ลิตร|ลิ|l|lt|ltr)\s*\.?\s*$", re.I)
+_BOTTLE_UNIT = re.compile(r"^\s*(?:ขวด|กระป๋อง|กป|ก\s*\.\s*ป)\s*\.?\s*$")          # a bottle / can of oil is a litre
+_LITRES_IN_TEXT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:ลิตร|ลิ\.|L(?![a-zA-Z]))")
+
+
+def fluid_keys(description: Optional[str], rule_set: Optional[str] = None) -> list[str]:
+    """The fluid items a bill line is, whether it is a top-up or not ("น้ำมันเครื่อง (เติม)" is still the engine oil)."""
+    text = re.sub(r"\s+", " ", strip_type_word(description)[0]).strip()
+    if not text:
+        return []
+    if not _COOLANT_CHANGE.match(text):
+        text = re.sub(r"\s+", " ", _TOP_UP.sub(" ", text)).strip()
+    return [k for k in classify_items(text, rule_set) if k in FLUID_KEYS]
+
+
+def _number(value) -> Optional[float]:
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if math.isfinite(n) and n > 0 else None
+
+
+def line_litres(line: dict) -> Optional[float]:
+    """How many litres a line is, when it says: a size in the text ("6L", "5 ลิตร") times the quantity, else a quantity in litres /
+    bottles / cans. None = not known (a gallon, a set, no quantity)."""
+    q = _number(line.get("quantity"))
+    m = _LITRES_IN_TEXT.search(strip_type_word(line.get("description"))[0] or "")
+    if m and _number(m.group(1)):
+        return float(m.group(1)) * (q or 1)
+    if q and (_LITRE_UNIT.match(str(line.get("unit") or "")) or _BOTTLE_UNIT.match(str(line.get("unit") or ""))):
+        return q
+    return None
+
+
+def _says(text: str) -> Optional[tuple[str, str]]:
+    if _COOLANT_CHANGE.match(text):
+        return "change", "บรรทัดนี้เขียนว่า “เปลี่ยน/ถ่าย” — เปลี่ยนใหม่"
+    if _TOP_UP.search(text):
+        return "topup", "บรรทัดนี้เขียนว่า “เติม” — เติม"
+    if _CHANGE_WORD.search(text):
+        return "change", "บรรทัดนี้เขียนว่า “เปลี่ยน/ถ่าย” — เปลี่ยนใหม่"
+    return None
+
+
+def _litres_text(n: float) -> str:
+    return f"{n:g}"
+
+
+def _oil_guess(line: dict, text: str, has_filter: bool, manual: bool) -> tuple[str, str]:
+    said = _says(text)
+    if said:
+        return said
+    if manual:
+        return "change", "บันทึกที่กรอกเอง — ถือว่าเปลี่ยนใหม่"
+    if has_filter:
+        return "change", "มีกรองน้ำมันเครื่องในบิลนี้ — ถือว่าถ่ายน้ำมันเครื่อง"
+    litres = line_litres(line)
+    if litres is not None and litres < TOPUP_MAX_LITRES:
+        return "topup", f"น้ำมันเครื่องแค่ {_litres_text(litres)} ลิตร ไม่มีกรองน้ำมันเครื่องในบิลนี้ — เดาว่าเติม"
+    if litres is not None:
+        return "change", f"น้ำมันเครื่อง {_litres_text(litres)} ลิตร — ถือว่าถ่ายน้ำมันเครื่อง"
+    return "change", "ไม่ได้บอกว่ากี่ลิตร — ถือว่าถ่ายน้ำมันเครื่อง"
+
+
+def _other_guess(text: str, oil_changed: bool, fluids: int, manual: bool) -> tuple[str, str]:
+    said = _says(text)
+    if said:
+        return said
+    if manual:
+        return "change", "บันทึกที่กรอกเอง — ถือว่าเปลี่ยนใหม่"
+    if oil_changed:
+        return "change", "ทำพร้อมถ่ายน้ำมันเครื่องในบิลนี้ — เดาว่าเปลี่ยนใหม่"
+    if fluids >= FLUID_JOB_COUNT:
+        return "change", f"บิลนี้เปลี่ยนน้ำมัน/น้ำยา {fluids} อย่าง (งานตามระยะ ไม่ใช่ซ่อมเล็ก) — เดาว่าเปลี่ยนใหม่"
+    return "topup", "ไม่มีถ่ายน้ำมันเครื่องในบิลนี้ — เดาว่าเติม"
+
+
+def bill_fluids(lines: list[dict], source: Optional[str] = None, rule_set: Optional[str] = None) -> list[Optional[dict]]:
+    """For each line of ONE bill (description, quantity, unit, fluid_action), None when it is no fluid item, else
+    {keys, labels, set: the owner's choice or None, guess, reason, action: what counts (his choice, else the guess)}.
+    The engine oil is decided first (it changes the guess for the rest of the bill); a bill with FLUID_JOB_COUNT different other fluids is
+    their change too (the owner: "if its like a small fix like this its a เติม" -- five fluids is no small fix)."""
+    keys = [fluid_keys(ln.get("description"), rule_set) for ln in lines]
+    texts = [re.sub(r"\s+", " ", strip_type_word(ln.get("description"))[0]).strip() for ln in lines]
+    has_filter = any({"engine_filter", "engine_flush"} & set(classify_items(ln.get("description"), rule_set)) for ln in lines)
+    manual = source == "manual"
+    out: list[Optional[dict]] = [None] * len(lines)
+
+    def put(i: int, guess: str, reason: str) -> None:
+        chosen = lines[i].get("fluid_action")
+        chosen = chosen if chosen in FLUID_ACTIONS else None
+        out[i] = {"keys": keys[i], "labels": [ITEMS[k][0] for k in keys[i]], "set": chosen, "guess": guess, "reason": reason,
+                  "action": chosen or guess}
+
+    for i, ln in enumerate(lines):
+        if "engine_oil" in keys[i]:
+            put(i, *_oil_guess(ln, texts[i], has_filter, manual))
+    oil_changed = any(o and o["action"] == "change" for o in out)
+    fluids = len({k for ks in keys for k in ks if k != "engine_oil"})
+    for i in range(len(lines)):
+        if keys[i] and out[i] is None:
+            put(i, *_other_guess(texts[i], oil_changed, fluids, manual))
+    return out
+
+
+def top_up_counts(top_ups: list[dict], today: date, rule_set: Optional[str] = None) -> list[dict]:
+    """Per fluid item topped up in the last LEAK_DAYS days: {key, label, count, last_date, leak: count >= LEAK_COUNT}, most first."""
+    since = today - timedelta(days=LEAK_DAYS)
+    by: dict = {}
+    for t in top_ups:
+        d = parse_date(t.get("done_date"))
+        if d and since < d <= today:
+            by.setdefault(t["item_key"], []).append(d)
+    rows = [{"key": k, "label": item_label(k, rule_set), "count": len(ds), "last_date": max(ds).isoformat(), "leak": len(ds) >= LEAK_COUNT}
+            for k, ds in by.items()]
+    return sorted(rows, key=lambda r: (-r["count"], list(ITEMS).index(r["key"])))
+
+
+def bill_reads(events: list[dict], rule_sets: Optional[dict] = None) -> tuple[list[dict], list[dict]]:
+    """Confirmed events (each {vehicle_id, event_date, mileage, source, bill_line_items: [{description, quantity, unit, fluid_action}]}) ->
+    (hits, top_ups). A hit is one (truck, item, day) done: {vehicle_id, item_key, done_date, odometer_km, source: 'bill' or 'manual', event_id}.
+    A top-up is the same shape with top_up=True: a fluid line that is เติม (bill_fluids) -- it never counts as the item done, and a day that
+    also has the item changed keeps only the change. An event is a bill, or a job recorded by hand (including from this programme).
+    `rule_sets` = {vehicle_id: rule set} for the lines that count only for one kind of truck."""
+    seen, out, topped, tops = {}, [], {}, []
     for ev in events:
         if not ev.get("vehicle_id") or not ev.get("event_date"):
             continue
-        keys = [k for line in ev.get("bill_line_items") or []
-                for k in classify_items(line.get("description"), (rule_sets or {}).get(ev.get("vehicle_id")))]
+        rule_set = (rule_sets or {}).get(ev.get("vehicle_id"))
+        lines = ev.get("bill_line_items") or []
+        keys, top_keys = [], []
+        for line, fluid in zip(lines, bill_fluids(lines, ev.get("source"), rule_set)):
+            done = {k for k in classify_items(line.get("description"), rule_set) if k not in FLUID_KEYS}
+            if fluid:
+                if fluid["action"] == "change":
+                    done |= set(fluid["keys"])
+                else:
+                    top_keys += fluid["keys"]
+            keys += [k for k in ITEMS if k in done]
         for key in keys:
             ident = (ev["vehicle_id"], key, ev["event_date"])
             if ident in seen:                          # the same job twice that day (a tick and the shop's bill): keep one, with the km if either has it
@@ -370,7 +520,18 @@ def bill_hits(events: list[dict], rule_sets: Optional[dict] = None) -> list[dict
                            "odometer_km": ev.get("mileage"), "source": "manual" if ev.get("source") == "manual" else "bill",
                            "event_id": ev.get("id")}
             out.append(seen[ident])
-    return out
+        for key in top_keys:
+            ident = (ev["vehicle_id"], key, ev["event_date"], ev.get("id"))
+            if ident not in topped:
+                topped[ident] = {"vehicle_id": ev["vehicle_id"], "item_key": key, "done_date": ev["event_date"], "odometer_km": ev.get("mileage"),
+                                 "source": "manual" if ev.get("source") == "manual" else "bill", "event_id": ev.get("id"), "top_up": True}
+                tops.append(topped[ident])
+    return out, [t for t in tops if (t["vehicle_id"], t["item_key"], t["done_date"]) not in seen]
+
+
+def bill_hits(events: list[dict], rule_sets: Optional[dict] = None) -> list[dict]:
+    """The items done (bill_reads without the top-ups)."""
+    return bill_reads(events, rule_sets)[0]
 
 
 def bill_odometers(events: list[dict]) -> list[dict]:
@@ -986,9 +1147,31 @@ def options() -> dict:
             "items": [{"key": k, "label": v[0], "group": v[1]} for k, v in ITEMS.items()]}
 
 
+_v105 = {"at": 0.0, "ok": False}
+
+
+def has_v105() -> bool:
+    """True once schema_v105.sql has been run: bill_line_items.fluid_action (the owner's เติม / เปลี่ยนใหม่) exists. Probed, kept 30 s;
+    until then every fluid line goes by the guess and the switch on the bill page cannot be saved."""
+    now = time.time()
+    if now - _v105["at"] < 30:
+        return _v105["ok"]
+    try:
+        supabase.select("bill_line_items", {"select": "fluid_action", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _v105.update(at=now, ok=ok)
+    return ok
+
+
+def event_select() -> str:
+    """The maintenance_events select the plan reads bills with: each line's text, and what tells a top-up from a change."""
+    return "id,vehicle_id,event_date,mileage,source,bill_line_items(description,quantity,unit" + (",fluid_action" if has_v105() else "") + ")"
+
+
 def _bill_events() -> list[dict]:
-    return supabase.select_all("maintenance_events", {"select": "id,vehicle_id,event_date,mileage,source,bill_line_items(description)",
-                                                      "status": "eq.confirmed", "order": "id.asc"})
+    return supabase.select_all("maintenance_events", {"select": event_select(), "status": "eq.confirmed", "order": "id.asc"})
 
 
 def _group(rows: list[dict]) -> dict:
@@ -1141,15 +1324,15 @@ def vehicle_detail(vehicle_id: str, *, today: Optional[date] = None) -> dict:
     records = supabase.select_all("service_records", {"select": "*", "vehicle_id": f"eq.{vehicle_id}", "order": "done_date.desc,id.asc"}) if ready else []
     readings = supabase.select_all("km_readings", {"select": "*", "vehicle_id": f"eq.{vehicle_id}", "order": "end_date.desc,id.asc"}) if ready else []
     overrides = supabase.select_all("service_intervals", {"select": "*", "order": "item_key.asc"}) if ready else []
-    events = supabase.select_all("maintenance_events", {"select": "id,vehicle_id,event_date,mileage,source,bill_line_items(description)",
+    events = supabase.select_all("maintenance_events", {"select": event_select(),
                                                         "status": "eq.confirmed", "vehicle_id": f"eq.{vehicle_id}", "order": "id.asc"})
     groups = _groups()
     code = _vehicle_groups().get(vehicle_id)
     rule_set = (groups.get(code) or {}).get("rule_set") or v.get("vehicle_class")
-    hits = bill_hits(events, {vehicle_id: rule_set})
+    hits, top_ups = bill_reads(events, {vehicle_id: rule_set})
     plan = vehicle_plan(v, group=groups.get(code), records=records + hits, readings=readings + bill_odometers(events), overrides=overrides, today=today, with_chart=True,
                         soon_days=_plan_settings()["soon_days"], snoozes=_snoozes().get(vehicle_id))
-    history = [{**r, "label": item_label(r["item_key"], rule_set)} for r in records + hits]
+    history = [{**r, "label": item_label(r["item_key"], rule_set)} for r in records + hits + top_ups]      # a top-up shows as "เติม", never resets the item
     try:                                               # the tyre changes too (ยาง section), so the history shows everything done to the truck
         from app import tyres
         if tyres.has_v36():
@@ -1160,7 +1343,51 @@ def vehicle_detail(vehicle_id: str, *, today: Optional[date] = None) -> dict:
     choices = [{**g, "months": group_months(g)} for g in sorted(groups.values(), key=lambda g: g.get("sort_order", 99))]
     return {"as_of": today.isoformat(), "simulated": today != real_today, "ready": ready, "vehicle": {k: v.get(k) for k in ("id", "plate_number", "vehicle_number", "nickname", "branch", "vehicle_class", "make", "model", "odometer_broken",
                                                                                                        "history_current_on")},
-            **plan, "group_code": code, "groups": choices, "history": history, "readings": readings}
+            **plan, "group_code": code, "groups": choices, "history": history, "readings": readings,
+            "top_ups": top_up_counts(top_ups, today, rule_set), "leak_days": LEAK_DAYS, "leak_count": LEAK_COUNT}
+
+
+# ------------------------------------------------- เติม / เปลี่ยนใหม่ on the bill page
+NEEDS_V105 = "ต้องรัน schema_v105.sql ใน Supabase ก่อน จึงจะเลือก เติม / เปลี่ยนใหม่ เองได้ (ตอนนี้ใช้การเดาอัตโนมัติ)"
+
+
+def event_fluids(lines: list[dict], source: Optional[str], *, ready: bool) -> dict:
+    """What the bill page shows next to each fluid line: {ready, rule, lines: {line id: bill_fluids row}}. `ready` = schema_v105 is in
+    (the switch can be saved)."""
+    rows = bill_fluids(lines, source)
+    return {"ready": ready, "rule": FLUID_RULE, "text": FLUID_ACTION_TEXT,
+            "lines": {ln["id"]: row for ln, row in zip(lines, rows) if row and ln.get("id")}}
+
+
+def clean_fluid_action(value) -> Optional[str]:
+    if value in (None, "", "auto"):
+        return None
+    if value not in FLUID_ACTIONS:
+        raise InvalidPlan("เลือกได้แค่ เติม หรือ เปลี่ยนใหม่ (หรือให้ระบบเดา)")
+    return value
+
+
+def set_fluid_action(event_id: str, line_id: str, value) -> dict:
+    """The owner's เติม / เปลี่ยนใหม่ for one fluid line of a saved bill (None = back to the guess). Returns the bill's fluid lines again
+    (one choice can change the guess of the others: an engine oil that becomes a change makes the rest of the bill a change too)."""
+    action = clean_fluid_action(value)
+    event_id, line_id = _uuid(event_id, "บิล"), _uuid(line_id, "รายการ")
+    if not has_v105():
+        raise NeedsSchema(NEEDS_V105)
+    ev = supabase.select("maintenance_events", {"select": "id,source", "id": f"eq.{event_id}", "status": "eq.confirmed", "limit": "1"})
+    if not ev:
+        raise NotFound()
+    params = {"select": "id,line_number,description,quantity,unit,fluid_action", "event_id": f"eq.{event_id}", "order": "line_number.asc"}
+    lines = supabase.select_all("bill_line_items", params)
+    line = next((ln for ln in lines if ln["id"] == line_id), None)
+    if not line:
+        raise NotFound()
+    if not fluid_keys(line.get("description")):
+        raise InvalidPlan("รายการนี้ไม่ใช่น้ำมัน / น้ำยา — ไม่มี เติม / เปลี่ยนใหม่")
+    if not supabase.update("bill_line_items", {"id": f"eq.{line_id}", "event_id": f"eq.{event_id}"}, {"fluid_action": action}):
+        raise NotFound()
+    line["fluid_action"] = action
+    return event_fluids(lines, ev[0].get("source"), ready=True)
 
 
 def _save_vehicle_group(vehicle_id: str, code: Optional[str]) -> None:
@@ -1199,7 +1426,7 @@ def record_service(data: dict) -> dict:
     clean = clean_service(data, today=today_th())
     if not _vehicles(only=clean["vehicle_id"]):
         raise InvalidPlan("ไม่พบรถคันนี้")
-    existing = supabase.select_all("maintenance_events", {"select": "id,vehicle_id,event_date,mileage,source,bill_line_items(description)",
+    existing = supabase.select_all("maintenance_events", {"select": event_select(),
                                                           "status": "eq.confirmed", "vehicle_id": f"eq.{clean['vehicle_id']}",
                                                           "event_date": f"eq.{clean['done_date'].isoformat()}", "order": "id.asc"})
     group = _groups().get(_vehicle_groups().get(clean["vehicle_id"])) or {}

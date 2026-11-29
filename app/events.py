@@ -289,6 +289,8 @@ def _validate_edit(payload: dict) -> None:
         _num(ln.get("quantity"), "จำนวน")
         _num(ln.get("unit_cost"), "ราคา/หน่วย")
         _num(ln.get("line_total"), "ราคารวมของรายการ")
+        if ln.get("fluid_action") not in (None, "", "topup", "change"):
+            raise InvalidEvent("เติม / เปลี่ยนใหม่ ของรายการไม่ถูกต้อง")
 
 
 def update_event(event_id: str, payload: dict) -> None:
@@ -323,6 +325,8 @@ def update_event(event_id: str, payload: dict) -> None:
                     "quantity": ln.get("quantity"), "unit": ln.get("unit"),
                     "unit_cost": ln.get("unit_cost"), "line_total": ln.get("line_total"),
                     "low_confidence_fields": ln.get("low_confidence_fields") or [],
+                    # the owner's เติม / เปลี่ยนใหม่ of an oil / fluid line stays with the line through an edit (stored once schema_v105.sql is in)
+                    **({"fluid_action": ln["fluid_action"]} if ln.get("fluid_action") else {}),
                 }
                 for ln in payload["line_items"]
             ],

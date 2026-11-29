@@ -240,7 +240,8 @@ def vehicle_mileage(vehicle_id: str) -> list[dict]:
     return [{"event_id": r["id"], "event_date": r["event_date"], "mileage": r["mileage"]} for r in rows]
 
 
-def event_detail(event_id: str) -> dict:
+def event_detail(event_id: str, with_fluid: bool = False) -> dict:
+    """`with_fluid`: the lines also carry fluid_action (the owner's เติม / เปลี่ยนใหม่ -- only once schema_v105.sql has been run)."""
     eid = _uuid_or_404(event_id)
     rows = supabase.select("maintenance_events", {
         "select": "id,event_date,vendor,performed_by,source,branch,mileage,next_service_mileage,total_cost,notes,low_confidence_fields,"
@@ -252,7 +253,8 @@ def event_detail(event_id: str) -> dict:
     e = rows[0]
     v = e.pop("vehicles", None) or {}
     lines = supabase.select_all("bill_line_items", {
-        "select": "line_number,description,category,quantity,unit,unit_cost,line_total,was_low_confidence,low_confidence_fields,attachment_id",
+        "select": "id,line_number,description,category,quantity,unit,unit_cost,line_total,was_low_confidence,low_confidence_fields,attachment_id"
+                  + (",fluid_action" if with_fluid else ""),
         "event_id": f"eq.{eid}", "order": "line_number.asc"})
     atts = supabase.select_all("event_attachments", {
         "select": "id,type,mime_type,storage_path,sort_order", "event_id": f"eq.{eid}", "order": "sort_order.asc,id.asc"})
