@@ -131,7 +131,7 @@ def test_the_kk_formulas_show_the_pages_own_figures_and_blank_where_not_his():
     total = 4 + len(s.people)
     assert K.cell(total, 1).value == "รวม 5 คน" and K[f"{col('net')}{total}"].value == f"=SUM({col('net')}4:{col('net')}{total - 1})"
     text = [str(K.cell(x, 1).value or "") for x in range(total, K.max_row + 1)]
-    assert "ค่าใช้จ่าย 11–25/10/2569" in text and "ค่าน้ำมัน จ่ายสด 11–25/10/2569" in text and "โอนธนาคาร" in text and "รับเงินสด" in text
+    assert "ค่าใช้จ่าย 11–25/11/2569" in text and "ค่าน้ำมัน จ่ายสด 11–25/11/2569" in text and "โอนธนาคาร" in text and "รับเงินสด" in text
 
 
 def test_only_the_columns_someone_at_kaeng_khoi_needs():

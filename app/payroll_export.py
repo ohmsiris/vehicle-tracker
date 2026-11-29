@@ -329,9 +329,9 @@ def worker_cols() -> list[Col]:
         return plain(ins.get("truck"))
     return _text_cols("fac") + [
         Col("วันทำงาน", "days", "in", COUNT, get=lambda p: cell_of(p, "days")),
-        Col("วันออกรถ", "truck", "in", COUNT, get=truck),
+        Col("ไปกับรถ", "truck", "in", COUNT, get=truck),        # owner, 29 Nov 2026: "วันออกรถ change to ไปกับรถ"
         Col("อัตรา/วัน", "rate", "in", get=lambda p: plain((p["money"].get("inputs") or {}).get("rate")), total=False),
-        Col("อัตราออกรถ", "rate2", "in", get=lambda p: plain((p["money"].get("inputs") or {}).get("rate2")), total=False),
+        Col("อัตราไปกับรถ", "rate2", "in", get=lambda p: plain((p["money"].get("inputs") or {}).get("rate2")), total=False),
         Col("ค่าแรง", "wage", "f", formula="=({days}-{truck})*{rate}+{truck}*{rate2}", expect=_exp("wage"),
             calc=lambda v: (_v(v, "days") - _v(v, "truck")) * _v(v, "rate") + _v(v, "truck") * _v(v, "rate2")),
         Col("OT / ค่าคอม", "otc", "in", get=lambda p: several(p["money"], ("ot", "commission", "bag"))),
@@ -481,6 +481,7 @@ class Sheet:
     rows: dict = field(default_factory=dict)      # person id -> its คำนวณ row
     values: dict = field(default_factory=dict)    # person id -> {key: what the cell shows}
     fixed: list = field(default_factory=list)     # (code, column) where the page's figure replaced a formula
+    petty: dict = field(default_factory=dict)     # {branch: {expense, fuel, file, page}} the month-end papers' cover (petty_of)
 
     def col(self, key: str) -> Col:
         return next(c for c in self.cols if c.key == key)
@@ -527,7 +528,7 @@ def _write_calc(wb: Workbook, s: Sheet) -> None:
     _font(K["A1"], True, 13)
     K["A2"] = ("ช่องสีเหลือง = ข้อมูลที่ระบบดึงมา (แก้ได้) · ช่องอื่นเป็นสูตร · สีเทา = ยังไม่ครบ (ดูหมายเหตุในช่อง) · สีส้ม = รอตรวจ"
                + {"drv": " · ค่าคอม A, B, C = (ยอดขาย − ค่าน้ำมัน) × % · ทวาย ค่าซอง = (ซอง − ค่าน้ำมัน ÷ 140) × บาท/ซอง",
-                  "fac": " · ค่าแรง = (วันทำงาน − วันออกรถ) × อัตรา + วันออกรถ × อัตราออกรถ",
+                  "fac": " · ค่าแรง = (วันทำงาน − ไปกับรถ) × อัตรา + ไปกับรถ × อัตราไปกับรถ",
                   "kk": " · ทุกคนของแก่งคอยในแบบเดียว (ตามใบเงินเดือนแก่งคอยของ HQ) · ช่องที่ไม่ใช่ของคนนั้นว่างไว้ (ช่องเงินเป็น -) · ค่าแรง = วันทำงาน × อัตรา"
                         " · OT = ชม. × บาท/ชม. · ค่าคอม = ยอดขาย × %"}[s.form])
     _font(K["A2"], size=10, italic=True)
@@ -643,7 +644,7 @@ def _part_words(x: dict, day: list) -> str:
     """350 ถึง 17/11/2569 · 400 ตั้งแต่ 18/11/2569 (the cell note of a wage at two rates)."""
     w = f"{pw.num(x['days'])} วัน × {pw.num(x['rate'])}"
     if x.get("kind") == "truck":
-        return w + " (ออกรถ)"
+        return w + " (ไปกับรถ)"
     if len(day) > 1 and x.get("from") and x.get("to"):
         a, b = date.fromisoformat(x["from"]), date.fromisoformat(x["to"])
         return w + (f" ถึง {be(b)}" if x is day[0] else f" ตั้งแต่ {be(a)}")
@@ -683,16 +684,22 @@ def _pay_summary(K, s: Sheet, row: int, last: int, fit=None) -> None:
         rows[said] = row
         row += 1
     if s.form in ("fac", "kk"):
-        prev = date(s.end.year - (s.end.month == 1), (s.end.month - 2) % 12 + 1, 1)
-        span = f"11–25/{prev.month:02d}/{prev.year + 543}"
+        span = f"11–25/{s.end.month:02d}/{s.end.year + 543}"     # the month's own second half (HQ's 10/2569 sheet: "11-25/10/2569")
+        got = s.petty.get(FORM_BRANCH.get(s.form, ""))
         back = []
         # HQ's own lines: the workers' summary sheet's, and the two rows under the people of HQ's แก่งคอย sheet
         names = (f"คืนสำรองค่าใช้จ่าย {span}", f"คืนสำรองค่าน้ำมัน {span}") if s.form == "fac" else (f"ค่าใช้จ่าย {span}", f"ค่าน้ำมัน จ่ายสด {span}")
-        for label in names:
+        for label, part in zip(names, ("expense", "fuel")):
             K.cell(row, 1, label)
             K.cell(row, 7).fill = INPUT
             K.cell(row, 7).number_format = MONEY
-            _note(K.cell(row, 7), "พิมพ์ยอดจากใบสรุปของ HQ (IceBox ยังไม่มีที่มาของยอดนี้)")
+            if got:
+                K.cell(row, 7, got[part])
+                _note(K.cell(row, 7), f"จากใบปกเอกสารสิ้นเดือน ({got['file']} หน้า {got['page']}) — แก้ได้ถ้าใบสรุปของ HQ ต่างไป")
+                if fit is not None:
+                    fit.note(row, 7, shown(got[part], MONEY))
+            else:
+                _note(K.cell(row, 7), "พิมพ์ยอดจากใบสรุปของ HQ (ยังไม่มีเอกสารสิ้นเดือนของสาขานี้ในกล่องรับไฟล์)")
             _font(K.cell(row, 1))
             back.append(row)
             row += 1
@@ -1000,6 +1007,40 @@ def _write_slips(wb: Workbook, s: Sheet, accounts: Optional[dict]) -> None:
 
 
 # --------------------------------------------------------------------------------------------- the whole workbook
+FORM_BRANCH = {"fac": "สระบุรี", "kk": "แก่งคอย"}         # whose month-end petty cash a form's summary pays back
+
+
+def petty_of(files: Optional[list]) -> dict:
+    """The month-end papers' petty cash per branch (owner, 29 Nov 2026: "these two cells i think you can get from the month summaries"):
+    the cover page (page_kind cover, cover_parts {expense, fuel}) of the branch's end-of-month file (half "end", read or booked), the
+    newest file of a branch first -> {branch: {expense, fuel, file, page}}. Pure."""
+    out: dict = {}
+    for f in sorted(files or [], key=lambda x: str(x.get("uploaded_at") or ""), reverse=True):
+        if f.get("status") not in ("read", "booked") or f.get("half") != "end":
+            continue
+        branches = [b for b in (f.get("branches") or []) if b]
+        if len(branches) != 1 or branches[0] in out:
+            continue
+        for pg in f.get("pages") or []:
+            parts = pg.get("cover_parts") if isinstance(pg, dict) and pg.get("page_kind") == "cover" else None
+            if isinstance(parts, dict):
+                out[branches[0]] = {"expense": float(parts.get("expense") or 0), "fuel": float(parts.get("fuel") or 0),
+                                    "file": str(f.get("file_name") or ""), "page": pg.get("n")}
+                break
+    return out
+
+
+def petty(month: str) -> dict:
+    """petty_of over the month's drop-box files (a read; {} when it cannot be read -- the cells stay to be typed)."""
+    from app import supabase
+    try:
+        files = supabase.select_all("inbox_files", {"select": "id,file_name,status,branches,uploaded_at,half:preview->half,pages:preview->ai_pages",
+                                                    "month": f"eq.{month}", "order": "id.asc"})
+    except Exception:
+        return {}
+    return petty_of(files)
+
+
 def sheet(answer: dict, form: str, issued: Optional[dict] = None) -> Sheet:
     form = FORMS.get(str(form or "").strip().lower())
     if not form:
@@ -1009,7 +1050,7 @@ def sheet(answer: dict, form: str, issued: Optional[dict] = None) -> Sheet:
     people = people_of(answer, form)
     cols = driver_cols(extra_income(people)) if form == "drv" else kk_cols(people) if form == "kk" else worker_cols()
     start, end = date.fromisoformat(answer["start"]), date.fromisoformat(answer["end"])
-    return Sheet(form, answer["month"], start, end, issued, cols, people)
+    return Sheet(form, answer["month"], start, end, issued, cols, people, petty=answer.get("petty") or {})
 
 
 def build(answer: dict, form: str, accounts: Optional[dict] = None, issued: Optional[dict] = None) -> tuple[Workbook, Sheet]:
@@ -1095,12 +1136,14 @@ def export(month, form, fingerprint, by: str, today: date, now: Optional[datetim
 
     with payroll_close.LOCK:                                  # one export at a time: the two forms pressed together keep both records
         answer, st = ready()
+        answer = {**answer, "petty": petty(month)}
         if st["hq"]:
             issued = {"hq": True, "notes": len(st.get("notes") or [])}
             return workbook(answer, f, accounts(), issued), filename(answer, f, issued), st
         if loan_rules.has_v23():
             loan_rules.apply_month(month, note=f"หักเงินเดือน {month} (บันทึกเมื่อส่งออก)")
         answer, st = ready()                                  # on the recorded instalments: the same figures
+        answer = {**answer, "petty": petty(month)}
         entry = payroll_close.record(month, f, answer, by, now)      # the same figures as recorded already: that record, unchanged
     issued = {"at": entry["at"], "by": entry["by"]}
     done = {**st, "exported": {"at": entry["at"], "at_th": pw.dmy_hm(entry["at"]), "by": entry["by"], "fingerprint": entry["fingerprint"]},

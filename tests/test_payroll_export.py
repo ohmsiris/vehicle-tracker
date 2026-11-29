@@ -100,7 +100,7 @@ def row_of(ws, code):
 # --------------------------------------------------------------------------------------------- the workbook
 def test_the_tabs_and_columns_of_each_form():
     for form, people, want in (("drivers", drivers(), ["ยอดขาย", "ค่าน้ำมัน", "จำนวนซอง", "% ค่าคอม", "ค่าแรง", "ค่าคอม", "ค่าซอง", "เบี้ยขยัน"]),
-                               ("workers", workers(), ["วันออกรถ", "อัตราออกรถ", "ค่าแรง", "OT / ค่าคอม", "เบี้ยขยัน / อื่นๆ"])):
+                               ("workers", workers(), ["ไปกับรถ", "อัตราไปกับรถ", "ค่าแรง", "OT / ค่าคอม", "เบี้ยขยัน / อื่นๆ"])):
         wb = wb_of(people, form)
         assert wb.sheetnames == ["สรุป", "วิธีคิด", "คำนวณ", "สลิป"]
         K = wb["คำนวณ"]
@@ -146,7 +146,7 @@ def test_the_formulas_show_the_pages_own_figures():
     r = s.rows["f2"]
     assert at(K, r, "ค่าแรง").value == f"=(G{r}-H{r})*I{r}+H{r}*J{r}" and s.values["f2"]["wage"] == 9910
     texts = [str(K.cell(x, 1).value or "") for x in range(1, K.max_row + 1)]
-    assert any(x.startswith("คืนสำรองค่าใช้จ่าย 11–25/10/2569") for x in texts) and "เงินสดที่ต้องเบิก (รับเงินสด + คืนสำรอง)" in texts
+    assert any(x.startswith("คืนสำรองค่าใช้จ่าย 11–25/11/2569") for x in texts) and "เงินสดที่ต้องเบิก (รับเงินสด + คืนสำรอง)" in texts
 
 
 def test_a_formula_that_would_show_another_number_is_replaced_by_the_pages_figure():
@@ -296,3 +296,16 @@ def test_the_download_is_the_owners_only(monkeypatch):
         assert bad.status_code == 400 and "ฟอร์มไม่ถูกต้อง" in bad.json()["detail"]
     finally:
         object.__setattr__(main.settings, "app_token", old)
+
+
+def test_the_month_end_petty_cash_comes_from_the_cover_page():
+    """Owner, 29 Nov 2026: "these two cells i think you can get from the month summaries" -- the end-of-month cover's expense / fuel."""
+    files = [{"status": "booked", "half": "end", "branches": ["สระบุรี"], "file_name": "เอกสาร 341.pdf", "uploaded_at": "2026-11-27",
+              "pages": [{"n": 1, "page_kind": "other"}, {"n": 2, "page_kind": "cover", "cover_parts": {"fuel": 32999, "advance": 0, "expense": 136337}}]},
+             {"status": "booked", "half": "mid", "branches": ["สระบุรี"], "file_name": "mid.pdf", "uploaded_at": "2026-11-28",
+              "pages": [{"n": 1, "page_kind": "cover", "cover_parts": {"fuel": 1, "expense": 1}}]},
+             {"status": "read", "half": "end", "branches": ["แก่งคอย"], "file_name": "เอกสาร 340.pdf", "uploaded_at": "2026-11-29",
+              "pages": [{"n": 2, "page_kind": "cover", "cover_parts": {"fuel": 113900, "expense": 13414}}]}]
+    got = pe.petty_of(files)
+    assert got["สระบุรี"] == {"expense": 136337.0, "fuel": 32999.0, "file": "เอกสาร 341.pdf", "page": 2}
+    assert got["แก่งคอย"]["fuel"] == 113900.0 and pe.petty_of([]) == {}
