@@ -441,8 +441,12 @@ function ickWorkPayload(work) {
   return out;
 }
 
-// the work page of a page as the server gives it ({ kind: "table" | "trip", rows, codes, compare, differ }), or null
+// the work page of a page as the server gives it ({ kind: "table" | "trip", rows, codes, added, compare, differ, unused }), or null
 const ickWorkOf = (f, n) => (((f || {}).work_pages || {})[String(n)]) || null;
+
+// อ่านหน้านี้ใหม่ drops the page's saved table / work-row fixes: someone who may not change them cannot press it there (the server
+// refuses it too, app/inbox.py _keep_fixed_pages -- review, 29 Nov 2026)
+const ickCanReread = (n) => ickRowsEd() || (!((ick.saved || {}).rows || {})[n] && !((ick.saved || {}).work || {})[n]);
 
 // the work rows as the screen shows them: each row as read with the fixes not saved yet laid over it, then the rows the owner added --
 // as ickAdvView: v the values shown, chg the cells typed and not saved, edited a fix is saved, unsure read unsure (or made from the
@@ -477,9 +481,11 @@ function ickWorkView(n, wp, draft, saved) {
     if (a._gone && !sa) continue;
     const v = { ...blank };
     for (const f of ICK_WORK_FIELDS) if (a[f] !== undefined) v[f] = a[f];
-    out.push({ key: `+${a.id}`, id: a.id, added: true, saved: sa, base: sa ? { ...blank, ...sa } : blank, v,
+    const k = `+${a.id}`;
+    out.push({ key: k, id: a.id, added: true, saved: sa, base: sa ? { ...blank, ...sa } : blank, v,
       chg: sa ? fieldsOf({ ...blank, ...sa }, a, sa) : new Set(ICK_WORK_FIELDS), edited: !!sa, ok: false, unsure: false, derived: false,
-      state: a._gone ? "deleted" : sa ? "row" : "new", code: "", compare: "", differ: false });
+      state: a._gone ? "deleted" : sa ? "row" : "new", code: sa ? (((wp || {}).added || {})[a.id] || "") : "",
+      compare: sa ? (((wp || {}).compare || {})[k] || "") : "", differ: !!(sa && ((wp || {}).differ || {})[k]) });
   }
   for (const sa of savedAdded) {
     if (seen.has(sa.id)) continue;
@@ -870,7 +876,7 @@ function ickAdvEl(pg0) {
   const pg = { ...pg0, adv: ickAdvFor(pg0) };
   const end = ((ick.f && ick.f.preview) || {}).half === "end";
   const busy = ick.rereading === pg.n;
-  const btn = ick.editable && pg.image ? el("button", { class: "btn small", type: "button", "data-ibx-file": ick.f.id, disabled: !!ick.rereading,
+  const btn = ick.editable && pg.image && ickCanReread(pg.n) ? el("button", { class: "btn small", type: "button", "data-ibx-file": ick.f.id, disabled: !!ick.rereading,
     text: busy ? "กำลังอ่านใหม่…" : "อ่านหน้านี้ใหม่ (เอาส่วนกลาง / ความผิด)", onclick: () => ickReread(pg) }) : null;
   if (!pg.adv.rows) {
     return el("div", { class: "ick-card ick-adv-card" }, el("strong", { text: ICK_ADV_TITLE }),
@@ -1034,7 +1040,9 @@ function ickWorkEl(pg) {
   const unsure = view.filter((v) => v.unsure && !v.ok && v.state !== "deleted" && !v.chg.size);
   const allOk = ickRowsEd() && unsure.length ? el("button", { class: "btn small", type: "button", text: `ถูกแล้วทั้งตาราง (${unsure.length} แถวต้องตรวจ)`,
     title: "ดูกับรูปแล้ว ทุกแถวที่ต้องตรวจในตารางนี้ถูกต้อง", onclick: () => { for (const v of unsure) ickWorkFlag(pg.n, v, "ok", true); ickRepaint(pg.n); } }) : null;
-  const add = ickRowsEd() && kind === "table" ? el("button", { class: "btn small", type: "button", text: "+ เพิ่มคน", onclick: () => {
+  const live = view.filter((v) => v.state !== "deleted");
+  // a trip sheet is one person's: a row can be added only when it has none left (its only row deleted -- review, 29 Nov 2026)
+  const add = ickRowsEd() && (kind === "table" || !live.length) ? el("button", { class: "btn small", type: "button", text: "+ เพิ่มคน", onclick: () => {
     const id = ickWorkAdd(pg.n);
     ickRepaint(pg.n);
     const box = document.querySelector(`#inboxCheckView [data-work-key="${pg.n}:+${id}"] input`);
@@ -1043,14 +1051,14 @@ function ickWorkEl(pg) {
   const derived = view.some((v) => v.derived && v.state !== "deleted");
   const unchecked = view.some((v) => v.derived && !v.edited && v.state !== "deleted");      // made from the description, nobody checked it
   const busy = ick.rereading === pg.n;
-  const again = kind === "trip" && derived && ick.editable && pg.image ? el("button", { class: "btn small", type: "button", "data-ibx-file": ick.f.id,
+  const again = kind === "trip" && derived && ick.editable && pg.image && ickCanReread(pg.n) ? el("button", { class: "btn small", type: "button", "data-ibx-file": ick.f.id,
     disabled: !!ick.rereading, text: busy ? "กำลังอ่านใหม่…" : "อ่านหน้านี้ใหม่ (เอาตารางใบลงเวลา)", onclick: () => ickReread(pg, "ตารางใบลงเวลา (วัน / ค่าเที่ยว / เบี้ยขยัน)") }) : null;
   return el("div", { class: "ick-card ick-adv-card" }, el("strong", { text: ICK_WORK_TITLE[kind] }),
     unchecked ? el("p", { class: "small warn-text", text: "หน้านี้อ่านก่อนมีตารางใบลงเวลา — แถวนี้ทำจากคำอธิบายหน้า ตรวจกับรูปแล้วกด ถูกแล้ว หรือแก้ตัวเลข หรืออ่านหน้านี้ใหม่" }) : null,
-    view.length ? table : el("p", { class: "small muted", text: "ไม่มีแถว — กด + เพิ่มคน" }),
+    view.length ? table : el("p", { class: "small muted", text: ickRowsEd() ? "ไม่มีแถว — กด + เพิ่มคน" : "ไม่มีแถว" }),
     el("div", { class: "ick-footbtns" }, allOk, add),
-    el("p", { class: "small muted", text: kind === "trip"
-      ? "หน้าคำนวณเงินเดือนใช้ใบลงเวลานี้เป็นหลักสำหรับ พขร. แก่งคอย (บันทึกการทำงานไว้เทียบ ไม่ตรงกัน = ให้ตรวจ) · เบี้ยขยัน ตามติ๊ก ถ้าไม่ได้ติ๊ก หยุดได้ 4 วัน"
+    wp.unused ? el("p", { class: "small warn-text", text: wp.unused }) : el("p", { class: "small muted", text: kind === "trip"
+      ? "หน้าคำนวณเงินเดือนใช้ใบลงเวลานี้เป็นหลักสำหรับ พขร. แก่งคอย (กลุ่ม KK-DRV; บันทึกการทำงานไว้เทียบ ไม่ตรงกัน = ให้ตรวจ · คนกลุ่มอื่นใช้บันทึกการทำงาน ใบลงเวลาไว้เทียบ) · เบี้ยขยัน ตามติ๊ก ถ้าไม่ได้ติ๊ก หยุดได้ 4 วัน"
       : "หน้าคำนวณเงินเดือนใช้ตารางนี้ (พขร. ที่มีใบลงเวลา ใช้ใบลงเวลาเป็นหลัก ตารางนี้ไว้เทียบ)" }),
     el("p", { class: "small muted", text: ickRowsEd() ? "แก้แล้วกด บันทึกการแก้ (Ctrl+S)"
       : ick.editable ? "แก้ตารางนี้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)" : "" }), again);

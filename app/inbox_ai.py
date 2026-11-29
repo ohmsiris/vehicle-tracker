@@ -1346,7 +1346,7 @@ def _work_fields(e, where: str, allowed: set) -> dict:
         if _WORK_NUMBER_RE.match(c):
             c = f"{int(c):03d}"                        # the number on a trip sheet ("16" -> "016"): the file's branch's code
         elif c and not _ROW_CODE_RE.match(c):
-            raise ValueError(f"{where}: รหัสพนักงานต้องเป็นแบบ SB-XX000 หรือเลข 3 หลักตามใบลงเวลา (เช่น 016) หรือเว้นว่าง")
+            raise ValueError(f"{where}: รหัสพนักงานต้องเป็นแบบ SB-XX000 หรือเลข 3 หลักตามกระดาษ (เช่น 016 = SB-KK016 ในไฟล์แก่งคอย) หรือเว้นว่าง")
         out["code"] = c
     for f in ("name", "note"):
         if e.get(f) is not None:
@@ -1385,8 +1385,8 @@ def _work_fields(e, where: str, allowed: set) -> dict:
 def clean_work_edits(preview: dict, work) -> dict:
     """The owner's fixes of the work rows (line_edits["work"], see above), checked strictly (ValueError in Thai): only a work page (the
     summary read with its work rows, or a trip sheet), a row number its rows have, วันทำงาน 0-62 / ชม. OT 0-1,000 / ค่าเที่ยว 0 to
-    999,999 or blank, a staff code SB-XX000 or a trip sheet's 3-digit number or blank, เบี้ยขยัน yes / no / "", an added row with a
-    code or a name. Returns {"<page>": {"edits": {...}, "added": [...]}} -- pages with a fix only."""
+    999,999 or blank, a staff code SB-XX000 or the paper's 3-digit number (the file's branch's code, app/payroll.py work_code) or blank,
+    เบี้ยขยัน yes / no / "", an added row with a code (on a trip sheet: a code or a name -- the summary is read by code only). Returns {"<page>": {"edits": {...}, "added": [...]}} -- pages with a fix only."""
     from app import payroll
     if work in (None, {}):
         return {}
@@ -1421,6 +1421,8 @@ def clean_work_edits(preview: dict, work) -> dict:
             ch = _work_fields({k2: v for k2, v in a.items() if k2 != "id"}, f"หน้า {n} แถวที่เพิ่ม", _WORK_ADD_FIELDS)
             if not ch.get("code") and not ch.get("name"):
                 raise ValueError(f"หน้า {n} แถวที่เพิ่ม: ใส่รหัสพนักงานหรือชื่อ")
+            if not ch.get("code") and not payroll.is_trip_sheet(page):     # the summary is read by code only (review, 29 Nov 2026)
+                raise ValueError(f"หน้า {n} แถวที่เพิ่ม: ใส่รหัสพนักงาน (เช่น SB-KK016 หรือ 016) — บันทึกการทำงานจับคู่ด้วยรหัสเท่านั้น")
             added.append({"id": aid, **{f: ch.get(f, "") for f in ("code", "name", "days", "ot", "trip", "note", "bonus")}})
         if edits or added:
             out[str(n)] = {"edits": edits, "added": added}

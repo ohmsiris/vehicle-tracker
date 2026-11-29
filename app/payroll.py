@@ -80,9 +80,9 @@ BRANCHES = ["สระบุรี", "แก่งคอย"]
 # fill its OT in himself later); the owner lifted it on 29 Nov 2026 ("ready to do kk now but can we take the dates and OT from the summary
 # not the timetable"): its days, OT and ค่าเที่ยว come from its month-end work table only (WORK_BRANCHES). The mechanism stays for later.
 HOLD_BRANCHES: tuple = ()
-# the branches whose days, OT hours and ค่าเที่ยว come ONLY from the typed work table of the month-end scan (บันทึกการทำงาน, work_records)
-# -- never from the fingerprint timetable (even when its scans are in), the drivers' trip sheets (ใบลงเวลา) or the trip tables, which
-# are only compared (owner, 29 Nov 2026)
+# the branches whose days, OT hours and ค่าเที่ยว come ONLY from the month-end scan's papers -- never from the fingerprint timetable (even
+# when its scans are in) or the trip tables, which are only compared (owner, 29 Nov 2026): a KK-DRV driver's own trip sheet (ใบลงเวลา,
+# trip_records) first with the summary (บันทึกการทำงาน, work_records) as its cross-check; everyone else the summary (kk_row)
 WORK_BRANCHES = ("แก่งคอย",)
 ROUTE_GROUPS = ("DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E")          # สระบุรี route drivers: days and sales come from ยอดขายรายวัน
 NET_OF_FUEL_GROUPS = ("DRV-A", "DRV-B", "DRV-C")                      # commission on sales AFTER the truck's fuel (owner, 27 Nov 2026)
@@ -1147,7 +1147,11 @@ WORK_PAGES = ("advance",)                         # the page kinds a work table 
 # (app/inbox_ai.py); pages read before that were memos, known by their title.
 TRIP_KINDS = ("trip_sheet",)
 TRIP_OLD_KINDS = ("memo", "other")
+# an old read is a trip sheet by its TITLE only, and only a driver's one (review, 29 Nov 2026: a warning letter "ไม่ส่งใบลงเวลา ... หัก
+# 1,000 บาท" or a factory attendance sheet is not): ใบลงเวลา with พนักงานขับรถ / พขร. / คนขับ -- every one of เอกสาร 340's 15 sheets is
+# titled "ใบลงเวลา – พนักงานขับรถ"
 TRIP_TITLE_RE = re.compile(r"ใบลงเวลา")
+TRIP_DRIVER_RE = re.compile(r"พนักงานขับรถ|พ\.?\s*ข\.?\s*ร\.?|คนขับ")
 WORK_EDIT_FIELDS = ("code", "name", "days", "ot", "trip", "note", "bonus")
 BONUS_TICKS = ("yes", "no", "")                    # a trip sheet's เบี้ยขยัน box: ได้ / ไม่ได้ / nothing ticked
 KK_REST_DAYS = 4                                   # owner, 29 Nov 2026: "kk is different bc we allow for 4 rest days per month"
@@ -1159,8 +1163,10 @@ _SAID_CODE_RE = re.compile(r"รหัส\s*:?\s*(\d{1,3})(?!\d)")
 _DAYS_RE = re.compile(r"(?<![\d.,])(\d{1,2})\s*วัน")
 _BAHT_RE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*บาท")
 _EQ_RE = re.compile(r"=\s*(\d{1,3}(?:,\d{3})+|\d+)(?!\s*[x×*])")
-_BONUS_NO_RE = re.compile(r"เบี้ยขยัน\s*:?\s*(?:ไม่ได้|ไม่มี|งด)|(?:ไม่ได้|ไม่มี|งด)\s*เบี้ยขยัน")
-_BONUS_YES_RE = re.compile(r"เบี้ยขยัน\s*:?\s*ได้|(?<!ไม่)ได้\s*เบี้ยขยัน")
+_BONUS_NO_RE = re.compile(r"เบี้ยขยัน\s*:?\s*(?:ไม่ได้|ไม่มี|งด)|(?:ไม่ได้|ไม่มี|งด)\s*(?:รับ\s*)?เบี้ยขยัน")
+_BONUS_YES_RE = re.compile(r"เบี้ยขยัน\s*:?\s*ได้|(?<!ไม่)ได้\s*(?:รับ\s*)?เบี้ยขยัน")
+# the text names the box itself, not a tick ("ช่อง ได้ / ไม่ได้", "ได้ ☐ ไม่ได้ ☑", "ไม่ได้ติ๊ก"): which one is ticked is not said
+_BONUS_BOX_RE = re.compile(r"(?<!ไม่)ได้\s*[/☐☑□■✓✔✗✘xX()\[\]\s]*\s*ไม่ได้(?!\s*(?:รับ\s*)?เบี้ยขยัน)|ไม่ได้\s*ติ๊ก|ไม่ติ๊ก|ไม่มีติ๊ก|ไม่ได้เลือก")
 
 
 def is_trip_sheet(page: dict) -> bool:
@@ -1169,7 +1175,8 @@ def is_trip_sheet(page: dict) -> bool:
         return False
     if page.get("page_kind") in TRIP_KINDS:
         return True
-    return page.get("page_kind") in TRIP_OLD_KINDS and bool(TRIP_TITLE_RE.search(f"{page.get('title') or ''} {page.get('summary') or ''}"))
+    title = _norm(page.get("title"))
+    return page.get("page_kind") in TRIP_OLD_KINDS and bool(TRIP_TITLE_RE.search(title)) and bool(TRIP_DRIVER_RE.search(title))
 
 
 def is_work_page(page: dict) -> bool:
@@ -1179,11 +1186,13 @@ def is_work_page(page: dict) -> bool:
 
 
 def bonus_tick(text) -> str:
-    """ "yes" / "no" / "": what a text says of the เบี้ยขยัน box ("เบี้ยขยัน ได้", "ไม่ได้เบี้ยขยัน", "เบี้ยขยันได้")."""
+    """ "yes" / "no" / "": what a text says of the เบี้ยขยัน box ("เบี้ยขยัน ได้", "ไม่ได้เบี้ยขยัน", "ไม่ได้รับเบี้ยขยัน", "เบี้ยขยันได้").
+    "" when it names the box rather than a tick ("ได้ / ไม่ได้ ไม่ได้ติ๊ก", "ได้ ☐ ไม่ได้ ☑") or says both (review, 29 Nov 2026)."""
     t = _norm(text)
-    if _BONUS_NO_RE.search(t):
-        return "no"
-    return "yes" if _BONUS_YES_RE.search(t) else ""
+    if _BONUS_BOX_RE.search(t):
+        return ""
+    no, yes = bool(_BONUS_NO_RE.search(t)), bool(_BONUS_YES_RE.search(t))
+    return "" if no and yes else "no" if no else "yes" if yes else ""
 
 
 def _one(found: list) -> Optional[str]:
@@ -1261,6 +1270,18 @@ def trip_code(raw, branches) -> Optional[str]:
     return f"SB-{BRANCH_PREFIX[next(iter(named))]}{int(m.group(1)):03d}"
 
 
+def work_code(w: dict, branches) -> Optional[str]:
+    """The staff code of a work row, on either paper: its code (trip_code -- "016" on a แก่งคอย file is SB-KK016), else a code written
+    in its name. None = no code (a trip sheet's is matched by name later, kk_match; a summary row's is nobody's)."""
+    return trip_code(w.get("code"), branches) or read_code(w.get("name"))[0]
+
+
+def work_branch_file(f: dict) -> bool:
+    """A file whose trip sheets are แก่งคอย's: its branches are exactly WORK_BRANCHES (review, 29 Nov 2026 -- a สระบุรี month-end file's
+    ใบลงเวลา, or one of no branch yet, is not matched to แก่งคอย's people by name)."""
+    return set(f.get("branches") or []) == set(WORK_BRANCHES)
+
+
 def _work_edits(f: dict) -> dict:
     """The owner's fixes of a file's work rows: the loader's work_edits column, else as the table stores them."""
     if "work_edits" in f:
@@ -1321,9 +1342,9 @@ def work_records(files: Optional[list[dict]]) -> dict[str, dict]:
             if pg.get("page_kind") is not None and pg.get("page_kind") not in WORK_PAGES:
                 continue                                      # a trip sheet / cover: not the summary
             for w in edit_work_rows(work_rows_of(pg), fixes.get(str(pg.get("n")))):
-                code = read_code(w.get("code"))[0] or read_code(w.get("name"))[0]
+                code = work_code(w, f.get("branches"))       # "016" typed on แก่งคอย's summary is SB-KK016 too (review, 29 Nov 2026)
                 if not code:
-                    continue                                  # nobody's
+                    continue                                  # nobody's (the check page says so on the row)
                 row = _work_row(w, f, pg, code)
                 if code in mine:                              # the same code twice in one file: a misread code -- not trusted
                     if row["blank"]:
@@ -1347,6 +1368,8 @@ def trip_records(files: Optional[list[dict]]) -> dict:
     out: dict = {}
     loose: list = []
     for f, pages in _work_files(files):
+        if not work_branch_file(f):
+            continue                                          # another branch's paper (or none yet): not แก่งคอย's sheets
         fixes = _work_edits(f)
         mine: dict = {}
         mine_loose: list = []
@@ -1354,7 +1377,7 @@ def trip_records(files: Optional[list[dict]]) -> dict:
             if not is_trip_sheet(pg):
                 continue
             for w in edit_work_rows(work_rows_of(pg), fixes.get(str(pg.get("n")))):
-                code = trip_code(w.get("code"), f.get("branches")) or read_code(w.get("name"))[0]
+                code = work_code(w, f.get("branches"))
                 row = {**_work_row(w, f, pg, code), "bonus": w.get("bonus") if w.get("bonus") in BONUS_TICKS else "",
                        "bonus_unsure": bool(w.get("bonus_unsure")), "raw_code": _norm(w.get("code")), "twin": ""}
                 if not code:
@@ -1372,13 +1395,18 @@ def trip_records(files: Optional[list[dict]]) -> dict:
                 mine[code] = row
         filled = [r for r in [*mine.values(), *mine_loose] if not r["blank"] and r["trip"]]
         for r in filled:                                      # two people's sheets read with the very same numbers: one misread
+            if r["edited"]:
+                continue                                      # the owner checked this sheet against its scan (ถูกแล้ว / fixed): said once is enough
             same = [x for x in filled if x is not r and (x["days"], x["trip"]) == (r["days"], r["trip"])]
             if same:
                 r["twin"] = (f"ใบลงเวลาหน้า {', '.join(str(x['page']) for x in same)} อ่านได้ {num(r['days']) + ' วัน ' if r['days'] is not None else ''}"
-                             f"ค่าเที่ยว {money(r['trip'])} เท่ากันทุกช่อง — ตรวจกระดาษ")
+                             f"ค่าเที่ยว {money(r['trip'])} เท่ากันทุกช่อง — ตรวจกระดาษ แล้วกด ถูกแล้ว ถ้าตรงกับรูป")
         _merge_files(mine, out)
-        if not loose:
-            loose = mine_loose                                # names only: the first file that has them
+        have = {name_key(r["name"]) for r in loose}
+        for r in mine_loose:                                  # names only: every file's, the first file's (booked, newest) per name
+            if name_key(r["name"]) not in have:
+                loose.append(r)
+                have.add(name_key(r["name"]))
     return {"by_code": out, "loose": loose}
 
 
@@ -1424,13 +1452,56 @@ def _work_value(field: str, v) -> str:
     return f"{num(v)} วัน" if field == "days" else f"{num(v)} ชม." if field == "ot" else money(v)
 
 
-def kk_row(table: Optional[dict], sheet: Optional[dict], need_sheet: bool = False) -> Optional[dict]:
+def _cross(field: str, sheet: dict, base: dict) -> Optional[str]:
+    """The two papers' figures for a field they write differently, else None."""
+    mine, theirs = sheet.get(field), base.get(field)
+    if mine is None or theirs is None or (mine == theirs if field == "days" else abs(mine - theirs) <= 1):
+        return None
+    return (f"ใบลงเวลา หน้า {sheet.get('page')}: {_work_value(field, mine)} · "
+            f"บันทึกการทำงาน หน้า {base.get('page')}: {_work_value(field, theirs)}")
+
+
+def _refs(*rows) -> list:
+    return [{"to": "check", "file": r.get("file_id"), "n": r.get("page"), "say": say} for r, say in rows if r is not None]
+
+
+NOT_DRIVER = "กลุ่มนี้ไม่ใช่ พขร. (KK-DRV)"
+
+
+def kk_other_row(table: Optional[dict], sheet: dict) -> dict:
+    """A แก่งคอย person who is not a driver (pay group not KK-DRV) and has a driver's trip sheet (SB-KK011 / 022 / 027 / 028 / 029 / 033,
+    DAY, 11/2026): the owner's rule is "KK non-drivers: summary only" (29 Nov 2026) -- the summary is paid, the sheet only compared
+    (cross: amber with both figures, "ใช้บันทึกการทำงาน"); with no summary figures the sheet's are used, amber. Either way the note says
+    to set his pay group to KK-DRV if he is a driver. Pure."""
+    base = table if table is not None and not table.get("blank") else None
+    if base is None:
+        return {**sheet, "sheet": None, "compared": sheet, "table": table, "cross": {}, "src": "trip", "use": "ใบลงเวลา",
+                "refs": _refs((sheet, "ใบลงเวลา"), (table, "บันทึกการทำงาน")), "said": f"ตามใบลงเวลา ({_where(sheet)})",
+                "extra": [(f"{'ไม่มีในบันทึกการทำงาน' if table is None else 'บันทึกการทำงานไม่ได้เขียนตัวเลข'} — ใช้ใบลงเวลา แต่{NOT_DRIVER}: "
+                           "ถ้าเป็นคนขับ ตั้งกลุ่มเป็น KK-DRV ถ้าไม่ใช่ เพิ่มในบันทึกการทำงาน", True)]
+                + ([(sheet["twin"], True)] if sheet.get("twin") else [])}
+    cross = {}
+    for f in ("days", "ot", "trip"):
+        c = _cross(f, sheet, base)
+        if c:
+            cross[f] = c
+    say = (f"{NOT_DRIVER} — ถ้าเป็นคนขับ ตั้งกลุ่มเป็น KK-DRV" if cross
+           else f"ตรงกับใบลงเวลา ({_where(sheet)}) · {NOT_DRIVER} ใช้บันทึกการทำงาน")
+    return {**base, "sheet": None, "compared": sheet, "table": table, "cross": cross, "src": "table", "use": "บันทึกการทำงาน",
+            "said": f"ตามบันทึกการทำงาน ({_where(base)})", "extra": [(say, False)],
+            "refs": _refs((base, "บันทึกการทำงาน"), (sheet, "ใบลงเวลา"))}
+
+
+def kk_row(table: Optional[dict], sheet: Optional[dict], need_sheet: bool = False, driver: bool = True) -> Optional[dict]:
     """A แก่งคอย person's work row (owner, 29 Nov 2026: "data on the smaller pages are usually the correct one"): with a trip sheet, its
     days, ค่าเที่ยว and OT (each, when written there -- else the summary's), and the summary only compared: a field the two write
     differently is `cross` {field: "ใบลงเวลา หน้า 12: 7,458 · บันทึกการทำงาน หน้า 7: 4,458"} (amber on the cell, the sheet's figure
     paid). A sheet and no summary row is fine (said). No sheet: the summary row as it is -- for a driver who should have one
-    (need_sheet: KK-DRV on ค่าเที่ยว) amber "ไม่มีใบลงเวลา". -> work_records' row shape + said, cross, extra [(text, amber)], refs,
-    sheet (the trip sheet row or None), table (the summary row or None); None = neither. Pure."""
+    (need_sheet: KK-DRV on ค่าเที่ยว) amber "ไม่มีใบลงเวลา". driver False (not KK-DRV): "KK non-drivers: summary only" -- kk_other_row.
+    -> work_records' row shape + said, cross, extra [(text, amber)], refs, use (the paper paid where they differ), sheet (the trip
+    sheet row or None), table (the summary row or None); None = neither. Pure."""
+    if sheet is not None and not sheet.get("blank") and not driver:
+        return kk_other_row(table, sheet)
     if sheet is None or sheet.get("blank"):
         if table is None:
             return None
@@ -1440,16 +1511,15 @@ def kk_row(table: Optional[dict], sheet: Optional[dict], need_sheet: bool = Fals
         return {**table, "extra": [(why, True)], "sheet": None, "table": table,
                 "refs": [{"to": "check", "file": table.get("file_id"), "n": table.get("page"), "say": "บันทึกการทำงาน"}]}
     base = table if table is not None and not table.get("blank") else None
-    w = {**sheet, "sheet": sheet, "table": table, "cross": {}, "extra": [], "src": "trip"}
-    w["said"] = f"ตามใบลงเวลา ({_where(sheet)})"
+    w = {**sheet, "sheet": sheet, "table": table, "cross": {}, "extra": [], "src": "trip", "use": "ใบลงเวลา"}
+    w["said"] = f"ตามใบลงเวลา ({_where(sheet)})" + (" แก้โดยเจ้าของ" if sheet.get("edited") else "")
     for field in ("days", "ot", "trip"):
         mine, theirs = sheet.get(field), (base or {}).get(field)
         if mine is None and theirs is not None:
             w[field] = theirs
             w["extra"].append((f"{TITLES_SOURCE_WORK[field]}ตามบันทึกการทำงาน ({_where(base)}) — ใบลงเวลาไม่ได้เขียน", False))
-        elif mine is not None and theirs is not None and (mine != theirs if field == "days" else abs(mine - theirs) > 1):
-            w["cross"][field] = (f"ใบลงเวลา หน้า {sheet.get('page')}: {_work_value(field, mine)} · "
-                                 f"บันทึกการทำงาน หน้า {base.get('page')}: {_work_value(field, theirs)}")
+        elif base is not None and _cross(field, sheet, base):
+            w["cross"][field] = _cross(field, sheet, base)
     w["blank"] = (w["days"], w["ot"], w["trip"]) == (None, None, None)
     if base is None:
         w["extra"].append(("ไม่มีในบันทึกการทำงาน" if table is None else "บันทึกการทำงานมีชื่อแต่ไม่ได้เขียนตัวเลข", False))
@@ -1462,9 +1532,7 @@ def kk_row(table: Optional[dict], sheet: Optional[dict], need_sheet: bool = Fals
         w["extra"].append((sheet["twin"], True))
     if sheet.get("by_name"):
         w["extra"].append((f"ใบลงเวลาไม่มีรหัส จับคู่จากชื่อ {sheet.get('name')}", False))
-    w["refs"] = [{"to": "check", "file": sheet.get("file_id"), "n": sheet.get("page"), "say": "ใบลงเวลา"}]
-    if table is not None:
-        w["refs"].append({"to": "check", "file": table.get("file_id"), "n": table.get("page"), "say": "บันทึกการทำงาน"})
+    w["refs"] = _refs((sheet, "ใบลงเวลา"), (table, "บันทึกการทำงาน"))
     return w
 
 
@@ -1502,16 +1570,34 @@ def kk_bonus(w: Optional[dict], days, period_days: int) -> dict:
     return {"kk": True, "give": give, "how": how, "why": " · ".join(why), "state": state, "src": src, "short": short, "by_days": by_days}
 
 
-def work_pages_view(preview: dict, branches=None) -> dict:
+WORK_NOBODY = "ไม่มีรหัสพนักงาน — หน้าคำนวณเงินเดือนไม่ใช้แถวนี้ (ใส่รหัส เช่น SB-KK016 หรือ 016)"
+WORK_BY_NAME = "ไม่มีรหัส — หน้าคำนวณเงินเดือนจับคู่จากชื่อ (ถ้าชื่อตรงกับพนักงานแก่งคอยคนเดียว)"
+WORK_NOT_USED = "ไฟล์นี้ไม่ใช่ของแก่งคอยไฟล์เดียว — หน้าคำนวณเงินเดือนไม่ใช้ใบลงเวลานี้"
+
+
+def _compare_words(say: str, other: dict) -> str:
+    bits = [f"{num(other['days'])} วัน" if other["days"] is not None else "", f"ค่าเที่ยว {money(other['trip'])}" if other["trip"] else "",
+            f"OT {num(other['ot'])} ชม." if other["ot"] else ""]
+    return f"{say} หน้า {other['page']}: " + (" · ".join(x for x in bits if x) or "ไม่ได้เขียนตัวเลข")
+
+
+def work_pages_view(preview: dict, branches=None, half=None) -> dict:
     """For the check page (static/inboxcheck.js, GET -- reads only): per work page of a file {"<page>": {"kind": "table" | "trip",
     "rows": [the rows as read -- work_rows_of, never with the fixes, which the page lays over them], "codes": [the staff code each row
-    is: "016" -> SB-KK016], "compare": {"<row index>": the other paper's figures for that person in this file, with the owner's saved
-    fixes}, "differ": {"<row index>": True when they disagree}}}. Pure."""
-    pages = [p for p in (preview or {}).get("ai_pages") or [] if isinstance(p, dict)]
-    le = (preview or {}).get("line_edits") if isinstance((preview or {}).get("line_edits"), dict) else {}
+    is, WITH its saved fix: "016" -> SB-KK016], "added": {"<added id>": that added row's code}, "compare": {"<row index>" | "+<added
+    id>": the other paper's figures for that person in this file, with the owner's saved fixes -- or why the row is nobody's},
+    "differ": {same keys: True when they disagree, or the row is nobody's}, "unused": why the pay page does not use this page ("")}}.
+    Codes and comparisons are of the rows as saved (review, 29 Nov 2026: a code fixed 028 -> 029 compared the old person). A mid-month
+    file gives nothing: the pay page reads only the end-of-month copy. Pure."""
+    preview = preview or {}
+    if (half or preview.get("half")) == "mid":
+        return {}
+    pages = [p for p in preview.get("ai_pages") or [] if isinstance(p, dict)]
+    le = preview.get("line_edits") if isinstance(preview.get("line_edits"), dict) else {}
     fixes = le.get("work") if isinstance(le.get("work"), dict) else {}
-    branches = list(branches or []) or ([preview.get("branch")] if (preview or {}).get("branch") else [])
+    branches = list(branches or []) or ([preview.get("branch")] if preview.get("branch") else [])
     f = {"id": None, "file_name": "", "status": "read", "half": "end", "branches": branches, "pages": pages, "work_edits": fixes}
+    used = work_branch_file(f)
     table = work_records([f])
     trips = trip_records([f])["by_code"]
     out: dict = {}
@@ -1520,23 +1606,42 @@ def work_pages_view(preview: dict, branches=None) -> dict:
             continue
         trip = is_trip_sheet(p)
         rows = work_rows_of(p)
-        codes = [(trip_code(r.get("code"), branches) if trip else read_code(r.get("code"))[0]) or read_code(r.get("name"))[0] or "" for r in rows]
-        compare, differ = {}, {}
-        for i, code in enumerate(codes):
-            other = (table if trip else trips).get(code) if code else None
-            mine = (trips if trip else table).get(code) if code else None
-            if not other or other.get("blank"):
-                if trip and code:
-                    compare[str(i)] = "ไม่มีในบันทึกการทำงาน"
+        pe = fixes.get(str(p.get("n"))) if isinstance(fixes.get(str(p.get("n"))), dict) else {}
+        edits = pe.get("edits") if isinstance(pe.get("edits"), dict) else {}
+        keyed = []                                            # (key, the row as saved -- a deleted one too, it keeps its place)
+        for i, r in enumerate(rows):
+            e = edits.get(str(i)) if isinstance(edits.get(str(i)), dict) else {}
+            keyed.append((str(i), {**r, **{k: e[k] for k in WORK_EDIT_FIELDS if k in e}}, bool(e.get("delete"))))
+        for a in pe.get("added") or []:
+            if isinstance(a, dict) and a.get("id"):
+                keyed.append((f"+{a['id']}", a, False))
+        codes, added, compare, differ = [], {}, {}, {}
+        for key, r, gone in keyed:
+            code = work_code(r, branches) or ""
+            if key.startswith("+"):
+                added[key[1:]] = code
+            else:
+                codes.append(code)
+            if gone or (trip and not used):
                 continue
-            say = "บันทึกการทำงาน" if trip else "ใบลงเวลา"
-            bits = [f"{num(other['days'])} วัน" if other["days"] is not None else "", f"ค่าเที่ยว {money(other['trip'])}" if other["trip"] else "",
-                    f"OT {num(other['ot'])} ชม." if other["ot"] else ""]
-            compare[str(i)] = f"{say} หน้า {other['page']}: " + (" · ".join(b for b in bits if b) or "ไม่ได้เขียนตัวเลข")
+            if not code:
+                if trip and _norm(r.get("name")):
+                    compare[key] = WORK_BY_NAME
+                else:
+                    compare[key], differ[key] = WORK_NOBODY, True
+                continue
+            other = (table if trip else trips).get(code)
+            mine = (trips if trip else table).get(code)
+            if not other or other.get("blank"):
+                if trip:
+                    compare[key] = "ไม่มีในบันทึกการทำงาน"
+                continue
+            compare[key] = _compare_words("บันทึกการทำงาน" if trip else "ใบลงเวลา", other)
             if mine and not mine.get("blank"):
-                differ[str(i)] = any(mine[k] is not None and other[k] is not None and (mine[k] != other[k] if k == "days" else abs(mine[k] - other[k]) > 1)
-                                     for k in ("days", "trip", "ot"))
-        out[str(p.get("n"))] = {"kind": "trip" if trip else "table", "rows": rows, "codes": codes, "compare": compare, "differ": differ}
+                differ[key] = any(mine[k] is not None and other[k] is not None and (mine[k] != other[k] if k == "days" else abs(mine[k] - other[k]) > 1)
+                                  for k in ("days", "trip", "ot"))
+        out[str(p.get("n"))] = {"kind": "trip" if trip else "table", "rows": rows, "codes": codes, "added": added, "compare": compare,
+                                "differ": differ, "unused": WORK_NOT_USED if trip and not used else ""}
     return out
 
 
@@ -2505,7 +2610,7 @@ def build_person(p: dict, ctx: dict) -> dict:
     # compared (kk_row)
     code = (p.get("code") or "").upper()
     work = kk_row(ctx.get("work", {}).get(code), (ctx.get("trip") or {}).get(code),
-                  need_sheet=group == "KK-DRV" and cells["trip"]["state"] != "na") if kk else None
+                  need_sheet=group == "KK-DRV" and cells["trip"]["state"] != "na", driver=group == "KK-DRV") if kk else None
     if kk:
         dated = None                                         # the work record gives a count, no dates
         if work and not work["blank"]:
@@ -2767,10 +2872,11 @@ def work_files(work: dict) -> str:
 
 def work_missing(w: Optional[dict], work: dict) -> str:
     """Why a แก่งคอย person's days are not known: his days come from the work table only (owner, 29 Nov 2026), never from his scans."""
+    paper = "ใบลงเวลา" if w and w.get("src") == "trip" else "บันทึกการทำงาน"
     if w and not w.get("blank"):
-        return f"ช่องวันทำงานว่างในบันทึกการทำงาน ({w['short']} หน้า {w['page']}) — ดูกระดาษ"
+        return f"ช่องวันทำงานว่างใน{paper} ({w['short']} หน้า {w['page']}) — ดูกระดาษ"
     if w:
-        return f"มีชื่อในบันทึกการทำงาน ({w['short']} หน้า {w['page']}) แต่ไม่ได้เขียนวันทำงาน / OT / ค่าเที่ยว — ดูกระดาษ"
+        return f"มีชื่อใน{paper} ({w['short']} หน้า {w['page']}) แต่ไม่ได้เขียนวันทำงาน / OT / ค่าเที่ยว — ดูกระดาษ"
     if work:
         return f"ไม่มีชื่อในบันทึกการทำงาน ({work_files(work)}) — วันทำงาน / OT / ค่าเที่ยว แก่งคอยมาจากบันทึกนี้เท่านั้น"
     return "ยังไม่มีบันทึกการทำงานแก่งคอยของงวดนี้ (เอกสารสิ้นเดือน ในกล่องรับไฟล์) — วันทำงาน / OT / ค่าเที่ยว มาจากบันทึกนี้เท่านั้น"
@@ -2814,7 +2920,7 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
 
     def mark(field: str, st: str, notes: list) -> tuple:
         """A field the trip sheet and the summary write differently: amber, both figures said."""
-        return ("carry", [*notes, f"ไม่ตรงกัน: {cross[field]} (ใช้ใบลงเวลา)"]) if field in cross else (st, notes)
+        return ("carry", [*notes, f"ไม่ตรงกัน: {cross[field]} (ใช้{w.get('use') or 'ใบลงเวลา'})"]) if field in cross else (st, notes)
     state = "carry" if doubt else "ok"
     can = (last - first).days + 1
     if w["days"] is not None:
@@ -3260,7 +3366,9 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
                 words.append(f"ยังไม่มีวันทำงาน {len(lost)} คน: " + ", ".join(_who(p) for p in lost[:6]) + (f" และอีก {len(lost) - 6} คน" if len(lost) > 6 else ""))
             crossed = [p for p in mine if any("ไม่ตรงกัน: ใบลงเวลา" in str(p["cells"][k].get("note") or "") for k in ("days", "trip", "ot"))]
             if crossed:
-                words.append(f"ใบลงเวลาไม่ตรงกับบันทึกการทำงาน {len(crossed)} คน (ใช้ใบลงเวลา): " + ", ".join(_who(p) for p in crossed[:6])
+                used = ("ใช้ใบลงเวลา" if all(p.get("group") == "KK-DRV" for p in crossed) else "ใช้บันทึกการทำงาน"
+                        if not any(p.get("group") == "KK-DRV" for p in crossed) else "พขร. ใช้ใบลงเวลา คนอื่นใช้บันทึกการทำงาน")
+                words.append(f"ใบลงเวลาไม่ตรงกับบันทึกการทำงาน {len(crossed)} คน ({used}): " + ", ".join(_who(p) for p in crossed[:6])
                              + (f" และอีก {len(crossed) - 6} คน" if len(crossed) > 6 else ""))
             if unsure:
                 words.append(f"ต้องตรวจกระดาษ {len(unsure)} คน")

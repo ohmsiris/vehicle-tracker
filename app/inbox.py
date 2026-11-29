@@ -589,7 +589,7 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
         # nothing written: the rows as read, the staff code each is, the other paper's figures for the same person
         pw = _optional("payroll")
         if pw is not None and hasattr(pw, "work_pages_view"):
-            out["work_pages"] = pw.work_pages_view(out["preview"], row.get("branches"))
+            out["work_pages"] = pw.work_pages_view(out["preview"], row.get("branches"), row.get("half"))
         hr_mod = _optional("inbox_hr")
         if hr_mod is not None:
             out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())
@@ -654,6 +654,7 @@ def save_edits(file_id: str, line_edits: dict, see_pay: bool = True, version: Op
         else:
             stored.pop("line_edits", None)
         v, booked = _reprocess({**row, "preview": stored}, row.get("choices") or {}, {row["id"]})
+    _pay_forget()                                        # the pay page reads the fixed days / advances at once (review, 29 Nov 2026)
     out = get(file_id, see_pay, hr)
     return {**out, "booked_again": booked, "rebook_failed": v.get("rebook_failed") or [], "message": v.get("message") or ""}
 
@@ -679,6 +680,31 @@ def _keep_rows(ai, base: dict, line_edits, clean: dict) -> None:
         clean.pop(key, None)
         if saved:
             clean[key] = saved
+
+
+def _pay_forget() -> None:
+    """The pay page's 60-second answer is of the files as they were: forgotten after a fix or a re-read (never fails the save)."""
+    pw = _optional("payroll")
+    try:
+        if pw is not None and hasattr(pw, "forget"):
+            pw.forget()
+    except Exception:                                        # noqa: BLE001 -- a cache, not the save
+        pass
+
+
+def _keep_fixed_pages(base: dict, pages) -> None:
+    """For a caller who may not see pay: a re-read drops the re-read page's per-person table fixes and work-row fixes
+    (inbox_ai.reread_pages) -- the pay page's advances and days -- so a page that has any saved is refused (review, 29 Nov 2026: a
+    bookkeeper with the accounts menu alone could otherwise wipe the owner's fixes save_edits would refuse him)."""
+    le = base.get("line_edits") if isinstance(base.get("line_edits"), dict) else {}
+    try:
+        want = {str(int(n)) for n in (pages or [])}
+    except (TypeError, ValueError):
+        return                                               # the reader refuses it with its own words
+    for key, hidden in (("work", WORK_HIDDEN), ("rows", ROWS_HIDDEN)):
+        saved = le.get(key) if isinstance(le.get(key), dict) else {}
+        if want & {str(k) for k, v in saved.items() if v}:
+            raise Forbidden(hidden + " — หน้านี้มีการแก้ที่บันทึกไว้ อ่านหน้านี้ใหม่จะลบการแก้นั้น")
 
 
 def reread_pages(file_id: str, pages, see_pay: bool = True, hr: str = "none") -> dict:
@@ -708,6 +734,8 @@ def reread_pages(file_id: str, pages, see_pay: bool = True, hr: str = "none") ->
         base = base_preview(row)
         if not _ai_read(row) or not base.get("ai_pages"):
             raise InboxError("ไฟล์นี้ไม่มีหน้าที่ AI อ่านไว้ — อ่านหน้าใหม่ไม่ได้")
+        if not see_pay:
+            _keep_fixed_pages(base, pages)
         try:
             new = ai.reread_pages({**base, "ai_usage": row.get("ai_usage") or base.get("ai_usage")}, pages, row.get("choices") or {})
         except ai.InboxAIError as exc:
@@ -717,6 +745,7 @@ def reread_pages(file_id: str, pages, see_pay: bool = True, hr: str = "none") ->
             raise InboxError(str(exc))
         done = new.pop("reread", None) or {}
         v, booked = _reprocess({**row, "ai_usage": new.get("ai_usage")}, row.get("choices") or {}, {row["id"]}, fresh=new)
+    _pay_forget()
     out = get(file_id, see_pay, hr)
     return {**out, "reread": done, "booked_again": booked, "rebook_failed": v.get("rebook_failed") or [], "message": v.get("message") or ""}
 

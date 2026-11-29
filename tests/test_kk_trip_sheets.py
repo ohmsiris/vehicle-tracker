@@ -145,12 +145,39 @@ def test_a_sheet_without_a_summary_row_is_fine_and_a_summary_row_without_a_sheet
 
 
 def test_a_sheets_blank_figure_takes_the_summarys_and_ot_hours_come_from_the_sheet_when_written():
-    s = kk_page([("SB-KK013", "อาซู", "30", "48", "400", "", False)])
-    out = pw.build(kk_src(s, trip_page(14, "013", "อาซู", "", "400", ot="50")), MONTH, TODAY)
-    c = one(out, "SB-KK013")["cells"]
-    assert (c["days"]["value"], c["ot"]["value"], c["ot"]["state"]) == (30, 50, "carry")
+    s = kk_page([("SB-KK016", "นายโม เด", "30", "48", "400", "", False)])
+    out = pw.build(kk_src(s, trip_page(12, "016", "ไม", "", "400", ot="50")), MONTH, TODAY)
+    c = one(out, "SB-KK016")["cells"]
+    assert (c["days"]["value"], c["trip"]["value"]) == (30, 400)
     assert "วันทำงานตามบันทึกการทำงาน (เอกสาร 340 หน้า 7) — ใบลงเวลาไม่ได้เขียน" in c["days"]["note"]
-    assert "ไม่ตรงกัน: ใบลงเวลา หน้า 14: 50 ชม. · บันทึกการทำงาน หน้า 7: 48 ชม." in c["ot"]["note"]
+    w = pw.kk_row(pw.work_records([kk_file(s)])["SB-KK016"], pw.trip_records([kk_file(trip_page(12, "016", "ไม", "", "400", ot="50"))])["by_code"]["SB-KK016"])
+    assert (w["ot"], w["cross"]["ot"]) == (50, "ใบลงเวลา หน้า 12: 50 ชม. · บันทึกการทำงาน หน้า 7: 48 ชม.")
+
+
+def test_a_non_driver_with_a_trip_sheet_is_paid_from_the_summary_and_the_sheet_is_compared():
+    """Owner, 29 Nov 2026: "KK non-drivers: summary only" -- SB-KK013 (KK-PROD) with a driver's sheet that says other figures (review:
+    SB-KK022 / 028 / 029 / 033 are DAY with sheets): the summary is paid, the cell amber with both figures, and the note says to set
+    his group to KK-DRV if he drives."""
+    s = kk_page([("SB-KK013", "นายอาซู", "24", "48", "4600", "", False)])
+    out = pw.build(kk_src(s, trip_page(14, "013", "อาซู", "27", "7600", ot="50")), MONTH, TODAY)
+    p = one(out, "SB-KK013")
+    c = p["cells"]
+    assert (c["days"]["value"], c["ot"]["value"], c["days"]["state"], c["ot"]["state"]) == (24, 48, "carry", "carry")
+    assert c["days"]["note"].startswith("ตามบันทึกการทำงาน (เอกสาร 340 หน้า 7)")
+    assert "ไม่ตรงกัน: ใบลงเวลา หน้า 14: 27 วัน · บันทึกการทำงาน หน้า 7: 24 วัน (ใช้บันทึกการทำงาน)" in c["days"]["note"]
+    assert "กลุ่มนี้ไม่ใช่ พขร. (KK-DRV) — ถ้าเป็นคนขับ ตั้งกลุ่มเป็น KK-DRV" in c["days"]["note"]
+    assert p["go"]["days"][:2] == [{"to": "check", "file": "f340", "n": 7, "say": "บันทึกการทำงาน"}, {"to": "check", "file": "f340", "n": 14, "say": "ใบลงเวลา"}]
+    assert "ใบลงเวลาไม่ตรงกับบันทึกการทำงาน 1 คน (ใช้บันทึกการทำงาน): SB-KK013" in file(out, "kk_work")["summary"]
+    # the same figures: green, said
+    same = pw.build(kk_src(s, trip_page(14, "013", "อาซู", "24", "4600", ot="48")), MONTH, TODAY)
+    d = one(same, "SB-KK013")["cells"]["days"]
+    assert d["state"] == "ok" and "ตรงกับใบลงเวลา (เอกสาร 340 หน้า 14) · กลุ่มนี้ไม่ใช่ พขร. (KK-DRV) ใช้บันทึกการทำงาน" in d["note"]
+    # no summary figures: the sheet's, amber, with what to do
+    w = pw.kk_row(None, pw.trip_records([kk_file(trip_page(14, "013", "อาซู", "27", "7600"))])["by_code"]["SB-KK013"], driver=False)
+    assert (w["days"], w["trip"], w["use"], w["sheet"]) == (27, 7600, "ใบลงเวลา", None)
+    assert [t for t, amber in w["extra"] if amber] == ["ไม่มีในบันทึกการทำงาน — ใช้ใบลงเวลา แต่กลุ่มนี้ไม่ใช่ พขร. (KK-DRV): ถ้าเป็นคนขับ ตั้งกลุ่มเป็น KK-DRV ถ้าไม่ใช่ เพิ่มในบันทึกการทำงาน"]
+    # a driver still gets the sheet
+    assert pw.kk_row(pw.work_records([kk_file(s)])["SB-KK013"], w["compared"], driver=True)["days"] == 27
 
 
 def test_an_old_read_and_two_sheets_read_alike_are_amber():
@@ -158,10 +185,10 @@ def test_an_old_read_and_two_sheets_read_alike_are_amber():
     p22 = old_sheet(22, "นายเมี่ยววิน (029)", "ใบลงเวลาพนักงานขับรถ — นายเมี่ยววิน (029): 22 เที่ยว×25 + 141 เที่ยว×50 = ค่าเที่ยว 7,600 บาท, ทำงาน 27 วัน", 7600, ["029"])
     trips = pw.trip_records([kk_file(p20, p22)])["by_code"]
     assert set(trips) == {"SB-KK028", "SB-KK029"} and all(r["derived"] for r in trips.values())
-    assert "ใบลงเวลาหน้า 22 อ่านได้ 27 วัน ค่าเที่ยว 7,600 เท่ากันทุกช่อง — ตรวจกระดาษ" == trips["SB-KK028"]["twin"]
+    assert "ใบลงเวลาหน้า 22 อ่านได้ 27 วัน ค่าเที่ยว 7,600 เท่ากันทุกช่อง — ตรวจกระดาษ แล้วกด ถูกแล้ว ถ้าตรงกับรูป" == trips["SB-KK028"]["twin"]
     w = pw.kk_row(None, trips["SB-KK029"], need_sheet=True)
     assert [t for t, amber in w["extra"] if amber] == ["อ่านจากคำอธิบายหน้า (หน้านี้อ่านก่อนมีตารางใบลงเวลา) — ตรวจกับรูป หรืออ่านหน้านี้ใหม่",
-                                                       "ใบลงเวลาหน้า 20 อ่านได้ 27 วัน ค่าเที่ยว 7,600 เท่ากันทุกช่อง — ตรวจกระดาษ"]
+                                                       "ใบลงเวลาหน้า 20 อ่านได้ 27 วัน ค่าเที่ยว 7,600 เท่ากันทุกช่อง — ตรวจกระดาษ แล้วกด ถูกแล้ว ถ้าตรงกับรูป"]
     # the same code on two sheets of one file: not trusted
     twice = pw.trip_records([kk_file(trip_page(12, "016", "ไม", "31", "7458"), trip_page(13, "016", "ไม", "30", "7000"))])["by_code"]["SB-KK016"]
     assert "ใบลงเวลาของรหัสนี้มี 2 ใบในไฟล์เดียวกัน (หน้า 12 และ 13)" == twice["clash"]
@@ -325,7 +352,7 @@ def test_clean_work_rows_are_numbers_or_blank_and_a_short_number_is_padded(off_d
 
 def work_row(db, edits=None, **extra):
     pv = inbox_ai.from_pages(work_reads(), "สิ้นเดือน.pdf", {}, line_edits=edits)
-    pv = {**pv, "ai_images": {str(i): f"accdocs/inbox/{FID}/p{i}.jpg" for i in range(1, 9)}}
+    pv = {**pv, "half": "end", "ai_images": {str(i): f"accdocs/inbox/{FID}/p{i}.jpg" for i in range(1, 9)}}   # the end-of-month copy
     db.rows[FID] = {"id": FID, "file_name": "สิ้นเดือน.pdf", "kind": "scan", "status": "read", "storage_path": f"inbox/{FID}.pdf",
                     "mime_type": "application/pdf", "batches": [], "choices": {}, "branches": ["แก่งคอย"], "_t": 0, "sha256": "s",
                     "ai_usage": {"model": "m", "calls": 8, "input_tokens": 8000, "output_tokens": 1600}, "month": "2026-11",
@@ -414,7 +441,7 @@ def node_work(off_db):
     if NODE is None:
         pytest.skip("Node is not installed")
     pv = inbox_ai.from_pages(work_reads(), "x.pdf", {}, line_edits={"edits": {}, "added": [], "work": {"8": {"edits": {"0": {"days": 24}}, "added": []}}})
-    pv = json.loads(json.dumps(pv))
+    pv = {**json.loads(json.dumps(pv)), "half": "end"}                                # the end-of-month copy (a mid-month one shows none)
     return {"preview": pv, "accounts": inbox_ai.chart_list(), "vehicles": VEH, "work_pages": json.loads(json.dumps(pw.work_pages_view(pv, ["แก่งคอย"])))}
 
 
@@ -474,3 +501,145 @@ def test_the_work_card_is_on_its_page_and_read_only_without_pay(node_work, tmp_p
     assert "ใบลงเวลา พขร.: วัน / ค่าเที่ยว / OT / เบี้ยขยัน" in got["trip"] and "อ่านหน้านี้ใหม่ (เอาตารางใบลงเวลา)" in got["trip"]
     assert "หน้านี้อ่านก่อนมีตารางใบลงเวลา" not in got["trip"]          # its one row was fixed and saved: no warning, the re-read stays
     assert "แก้ตารางนี้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)" in got["ro"]
+
+
+# --------------------------------------------------------------------------------------------- the reviews of 29 Nov 2026
+def test_two_sheets_read_alike_stop_being_amber_once_the_owner_confirms_each():
+    """Review 1: SB-KK028 (p20) and SB-KK029 (p22) really write the same figures -- the twin amber was never cleared, so the form
+    could never go out. ถูกแล้ว (or a fix) on a sheet ends ITS twin warning; the other stays until it is checked too."""
+    p20 = old_sheet(20, "อาแท๊บ (028)", "ใบลงเวลาพนักงานขับรถ — อาแท๊บ (028) ค่าเที่ยว 7,600 บาท, ทำงาน 27 วัน", 7600)
+    p22 = old_sheet(22, "นายเมี่ยววิน (029)", "ใบลงเวลาพนักงานขับรถ — นายเมี่ยววิน (029) ค่าเที่ยว 7,600 บาท, ทำงาน 27 วัน", 7600, ["029"])
+    one_ok = {**kk_file(p20, p22), "work_edits": {"20": {"edits": {"0": {"ok": True}}, "added": []}}}
+    t = pw.trip_records([one_ok])["by_code"]
+    assert t["SB-KK028"]["twin"] == "" and t["SB-KK028"]["edited"] and t["SB-KK029"]["twin"].startswith("ใบลงเวลาหน้า 20 อ่านได้")
+    both = {**one_ok, "work_edits": {"20": {"edits": {"0": {"ok": True}}, "added": []}, "22": {"edits": {"0": {"ok": True}}, "added": []}}}
+    t = pw.trip_records([both])["by_code"]
+    assert t["SB-KK028"]["twin"] == t["SB-KK029"]["twin"] == ""
+    # on the pay page: both confirmed, with the summary saying the same -> green
+    s = kk_page([("SB-KK028", "อาแท๊บ", "27", "", "7600", "", False), ("SB-KK029", "เมี่ยววิน", "27", "", "7600", "", False)])
+    people = [kk("SB-KK028", "อาแท๊บ"), kk("SB-KK029", "เมี่ยววิน")]
+    rules = [rule("SB-KK028", "KK-DRV", bonus=True), rule("SB-KK029", "KK-DRV", bonus=True)]
+    f = {**kk_file(s, p20, p22), "work_edits": both["work_edits"]}
+    out = pw.build(src(employees=people, rules=rules, rates=[rate(p["id"], 440) for p in people], advance_files=[f]), MONTH, TODAY)
+    for code in ("SB-KK028", "SB-KK029"):
+        c = one(out, code)["cells"]
+        assert (c["days"]["state"], c["trip"]["state"]) == ("ok", "ok"), (code, c["days"]["note"])
+
+
+def test_a_bare_number_or_a_name_on_the_summary_is_never_dropped_silently(off_db):
+    """Reviews 1 and 2: "16" typed on the summary was saved as "016" and then dropped by the pay page (read_code only); an added row with
+    a name only did nothing. The summary now reads "016" as SB-KK016 (the file's branch), and an added row needs a code."""
+    s = kk_page([("SB-KK016", "นายโม เด", "31", "", "4458", "", False)])
+    f = {**kk_file(s), "work_edits": {"7": {"edits": {"0": {"code": "047"}}, "added": [{"id": "w1", "code": "016", "days": 30.0}]}}}
+    got = pw.work_records([f])
+    assert set(got) == {"SB-KK047", "SB-KK016"} and got["SB-KK016"]["days"] == 30 and got["SB-KK047"]["days"] == 31
+    # a bare number on a file of no single branch is nobody's (never another branch's code)
+    assert pw.work_records([{**f, "branches": []}]) == {}
+    pv = inbox_ai.from_pages(work_reads(), "x.pdf", {})
+    pv["ai_pages"].append({**kk_page([("SB-KK001", "x", "31", "", "1", "", False)], n=9)})
+    with pytest.raises(ValueError, match="บันทึกการทำงานจับคู่ด้วยรหัสเท่านั้น"):
+        inbox_ai.clean_work_edits(pv, {"9": {"added": [{"id": "w1", "name": "อาธง", "days": 3}]}})
+    assert inbox_ai.clean_work_edits(pv, {"9": {"added": [{"id": "w1", "code": "47", "days": 3}]}})["9"]["added"][0]["code"] == "047"
+    # a trip sheet may still be added by name (matched by name on the pay page)
+    assert inbox_ai.clean_work_edits(pv, {"8": {"added": [{"id": "w1", "name": "อาธง"}]}})["8"]["added"][0]["name"] == "อาธง"
+
+
+def test_only_kaeng_khois_own_files_give_trip_sheets_and_names_merge_across_files():
+    """Review 1: a newer สระบุรี month-end file's name-only sheet replaced แก่งคอย's own (page 14 เต่าโกอู -> SB-KK055 lost); a bare number
+    on a สระบุรี file could be name-matched to a แก่งคอย person."""
+    srb = {**kk_file(trip_page(3, "", "สมชาย", "30", "900"), name="เอกสาร 341.pdf"), "id": "f341", "branches": ["สระบุรี"], "uploaded_at": "2026-11-30T08:00:00"}
+    got = pw.trip_records([srb, kk_file(P14)])
+    assert got["by_code"] == {} and [(r["name"], r["page"]) for r in got["loose"]] == [("เต่าโกอู", 14)]
+    assert pw.trip_records([{**kk_file(P15), "branches": []}]) == {"by_code": {}, "loose": []}           # no branch yet: not used
+    # two แก่งคอย files: every name, the first file's (booked, newest) per name
+    newer = {**kk_file(trip_page(5, "", "เต่าโกอู", "", "500"), trip_page(6, "", "อาธง", "", "300")), "id": "f2", "uploaded_at": "2026-11-30T08:00:00"}
+    got = pw.trip_records([kk_file(P14), newer])
+    assert sorted((r["name"], r["trip"]) for r in got["loose"]) == [("อาธง", 300), ("เต่าโกอู", 500)]
+
+
+@pytest.mark.parametrize("text, tick", [("มีช่องเบี้ยขยัน ได้ / ไม่ได้ ไม่ได้ติ๊ก", ""), ("เบี้ยขยัน: ได้ ☐ ไม่ได้ ☑", ""),
+                                        ("ไม่ได้รับเบี้ยขยัน", "no"), ("ได้รับเบี้ยขยัน", "yes"), ("เบี้ยขยัน ได้ · ไม่ได้เบี้ยขยัน", ""),
+                                        ("ใบลงเวลาพนักงานขับรถ — สุบรรณ (002) ค่าเที่ยว 11,150 บาท 26 วัน ไม่ได้เบี้ยขยัน", "no"),
+                                        ("ค่าเที่ยวรวม 7,458 บาท ทำงาน 31 วัน ได้เบี้ยขยัน", "yes"), ("ค่าเที่ยว 11,400 บาท 27 วัน เบี้ยขยันได้", "yes")])
+def test_the_bonus_box_named_is_not_a_tick(text, tick):
+    assert pw.bonus_tick(text) == tick
+
+
+def test_an_old_read_is_a_trip_sheet_by_its_title_and_only_a_drivers():
+    letter = {"n": 3, "page_kind": "memo", "title": "หนังสือเตือน", "person": "ไม (016)", "written_total": 1000,
+              "summary": "ไม่ส่งใบลงเวลา ตามกำหนด (016) หัก 1,000 บาท"}
+    assert not pw.is_trip_sheet(letter) and not pw.is_work_page(letter)
+    assert not pw.is_trip_sheet({**letter, "title": "ใบลงเวลา พนักงานผลิต"})               # a factory attendance sheet
+    assert pw.is_trip_sheet({**letter, "title": "ใบลงเวลา พขร."}) and pw.is_trip_sheet(P15)
+    assert pw.trip_records([kk_file(letter)])["by_code"] == {}
+
+
+def test_the_check_page_compares_the_row_as_fixed_and_says_when_a_row_is_nobodys():
+    """Review 2: page 22 read as 028 and fixed to 029 still showed "= SB-KK028" and KK028's mismatch. The codes and comparisons are of
+    the rows as saved; an added row gets its code and comparison; a row with no code says the pay page does not use it."""
+    s = kk_page([("SB-KK028", "อาแท๊บ", "24", "", "4600", "", False), ("SB-KK029", "เมี่ยววิน", "27", "", "7600", "", False),
+                 ("", "ไม่มีรหัส", "3", "", "", "", False)])
+    p20 = old_sheet(20, "อาแท๊บ (028)", "ใบลงเวลาพนักงานขับรถ — อาแท๊บ (028) ค่าเที่ยว 7,600 บาท, ทำงาน 27 วัน", 7600)
+    p22 = old_sheet(22, "นายเมี่ยววิน (028)", "ใบลงเวลาพนักงานขับรถ — นายเมี่ยววิน (028) ค่าเที่ยว 7,600 บาท, ทำงาน 27 วัน", 7600)
+    pv = {"half": "end", "ai_pages": [s, p20, p22],
+          "line_edits": {"work": {"22": {"edits": {"0": {"code": "029"}}, "added": []},
+                                  "7": {"edits": {}, "added": [{"id": "w1", "code": "016", "name": "", "days": 31.0, "ot": "", "trip": 7458.0, "note": "", "bonus": ""}]}}}}
+    v = pw.work_pages_view(pv, ["แก่งคอย"])
+    assert v["22"]["codes"] == ["SB-KK029"] and v["22"]["compare"]["0"] == "บันทึกการทำงาน หน้า 7: 27 วัน · ค่าเที่ยว 7,600"
+    assert v["22"]["differ"]["0"] is False and v["20"]["differ"]["0"] is True
+    assert v["7"]["added"] == {"w1": "SB-KK016"} and "+w1" not in v["7"]["compare"]               # no sheet of SB-KK016 in this file
+    assert v["7"]["compare"]["2"] == pw.WORK_NOBODY and v["7"]["differ"]["2"] is True
+    assert v["7"]["compare"]["1"] == "ใบลงเวลา หน้า 22: 27 วัน · ค่าเที่ยว 7,600"
+    # a name-only trip sheet: matched by name later, said plainly
+    assert pw.work_pages_view({"half": "end", "ai_pages": [P14]}, ["แก่งคอย"])["14"]["compare"]["0"] == pw.WORK_BY_NAME
+    # a mid-month copy: nothing (the pay page reads only the end-of-month one); another branch's sheet: shown, not used
+    assert pw.work_pages_view({**pv, "half": "mid"}, ["แก่งคอย"]) == {}
+    other = pw.work_pages_view(pv, ["สระบุรี"])
+    assert other["20"]["unused"] == pw.WORK_NOT_USED and other["20"]["compare"] == {} and other["7"]["unused"] == ""
+
+
+def test_who_may_not_see_pay_cannot_wipe_saved_fixes_by_reading_a_page_again(db, engine, ai_on):
+    """Review 2: a re-read drops the page's work-row (and per-person table) fixes; someone without the employees menu was refused the
+    change on save but could wipe it by pressing อ่านหน้านี้ใหม่."""
+    work_row(db, edits={"edits": {}, "added": [], "work": FIXW})
+    with pytest.raises(inbox.Forbidden, match="อ่านหน้านี้ใหม่จะลบการแก้นั้น"):
+        inbox.reread_pages(FID, [8], see_pay=False)
+    with pytest.raises(inbox.Forbidden, match="ยอดเบิก"):
+        inbox._keep_fixed_pages({"line_edits": {"rows": {"5": {"edits": {"0": {"amount": 1}}}}}}, [5])
+    inbox._keep_fixed_pages({"line_edits": {"work": FIXW}}, [7])                     # a page with no saved fix: allowed
+    inbox._keep_fixed_pages({"line_edits": {"work": FIXW}}, ["x"])                   # the reader refuses a bad page number itself
+
+
+def test_a_saved_fix_reaches_the_pay_page_at_once(db, engine):
+    work_row(db)
+    pw._answers["x"] = "old"
+    inbox.save_edits(FID, {"edits": {}, "added": [], "work": {"8": {"edits": {"0": {"days": "24"}}}}}, version=inbox.get(FID)["edits_version"])
+    assert "x" not in pw._answers
+
+
+def test_the_check_page_hides_the_re_read_and_shows_the_fixed_code(node_work, tmp_path):
+    test = """(() => {
+      const made = [];
+      globalThis.el = (tag, attrs, ...kids) => { const n = { tag, attrs: attrs || {}, kids: kids.flat().filter((k) => k != null && k !== false),
+        classList: { toggle() {} }, addEventListener() {}, set textContent(t) { this._t = t; }, get textContent() { return this._t; } };
+        made.push(n); return n; };
+      globalThis.document = { querySelector: () => null };
+      globalThis.ickRepaint = () => {};
+      const words = (n) => typeof n === "string" ? n : [n.attrs.text || "", n._t || "", ...(n.kids || []).map(words)].join(" ");
+      ick.f = { ...DATA, can_edit_rows: false }; ick.saved = ickCopy(DATA.preview.line_edits); ick.draft = ickCopy(ick.saved); ick.editable = true;
+      const ro = words(ickWorkEl({ n: 8, image: true }));
+      ick.f = DATA;
+      const rw = words(ickWorkEl({ n: 8, image: true }));
+      // a trip sheet whose one row is deleted: + เพิ่มคน is there; an added row carries the server's code and comparison
+      ick.draft = ickCopy(ick.saved);
+      ickWorkToggle(7, ickWorkView(7, ickWorkOf(DATA, 7), ick.draft)[0]);
+      const gone = words(ickWorkEl({ n: 7, image: true }));
+      const wp = { kind: "table", rows: [], codes: [], added: { w1: "SB-KK016" }, compare: { "+w1": "ใบลงเวลา หน้า 12: 31 วัน" }, differ: { "+w1": true } };
+      const sv = { ...ickEmpty(), work: { "7": { edits: {}, added: [{ id: "w1", code: "016" }] } } };
+      const added = ickWorkView(7, wp, ickCopy(sv), sv).map((v) => [v.key, v.code, v.compare, v.differ]);
+      return { ro, rw, gone, added, can: [ickCanReread(8), ickCanReread(2)] };
+    })()"""
+    got = run(test, node_work, tmp_path)
+    assert "อ่านหน้านี้ใหม่ (เอาตารางใบลงเวลา)" not in got["ro"] and "อ่านหน้านี้ใหม่ (เอาตารางใบลงเวลา)" in got["rw"]
+    assert "+ เพิ่มคน" in got["gone"]
+    assert got["added"] == [["+w1", "SB-KK016", "ใบลงเวลา หน้า 12: 31 วัน", True]] and got["can"] == [True, True]
