@@ -50,8 +50,10 @@ def test_the_server_says_where_the_same_person_is_on_the_other_paper():
     assert v["7"]["other"] == {"0": {"n": 12, "key": "0", "say": "ใบลงเวลา"}, "1": {"n": 15, "key": "0", "say": "ใบลงเวลา"}}
     assert v["7"]["differ"] == {"0": False, "1": True}
     # by the code AS SAVED: page 15 fixed to 016 points at the summary's first row; a row added on the summary is found by its id
-    moved = view_of({"15": {"edits": {"0": {"code": "016"}}, "added": []}})
+    moved = view_of({"15": {"edits": {"0": {"code": "016"}}, "added": []}, "12": {"edits": {"0": {"code": "033"}}, "added": []}})
     assert moved["15"]["other"]["0"]["key"] == "0"
+    # ... but with page 12 still 016's own sheet, page 15 is a second one: not his record, nowhere to copy to (review, 29 Nov 2026)
+    assert view_of({"15": {"edits": {"0": {"code": "016"}}, "added": []}})["15"]["other"] == {}
     added = view_of({"7": {"edits": {"1": {"delete": True}}, "added": [{"id": "w1", "code": "SB-KK022", "name": "", "days": 27.0, "ot": "",
                                                                          "trip": 9175.0, "note": "", "bonus": ""}]}})
     assert added["15"]["other"]["0"] == {"n": 7, "key": "+w1", "say": "บันทึกการทำงาน"} and added["15"]["differ"]["0"] is False
@@ -128,11 +130,11 @@ def test_the_mismatch_note_offers_both_ways_and_the_other_pages_editor(data, tmp
       return out;
     })()""", data, tmp_path)
     s = got["sheet"]
-    assert "ไม่ตรงกับ บันทึกการทำงาน หน้า 7 อ่านได้ 24 วัน · ค่าเที่ยว 9,195 · ใบนี้: 27 วัน · ค่าเที่ยว 9,175" in s
+    assert "ไม่ตรงกับ บันทึกการทำงาน หน้า 7 อ่านได้ 24 วัน · ค่าเที่ยว 9,195 — ใบนี้: 27 วัน · ค่าเที่ยว 9,175" in s
     assert "ใช้ของใบนี้ (27 วัน · ค่าเที่ยว 9,175) ที่หน้า 7 ด้วย" in s and "ใช้ของหน้า 7 (24 วัน · ค่าเที่ยว 9,195) ที่ใบนี้" in s
     assert "แก้หน้า 7" in s and "เปิดหน้า 7" in s
     m = got["summary"]
-    assert "ไม่ตรงกับ ใบลงเวลา หน้า 15 อ่านได้ 27 วัน · ค่าเที่ยว 9,175 · แถวนี้: 24 วัน · ค่าเที่ยว 9,195" in m
+    assert "ไม่ตรงกับ ใบลงเวลา หน้า 15 อ่านได้ 27 วัน · ค่าเที่ยว 9,175 — แถวนี้: 24 วัน · ค่าเที่ยว 9,195" in m
     assert "ใช้ของแถวนี้ (24 วัน · ค่าเที่ยว 9,195) ที่ใบลงเวลา หน้า 15 ด้วย" in m and "ใช้ของใบลงเวลา หน้า 15 (27 วัน · ค่าเที่ยว 9,175) ที่แถวนี้" in m
     assert "ตรงกับใบลงเวลา หน้า 12" in got["fine"] and "ใช้ของ" not in got["fine"]
     assert got["boxes"] == [["วัน บันทึกการทำงาน หน้า 7", "24"], ["ค่าเที่ยว บันทึกการทำงาน หน้า 7", "9195"], ["OT ชม. บันทึกการทำงาน หน้า 7", ""]]
@@ -191,6 +193,109 @@ def test_the_sheets_figures_copied_to_the_summary_clear_the_pay_pages_amber():
     assert "ตรงกับบันทึกการทำงาน (เอกสาร 340 หน้า 7)" in after["trip"]["note"] and "ไม่ตรง" not in after["trip"]["note"]
     assert one(pay(fix), "SB-KK016")["cells"]["trip"]["state"] == "ok"                 # the first row untouched
     assert view_of(fix)["15"]["differ"] == {"0": False} and view_of(fix)["7"]["differ"]["1"] is False
+
+
+# --------------------------------------------------------------------------------------------- review fixes, 29 Nov 2026
+DUP_SHEET = trip_page(16, "022", "วิน", "26", "8000", bonus="yes")             # a second sheet read as 022: a misread code
+DUP_SUMMARY = kk_page([("SB-KK022", "วิน เตีย", "20", "", "5000", "", False)], n=8)   # SB-KK022 again on the summary's page 8
+
+
+def dup_pages():
+    return json.loads(json.dumps([SUMMARY, DUP_SUMMARY, OTHER, SHEET, DUP_SHEET]))
+
+
+def test_a_code_twice_in_the_file_gets_no_copy_only_the_row_the_pay_page_uses():
+    v = pw.work_pages_view({"half": "end", "ai_pages": dup_pages(), "branch": "แก่งคอย"}, ["แก่งคอย"])
+    # the pay page's records: sheet page 15 (the first) and summary page 7 -- they still point at each other
+    assert v["15"]["other"] == {"0": {"n": 7, "key": "1", "say": "บันทึกการทำงาน"}}
+    assert v["7"]["other"]["1"] == {"n": 15, "key": "0", "say": "ใบลงเวลา"}
+    # the second sheet and the second summary row: nowhere to copy to, told why, to be checked
+    assert v["16"]["other"] == {} and v["16"]["differ"] == {"0": True}
+    assert v["16"]["compare"]["0"] == "รหัสนี้มีอีกใบในไฟล์นี้ (หน้า 15) — หน้าคำนวณเงินเดือนใช้ใบนั้น ตรวจรหัสกับรูป"
+    assert v["8"]["other"] == {} and v["8"]["differ"] == {"0": True}
+    assert v["8"]["compare"]["0"] == "รหัสนี้มีอีกแถวในไฟล์นี้ (หน้า 7) — หน้าคำนวณเงินเดือนใช้แถวนั้น ตรวจรหัสกับรูป"
+    # the first sheet's code fixed to another man's: the second sheet is now 022's record, and it is offered the copy
+    moved = pw.work_pages_view({"half": "end", "ai_pages": dup_pages(), "branch": "แก่งคอย",
+                                "line_edits": {"work": {"15": {"edits": {"0": {"code": "033"}}, "added": []}}}}, ["แก่งคอย"])
+    assert moved["16"]["other"] == {"0": {"n": 7, "key": "1", "say": "บันทึกการทำงาน"}}
+
+
+def test_the_second_sheet_offers_no_copy_on_the_check_page(tmp_path):
+    if NODE is None:
+        pytest.skip("Node is not installed")
+    pv = {"half": "end", "ai_pages": dup_pages(), "branch": "แก่งคอย"}
+    d = {"preview": pv, "accounts": [], "vehicles": VEH, "work_pages": json.loads(json.dumps(pw.work_pages_view(pv, ["แก่งคอย"])))}
+    got = run("(() => {" + STAND_IN + """
+      const note = (n, key) => { const card = ickWorkEl({ n, image: true });
+        const row = find(card, (x) => x.attrs["data-work-key"] === `${n}:${key}`)[0];
+        return words(find(row, (x) => cls(x).startsWith("ick-wk-x"))[0]); };
+      const v16 = ickWorkView(16, ickWorkOf(DATA, 16), ick.draft)[0];
+      return { dup: note(16, "0"), other: ickWorkOther(16, v16), copied: ickWorkAcross(16, v16, true), n: ickCount(ick.saved, ick.draft) };
+    })()""", d, tmp_path)
+    assert "รหัสนี้มีอีกใบในไฟล์นี้ (หน้า 15)" in got["dup"] and "ใช้ของ" not in got["dup"] and "แก้หน้า" not in got["dup"]
+    assert got["other"] is None and got["copied"] == [] and got["n"] == 0
+
+
+def test_the_other_rows_code_retyped_offers_no_copy(data, tmp_path):
+    got = run("(() => {" + STAND_IN + """
+      const view = (n) => ickWorkView(n, ickWorkOf(DATA, n), ick.draft);
+      const note = (n, key) => { const card = ickWorkEl({ n, image: true });
+        const row = find(card, (x) => x.attrs["data-work-key"] === `${n}:${key}`)[0];
+        return words(find(row, (x) => cls(x).startsWith("ick-wk-x"))[0]); };
+      ickWorkSet(7, view(7)[1], "code", "SB-KK023");                     // page 7 row 11 retyped, not saved
+      const out = { other: ickWorkOther(15, view(15)[0]), copied: ickWorkAcross(15, view(15)[0], true), sheet: note(15, "0"),
+                    work: ickPayload(ick.draft).work };
+      return out;
+    })()""", data, tmp_path)
+    assert got["other"] is None and got["copied"] == []
+    assert "ใช้ของ" not in got["sheet"] and "แก้หน้า" not in got["sheet"] and "ไม่ตรงกับ บันทึกการทำงาน หน้า 7" in got["sheet"]
+    assert got["work"] == {"7": {"edits": {"1": {"code": "SB-KK023"}}, "added": []}}           # only the retyped code, no figures
+
+
+def test_the_other_pages_editor_closes_when_it_has_nothing_to_do(data, tmp_path):
+    got = run("(() => {" + STAND_IN + """
+      const view = (n) => ickWorkView(n, ickWorkOf(DATA, n), ick.draft);
+      const wp = ickWorkOf(DATA, 15);
+      let v = view(15)[0];
+      const has = (c) => find(c.box, (x) => cls(x) === "ick-wk-ed").length;
+      const out = {};
+      ick.workOpen = new Set(["15:0"]);
+      let c = ickWorkCrossEl({ n: 15 }, wp, () => v, () => {});
+      out.open = has(c);
+      // typed in the editor until the two agree: the editor stays (the cursor in it), with its close button
+      const o = ickWorkOther(15, v);
+      ickWorkSet(o.n, o.view, "days", "27");
+      ickWorkSet(o.n, ickWorkOther(15, v).view, "trip", "9175");
+      c.paint(false);
+      out.agreeOpen = has(c);
+      out.agreeWords = words(c.box);
+      // drawn again (a repaint, a save): nothing left to fix -- the editor closed
+      c = ickWorkCrossEl({ n: 15 }, wp, () => v, () => {});
+      out.redrawn = has(c);
+      out.keyLeft = ick.workOpen.has("15:0");
+      // opened again on a disagreement, then this row's code retyped: no row to write to -- the editor goes, not left typing into nothing
+      ick.draft = ickCopy(ick.saved); v = view(15)[0];
+      ick.workOpen = new Set(["15:0"]);
+      c = ickWorkCrossEl({ n: 15 }, wp, () => v, () => {});
+      out.reopened = has(c);
+      ickWorkSet(15, v, "code", "016"); v = view(15)[0];
+      c.paint(false);
+      out.retyped = has(c);
+      out.retypedKey = ick.workOpen.has("15:0");
+      out.aria = [c.box.attrs.role, c.box.attrs["aria-colspan"]];
+      return out;
+    })()""", data, tmp_path)
+    assert got["open"] == 1 and got["agreeOpen"] == 1
+    assert "ตรงกับบันทึกการทำงาน หน้า 7 (รอบันทึก)" in got["agreeWords"] and "ปิดช่องแก้หน้า 7" in got["agreeWords"]
+    assert got["redrawn"] == 0 and got["keyLeft"] is False
+    assert got["reopened"] == 1 and got["retyped"] == 0 and got["retypedKey"] is False
+    assert got["aria"] == ["cell", "7"]
+
+
+def test_a_new_file_starts_with_every_editor_closed():
+    src_js = open("static/inboxcheck.js", encoding="utf-8").read()
+    reset = next(ln for ln in src_js.splitlines() if ln.strip().startswith("if (ick.id !== id) {"))
+    assert "ick.workOpen = new Set();" in reset
 
 
 # --------------------------------------------------------------------------------------------- the one save, end to end

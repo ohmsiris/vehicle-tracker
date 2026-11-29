@@ -699,7 +699,7 @@ function ickMayLeave(h) {
 async function openInboxCheck(id, page = null) {
   showView("inboxCheck");
   ickWire();
-  if (ick.id !== id) { ick.page = null; ick.stripX = 0; ick.msg = null; ick.saved = ick.draft = null; ick.autoAcc = ick.manualAcc = null; ickHr.drafts = {}; ickHr.msgs = {}; }
+  if (ick.id !== id) { ick.page = null; ick.stripX = 0; ick.msg = null; ick.saved = ick.draft = null; ick.autoAcc = ick.manualAcc = null; ickHr.drafts = {}; ickHr.msgs = {}; ick.workOpen = new Set(); }
   if (Number.isInteger(page) && page > 0) ick.page = page;          // a page asked for by the link (ickRender falls back to the first)
   ick.id = id;
   const seq = ++ick.seq;
@@ -1045,14 +1045,15 @@ const ickWorkFigs = (v, fields) => fields.map((f) => ickWorkFig(f, ickWorkNorm(f
 // the same person's row on the other paper (inbox.get work_pages[n].other: its page and row key, found by his staff code on the server --
 // never a row number guessed here), as the screen shows it now: both rows with their unsaved fixes. fields = the figures the two write
 // differently (days exact, baht / hours more than 1 apart, a blank on either side no difference -- as the pay page, app/payroll.py _cross).
-// null: no other row known, this row's code is being retyped (the server matched the saved one), or one of the two is deleted / new.
+// null: no other row known, this row's or that row's code is being retyped (the server matched the saved codes -- review, 29 Nov 2026:
+// page 7 row 11 retyped 022 -> 023 still offered 022's sheet a copy onto it), or one of the two is deleted / new.
 function ickWorkOther(n, v, draft) {
   const wp = ickWorkOf(ick.f, n);
   if (!wp || !v || v.state === "deleted" || v.state === "new" || v.chg.has("code")) return null;
   const o = (wp.other || {})[v.key];
   const owp = o ? ickWorkOf(ick.f, o.n) : null;
   const ov = owp ? ickWorkView(o.n, owp, draft || ick.draft).find((x) => x.key === String(o.key)) : null;
-  if (!ov || ov.state === "deleted") return null;
+  if (!ov || ov.state === "deleted" || ov.chg.has("code")) return null;
   const fields = ICK_WORK_CMP.filter((f) => {
     const a = ickWorkNorm(f, v.v[f]), b = ickWorkNorm(f, ov.v[f]);
     return typeof a === "number" && typeof b === "number" && (f === "days" ? a !== b : Math.abs(a - b) > 1);
@@ -1110,36 +1111,54 @@ function ickWorkEl(pg) {
 // the line under a row: what the other paper writes for the same person and, when the two disagree, the fix right there (owner, 29 Nov
 // 2026: "no place for me to edit total when its a reading error like this") -- copy either way, fix the other paper's figures in place
 // (แก้หน้า 7), or open that page. Rewritten as the owner types (paint(false)); the inline editor is rebuilt only when opened / closed, so
-// typing in it never loses the cursor. -> { box, paint }
+// typing in it never loses the cursor -- but it goes the moment it has no row to write to (a code retyped), and once the two agree it
+// keeps its ปิดช่องแก้ button until it is closed or the page is drawn again (review, 29 Nov 2026: it stayed open with no way to close it).
+// -> { box, paint }
 function ickWorkCrossEl(pg, wp, getV, onChange) {
   const ed = ickRowsEd();
   const trip = wp.kind === "trip";
   ick.workOpen = ick.workOpen || new Set();
   const openKey = () => `${pg.n}:${getV().key}`;
+  const isOpen = () => ick.workOpen.has(openKey());
   const state = () => { const v = getV(); const o = ickWorkOther(pg.n, v); return { v, o, warn: o ? o.fields.length > 0 : !!(v.differ && v.compare) }; };
+  const toggle = (o) => el("button", { class: "linkbtn small ick-wk-edtoggle", type: "button", text: isOpen() ? `ปิดช่องแก้หน้า ${o.n}` : `แก้หน้า ${o.n}`,
+    "aria-expanded": String(isOpen()), onclick: () => {
+      if (isOpen()) ick.workOpen.delete(openKey()); else ick.workOpen.add(openKey());
+      paint(true);
+      const first = isOpen() && box.querySelector ? box.querySelector(".ick-wk-ed input") : null;     // straight into the first box
+      const back = box.querySelector ? box.querySelector(".ick-wk-edtoggle") : null;
+      if (first) first.focus(); else if (back) back.focus();
+    } });
   const kids = ({ v, o }) => {
     if (!o) return v.compare && v.state !== "deleted" ? [el("span", { class: `ick-work-cmp small ${v.differ ? "warn-text" : "muted"}`,
       text: `${v.differ ? "ไม่ตรงกับ " : ""}${v.compare}` })] : [];
     const open = el("button", { class: "linkbtn small", type: "button", text: `เปิดหน้า ${o.n}`, title: `ดู${o.say} หน้า ${o.n} กับรูป`,
-      onclick: () => { ick.page = o.n; ickRender(); window.scrollTo(0, 0); } });
-    if (!o.fields.length) return [el("span", { class: "small" }, el("span", { class: "ok-text", text: `ตรงกับ${o.say} หน้า ${o.n}${o.pending ? " (รอบันทึก)" : ""}` }), " · ", open)];
+      onclick: () => ickWorkGoRow(o.n, o.key) });
+    if (!o.fields.length) return [el("span", { class: "small" }, el("span", { class: "ok-text", text: `ตรงกับ${o.say} หน้า ${o.n}${o.pending ? " (รอบันทึก)" : ""}` }),
+      " · ", open, ed && isOpen() ? " · " : null, ed && isOpen() ? toggle(o) : null)];
     const here = trip ? "ใบนี้" : "แถวนี้", there = trip ? `หน้า ${o.n}` : `ใบลงเวลา หน้า ${o.n}`;
     const mine = ickWorkFigs(v, o.fields), theirs = ickWorkFigs(o.view, o.fields);
-    const go = (toOther) => () => { ickWorkAcross(pg.n, getV(), toOther); ickRepaint(pg.n); if (o.n !== pg.n) ickRepaint(o.n); };
-    const isOpen = ick.workOpen.has(openKey());
+    const go = (toOther) => () => {
+      ickWorkAcross(pg.n, getV(), toOther);
+      const key = getV().key;
+      ickRepaint(pg.n);
+      if (o.n !== pg.n) ickRepaint(o.n);
+      // the row repainted: the cursor back on it (ตรวจ column), not dropped to the top of the page
+      const back = document.querySelector(`#inboxCheckView [data-work-key="${pg.n}:${key}"] .c-act button`);
+      if (back) back.focus();
+    };
     return [
-      el("span", { class: "small warn-text", text: `ไม่ตรงกับ ${o.say} หน้า ${o.n} อ่านได้ ${theirs} · ${here}: ${mine}` }),
+      el("span", { class: "small warn-text", text: `ไม่ตรงกับ ${o.say} หน้า ${o.n} อ่านได้ ${theirs} — ${here}: ${mine}` }),
       el("div", { class: "ick-wk-x-acts" }, ed ? el("button", { class: "btn small", type: "button", text: `ใช้ของ${here} (${mine}) ที่${there} ด้วย`, onclick: go(true),
         title: `แก้${o.say} หน้า ${o.n} ให้เป็นตัวเลขของ${here} — บันทึกการแก้แล้ว หน้าคำนวณเงินเดือนจะตรงกัน` }) : null,
       ed ? el("button", { class: "btn small", type: "button", text: `ใช้ของ${there} (${theirs}) ที่${here}`, onclick: go(false),
         title: `แก้${here}ให้เป็นตัวเลขของ${o.say} หน้า ${o.n}` }) : null,
-      ed ? el("button", { class: "linkbtn small", type: "button", text: isOpen ? `ปิดช่องแก้หน้า ${o.n}` : `แก้หน้า ${o.n}`, "aria-expanded": String(isOpen),
-        onclick: () => { if (ick.workOpen.has(openKey())) ick.workOpen.delete(openKey()); else ick.workOpen.add(openKey()); paint(true); } }) : null, open),
+      ed ? toggle(o) : null, open),
     ];
   };
   // แก้หน้า 7: that person's row on the other paper -- its compared figures as plain number boxes, each written as a fix of THAT row
   const editorEl = ({ o }) => {
-    if (!ed || !o || !ick.workOpen.has(openKey())) return null;
+    if (!ed || !o || !isOpen()) return null;
     return el("div", { class: "ick-wk-ed", role: "group", "aria-label": `แก้${o.say} หน้า ${o.n}` },
       el("span", { class: "small muted", text: `${o.say} หน้า ${o.n}${o.view.v.name ? ` (${o.view.v.name})` : ""}:` }),
       ...ICK_WORK_CMP.map((f) => {
@@ -1154,13 +1173,18 @@ function ickWorkCrossEl(pg, wp, getV, onChange) {
         return el("label", { class: "ick-wk-ed-f" }, el("span", { text: ICK_WORK_LABEL[f] }), x);
       }));
   };
-  const s0 = state(), k0 = kids(s0);
+  const s0 = state();
+  if (!s0.o || !s0.o.fields.length) ick.workOpen.delete(openKey());     // drawn afresh with nothing left to fix: the editor closed
+  const k0 = kids(s0);
   const msg = el("div", { class: "ick-wk-x-msg" }, ...k0);
   let editor = editorEl(s0);
-  const box = el("div", { class: `ick-wk-x${s0.warn ? " warn" : ""}` }, msg, editor);
+  // the note spans the whole row, as one cell of it (a row's children are cells to a screen reader)
+  const span = String((ICK_WORK_GRID[trip ? "trip" : "table"] || []).length);
+  const box = el("div", { class: `ick-wk-x${s0.warn ? " warn" : ""}`, role: "cell", "aria-colspan": span }, msg, editor);
   box.hidden = !k0.length;
   const paint = (whole) => {
     const s = state();
+    if (!s.o && isOpen()) { ick.workOpen.delete(openKey()); whole = true; }   // no row to write to any more (a code retyped): no editor
     const k = kids(s);
     fill(msg, ...k);
     box.className = `ick-wk-x${s.warn ? " warn" : ""}`;
@@ -1168,6 +1192,20 @@ function ickWorkCrossEl(pg, wp, getV, onChange) {
     box.hidden = !k.length;
   };
   return { box, paint };
+}
+
+// เปิดหน้า 7 from the other paper: that page shown (or, with every page on the screen, left as it is) and the person's row brought into
+// view and its first box focused -- not the top of a 20-row table to look through (review, 29 Nov 2026)
+function ickWorkGoRow(n, key) {
+  const sel = `#inboxCheckView [data-work-key="${n}:${key}"]`;
+  if (!(ick.page === "all" && document.querySelector(sel))) { ick.page = n; ickRender(); window.scrollTo(0, 0); }
+  const row = document.querySelector(sel);
+  if (!row) return;
+  if (row.scrollIntoView) row.scrollIntoView({ block: "center" });
+  const first = row.querySelector("input:not([disabled]), button:not([disabled])");
+  if (first) first.focus({ preventScroll: true });
+  row.classList.add("flash");
+  setTimeout(() => row.classList.remove("flash"), 1600);
 }
 
 function ickWorkRowEl(pg, wp, v0) {

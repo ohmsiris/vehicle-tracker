@@ -1650,6 +1650,14 @@ def work_pages_view(preview: dict, branches=None, half=None) -> dict:
                 continue
             theirs = (table if trip else trips).get(code)
             mine = (trips if trip else table).get(code)
+            # the same code on a second sheet / row of the file (a misread code): the pay page takes the first, so this one is not his
+            # record -- compared with his record's other paper and given a place to copy to, it would put its own figures there (review,
+            # 29 Nov 2026: a second sheet read as 022 offered "ใช้ของใบนี้ ... ที่หน้า 7 ด้วย", and the pay page stayed amber)
+            if mine and not (mine.get("page") == p.get("n") and where.get((trip, code, p.get("n")), (None,))[0] == key):
+                compare[key] = (f"รหัสนี้มี{'อีกใบ' if trip else 'อีกแถว'}ในไฟล์นี้ (หน้า {mine.get('page')}) — หน้าคำนวณเงินเดือนใช้"
+                                f"{'ใบ' if trip else 'แถว'}นั้น ตรวจรหัสกับรูป")
+                differ[key] = True
+                continue
             if not theirs or theirs.get("blank"):
                 if trip:
                     compare[key] = "ไม่มีในบันทึกการทำงาน"

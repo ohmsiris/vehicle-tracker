@@ -3024,9 +3024,14 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-wk-x-acts { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .ick-wk-ed { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: end; padding-top: 6px; border-top: 1px dashed var(--warn-line); }
 .ick-wk-ed-f { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+.ick-wk-ed > span { flex-basis: 100%; }                  /* whose row it is, on its own line over the boxes */
 .ick-wk-ed-f input { width: 92px; }
+/* เปิดหน้า 7 from the other paper: the person's row shown for a moment */
+.ick-wk-r.flash { background: var(--accent-soft); transition: background .6s ease; }
 @container (max-width: 600px) {
-  .ick-wk-r { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "code name name act" "f1 f2 f3 f4"; row-gap: 6px; }
+  /* the code column a little wider: "SB-KK022" whole in its box on a 375 px phone (review, 29 Nov 2026) */
+  .ick-wk-r { grid-template-columns: minmax(84px, 1.2fr) repeat(3, minmax(0, 1fr)); grid-template-areas: "code name name act" "f1 f2 f3 f4"; row-gap: 6px; }
+  .ick-wk-who { white-space: normal; overflow-wrap: anywhere; }
   .ick-wk-r.head { display: none; }
   .ick-wk-lab { display: block; font-size: 11px; color: var(--muted); margin-bottom: 1px; }
   .ick-wk-r > .c-code { grid-area: code; } .ick-wk-r > .c-name { grid-area: name; } .ick-wk-r > .c-act { grid-area: act; padding-top: 16px; }
