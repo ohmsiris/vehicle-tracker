@@ -683,15 +683,30 @@ def _reasons(m: dict, state: str) -> str:
 def undone_people(people: list[dict]) -> list[dict]:
     """The people of a form whose figures are not final yet, as the export's status lists them (payroll.export_status): red first
     (รับสุทธิติดลบ, then not final), then amber (a stand-in), each by code. [{kind: person, id, code, who, state: negative|miss|carry,
-    why}]. A branch set aside (แก่งคอย) is in no list: the caller leaves it out."""
+    why}]. A branch set aside (แก่งคอย) is in no list: the caller leaves it out.
+    A person whose รับสุทธิ is final is still undone while a balance of his (สะสม / ค้าง ยกมา, ยกไป) is a stand-in or not known (review,
+    29 Nov 2026: an exported สะสมยกไป is next month's final สะสมยกมา -- a stand-in exported would become final with no amber anywhere).
+    Each balance's reason once (สะสมยกไป's often repeats สะสมยกมา's or an item's)."""
     rank = {"negative": 0, "miss": 1, "carry": 2}
     out = []
     for p in people:
         m = p.get("money")
-        if not m or p.get("hold") or m["state"] == "ok":
+        if not m or p.get("hold"):
             continue
-        state = "negative" if m["net"].get("why") == NEGATIVE else "miss" if m["state"] == "miss" else "carry"
-        why = NEGATIVE if state == "negative" else _reasons(m, m["state"])
+        bal = [k for k in BALANCES if (m.get(k) or {}).get("state", "ok") not in ("ok", "na")]
+        if m["state"] == "ok" and not bal:
+            continue
+        worst_bal = "miss" if any(m[k]["state"] == "miss" for k in bal) else "carry" if bal else "ok"
+        if m["net"].get("why") == NEGATIVE:
+            state = "negative"
+        else:
+            state = "miss" if "miss" in (m["state"], worst_bal) else "carry"
+        whys = [NEGATIVE if state == "negative" else _reasons(m, m["state"]) if m["state"] != "ok" else ""]
+        for k in bal:
+            w = (m[k].get("why") or "").strip()
+            if not w or not any(w in x for x in whys if x):
+                whys.append(f"{LABELS[k]} ({w})" if w else LABELS[k])
+        why = " · ".join(x for x in whys if x)
         out.append({"kind": "person", "id": p["id"], "code": p.get("code") or "", "who": f"{p.get('code') or ''} {p.get('name') or ''}".strip(),
                     "state": state, "why": why or ("ยังไม่ครบ" if state == "miss" else "ใช้ค่าแทน")})
     return sorted(out, key=lambda r: (rank[r["state"]], r["code"], str(r["id"])))
@@ -727,5 +742,8 @@ def closing_lines(month: str, people: list[dict]) -> list[dict]:
                "loan_card": m["items"]["loan"].get("card"), "paid_by": m["paid_by"]}
         for k in LINE_KEYS:
             row[k] = _value(m, k)["value"]
+        for k in BALANCES:                 # a balance not final is stored empty: next month never reads a stand-in as final (closed_balance)
+            if (m.get(k) or {}).get("state") != "ok":
+                row[k] = None
         out.append(row)
     return out

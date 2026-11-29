@@ -33,7 +33,7 @@ const PW_STATUS_SAY = { working: "ทำงาน", new: "พนักงาน�
 // hiddenAt = when the tab was last hidden (the page reads again on return, see pwOnVisible); scrollAt = where each form's table was
 // scrolled to (kept across every redraw); qTimer = the search box's pause before the tables are drawn again
 const pw_ = { seq: 0, data: null, months: [], def: "", busy: false, filter: "all", branch: "", group: "", status: "", kind: "", q: "", kinds: new Set(), people: new Set(), rules: true, unmatched: false, focus: null, hiddenAt: 0,
-  scrollAt: {}, qTimer: 0 };
+  scrollAt: {}, qTimer: 0, exporting: null };
 
 const pwN = (v) => Number(v || 0).toLocaleString("en-US");
 const pwNorm = (s) => String(s || "").toLowerCase().replace(/[\s\-_.]/g, "");
@@ -297,22 +297,27 @@ function pwTotalsText(t, key) {
   return n ? { text: pwBaht(sums[key]), cls: "part", title: `รวมเฉพาะส่วนที่รู้แล้ว — ยังไม่ครบ ${pwN(n)} คน` } : { text: pwBaht(sums[key]), cls: "", title: null };
 }
 
-// One form's export status (the server's export_status) -> what its part of the card shows: { enabled, button, say, tone, rows, more, n }.
-// rows: what is to be cleared, in the server's order (the month's own blockers, then the people: red, then amber), the first `max`; a
-// person's row has his id (the jump to his row). A month HQ worked out is a copy of HQ's figures: always enabled. Pure (Node tests).
+// One form's export status (the server's export_status) -> what its part of the card shows: { enabled, button, say, tone, mark, rows,
+// more, n, notes }. rows: what is to be cleared, in the server's order (the month's own blockers, then the people: red, then amber), the
+// first `max`; a person's row has his id (the jump to his row). A form of a month HQ worked out is a copy of HQ's figures: always
+// enabled; notes = its people HQ's sheet does not have whose figures are not final (nothing to clear, said only). mark = what the
+// heading's mark says to a screen reader. Pure (Node tests).
+function pwExportRow(u) {
+  return { kind: u.kind || "", id: u.kind === "person" && typeof u.id === "string" && u.id ? u.id : null, who: u.who || "",
+    month: u.kind === "prev" && PW_MONTH_RE.test(u.month || "") ? u.month : null, why: u.why || "",
+    tone: u.kind === "person" && u.state === "carry" ? "carry" : "miss" };
+}
 function pwExportView(st, max) {
   const s = st && typeof st === "object" ? st : {};
   const cap = Number.isInteger(max) && max > 0 ? max : 10;
-  const undone = (Array.isArray(s.undone) ? s.undone : []).filter((u) => u && typeof u === "object");
-  const enabled = !!s.ok && (s.hq || !undone.length);
-  const n = undone.length;
-  const rows = undone.map((u) => ({
-    kind: u.kind || "", id: u.kind === "person" && typeof u.id === "string" && u.id ? u.id : null, who: u.who || "",
-    month: u.kind === "prev" && PW_MONTH_RE.test(u.month || "") ? u.month : null, why: u.why || "",
-    tone: u.kind === "person" && u.state === "carry" ? "carry" : "miss" }));
+  const list = (x) => (Array.isArray(x) ? x : []).filter((u) => u && typeof u === "object").map(pwExportRow);
+  const rows = list(s.undone), notes = s.hq ? list(s.notes) : [];
+  const enabled = !!s.ok && (s.hq || !rows.length);
+  const n = rows.length;
   const tone = s.hq ? "info" : !enabled ? "miss" : s.changed ? "carry" : s.exported ? "ok" : "info";
+  const mark = s.hq ? "สำเนาตามใบ HQ" : !enabled ? "ยังส่งออกไม่ได้" : s.changed ? "มีการแก้หลังส่งออก" : s.exported ? "ส่งออกแล้ว" : "พร้อมส่งออก";
   const label = s.label || "";
-  return { enabled, n, tone, rows: rows.slice(0, cap), more: Math.max(0, rows.length - cap),
+  return { enabled, n, tone, mark, rows: rows.slice(0, cap), more: Math.max(0, rows.length - cap), notes,
     button: enabled ? s.button || `ดาวน์โหลด Excel ${label}`.trim() : s.button || `ยังส่งออกไม่ได้ — เคลียร์ ${pwN(n)} รายการก่อน`,
     say: s.say || (enabled ? "ยังไม่ได้ส่งออก" : "") };
 }
@@ -359,8 +364,9 @@ function pwFileName(cd, fallback) {
 // the page reads again EVERY time it comes back into view (owner, 29 Nov 2026: "why again?" -- the page was left open in a tab while
 // ถูกแล้ว was pressed on the drop-box check page, and the dot stayed yellow; a 20-second wait let a quick return keep the old answer,
 // review 29 Nov 2026). Cheap when nothing changed: the server answers "same" to the stamp the page holds. Never while he is typing in
-// a rule form or a dialog, nor while a read is on its way.
-const pwShouldReload = (s) => !!(s && s.onPage && !s.busy && !s.editing);
+// a rule form or a dialog, nor while a read or a download is on its way (review, 29 Nov 2026: a redraw mid-download put the buttons
+// back on, and a second export could start beside the first).
+const pwShouldReload = (s) => !!(s && s.onPage && !s.busy && !s.editing && !s.exporting);
 
 // งดเบี้ยขยัน needs schema_v99.sql (the server says so through the export status's need)
 const pwHasV99 = (d) => !Object.values((d && d.export) || {}).some((s) => s && s.need === "schema_v99.sql");
@@ -427,7 +433,7 @@ function pwOnVisible(e) {
   pw_.hiddenAt = 0;
   const view = $("payrollView");
   const editing = !!document.querySelector("#pwBody details.pw-rule[open]");
-  if (!was || !pwShouldReload({ hiddenMs: Date.now() - was, onPage: !!(view && !view.hidden), busy: pw_.busy, editing })) return;
+  if (!was || !pwShouldReload({ hiddenMs: Date.now() - was, onPage: !!(view && !view.hidden), busy: pw_.busy, editing, exporting: !!pw_.exporting })) return;
   const month = (pw_.data && PW_MONTH_RE.test(pw_.data.month || "")) ? pw_.data.month : "";
   pwLoad(month, true, true);
 }
@@ -508,13 +514,20 @@ function pwExportCard(d) {
     const list = v.rows.length ? el("ul", { class: "pw-who pw-exp-list" }, ...v.rows.map(item)) : null;
     const rest = v.more ? el("details", { class: "pw-exp-more" }, el("summary", { class: "small", text: `ดูอีก ${pwN(v.more)} รายการ` }),
       el("ul", { class: "pw-who pw-exp-list" }, ...pwExportView(d.export[f], v.n).rows.slice(v.rows.length).map(item))) : null;
-    return el("div", { class: `pw-exp ${v.tone}`.trim(), role: "status" },
-      el("div", { class: "pw-exp-head" }, pwMark(v.tone), el("b", { text: d.forms[f].label || f }),
+    // a month HQ worked out: who of this form is not on HQ's sheet and not final -- said, nothing to clear (the month is HQ's)
+    const notes = v.notes.length ? el("details", { class: "pw-exp-more" },
+      el("summary", { class: "small", text: `ไม่อยู่ในใบ HQ ตัวเลขยังไม่ครบ ${pwN(v.notes.length)} คน` }),
+      el("ul", { class: "pw-who pw-exp-list" }, ...v.notes.map(item))) : null;
+    // one download at a time (review, 29 Nov 2026): while one runs every button is off, and the one running says so
+    const on = v.enabled && !pw_.exporting;
+    return el("div", { class: `pw-exp ${v.tone}`.trim() },
+      el("div", { class: "pw-exp-head" }, pwMark(v.tone, v.mark), el("b", { text: d.forms[f].label || f }),
         v.say ? el("span", { class: "small pw-sub", text: ` · ${v.say}` }) : null),
-      owner ? el("button", { class: `btn small${v.enabled ? " primary" : ""}`, type: "button", text: v.button, disabled: !v.enabled,
+      owner ? el("button", { class: `btn small${v.enabled ? " primary" : ""}`, type: "button", text: pw_.exporting === f ? "กำลังเตรียมไฟล์…" : v.button,
+        disabled: !on, "data-pw-exp": f, "data-ok": v.enabled ? "1" : "0", "data-text": v.button,
         title: v.enabled ? "แบบคำนวณ สรุป วิธีคิด และสลิปตามแบบ HQ (สระบุรี) · กดแล้วบันทึกว่าส่งออก" : null,
         onclick: v.enabled ? (e) => pwDownload(f, e.currentTarget) : null }) : v.enabled ? null : el("p", { class: "muted small", text: v.button }),
-      list, rest);
+      list, rest, notes);
   });
   return parts.length ? el("div", { class: "pw-export" }, ...parts) : null;
 }
@@ -528,15 +541,16 @@ function pwJumpTo(id) {
 }
 
 // one form as the final Excel (คำนวณ, สรุป, วิธีคิด, สลิป), and the export recorded: POST with the figures this page shows (their
-// fingerprint). 409 = not ready, or the figures changed since the page was read: the page reads again and shows why.
+// fingerprint). 409 = not ready, or the figures changed since the page was read: the page reads again and shows why. One at a time
+// (review, 29 Nov 2026): the other form's button is off until this one is done; the server holds a lock as well.
 async function pwDownload(form, btn) {
   const d = pw_.data || {}, month = d.month;
   const st = (d.export || {})[form] || {};
-  if (!PW_MONTH_RE.test(month || "") || !PW_EXPORT_FORM[form]) return;
-  const was = btn ? btn.textContent : "";
-  if (btn) { btn.disabled = true; btn.textContent = "กำลังเตรียมไฟล์…"; }
+  if (!PW_MONTH_RE.test(month || "") || !PW_EXPORT_FORM[form] || pw_.exporting) return;
+  pw_.exporting = form;
+  pwExportButtons(form, btn);
   showErr("pwError", "");
-  let saved = false;
+  let failed = null;
   try {
     if (!isPlainAscii(state.token)) throw new Error(NOT_ENGLISH_KEYS);
     const pin = hrPinValue();
@@ -553,14 +567,27 @@ async function pwDownload(form, btn) {
     const a = el("a", { href: u, download: name });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(u), 5000);
-    saved = true;
   } catch (err) {
-    if (btn) { btn.disabled = false; btn.textContent = was; }
-    if (err.status === 409) { await pwLoad(month, true, true); showErr("pwError", err.message); return; }     // what is undone now, on the page
-    showErr("pwError", `ดาวน์โหลดไม่สำเร็จ: ${err.message}`);
-    return;
+    failed = err;
+  } finally {
+    pw_.exporting = null;
   }
-  if (saved) await pwLoad(month, true, true);                 // the status now says ส่งออกแล้ว
+  if (failed && failed.status !== 409) { pwExportButtons(null); showErr("pwError", `ดาวน์โหลดไม่สำเร็จ: ${failed.message}`); return; }
+  try { await pwLoad(month, true, true); } catch (e) { /* pwLoad says so itself */ }   // 409: what is undone now; done: ส่งออกแล้ว
+  pwExportButtons(null);               // the read failed or found nothing new (nothing drawn again): the buttons back as they were
+  if (failed) showErr("pwError", failed.message);
+}
+
+// The export card's buttons: all off while a download runs ("กำลังเตรียมไฟล์…" on the one pressed), else each as its status says
+// (data-ok / data-text, set when it was drawn). Run again after the read that follows a download: when that read fails nothing is
+// drawn again, and the buttons would stay off (review, 29 Nov 2026).
+function pwExportButtons(running, pressed) {
+  const all = typeof document !== "undefined" && typeof document.querySelectorAll === "function" ? [...document.querySelectorAll("button[data-pw-exp]")] : [];
+  if (pressed && !all.includes(pressed)) all.push(pressed);
+  for (const b of all) {
+    if (running) { b.disabled = true; if (b === pressed || (b.dataset && b.dataset.pwExp === running)) b.textContent = "กำลังเตรียมไฟล์…"; }
+    else if (b.isConnected !== false) { b.disabled = !(b.dataset && b.dataset.ok === "1"); if (b.dataset && b.dataset.text) b.textContent = b.dataset.text; }
+  }
 }
 
 function pwGoPeople() { pwDrawPeople(); const c = $("pwPeopleCard"); if (c) c.scrollIntoView({ block: "start" }); }

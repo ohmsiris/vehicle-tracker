@@ -369,7 +369,8 @@ class Sheet:
 def _status_line(s: Sheet) -> str:
     x = s.issued or {}
     if x.get("hq"):
-        return "สำเนาตามใบ HQ ของงวดนี้"
+        n = int(x.get("notes") or 0)
+        return "สำเนาตามใบ HQ ของงวดนี้" + (f" · {n:,} คนไม่อยู่ในใบ HQ ตัวเลขยังไม่ครบ" if n else "")
     if x.get("at"):
         at = datetime.fromisoformat(str(x["at"]).replace("Z", "+00:00"))
         at = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(pw.TH)
@@ -926,14 +927,15 @@ def export(month, form, fingerprint, by: str, today: date, now: Optional[datetim
             raise pw.PayrollConflict(CHANGED, st)
         return answer, st
 
-    answer, st = ready()
-    if st["hq"]:
-        issued = {"hq": True}
-        return workbook(answer, f, accounts(), issued), filename(answer, f, issued), st
-    if loan_rules.has_v23():
-        loan_rules.apply_month(month, note=f"หักเงินเดือน {month} (บันทึกเมื่อส่งออก)")
-    answer, st = ready()                                      # on the recorded instalments: the same figures
-    entry = payroll_close.record(month, f, answer, by, now)
+    with payroll_close.LOCK:                                  # one export at a time: the two forms pressed together keep both records
+        answer, st = ready()
+        if st["hq"]:
+            issued = {"hq": True, "notes": len(st.get("notes") or [])}
+            return workbook(answer, f, accounts(), issued), filename(answer, f, issued), st
+        if loan_rules.has_v23():
+            loan_rules.apply_month(month, note=f"หักเงินเดือน {month} (บันทึกเมื่อส่งออก)")
+        answer, st = ready()                                  # on the recorded instalments: the same figures
+        entry = payroll_close.record(month, f, answer, by, now)      # the same figures as recorded already: that record, unchanged
     issued = {"at": entry["at"], "by": entry["by"]}
     done = {**st, "exported": {"at": entry["at"], "at_th": pw.dmy_hm(entry["at"]), "by": entry["by"], "fingerprint": entry["fingerprint"]},
             "changed": False, "say": f"ส่งออกแล้ว {pw.dmy_hm(entry['at'])}" + (f" โดย {entry['by']}" if entry["by"] else "")}

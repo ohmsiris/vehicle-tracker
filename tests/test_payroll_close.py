@@ -36,7 +36,14 @@ class Db:
 
     @staticmethod
     def _match(row, params):
-        return all(str(row.get(k)) == v.removeprefix("eq.") for k, v in params.items() if k in ("month", "form", "status"))
+        for k, v in params.items():
+            if k in ("month", "form", "status") and str(row.get(k)) != v.removeprefix("eq."):
+                return False
+            if k == "employee_id":
+                assert v.startswith("not.in.(") and v.endswith(")")
+                if str(row.get(k)) in v[len("not.in.("):-1].split(","):
+                    return False
+        return True
 
     def select(self, table, params=None):
         assert table == "pay_closings" and "bank" not in params["select"]
@@ -117,7 +124,7 @@ def test_the_months_own_blockers_come_first_then_the_people():
     assert [u["kind"] for u in st["undone"]] == ["schema", "period", "failed", "failed", "prev"] and st["need"] == "schema_v99.sql"
     assert [u["why"] for u in st["undone"]] == ["ต้องรันไฟล์ schema_v99.sql ใน Supabase ก่อน", "งวดยังไม่จบ (ถึง 25/11/2026)",
                                                 "โหลดไม่สำเร็จ: เงินกู้ — กดโหลดใหม่", "โหลดไม่สำเร็จ: สแกนนิ้ว — กดโหลดใหม่",
-                                                "งวด 10/2026 ยังไม่ได้ส่งออก (พนักงานขับรถ) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"]
+                                                "ยังไม่ได้ส่งออก (พนักงานขับรถ) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"]      # the page names the month
     assert st["ok"] is False and st["button"] == "ยังส่งออกไม่ได้ — เคลียร์ 5 รายการก่อน" and st["say"] == "ยังไม่ได้ส่งออก · ยังส่งออกไม่ได้ — เคลียร์ 5 รายการก่อน"
     # the month before exported for the OTHER form only: still a stand-in for this one
     other = [{"month": "2026-10", "status": "closed", "exports": {"fac": {"at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": "x"}}}]
@@ -133,9 +140,11 @@ def test_people_not_final_are_listed_red_first_and_a_held_branch_never():
     s["punches"] = []
     out = built(s)
     st = out["export"]["fac"]
-    assert [(u["kind"], u["id"], u["state"]) for u in st["undone"]] == [("person", "W1", "miss"), ("person", "W2", "miss")]
-    assert st["undone"][0]["who"] == "W1 ช่าง ก" and "ค่าแรง" in st["undone"][0]["why"] and st["people"] == 2          # K1 (แก่งคอย): in no list
-    assert st["button"] == "ยังส่งออกไม่ได้ — เคลียร์ 2 รายการก่อน" and out["export"]["drv"]["ok"] is True
+    # HQ's 10/2026 sheet has the drivers only: the workers' month before is not HQ's (review, 29 Nov 2026: HQ is per form)
+    assert st["undone"][0] == {"kind": "prev", "month": "2026-10", "why": "ยังไม่ได้ส่งออก (ช่าง+ออฟฟิศ+ฝ่ายผลิต) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"}
+    assert [(u["kind"], u["id"], u["state"]) for u in st["undone"][1:]] == [("person", "W1", "miss"), ("person", "W2", "miss")]
+    assert st["undone"][1]["who"] == "W1 ช่าง ก" and "ค่าแรง" in st["undone"][1]["why"] and st["people"] == 2          # K1 (แก่งคอย): in no list
+    assert st["button"] == "ยังส่งออกไม่ได้ — เคลียร์ 3 รายการก่อน" and out["export"]["drv"]["ok"] is True
     # the order: below 0, then not final, then a stand-in
     ppl = [{"id": i, "code": c, "name": "", "hold": False, "money": {"state": s_, "net": {"why": w}, "missing": ["x"], "items": {k: {"state": "na", "why": ""} for k in pm.ITEMS}}}
            for i, c, s_, w in (("a", "C3", "carry", ""), ("b", "C2", "miss", ""), ("c", "C9", "miss", pm.NEGATIVE), ("d", "C1", "ok", ""))]
@@ -159,7 +168,8 @@ def test_exported_then_unchanged_changed_or_undone():
     assert moved["ok"] and moved["changed"] and moved["say"] == "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก ดาวน์โหลดใหม่"
     assert moved["button"] == "ดาวน์โหลด Excel พนักงานขับรถ"                                   # all clear: enabled again
     undone = pw.export_status(MONTH, AFTER, "drv", rows, rec("0" * 16), 0, {"2026-10"}, ["เงินกู้"])
-    assert not undone["ok"] and undone["say"].endswith("มีการแก้หลังส่งออก ดาวน์โหลดใหม่ · ยังส่งออกไม่ได้ — เคลียร์ 1 รายการก่อน")
+    # something undone since: no "ดาวน์โหลดใหม่" while the button is off (review, 29 Nov 2026)
+    assert not undone["ok"] and undone["say"] == "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก · ยังส่งออกไม่ได้ — เคลียร์ 1 รายการก่อน"
     # a row from before the change (no exports) counts for both forms
     old = [{"month": MONTH, "status": "closed", "closed_at": NOW.isoformat(), "closed_by": "เจ้าของ", "fingerprint": "abc"}]
     assert set(pw.exported_forms(old)[MONTH]) == {"drv", "fac"} and pw.exported_forms(pw.ABSENT) == {} and pw.exported_forms(None) == {}
@@ -175,8 +185,10 @@ def test_the_export_records_the_lines_then_the_row_and_gives_the_final_file(db, 
     body, name, st = pe.export(MONTH, "drivers", fp, "เจ้าของ", AFTER, now=NOW)
     assert name == "เงินเดือน พนักงานขับรถ สระบุรี 11-2569.xlsx" and body[:2] == b"PK"                  # no "(ร่าง)": the final file
     assert done == [(MONTH, "หักเงินเดือน 2026-11 (บันทึกเมื่อส่งออก)")]
-    assert [w[:2] for w in db.writes] == [("delete", "pay_closing_lines"), ("insert", "pay_closing_lines"), ("insert", "pay_closings")]   # the row last
-    assert db.writes[0][2] == {"month": f"eq.{MONTH}", "form": "eq.drv"}                          # only this form's lines go
+    # the new lines first, then this form's lines of people no longer on it, the row last (review, 29 Nov 2026: a failure halfway
+    # never leaves the record before it short of lines)
+    assert [w[:2] for w in db.writes] == [("insert", "pay_closing_lines"), ("delete", "pay_closing_lines"), ("insert", "pay_closings")]
+    assert db.writes[1][2] == {"month": f"eq.{MONTH}", "form": "eq.drv", "employee_id": "not.in.(D1)"}      # only this form's, not the new
     head = db.heads[MONTH]
     assert head["status"] == "closed" and head["closed_by"] == "เจ้าของ" and head["fingerprint"] == fp
     assert head["answer"] == {"exports": {"drv": {"at": NOW.isoformat(), "by": "เจ้าของ", "fingerprint": fp, "people": 1}}}
@@ -225,7 +237,7 @@ def test_exporting_again_archives_the_record_before_it(db):
     assert st["changed"] and st["ok"] and st["say"] == "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก ดาวน์โหลดใหม่"
     db.writes.clear()
     pe.export(MONTH, "drivers", st["fingerprint"], "สมชาย", AFTER, now=LATER)
-    assert [w[:2] for w in db.writes] == [("insert", "pay_closing_archive"), ("delete", "pay_closing_lines"), ("insert", "pay_closing_lines"),
+    assert [w[:2] for w in db.writes] == [("insert", "pay_closing_archive"), ("insert", "pay_closing_lines"), ("delete", "pay_closing_lines"),
                                           ("insert", "pay_closings")]
     a = db.archive[0]
     assert (a["month"], a["closed_at"], a["closed_by"], a["fingerprint"], a["reopened_by"]) == (MONTH, NOW.isoformat(), "เจ้าของ", first, "สมชาย")
@@ -244,7 +256,7 @@ def test_a_second_form_keeps_the_first_ones_record(db):
     db.src["base"]["rates"] = db.src["base"]["rates"] + [rate("W1")]
     pe.export(MONTH, "drivers", status()["fingerprint"], "เจ้าของ", AFTER, now=NOW)
     fac = status(form="fac")
-    assert not fac["ok"] and [u["id"] for u in fac["undone"]] == ["W1"]          # W1 has no days: the workers' form waits ...
+    assert not fac["ok"] and [u.get("id") for u in fac["undone"]] == [None, "W1"]  # 10/2026 not HQ's for him, W1 has no days: it waits ...
     with pytest.raises(pw.PayrollConflict):
         pe.export(MONTH, "workers", fac["fingerprint"], "เจ้าของ", AFTER)
     assert set(db.heads[MONTH]["answer"]["exports"]) == {"drv"}                  # ... and the drivers' record is kept as it was
@@ -349,3 +361,133 @@ def test_a_missing_schema_says_which_file_to_run(monkeypatch):
     monkeypatch.setattr(supabase, "select", gone)
     with pytest.raises(pw.PayrollError, match="schema_v99.sql"):
         pc.header(MONTH)
+
+
+# --------------------------------------------------------------------------------------------- review fixes, 29 Nov 2026
+def test_a_balance_still_a_stand_in_keeps_the_form_waiting():
+    """รับสุทธิ final but สะสมยกมา a stand-in (HQ's latest sheet printed no balance for him): not ready -- exported, the stand-in would
+    be next month's final สะสมยกมา with no amber anywhere."""
+    s = ready_src()
+    s["pay_tail"] = [hq_tail("D1", 21000, "2026-09"), hq_tail("D1", None, "2026-10")]
+    out = built(s)
+    m = next(p for p in out["people"] if p["code"] == "D1")["money"]
+    assert m["state"] == "ok" and m["save_bf"]["state"] == m["save_cf"]["state"] == "carry"
+    st = out["export"]["drv"]
+    assert not st["ok"] and [(u["id"], u["state"]) for u in st["undone"]] == [("D1", "carry")]
+    assert st["undone"][0]["why"].startswith("สะสมยกมา (งวด 10/2026 ยังไม่มียอดสะสมของคนนี้") and st["undone"][0]["why"].count("งวด 10/2026") == 1
+    # a stand-in balance is never stored as a final one (closed_balance would read it as ok)
+    line = pm.closing_lines(MONTH, [p for p in out["people"] if p["code"] == "D1"])[0]
+    assert line["save_bf"] is None and line["save_cf"] is None and line["net"] is not None
+
+
+def test_a_balance_not_known_is_red_and_its_reason_said_once():
+    na = {k: {"state": "na", "why": ""} for k in pm.ITEMS}
+    bal = lambda st, why="": {"value": None if st == "miss" else 1.0, "state": st, "why": why}           # noqa: E731
+    base = {"state": "ok", "net": {"why": ""}, "missing": [], "items": na, "save_bf": bal("ok"), "save_cf": bal("ok"), "owe_bf": bal("ok"), "owe_cf": bal("ok")}
+    ppl = [{"id": "a", "code": "A", "name": "", "hold": False, "money": {**base, "save_bf": bal("miss", "ไม่รู้ยอด"), "save_cf": bal("miss", "ไม่รู้ยอด")}},
+           {"id": "b", "code": "B", "name": "", "hold": False, "money": {**base, "owe_cf": bal("carry", "มีงวดค้างจากเดือนก่อน")}},
+           {"id": "c", "code": "C", "name": "", "hold": False, "money": base},
+           {"id": "d", "code": "D", "name": "", "hold": True, "money": {**base, "save_cf": bal("miss", "x")}}]
+    got = pm.undone_people(ppl)
+    assert [(r["id"], r["state"], r["why"]) for r in got] == [("a", "miss", "สะสมยกมา (ไม่รู้ยอด)"), ("b", "carry", "ค้างยกไป (มีงวดค้างจากเดือนก่อน)")]
+
+
+def test_hq_is_per_form():
+    """HQ's drivers' sheet of the month in, its workers' not: the workers' form is IceBox's, gated as usual (review, 29 Nov 2026)."""
+    s = ready_src()
+    s["pay_prev"] = [prev("D1", {"savings": 500}, month=MONTH)]
+    s["employees"] += [emp("W1", "ช่าง ก")]
+    s["rules"] += [rule("W1")]
+    s["rates"] += [rate("W1")]
+    s["punches"] = []
+    out = built(s)
+    drv, fac = out["export"]["drv"], out["export"]["fac"]
+    assert (drv["hq"], drv["ok"]) == (True, True)
+    assert (fac["hq"], fac["ok"]) == (False, False) and [u.get("id") for u in fac["undone"]] == [None, "W1"] and fac["undone"][0]["kind"] == "prev"
+    # an HQ form: anyone of it HQ's sheet does not have, not final, is said (notes), never blocking -- the month is HQ's
+    s["employees"] += [emp("D2", "คนขับ ใหม่", position="พนักงานขับรถสาย")]
+    s["rules"] += [rule("D2", "DRV-E", commission_pct=2)]
+    s["rates"] += [rate("D2", 350)]
+    drv = built(s)["export"]["drv"]
+    assert (drv["hq"], drv["ok"], drv["undone"]) == (True, True, []) and [u["id"] for u in drv["notes"]] == ["D2"]
+    assert drv["say"].endswith(" · 1 คนไม่อยู่ในใบ HQ ตัวเลขยังไม่ครบ")
+    sheet = pe.sheet(built(s), "drv", {"hq": True, "notes": 1})
+    assert pe._status_line(sheet) == "สำเนาตามใบ HQ ของงวดนี้ · 1 คนไม่อยู่ในใบ HQ ตัวเลขยังไม่ครบ"
+    # per form, the month before: HQ's drivers' sheet of 10/2026 is not the workers' 10/2026
+    assert pw.hq_months({"pay_prev": [prev("D1")], "pay_tail": []}, built(s)["people"]) == {"drv": {"2026-10"}, "fac": set()}
+
+
+def test_downloading_again_unchanged_writes_nothing(db):
+    fp = status()["fingerprint"]
+    pe.export(MONTH, "drivers", fp, "เจ้าของ", AFTER, now=NOW)
+    db.writes.clear()
+    body, name, st = pe.export(MONTH, "drivers", fp, "สมชาย", AFTER, now=LATER)
+    assert db.writes == [] and db.archive == [] and body[:2] == b"PK" and "(ร่าง)" not in name
+    assert db.heads[MONTH]["answer"]["exports"]["drv"]["at"] == NOW.isoformat()                 # still the first hand-out's
+    assert st["say"] == "ส่งออกแล้ว 29/11/2026 16:30 โดย เจ้าของ" and status()["say"] == st["say"]
+
+
+def test_a_failed_write_never_leaves_the_record_before_short_of_lines(db, monkeypatch):
+    pe.export(MONTH, "drivers", status()["fingerprint"], "เจ้าของ", AFTER, now=NOW)
+    first = ([dict(r) for r in db.lines], dict(db.heads[MONTH]))
+    db.src["base"] = ready_src(money=1200)
+    insert = db.insert
+
+    def broken(table, rows, **kw):
+        if table == "pay_closing_lines":
+            raise supabase.SupabaseError("insert pay_closing_lines failed: HTTP 500")
+        return insert(table, rows, **kw)
+    monkeypatch.setattr(supabase, "insert", broken)
+    with pytest.raises(supabase.SupabaseError):
+        pe.export(MONTH, "drivers", status()["fingerprint"], "สมชาย", AFTER, now=LATER)
+    assert (db.lines, db.heads[MONTH]) == first and not [w for w in db.writes if w[0] == "delete" and w[2].get("employee_id") != "not.in.(D1)"]
+
+
+def test_the_two_forms_exported_together_keep_both_records(db, monkeypatch):
+    """Review, 29 Nov 2026: both downloads pressed together each read the month's row and wrote it back with its own form only."""
+    import threading
+    import time
+    s = ready_src()
+    s["employees"] += [emp("W1", "ช่าง ก")]
+    s["rules"] += [rule("W1")]
+    s["rates"] += [rate("W1")]
+    out = built(s)
+    for f in ("drv", "fac"):
+        out["export"][f] = {**out["export"][f], "ok": True, "undone": [], "n": 0}
+    select = db.select
+
+    def slow(table, params=None):
+        rows = select(table, params)
+        time.sleep(0.05)                                  # the other request reads the row meanwhile
+        return rows
+    monkeypatch.setattr(supabase, "select", slow)
+    errs = []
+
+    def run(f):
+        try:
+            pc.record(MONTH, f, out, "เจ้าของ", now=NOW)
+        except Exception as exc:                          # noqa: BLE001 -- said by the assert below
+            errs.append(exc)
+    ts = [threading.Thread(target=run, args=(f,)) for f in ("drv", "fac")]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert errs == [] and set(db.heads[MONTH]["answer"]["exports"]) == {"drv", "fac"} and set(db.heads[MONTH]["totals"]) == {"drv", "fac"}
+
+
+def test_the_export_holds_the_lock_from_its_check_to_the_record(db, monkeypatch):
+    import threading
+    seen = []
+
+    def apply(month, note=""):
+        t = threading.Thread(target=lambda: seen.append(pc.LOCK.acquire(blocking=False)))
+        t.start()
+        t.join()
+        return {"recorded": 0}
+    monkeypatch.setattr(loans, "has_v23", lambda: True)
+    monkeypatch.setattr(loans, "apply_month", apply)
+    pe.export(MONTH, "drivers", status()["fingerprint"], "เจ้าของ", AFTER, now=NOW)
+    assert seen == [False]                                # another export waits
+    assert pc.LOCK.acquire(blocking=False)                # ... and the lock is free again after
+    pc.LOCK.release()

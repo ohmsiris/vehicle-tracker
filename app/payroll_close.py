@@ -12,7 +12,14 @@ record(): called by the export only once payroll.export_status says the form is 
 Per month AND form: one pay_closings row a month (status closed = some form of it was exported), its answer.exports = {form: {at, by,
 fingerprint, people}}; the lines of the form's people in pay_closing_lines (one a person: a person is on one form). Exporting a form again
 replaces its record -- the record before it is copied, whole (its entry and its lines), to pay_closing_archive first (HQ may already
-have printed slips from it). The lines are written first and the row LAST: a line whose form is not in the row's exports is never read.
+have printed slips from it). Downloading again with the figures unchanged writes nothing: the record stays the first hand-out's (review,
+29 Nov 2026: five downloads made five archive rows and moved the time shown). The lines are written first and the row LAST: a line
+whose form is not in the row's exports is never read; the new lines are upserted before the form's lines no longer in it are deleted,
+so a write that fails halfway never leaves the record before it short of lines (review, 29 Nov 2026).
+
+LOCK: one export at a time (review, 29 Nov 2026: the two forms' downloads pressed together each read the month's row, then each wrote
+it back with its own form only -- one record lost). The app is one uvicorn process (Dockerfile), so a process lock is enough; the
+export (app/payroll_export.py) holds it from its readiness check to the record, record() takes it again (re-entrant).
 
 Tables: pay_closings + pay_closing_lines + pay_closing_archive (schema_v99.sql, RLS, backed up -- no schema change). This module and
 payroll_rules are the only writers of pay data; app/payroll.py only reads. Nothing stored carries an account number: the pay page never
@@ -21,6 +28,7 @@ reads one.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -29,6 +37,7 @@ from app import payroll_money as pm
 
 CHUNK = 200                                       # lines written per request
 NEED = f"ยังส่งออกไม่ได้ — ต้องรันไฟล์ {pw.NEEDS_CLOSE} ใน Supabase ก่อน"
+LOCK = threading.RLock()                          # one export at a time (see above)
 
 
 def _missing_table(exc: Exception) -> bool:
@@ -63,17 +72,24 @@ def exports_of(row: Optional[dict]) -> dict:
 def record(month: str, form: str, out: dict, by: str, now: Optional[datetime] = None) -> dict:
     """Record that this form of the month was exported with the figures of `out` (payroll.build's answer; the caller checked that
     export_status is ready and is what the owner saw). -> the entry kept {at, by, fingerprint, people}. The form's record before it,
-    if any, goes to pay_closing_archive first."""
+    if any, goes to pay_closing_archive first; the very same figures recorded already: that record, nothing written."""
+    with LOCK:
+        return _record(month, form, out, by, now)
+
+
+def _record(month: str, form: str, out: dict, by: str, now: Optional[datetime]) -> dict:
     from app import supabase
     st = out["export"][form]
     if not st["ok"] or st["hq"]:
         raise pw.PayrollError(st.get("button") or "ยังส่งออกไม่ได้")
     now = now or datetime.now(timezone.utc)
-    had = header(month)
+    had = header(month)                                       # read under the lock: the other form's record is kept as it is now
     exports = exports_of(had)
+    old = exports.get(form)
+    if old and old.get("fingerprint") == st["fingerprint"]:
+        return dict(old)                                      # downloaded again, unchanged: the record of the first hand-out
     people = [p for p in out["people"] if p.get("money") and p["money"]["form"] == form]       # the held ones too: information only
     lines = [_plain(r) for r in pm.closing_lines(month, people)]
-    old = exports.get(form)
     if old:
         # the figures exported before, whole, before anything changes: HQ may already have printed slips from them
         before = supabase.select_all("pay_closing_lines", {"select": pw.SELECTS["pay_closing_archive_lines"], "month": f"eq.{month}",
@@ -83,10 +99,15 @@ def record(month: str, form: str, out: dict, by: str, now: Optional[datetime] = 
             "reopen_note": f"ส่งออกใหม่ ({pm.FORMS[form]})", "fingerprint": old.get("fingerprint"),
             "totals": {form: ((had or {}).get("totals") or {}).get(form)}, "open_items": {form: []},
             "answer": {"form": form, "export": old}, "lines": before or []})])
-    supabase.delete("pay_closing_lines", {"month": f"eq.{month}", "form": f"eq.{form}"})         # this form's lines before go
     for i in range(0, len(lines), CHUNK):
         # upsert: someone whose form changed since the other form was exported moves to this one (a person is on one form)
         supabase.insert("pay_closing_lines", lines[i:i + CHUNK], on_conflict="month,employee_id")
+    # then this form's lines of people no longer on it go (after the new ones are in: a failure halfway leaves no gap)
+    keep = sorted({str(r["employee_id"]) for r in lines})
+    gone = {"month": f"eq.{month}", "form": f"eq.{form}"}
+    if keep:
+        gone["employee_id"] = f"not.in.({','.join(keep)})"
+    supabase.delete("pay_closing_lines", gone)
     entry = {"at": now.isoformat(), "by": by, "fingerprint": st["fingerprint"], "people": st["people"]}
     totals = {**(((had or {}).get("totals") or {}) if exports else {}), form: out["forms"][form]["totals"]}
     exports = {**exports, form: entry}

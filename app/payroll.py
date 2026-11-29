@@ -2935,6 +2935,7 @@ def build(src: dict, month: str, today: date) -> dict:
         gone = sum(1 for p in rows if p["branch"] == b and p["cells"]["refund"]["state"] != "na" and not p["hold"])
         if gone:
             sources["refund"] = sources.get("refund", TITLES_SOURCE["refund"]) + f" · รวมคนที่ลาออกของ{b} {gone} คน (เงินที่ต้องคืน ไม่ได้พักไว้)"
+    hq = hq_months(src, rows)                                  # per form: HQ's months of it (its สะสมยกไป is final)
     return {"ready": True, **frame(month, today), "hq_done": ctx["hq_done"], "hold_branches": list(HOLD_BRANCHES),
             "summary": {"people": len(worked), **n, "hq_paid": hq_paid, "worked": len(worked), "left_before": len(rows) - len(paid), "hold": len(paid) - len(worked)},
             "rules": build_rules(rows, ctx),
@@ -2944,13 +2945,27 @@ def build(src: dict, month: str, today: date) -> dict:
             "decisions": build_decisions(rows, ctx), "failed": list(src.get("failed") or []),
             # the money: HQ's two forms with their columns and totals, and per form whether it may be exported (export_status)
             "money_columns": pm.columns(), "forms": pm.forms(rows),
-            "export": {f: export_status(month, today, f, rows, closings, ctx["hq_done"], hq_months(src), list(src.get("failed") or []))
+            "export": {f: export_status(month, today, f, rows, closings, ctx["hq_done"], hq[f], list(src.get("failed") or []))
                        for f in pm.FORMS}}
 
 
-def hq_months(src: dict) -> set:
-    """The pay months HQ worked out itself (a row of its sheets is in)."""
-    return {str(r.get("month")) for r in (src.get("pay_tail") or []) + (src.get("pay_prev") or []) if r.get("month")}
+def hq_months(src: dict, rows: list[dict]) -> dict:
+    """{form: the pay months HQ worked out itself for that form} -- a row of its sheets is in for someone on that form (review, 29 Nov
+    2026: HQ's drivers' sheet in and its workers' sheet not is NOT a workers' month of HQ's). A row is put on a form by the person it
+    is of, as the page has him now (his id, else his code); a row of nobody on the page today is on no form."""
+    form_by: dict = {}
+    for p in rows:
+        f = (p.get("money") or {}).get("form")
+        if f:
+            form_by[str(p["id"])] = f
+            if p.get("code"):
+                form_by.setdefault((p.get("code") or "").upper(), f)
+    out: dict = {f: set() for f in ("drv", "fac")}
+    for r in (src.get("pay_tail") or []) + (src.get("pay_prev") or []):
+        f = form_by.get(str(r.get("employee_id") or "")) or form_by.get((r.get("code") or "").upper())
+        if r.get("month") and f in out:
+            out[f].add(str(r["month"]))
+    return out
 
 
 TH = timezone(timedelta(hours=7))
@@ -2991,17 +3006,25 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
     undone, in the order to clear them: the month's own blockers -- the period has not ended, a source could not be read, the month
     before is neither exported (this form) nor HQ's (its สะสมยกไป is this month's สะสมยกมา: a stand-in until then) -- then every person
     of the form counted (แก่งคอย, set aside, is in no list, no total and no export) whose figures are not final: รับสุทธิติดลบ, not
-    final, a stand-in. Ready = nothing undone. A month HQ worked out itself: its figures are HQ's, the download is a copy of HQ's month
-    and records nothing (hq True, ok True). exported = the latest recorded export of this form (when, by whom, its fingerprint);
-    changed = the figures are not the ones exported any more."""
+    final, a stand-in (a person is final only once his สะสม / ค้าง ยกมา and ยกไป are too: next month starts from them). Ready = nothing
+    undone. A form of a month HQ worked out itself (HQ's sheet of THIS form is in: someone of it is paid as HQ's sheet says -- review,
+    29 Nov 2026: HQ's drivers' sheet in is not the workers' month too): its figures are HQ's, the download is a copy of HQ's month and
+    records nothing (hq True, ok True); anyone of it HQ's sheet does not have and whose figures are not final is in notes (the copy
+    says so; nothing to clear: the month is HQ's). hq = the months HQ worked out for this form. exported = the latest recorded export
+    of this form (when, by whom, its fingerprint); changed = the figures are not the ones exported any more."""
     from app import payroll_money as pm
     label = pm.FORMS[form]
-    mine = [p for p in rows if p.get("money") and p["money"]["form"] == form and not p.get("hold")]
+    every = [p for p in rows if p.get("money") and p["money"]["form"] == form]
+    mine = [p for p in every if not p.get("hold")]
     fp = pm.fingerprint(mine)
     base = {"form": form, "label": label, "fingerprint": fp, "people": len(mine)}
-    if hq_done:
-        return {**base, "hq": True, "ok": True, "undone": [], "n": 0, "exported": None, "changed": False,
-                "button": f"ดาวน์โหลด Excel {label}", "say": f"งวด {my(month)} HQ คิดเงินเดือนแล้ว — ไฟล์เป็นสำเนาตามใบ HQ (ไม่บันทึกการส่งออก)"}
+    if hq_done and (not every or any(p["money"].get("source") == "hq" for p in every)):
+        notes = pm.undone_people([p for p in mine if p["money"].get("source") != "hq"])
+        say = f"งวด {my(month)} HQ คิดเงินเดือนแล้ว — ไฟล์เป็นสำเนาตามใบ HQ (ไม่บันทึกการส่งออก)"
+        if notes:
+            say += f" · {len(notes):,} คนไม่อยู่ในใบ HQ ตัวเลขยังไม่ครบ"
+        return {**base, "hq": True, "ok": True, "undone": [], "notes": notes, "n": 0, "exported": None, "changed": False,
+                "button": f"ดาวน์โหลด Excel {label}", "say": say}
     undone: list[dict] = []
     need = None
     if closings == ABSENT:
@@ -3015,8 +3038,8 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
     exports = exported_forms(closings)
     before = add_month(month, -1)
     if before not in hq and form not in (exports.get(before) or {}):
-        undone.append({"kind": "prev", "month": before,
-                       "why": f"งวด {my(before)} ยังไม่ได้ส่งออก ({label}) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"})
+        undone.append({"kind": "prev", "month": before,                 # the page links "งวด MM/YYYY" itself, then this
+                       "why": f"ยังไม่ได้ส่งออก ({label}) — สะสมยกมาของงวดนี้ยังเป็นค่าแทน"})
     undone += pm.undone_people(mine)
     had = (exports.get(month) or {}).get(form)
     exported = None
@@ -3027,12 +3050,15 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
     n = len(undone)
     if exported:
         say = f"ส่งออกแล้ว {exported['at_th']}".strip()
-        say += " — มีการแก้หลังส่งออก ดาวน์โหลดใหม่" if changed else (f" โดย {exported['by']}" if exported["by"] else "")
+        if changed:                                   # "ดาวน์โหลดใหม่" only when the button is on (review, 29 Nov 2026)
+            say += " — มีการแก้หลังส่งออก" + (" ดาวน์โหลดใหม่" if ok else "")
+        elif exported["by"]:
+            say += f" โดย {exported['by']}"
     else:
         say = "ยังไม่ได้ส่งออก"
     if not ok:
         say += f" · ยังส่งออกไม่ได้ — เคลียร์ {n:,} รายการก่อน"
-    out = {**base, "hq": False, "ok": ok, "undone": undone, "n": n, "exported": exported, "changed": changed,
+    out = {**base, "hq": False, "ok": ok, "undone": undone, "notes": [], "n": n, "exported": exported, "changed": changed,
            "button": f"ดาวน์โหลด Excel {label}" if ok else f"ยังส่งออกไม่ได้ — เคลียร์ {n:,} รายการก่อน", "say": say}
     if need:
         out["need"] = need

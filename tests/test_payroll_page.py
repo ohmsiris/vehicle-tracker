@@ -306,7 +306,7 @@ def test_who_is_on_which_form(tmp_path):
 
 def test_the_totals_row_and_the_export_status(tmp_path):
     t = {"sums": {"net": 551361.0, "income": 721877.0, "savings": 11500.0}, "partial": {"net": 9, "income": 9}}
-    undone = [{"kind": "period", "why": "งวดยังไม่จบ (ถึง 25/11/2026)"}, {"kind": "prev", "month": "2026-10", "why": "งวด 10/2026 ยังไม่ได้ส่งออก"}]
+    undone = [{"kind": "period", "why": "งวดยังไม่จบ (ถึง 25/11/2026)"}, {"kind": "prev", "month": "2026-10", "why": "ยังไม่ได้ส่งออก"}]
     undone += [{"kind": "person", "id": f"id{i}", "code": f"SB-FR{i:03d}", "who": f"SB-FR{i:03d} ชื่อ", "state": "miss" if i < 8 else "carry", "why": "x"}
                for i in range(12)]
     st = {"form": "fac", "label": "ช่าง+ออฟฟิศ+ฝ่ายผลิต", "ok": False, "hq": False, "undone": undone, "n": 14,
@@ -314,7 +314,8 @@ def test_the_totals_row_and_the_export_status(tmp_path):
     ready = {"label": "พนักงานขับรถ", "ok": True, "hq": False, "undone": [], "button": "ดาวน์โหลด Excel พนักงานขับรถ", "say": "ยังไม่ได้ส่งออก", "exported": None}
     done = {**ready, "exported": {"at_th": "29/11/2026 16:30", "by": "เจ้าของ"}, "say": "ส่งออกแล้ว 29/11/2026 16:30 โดย เจ้าของ"}
     moved = {**done, "changed": True, "say": "ส่งออกแล้ว 29/11/2026 16:30 — มีการแก้หลังส่งออก ดาวน์โหลดใหม่"}
-    hq = {"label": "พนักงานขับรถ", "ok": True, "hq": True, "undone": [], "button": "ดาวน์โหลด Excel พนักงานขับรถ", "say": "งวด 10/2026 HQ คิดเงินเดือนแล้ว"}
+    hq = {"label": "พนักงานขับรถ", "ok": True, "hq": True, "undone": [], "button": "ดาวน์โหลด Excel พนักงานขับรถ", "say": "งวด 10/2026 HQ คิดเงินเดือนแล้ว",
+          "notes": [{"kind": "person", "id": "x1", "code": "SB-FR110", "who": "SB-FR110 ชื่อ", "state": "miss", "why": "ค่าแรง"}]}
     got = run("""({ net: pwTotalsText(DATA.t, "net"), sav: pwTotalsText(DATA.t, "savings"), none: pwTotalsText(DATA.t, "paid_by"),
                     wait: pwExportView(DATA.st), five: pwExportView(DATA.st, 5), ready: pwExportView(DATA.ready), done: pwExportView(DATA.done),
                     moved: pwExportView(DATA.moved), hq: pwExportView(DATA.hq), empty: pwExportView(null),
@@ -333,7 +334,10 @@ def test_the_totals_row_and_the_export_status(tmp_path):
     assert (got["ready"]["enabled"], got["ready"]["tone"], got["ready"]["button"]) == (True, "info", "ดาวน์โหลด Excel พนักงานขับรถ")
     assert (got["done"]["enabled"], got["done"]["tone"], got["done"]["say"]) == (True, "ok", "ส่งออกแล้ว 29/11/2026 16:30 โดย เจ้าของ")
     assert (got["moved"]["enabled"], got["moved"]["tone"]) == (True, "carry") and got["moved"]["say"].endswith("ดาวน์โหลดใหม่")
-    assert (got["hq"]["enabled"], got["hq"]["tone"]) == (True, "info")
+    assert (got["hq"]["enabled"], got["hq"]["tone"]) == (True, "info") and [r["id"] for r in got["hq"]["notes"]] == ["x1"]     # said, never blocking
+    assert got["ready"]["notes"] == [] and got["wait"]["notes"] == []
+    # what the heading's mark says to a screen reader (review, 29 Nov 2026: "ใช้ค่าแทน" for changed since)
+    assert [got[k]["mark"] for k in ("wait", "ready", "done", "moved", "hq")] == ["ยังส่งออกไม่ได้", "พร้อมส่งออก", "ส่งออกแล้ว", "มีการแก้หลังส่งออก", "สำเนาตามใบ HQ"]
     assert got["empty"]["enabled"] is False and got["lying"]["enabled"] is False          # never enabled with something undone
 
 
@@ -357,11 +361,12 @@ def test_the_download_name_and_the_reload_on_return(tmp_path):
     got = run("""({ names: [pwFileName(DATA.cd, "f.xlsx"), pwFileName('attachment; filename="a b.xlsx"', "f"), pwFileName(DATA.up, "f"),
                             pwFileName(DATA.broken, "f"), pwFileName(null, "f.xlsx")],
                     reload: [pwShouldReload({ onPage: true, hiddenMs: 25000 }), pwShouldReload({ onPage: true, hiddenMs: 5000 }), pwShouldReload({ onPage: false, hiddenMs: 9e9 }),
-                             pwShouldReload({ onPage: true, hiddenMs: 9e9, busy: true }), pwShouldReload({ onPage: true, hiddenMs: 9e9, editing: true }), pwShouldReload(null)] })""",
+                             pwShouldReload({ onPage: true, hiddenMs: 9e9, busy: true }), pwShouldReload({ onPage: true, hiddenMs: 9e9, editing: true }), pwShouldReload(null),
+                             pwShouldReload({ onPage: true, hiddenMs: 9e9, exporting: true })] })""",
               {"cd": cd, "up": "attachment; filename*=UTF-8''..%2F..%2Fx.xlsx", "broken": "attachment; filename*=UTF-8''%E0%A4%A"}, tmp_path)
     assert got["names"] == ["เงินเดือน 11-2569.xlsx", "a b.xlsx", "....x.xlsx", "f", "f.xlsx"]
     # every return reads again, a quick one too (review, 29 Nov 2026: a 20-second wait let "why again?" happen once more)
-    assert got["reload"] == [True, True, False, False, False, False]
+    assert got["reload"] == [True, True, False, False, False, False, False]          # never mid-download (review, 29 Nov 2026)
 
 
 def test_the_scroll_survives_the_reload_and_the_same_answer_is_not_drawn_again(tmp_path):
@@ -431,13 +436,16 @@ def test_the_servers_money_never_shows_a_figure_that_is_not_final(tmp_path):
 def test_the_downloads_are_the_owners_wired_and_nothing_is_closed():
     js = (STATIC / "payroll.js").read_text(encoding="utf-8")
     for needle in ('fetch("/api/payroll/export", { method: "POST"', 'body: JSON.stringify({ month, form: PW_EXPORT_FORM[form], fingerprint: st.fingerprint || "" })',
-                   '"X-App-Token": state.token', 'PW_EXPORT_FORM = { drv: "drivers", fac: "workers" }', "err.status === 409",
+                   '"X-App-Token": state.token', 'PW_EXPORT_FORM = { drv: "drivers", fac: "workers" }', "failed.status !== 409",
                    'document.addEventListener("visibilitychange", pwOnVisible)', "onclick: () => pwJumpTo(r.id)", "pwExportCard(d),"):
         assert needle in js, needle
     # the owner only: the download buttons sit behind pwCanEdit(), and a button never works while something is undone
     card = js[js.index("function pwExportCard("):js.index("function pwJumpTo(")]
-    assert "const owner = pwCanEdit();" in card and 'owner ? el("button"' in card and "disabled: !v.enabled" in card
-    assert "onclick: v.enabled ?" in card
+    assert "const owner = pwCanEdit();" in card and 'owner ? el("button"' in card and "const on = v.enabled && !pw_.exporting;" in card
+    assert "disabled: !on" in card and "onclick: v.enabled ?" in card and 'role: "status"' not in card
+    # one download at a time: a second press is ignored, and the buttons come back however the read after it ends
+    dl = js[js.index("async function pwDownload("):js.index("function pwExportButtons(")]
+    assert "|| pw_.exporting) return;" in dl and "pw_.exporting = form;" in dl and "pw_.exporting = null;" in dl and dl.rstrip().count("pwExportButtons(null);") == 2
     # no close, no reopen, nothing locked: none of it is left on the page
     for gone in ("/api/payroll/close", "/api/payroll/reopen", "pwCloseDialog", "pwReopenDialog", "pwClosed", "can_close", "close_check", "d.closing"):
         assert gone not in js, gone
@@ -463,3 +471,19 @@ def test_no_close_wording_in_what_the_server_says():
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs and ("ปิดงวด" in n.value or "เปิดงวด" in n.value):
                 bad.append((name, n.lineno, n.value[:60]))
     assert bad == []
+
+
+def test_the_export_buttons_are_all_off_while_one_runs_and_back_after(tmp_path):
+    """Review, 29 Nov 2026: the other form's button stayed on during a download (two exports at once), and a failed read after a good
+    download left the pressed one on "กำลังเตรียมไฟล์…"."""
+    got = run("""(() => {
+      const mk = (f, ok, text) => ({ dataset: { pwExp: f, ok: ok ? "1" : "0", text }, disabled: !ok, textContent: text, isConnected: true });
+      const bs = [mk("drv", true, "ดาวน์โหลด Excel พนักงานขับรถ"), mk("fac", false, "ยังส่งออกไม่ได้ — เคลียร์ 9 รายการก่อน")];
+      globalThis.document = { querySelectorAll: (q) => (q === "button[data-pw-exp]" ? bs : []) };
+      pwExportButtons("drv", bs[0]);
+      const during = bs.map((b) => [b.disabled, b.textContent]);
+      pwExportButtons(null);
+      return { during, after: bs.map((b) => [b.disabled, b.textContent]) };
+    })()""", {}, tmp_path)
+    assert got["during"] == [[True, "กำลังเตรียมไฟล์…"], [True, "ยังส่งออกไม่ได้ — เคลียร์ 9 รายการก่อน"]]
+    assert got["after"] == [[False, "ดาวน์โหลด Excel พนักงานขับรถ"], [True, "ยังส่งออกไม่ได้ — เคลียร์ 9 รายการก่อน"]]
