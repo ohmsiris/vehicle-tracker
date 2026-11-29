@@ -214,7 +214,9 @@ function openPayroll(sub) {
     pw_.people.add(want.emp);
     Object.assign(pw_, { focus: want.emp, filter: "all", branch: "", group: "", status: "", kind: "", q: "" });
   }
-  return pwLoad(want.month, false);
+  // always read again on opening (owner, 29 Nov 2026: "why again?" -- a fix made on another page, e.g. ถูกแล้ว on the drop-box check
+  // page, stayed yellow here for up to a minute while the server's 60-second copy lasted)
+  return pwLoad(want.month, true);
 }
 
 async function pwLoad(month, fresh) {
