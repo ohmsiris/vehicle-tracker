@@ -232,7 +232,7 @@ page_kind:
 lines: ONLY for expense, fuel, advance and fuel_table pages (empty for the others), every line top to bottom.
 - date: dates are Buddhist Era, often short ("26/9", "1-10-69", "3/10/69"): 69 = 2569 BE = 2026; a day/month without a year takes the
   year of the page header. Return YYYY-MM-DD Gregorian. A line with no date has the date of the line above. Fuel table lines: null.
-- amount: the baht amount as a number. A stray mark like ",1000" is 1000. null if unreadable.
+- amount: the baht amount as a number. A stray mark like ",1000" is 1000. null if unreadable. A handwritten 7 may look like "ฯ" (700, not 400).
 - plate / truck_number: on fuel, tyre and repair lines, as written ("84-4607 (31)" -> plate "84-4607", truck_number "31"); else null.
 - account: the best account from this chart (code - name - what such lines say):
 {chart}
@@ -260,7 +260,8 @@ advance_rows: ONLY on page_kind advance (a mid-month advance list, รายก�
   on the list, top to bottom -- also a person printed with no amount: code = the Scan No. column (SB-FR001 ...), name = รายชื่อ, amount =
   จำนวนเงิน, and the deduction columns when the list has them: common = ส่วนกลาง (often handwritten in red), fault = ความผิด, other =
   อุปกรณ์ / อื่นๆ. Every number as WRITTEN ("350", "1,000"); "" for a blank cell, a dash, or a column the list does not have. Not a
-  typed total row. unsure = true when the code or any of these numbers could not be read with confidence. The page's lines stay
+  typed total row. unsure = true when the code or any of these numbers could not be read with confidence, or has a digit that could be
+  either 4 or 7 (a 7 may look like "ฯ"). The page's lines stay
   exactly as above (one 1500 line per person with an amount). Every other page: [].
 bill: filled ONLY for page_kind bill (on other pages: every text "", total null, account 7900): party = who issued it; doc_no;
   date (YYYY-MM-DD); period_month = YYYY-MM of the month the bill is FOR when stated (ประจำเดือน / รอบการใช้), else "";

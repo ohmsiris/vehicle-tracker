@@ -662,3 +662,5 @@ def test_the_reader_is_told_a_7_written_like_the_thai_sign_is_a_7_and_a_4_or_7_i
     p = inbox_ai.PROMPT
     assert 'A handwritten 7 may look like "ฯ": read it as 7' in p
     assert "unsure = true whenever a days, OT or trip figure has" in p and "a digit that could be either 4 or 7" in p
+    # the same hand writes the advance amounts on that page (review, 30 Nov 2026)
+    assert '(700, not 400)' in p and 'either 4 or 7 (a 7 may look like "ฯ")' in p

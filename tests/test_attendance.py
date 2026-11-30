@@ -627,3 +627,32 @@ def test_a_production_workers_two_shifts_are_unchanged():
     punches = [dt("2026-09-01", "22:54"), dt("2026-09-02", "14:50"), dt("2026-09-02", "22:58"), dt("2026-09-03", "08:01")]
     days = month({E1: punches}, emps={E1: own})["people"][0]
     assert [d["flag"] for d in days["days"]] == ["ok", "ok"] and days["counts"]["open"] == 0 and days["counts"]["twice"] == 0
+
+
+def test_a_drivers_break_rescan_is_one_day_never_a_question_and_his_approve_takes_the_double_mark_away():
+    """Review, 30 Nov 2026: a driver or เด็กรถ who scans out for a break and back in has two complete pairs on a normal day -- one day,
+    never two (owner, 28 Nov 2026), so not "twice" and never a question holding the export. Only a day of at least one and a half of
+    his shifts (PD051's 03:46 - 15:16 / 18:19 - 04:05, 1,276 minutes) waits. His อนุมัติ there (one day) takes the ควบกะ mark away."""
+    from app import payroll
+    drv = emp(E1, "SB-PD099", position="พนักงานขับรถหน้าโรง")
+    days_ = [date(2026, 11, 3) + timedelta(days=i) for i in range(5)]
+    stamps = [dt(d.isoformat(), t) for d in days_ for t in ("04:30", "11:00", "12:00", "17:00")]
+    got = at.build_month("2026-11", {E1: drv}, {E1: stamps}, [])["people"][0]
+    assert [d["flag"] for d in got["days"]] == ["ok"] * 5 and got["counts"]["open"] == 0 and got["counts"]["twice"] == 0
+    assert not any(d["double"] for d in got["days"])
+    att = payroll.count_attendance(got, date(2026, 10, 26), date(2026, 11, 25))
+    assert att["open"] == [] and att["total"] == 5
+    helper = emp(E1, "SB-FR099", position="เด็กรถ")                        # a เด็กรถ's long day with a break: 15:30 of work, still one day
+    stamps = [dt("2026-11-10", t) for t in ("04:45", "10:00", "10:45", "21:00")]
+    one = at.build_month("2026-11", {E1: helper}, {E1: stamps}, [])["people"][0]
+    assert one["days"][0]["flag"] == "ok" and one["counts"]["open"] == 0
+    # PD051-shaped: the mark follows the decision
+    pd = emp(E1, "SB-PD051", position="พนักงานขับรถหน้าโรง")
+    stamps = [dt("2026-11-05", "03:50"), dt("2026-11-05", "16:02"), dt("2026-11-06", "03:46"), dt("2026-11-06", "15:16"), dt("2026-11-06", "18:19"),
+              dt("2026-11-07", "04:05")]
+    for decision, double in ((None, True), ("double", True), ("approve", False), ("half", False)):
+        r = [{"employee_id": E1, "work_date": "2026-11-06", "decision": decision}] if decision else []
+        d6 = next(d for d in at.build_month("2026-11", {E1: pd}, {E1: stamps}, r)["people"][0]["days"] if d["date"] == "2026-11-06")
+        assert d6["flag"] == "twice" and d6["double"] is double, decision
+    out = at.build_month("2026-11", {E1: pd}, {E1: stamps}, [])
+    assert out["totals"]["twice"] == 1 and out["totals"]["open"] == 1

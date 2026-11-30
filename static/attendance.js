@@ -29,6 +29,19 @@ const atHM = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 const atKey = (eid, date) => `${eid}|${date}`;
 // the flags the owner decides; "twice": a driver's / เด็กรถ's two shifts on one day (owner, 30 Nov 2026, SB-PD051 06/11)
 const atIsFlag = (d) => d.flag === "single" || d.flag === "short" || d.flag === "twice";
+// the ควบกะ mark: a driver's two shifts keep it while undecided or decided ควบกะ -- his อนุมัติ (one day) takes it away (review, 30 Nov 2026)
+const atDouble = (d) => (d.flag === "twice" ? !d.review || d.review.decision === "double" : !!d.double);
+// the days "อนุมัติที่ค้างทั้งหมด" approves: never a driver's two shifts -- one day there can lose the next day's wage (SB-PD051 06/11)
+const atBulkOpen = (p) => p.days.filter((d) => atIsFlag(d) && !d.review && d.flag !== "twice");
+// what to press on a driver's two shifts: the next day's own scans tell a mixed-in start from a ควบกะ (owner, 30 Nov 2026, SB-PD051:
+// his 04:05 was 07/11's start and 07/11 had no scans -- "either way it should be 28")
+function atTwiceHint(p, d) {
+  const t = Date.UTC(+d.date.slice(0, 4), +d.date.slice(5, 7) - 1, +d.date.slice(8, 10)) + 86400000, next = new Date(t).toISOString().slice(0, 10);
+  const nd = (p.days || []).find((x) => x.date === next), dm = `${next.slice(8, 10)}/${next.slice(5, 7)}`;
+  return nd && nd.shifts && nd.shifts.length
+    ? `สแกนได้ 2 กะในวันเดียว — วันถัดไป (${dm}) มีสแกนของตัวเองแล้ว: ถ้าไม่ได้ทำควบกะจริง กด อนุมัติ = นับ 1 วัน · ทำควบกะจริง กด ควบกะ (2 วัน)`
+    : `สแกนได้ 2 กะในวันเดียว — วันถัดไป (${dm}) ไม่มีสแกนของตัวเอง: สแกนหลังคือกะของวันนั้น หรือทำควบกะ กด ควบกะ (2 วัน) · กด อนุมัติ = นับ 1 วัน วันถัดไปจะหาย`;
+}
 
 // ------------------------------------------------------------------ วันเด็กรถ (owner, 29 Nov 2026): pure helpers (Node tests)
 // p.truck (app/attendance_truck.py block) is on everyone with a second rate (390 / 344): his เด็กรถ days (days). For someone who rides
@@ -153,13 +166,13 @@ function atFillFilters() {
 
 // the counts shown at the top and on every card follow the decisions made in this page, without asking the server again
 function atTally() {
-  const t = { people: at.data.people.length, days: 0, single: 0, short: 0, open: 0, decided: 0, suggested: 0, ot_minutes: 0, truck_open: 0, truck_people: 0 };
+  const t = { people: at.data.people.length, days: 0, single: 0, short: 0, twice: 0, open: 0, decided: 0, suggested: 0, ot_minutes: 0, truck_open: 0, truck_people: 0 };
   for (const p of at.data.people) {
     const flagged = p.days.filter(atIsFlag);
-    Object.assign(p.counts, { days: p.days.length, single: p.days.filter((d) => d.flag === "single").length, short: p.days.filter((d) => d.flag === "short").length, minor: p.days.filter((d) => d.minor).length, double: p.days.filter((d) => d.double).length,
+    Object.assign(p.counts, { days: p.days.length, single: p.days.filter((d) => d.flag === "single").length, short: p.days.filter((d) => d.flag === "short").length, twice: p.days.filter((d) => d.flag === "twice").length, minor: p.days.filter((d) => d.minor).length, double: p.days.filter(atDouble).length,
       open: flagged.filter((d) => !d.review).length, decided: flagged.filter((d) => d.review).length, minutes: p.days.reduce((s, d) => s + d.minutes, 0), ot_minutes: p.days.reduce((s, d) => s + d.ot_minutes, 0) });
     p.deduct = p.days.reduce((s, d) => s + (d.review ? d.review.deduct_amount : 0), 0);
-    t.days += p.counts.days; t.single += p.counts.single; t.short += p.counts.short; t.open += p.counts.open; t.decided += p.counts.decided;
+    t.days += p.counts.days; t.single += p.counts.single; t.short += p.counts.short; t.twice += p.counts.twice; t.open += p.counts.open; t.decided += p.counts.decided;
     t.ot_minutes += p.counts.ot_minutes;
     t.suggested += p.days.filter((d) => d.suggest && !d.review).length;
     if (p.truck) { t.truck_people += 1; t.truck_open += atTruckOpen(p); }
@@ -181,7 +194,7 @@ function atVisiblePeople() {
       if (at.keep.has(p.employee_id) && (!kind || kind === "truck")) return true;     // just switched: stays in view to see it, or undo it
       if (kind === "truck") return !!p.truck && (show !== "open" || atTruckOpen(p) > 0);
       if (!kind && atTruckOpen(p) > 0) return true;                    // an automatic เด็กรถ day not checked yet: ต้องตัดสิน like a flagged day
-      if (kind === "double") return p.days.some((d) => d.double) && (show !== "open" || p.days.some((d) => atIsFlag(d) && !d.review));
+      if (kind === "double") return p.days.some(atDouble) && (show !== "open" || p.days.some((d) => atIsFlag(d) && !d.review));
       const flagged = p.days.filter((d) => atIsFlag(d) && (!kind || d.flag === kind));
       if (show === "open") return flagged.some((d) => !d.review);
       if (show === "flagged") return flagged.length > 0 || p.days.some((d) => d.flag === "manual");
@@ -211,6 +224,8 @@ function atRenderTop() {
     kpi("ทำงานไม่ครบเวลา", String(t.short), "ฝ่ายผลิต: สระบุรี < 11:50 ชม. · แก่งคอย < 8:50 ชม.", t.short ? "warn" : ""),
     kpi("ค้างตัดสิน", String(open), open ? (tn ? `ต้องให้คุณตัดสิน — รวมเด็กรถอัตโนมัติรอตรวจ ${tn} วัน` : "ต้องให้คุณตัดสิน") : "ครบแล้ว", open ? "bad" : "ok"),
     kpi("ตัดสินแล้ว", String(t.decided), "วันที่ติดธง"));
+  // a driver's / เด็กรถ's two shifts on one day: part of ค้างตัดสิน (owner, 30 Nov 2026, SB-PD051)
+  if (t.twice) $("atKpis").append(kpi("2 กะในวันเดียว", String(t.twice), "คนขับ / เด็กรถ: ควบกะ (2 วัน) หรือ 1 วัน", "warn"));
   if (t.ot_minutes) $("atKpis").append(kpi("โอที (แก่งคอย)", `${atHM(t.ot_minutes)} ชม.`, "ส่วนที่ทำเกินกะ 9 ชม."));
   if (d.truck_error) $("atKpis").append(kpi("วันเด็กรถ", "—", d.truck_error, "bad"));
   const box = $("atSuggest");
@@ -263,8 +278,8 @@ function atChips(p) {
 function atBody(p) {
   const kind = $("atKind").value, all = at.allDays.has(p.employee_id);
   const tday = (d) => { const x = atTruckDay(p, d.date); return x.on || !!x.cand; };                 // a เด็กรถ day or a detected one
-  const days = p.days.filter((d) => all || atIsFlag(d) || d.double || d.flag === "manual" || tday(d))     // ควบกะ days are shown, not asked
-    .filter((d) => all || !kind || (kind === "double" ? d.double : kind === "truck" ? tday(d) : d.flag === kind) || d.flag === "manual" || tday(d));
+  const days = p.days.filter((d) => all || atIsFlag(d) || atDouble(d) || d.flag === "manual" || tday(d))     // ควบกะ days are shown, not asked
+    .filter((d) => all || !kind || (kind === "double" ? atDouble(d) : kind === "truck" ? tday(d) : d.flag === kind) || d.flag === "manual" || tday(d));
   const table = days.length
     ? el("div", { class: "tablewrap" }, el("table", { class: "emptable attable" },
         el("thead", {}, el("tr", {}, ...["วัน", "เวลาสแกน", "ชั่วโมง", "สถานะ", "ตัดสิน"].map((x) => el("th", { text: x })))),
@@ -273,7 +288,7 @@ function atBody(p) {
   const hidden = p.days.length - days.length;
   const toggle = el("button", { class: "btn small", type: "button", onclick: () => { all ? at.allDays.delete(p.employee_id) : at.allDays.add(p.employee_id); renderAttendance(); },
     text: all ? "แสดงเฉพาะวันที่ติดธง" : `ดูเวลาทุกวัน (${p.days.length} วัน${hidden ? `, ซ่อนอยู่ ${hidden}` : ""})` });
-  const openDays = p.days.filter((d) => atIsFlag(d) && !d.review);
+  const openDays = atBulkOpen(p);
   const approveRest = openDays.length ? el("button", { class: "btn small", type: "button", onclick: () => atApproveRest(p, openDays), text: `อนุมัติที่ค้างทั้งหมดของคนนี้ (${openDays.length})` }) : null;
   return el("div", { class: "atbody" }, el("p", { class: "muted small atshift", text: atShiftText(p) }), p.truck ? atTruckHead(p) : null, table,
     el("div", { class: "atfoot" }, toggle, approveRest, atManualForm(p)));
@@ -287,7 +302,7 @@ const atTimesText = (d) => (d.shifts.length
 function atDayStatus(p, d) {
   return d.flag === "single" ? el("span", { class: "badge warn", text: d.single_no ? `สแกนขาเดียว ครั้งที่ ${d.single_no}` : "สแกนขาเดียว" })
     : d.flag === "short" ? el("span", { class: d.minor ? "badge" : "badge warn", text: `ขาด ${atHM(p.expected - d.minutes)} ชม.${d.minor ? " (นิดหน่อย)" : ""}` })
-    : d.flag === "twice" ? el("span", { class: "badge warn", title: "สแกนได้ 2 กะในวันเดียว: ควบกะ (นับ 2 วัน) หรือกะของวันถัดไปปนมา (นับ 1 วัน)", text: "2 กะในวันเดียว" })
+    : d.flag === "twice" ? el("span", { class: "badge warn", title: atTwiceHint(p, d), text: "2 กะในวันเดียว" })
     : d.flag === "manual" ? el("span", { class: "badge", text: "เพิ่มเอง" }) : el("span", { class: "badge ok", text: "ปกติ" });
 }
 
@@ -299,7 +314,7 @@ function atDayRow(p, d) {
     el("td", { class: "nowrap", text: `${AT_DOW[dt.getDay()]} ${beDate(d.date).replace(/ \d{4}$/, "")}` }),
     el("td", { text: times }),
     el("td", { class: "r nowrap", text: d.shifts.some((s) => s.out) ? atHM(d.minutes) : "—" }),
-    el("td", {}, status, d.double ? el("span", { class: "badge", text: "ควบกะ" }) : null,
+    el("td", {}, status, atDouble(d) ? el("span", { class: "badge", text: "ควบกะ" }) : null,
       d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null, p.truck ? atTruckChip(p, d) : null),
     el("td", {}, d.flag === "ok" ? null : atControls(p, d), p.truck ? atTruckControls(p, d) : null));
 }

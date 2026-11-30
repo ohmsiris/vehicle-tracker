@@ -364,3 +364,27 @@ def test_a_drivers_day_of_two_shifts_is_amber_and_waits_until_decided(tmp_path):
     assert got["done"] == ["norm", "03:46 15:16", "18:19 04:05+1", "ควบกะ ×2", "ok", False]
     assert "2 กะในวันเดียว รอตัดสิน" in got["label"] and got["flag"] == [True, True]
     assert got["wait"] == ["2026-11-06"]
+
+
+@node
+def test_a_drivers_two_shifts_say_which_button_keeps_the_next_day_and_are_never_bulk_approved(tmp_path):
+    # review, 30 Nov 2026 (SB-PD051 06/11: his 04:05 was 07/11's start, 07/11 had no scans -- อนุมัติ would lose 07/11)
+    two = [shift("03:46", "15:16", 690), shift("18:19", "04:05", 586, True)]
+    drv = {**B, "employee_id": "W4", "code": "SB-PD051", "position": "พนักงานขับรถหน้าโรง", "fixed": False, "free": True,
+           "days": [day("2026-11-05", minutes=732, shifts=[shift("03:50", "16:02", 732)]), day("2026-11-06", "twice", 1276, two, double=True),
+                    day("2026-11-10", "twice", 1276, two, double=True), day("2026-11-11", minutes=732, shifts=[shift("03:50", "16:02", 732)]),
+                    day("2026-11-12", "single", 0, [shift("03:50")]), day("2026-11-13", "twice", 1276, two, rv("approve"), double=False),
+                    day("2026-11-14", "twice", 1276, two, rv("double"), double=True)]}
+    got = js("""
+      const p = DATA.drv, d = (date) => p.days.find((x) => x.date === date);
+      const approved = atCell(p, d("2026-11-13"), "2026-11-13");
+      d("2026-11-06").review = { decision: "approve", label: "อนุมัติ", deduct_amount: 0, note: "", manual: false };     // decided here, not reloaded
+      return { has: atTwiceHint(p, d("2026-11-10")), next: atTwiceHint(p, d("2026-11-10")).includes("11/11"),
+               empty: atTwiceHint({ days: [d("2026-11-10")] }, d("2026-11-10")),
+               dbl: p.days.map(atDouble), bulk: atBulkOpen(p).map((x) => x.date), cell: [approved.l3, approved.label.includes("ควบกะ")] };""",
+              {"drv": drv}, tmp_path=tmp_path)
+    assert "มีสแกนของตัวเองแล้ว" in got["has"] and "อนุมัติ = นับ 1 วัน" in got["has"] and got["next"]
+    assert "ไม่มีสแกนของตัวเอง" in got["empty"] and "ควบกะ (2 วัน)" in got["empty"] and "วันถัดไปจะหาย" in got["empty"]
+    assert got["dbl"] == [False, False, True, False, False, False, True]
+    assert got["bulk"] == ["2026-11-12"]
+    assert got["cell"] == ["อนุมัติ", False]

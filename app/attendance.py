@@ -10,7 +10,7 @@ A shift belongs to the day it STARTED. A scan that finds no partner is a single 
 What is flagged for the owner (review_flag):
   single  a scan with no partner                         -- every role
   short   worked less than the shift minus 10 minutes    -- ผลิต only (the one role with a fixed shift); never an automatic pay cut
-  twice   two complete shifts on one day                 -- free hours only (drivers, เด็กรถ): ควบกะ (2 days) or one day, the owner says
+  twice   two complete shifts on one day, 1.5 shifts long -- free hours only (drivers, เด็กรถ): ควบกะ (2 days) or one day, the owner says
 The shift is 12 hours at Saraburi and 9 at Kaeng Khoi (where 3 hours of OT follow). Everyone else (ช่าง, drivers, clerks ...) has free hours: their hours are shown, and only single scans are flagged.
 The owner's choices (DECISIONS): อนุมัติ / ค่าแรงครึ่งวัน / ค่าแรงเต็ม + ใบเตือน + หักเงิน / ไม่จ่าย. The first FREE_SINGLES single scans of a month come with a
 suggestion of ค่าแรงครึ่งวัน; from the next one on there is no suggestion -- the owner decides. Nothing is ever decided automatically: a suggestion
@@ -359,12 +359,14 @@ def schedule_minutes(start, end) -> Optional[int]:
 def review_flag(shifts: list[dict], fixed: bool, expected: int = DEFAULT_SHIFT, free: bool = False) -> str:
     """'single' / 'short' / 'twice' / 'ok' for the shifts that started on one day. 'twice': a free-hours worker (driver, เด็กรถ) with two
     complete shifts on one day -- a ควบกะ, or the next day's start read into this one; the owner decides (owner, 30 Nov 2026, SB-PD051
-    06/11: 03:46 - 15:16 and 18:19 - 04:05 were one day counted once, and his 07/11 vanished)."""
+    06/11: 03:46 - 15:16 and 18:19 - 04:05 were one day counted once, and his 07/11 vanished). Only when the day is at least one and a
+    half of his shifts long, payroll.two_shifts' measure: a break re-scan (04:30 - 11:00 / 12:00 - 17:00) is one day, never a question
+    (owner, 28 Nov 2026)."""
     if any(s["out"] is None for s in shifts):
         return "single"
     if fixed and sum(minutes_of(s) for s in shifts) < expected - LATE_GRACE:
         return "short"
-    if free and sum(1 for s in shifts if s["out"]) >= 2:
+    if free and sum(1 for s in shifts if s["out"]) >= 2 and sum(minutes_of(s) for s in shifts) >= expected * 3 // 2:
         return "twice"
     return "ok"
 
@@ -479,7 +481,9 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             worked = sum(minutes_of(s) for s in shifts)
             days.append({"date": day.isoformat(), "shifts": [_shift_card(s) for s in shifts], "flag": flag, "minutes": worked, "ot_minutes": ot,
                          "minor": flag == "short" and expected - worked <= MINOR_SHORT,
-                         "double": flag == "twice" or not free and (sum(1 for x in shifts if x["out"]) >= 2 or worked >= expected * 3 // 2),
+                         # a driver's two shifts are ควบกะ until the owner says otherwise: his อนุมัติ (one day) takes the mark away
+                         "double": (r is None or r["decision"] == "double") if flag == "twice"
+                         else not free and (sum(1 for x in shifts if x["out"]) >= 2 or worked >= expected * 3 // 2),
                          "single_no": singles if flag == "single" else None, "suggest": "half" if flag == "single" and singles <= FREE_SINGLES else None,
                          "review": review_card(r) if r else None})
         if not days:
@@ -496,7 +500,7 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                        "deduct": round(sum(d["review"]["deduct_amount"] for d in days if d["review"]), 2), "days": days, "edge_starts": edge_starts})
     people.sort(key=lambda p: (p["branch"], p["position"], p["code"]))
     totals = {"people": len(people), "days": sum(p["counts"]["days"] for p in people), "single": sum(p["counts"]["single"] for p in people),
-              "short": sum(p["counts"]["short"] for p in people), "open": sum(p["counts"]["open"] for p in people),
+              "short": sum(p["counts"]["short"] for p in people), "twice": sum(p["counts"]["twice"] for p in people), "open": sum(p["counts"]["open"] for p in people),
               "decided": sum(p["counts"]["decided"] for p in people), "ot_minutes": sum(p["counts"]["ot_minutes"] for p in people), "suggested": sum(1 for p in people for d in p["days"] if d["suggest"] and not d["review"])}
     return {"month": month, "start": start.isoformat(), "end": end.isoformat(), "people": people, "totals": totals, "hq_skipped": skipped_hq}
 

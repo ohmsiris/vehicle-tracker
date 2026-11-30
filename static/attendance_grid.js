@@ -97,13 +97,13 @@ function atCell(p, d, date) {
   else if (truck) Object.assign(c, { l3: rate, tone: "truck" });
   else if (r === "approve") Object.assign(c, { l3: AT_SHORT.approve, tone: "ok" });
   else if (r === "double") Object.assign(c, { l3: AT_SHORT.double, tone: "ok" });
-  else if (d.double) c.l3 = "ควบกะ";
+  else if (atDouble(d)) c.l3 = "ควบกะ";
   else c.l3 = sh.some((s) => s.out) ? atHM(d.minutes) : "";
   c.st = r === "unpaid" ? "unpaid" : flagOpen ? "need" : tAuto ? "tauto" : truck ? "truck" : "norm";
   const said = [sh.length ? `เข้า ${c.l1}${last.out ? ` ออก ${last.out}${last.next_day ? " วันถัดไป" : ""}` : " สแกนขาเดียว"}` : "เพิ่มเอง ไม่มีสแกน",
     sh.some((s) => s.out) ? `${atHM(d.minutes)} ชม.` : "",
     flagOpen ? (d.flag === "single" ? "สแกนขาเดียว รอตัดสิน" : d.flag === "twice" ? "2 กะในวันเดียว รอตัดสิน" : `${c.l3} ชม. รอตัดสิน`) : d.review ? (d.review.label || AT_SHORT[r] || "") : "",
-    tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", d.double ? "ควบกะ" : ""];
+    tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", atDouble(d) ? "ควบกะ" : ""];
   return { ...c, label: `${when}: ${said.filter(Boolean).join(" · ")}` };
 }
 
@@ -112,7 +112,7 @@ function atKindMatch(p, d, date, kind) {
   if (!kind) return true;
   if (kind === "truck") { const x = atTruckDay(p, date); return x.on || !!x.cand; }
   if (!d) return false;
-  return kind === "double" ? !!d.double : d.flag === kind;
+  return kind === "double" ? atDouble(d) : d.flag === kind;
 }
 
 // the person's first waiting date of the month (the pay page's link opens the grid on it), or ""
@@ -460,21 +460,21 @@ function atDayPanel(p, date) {
   }
   const hours = d.shifts.some((s) => s.out) ? `${atHM(d.minutes)} ชม.${p.fixed ? ` (กะ ${atHM(p.expected)} ชม.)` : ""}` : "";
   const facts = el("div", { class: "atp-facts" }, el("strong", { text: atTimesText(d) }), hours ? el("span", { text: hours }) : null,
-    atDayStatus(p, d), d.double ? el("span", { class: "badge", title: "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า", text: "ควบกะ" }) : null,
+    atDayStatus(p, d), atDouble(d) ? el("span", { class: "badge", title: "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า", text: "ควบกะ" }) : null,
     d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null,
     d.suggest && !d.review ? el("span", { class: "badge warn", text: "ข้อเสนอ: ครึ่งวัน" }) : null);
   const note = d.review && d.review.note ? el("p", { class: "muted small atp-note", text: `หมายเหตุ: ${d.review.note}` }) : null;
   // a day the scans read as ควบกะ can be decided too: อนุมัติ = one day (often the morning scan of the night before, owner 29 Nov 2026)
   const decide = d.flag === "ok" && !d.double ? el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" })
     : el("div", {}, d.flag === "ok" ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
-        : d.flag === "twice" ? el("p", { class: "muted small", text: "สแกนได้ 2 กะในวันเดียว — ทำควบกะจริง กด ควบกะ (2 วัน) · ถ้าเป็นกะของวันถัดไปปนมา กด อนุมัติ = นับ 1 วัน" }) : null,
+        : d.flag === "twice" ? el("p", { class: "muted small", text: atTwiceHint(p, d) }) : null,
         el("div", { class: "atp-row" }, atControls(p, d)));
   const truck = p.truck ? atTruckControls(p, d) : null;
   return [head, facts, p.truck ? atTruckChip(p, d) : null, note, decide, truck ? el("div", { class: "atp-row" }, truck) : null].filter(Boolean);
 }
 
 function atWhoPanel(p) {
-  const openDays = p.days.filter((d) => atIsFlag(d) && !d.review);
+  const openDays = atBulkOpen(p);
   const head = atPanelHead(p, el("span", { text: p.name }), ` ${p.code} · ${p.position || "—"} · ${p.branch || "—"}${p.truck ? ` · ${atRates(p)}` : ""}`);
   // his card in the list -- shown there even if the list's filters would leave him out now (his last waiting day just decided: review,
   // 29 Nov 2026), until a filter changes
