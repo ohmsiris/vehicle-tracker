@@ -509,13 +509,11 @@ SLIPCOL = {
 
 # --------------------------------------------------------------------------------------------- who is on a form
 def people_of(answer: dict, form: str) -> list[dict]:
-    """The people of one form (a branch set aside is out), as HQ's copy of them (for_hq), in the page's order: by pay group, then code
-    -- แก่งคอย by code alone, as HQ's own แก่งคอย sheet lists them --; someone who left before the period (only his savings to pay
-    back) last."""
-    order = {g: i for i, g in enumerate(pw.GROUP_ORDER)}
+    """The people of one form (a branch set aside is out), as HQ's copy of them (for_hq), by employee code alone -- every form, the
+    drivers too (owner, 30 Nov 2026: "order the names by employee number instead not by group, particularly drivers") --; someone who
+    left before the period (only his savings to pay back) last."""
     mine = [for_hq(p) for p in answer.get("people") or [] if p.get("money") and p["money"]["form"] == form and not p.get("hold")]
-    return sorted(mine, key=lambda p: ((p.get("status") or {}).get("key") == "left_before",
-                                       0 if form == "kk" else order.get(p.get("group") or "", 99), p.get("code") or ""))
+    return sorted(mine, key=lambda p: ((p.get("status") or {}).get("key") == "left_before", p.get("code") or ""))
 
 
 def for_hq(p: dict) -> dict:

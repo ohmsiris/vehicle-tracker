@@ -150,9 +150,9 @@ def test_the_drivers_sign_sheet_is_hqs():
     S = wb["สลิป"]
     tops = [S.cell(r, 7).value for r in range(1, S.max_row + 1, pe.SLIP)]
     assert tops.count("หมายเหตุ: ไม่ให้เบี้ยขยัน") == 1
-    second = 1 + pe.SLIP                                                         # SB-PD001 is the 2nd slip
+    second = 1                                                                   # SB-PD001 is the 1st slip (by code, owner 30 Nov 2026)
     assert S.cell(second, 7).value == "หมายเหตุ: ไม่ให้เบี้ยขยัน" and S.cell(second, 7).font.color.rgb.endswith(pe.RED)
-    assert S.cell(1, 7).value is None
+    assert S.cell(1 + pe.SLIP, 7).value is None                                  # SB-PD002, no remark
 
 
 def test_a_driver_paid_in_cash_brings_the_drivers_cash_list():
@@ -255,8 +255,8 @@ def test_one_remark_line_on_calc_and_slip():
     people[0]["money"]["items"]["refund"] = pm.item("ok", pm.dec(2500))
     wb, s = wb_and_sheet(people, "drv")
     S, K = wb["สลิป"], wb["คำนวณ"]
-    want = pe.remark_line(pe.remarks(s.people[1], s.paid_on))
-    assert S.cell(1 + pe.SLIP, 7).value == f"หมายเหตุ: {want}"
+    want = pe.remark_line(pe.remarks(s.people[0], s.paid_on))                 # SB-PD001 is first (by code)
+    assert S.cell(1, 7).value == f"หมายเหตุ: {want}"
     assert K[f"{s.col('note').letter}{s.rows['d1']}"].value == want
 
 

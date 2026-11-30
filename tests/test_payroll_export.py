@@ -189,7 +189,7 @@ def test_a_figure_not_final_is_never_written_as_final():
 
 def test_a_held_branch_is_not_on_the_form():
     wb, s = pe.build(answer(drivers()), "drv")
-    assert "d4" not in s.rows and [p["code"] for p in s.people] == ["SB-PD002", "SB-PD001", "SB-PD011", "SB-PD050"]      # by group, then code
+    assert "d4" not in s.rows and [p["code"] for p in s.people] == ["SB-PD001", "SB-PD002", "SB-PD011", "SB-PD050"]      # by code alone (owner, 30 Nov 2026)
 
 
 def test_widths_are_worked_out_without_libreoffice(monkeypatch):
