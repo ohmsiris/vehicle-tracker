@@ -29,6 +29,9 @@ THAI_TZ = timezone(timedelta(hours=7))
 NIGHTLY_AT = (23, 30)          # the nightly reading, Thai time: after the last truck is back
 KM_NOTE = "Cartrack อัตโนมัติ"   # the km_readings rows this module writes (and replaces on a re-run)
 MAX_KM_PER_DAY = 1000          # as app/service_plan.py: more in a day is a box swapped or a reset, not driving
+# A box that has sent nothing for this many days is not a truck parked: it is unplugged or dead (on 30 Nov 2026 KK #7 had last
+# reported 25/11/2025 and KK #9 10/05/2025), so its unchanged count is not written as 0 km.
+SILENT_DAYS = 3
 
 
 class CartrackError(Exception):
@@ -144,7 +147,8 @@ def summarize(body, vehicles: list[dict]) -> dict:
     for r in rows:
         plate, name, v = plate_of(r), name_of(r), by_row.get(id(r))
         if v:
-            matched.append({"plate": plate or name, "name": name, "truck": v.get("vehicle_number"), "branch": v.get("branch")})
+            matched.append({"plate": plate or name, "name": name, "truck": v.get("vehicle_number"), "branch": v.get("branch"),
+                            "seen": r.get("event_ts") or None})
             if not sample:
                 sample = r
         else:
@@ -212,6 +216,13 @@ def km_rows(prev: dict, snaps: list[dict]) -> tuple[list[dict], list[dict]]:
         days = (d1 - d0).days
         if days <= 0:
             continue
+        try:
+            seen = date.fromisoformat(str(s.get("cartrack_ts") or "")[:10])
+        except ValueError:
+            seen = None
+        if seen and (d1 - seen).days > SILENT_DAYS:
+            odd.append({"vehicle_id": s["vehicle_id"], "from": d0.isoformat(), "to": d1.isoformat(), "silent": seen.isoformat()})
+            continue
         km = (s["odometer_m"] - p["odometer_m"]) / 1000
         if km < 0 or km > MAX_KM_PER_DAY * days:
             odd.append({"vehicle_id": s["vehicle_id"], "from": d0.isoformat(), "to": d1.isoformat(), "km": round(km, 1)})
@@ -247,11 +258,13 @@ def take_reading(now: Optional[datetime] = None) -> dict:
         raise CartrackError("ยังไม่ได้ตั้งค่า Cartrack")
     if not has_v97():
         raise CartrackError("ยังไม่ได้รัน schema_v97.sql")
-    day = (now or thai_now()).date().isoformat()
+    now = now or thai_now()
+    day = now.date().isoformat()
     body = _get("/vehicles/status")
     vehicles = supabase.select_all("vehicles", {"select": "id,vehicle_number,plate_number,branch,active", "order": "id.asc"})
     pairs, _, _ = match(rows_of(body), vehicles)
-    snaps = [{"vehicle_id": v["id"], "day": day, "odometer_m": odometer_m(r), "engine_s": engine_s(r), "cartrack_ts": r.get("event_ts") or None}
+    snaps = [{"vehicle_id": v["id"], "day": day, "odometer_m": odometer_m(r), "engine_s": engine_s(r), "cartrack_ts": r.get("event_ts") or None,
+              "read_at": now.isoformat()}
              for r, v in pairs if odometer_m(r)]
     since = (date.fromisoformat(day) - timedelta(days=31)).isoformat()
     prev: dict = {}

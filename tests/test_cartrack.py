@@ -50,17 +50,21 @@ def test_without_a_key_it_says_where_to_put_it(monkeypatch):
 
 def test_km_driven_is_the_difference_between_two_nights_and_odd_jumps_are_left_out():
     prev = {"a": {"day": "2026-11-29", "odometer_m": 54_053_700}, "b": {"day": "2026-11-27", "odometer_m": 1_000_000},
-            "c": {"day": "2026-11-29", "odometer_m": 9_000_000}, "d": {"day": "2026-11-29", "odometer_m": 100}}
+            "c": {"day": "2026-11-29", "odometer_m": 9_000_000}, "d": {"day": "2026-11-29", "odometer_m": 100},
+            "f": {"day": "2026-11-29", "odometer_m": 7}, "a2": {"day": "2026-11-29", "odometer_m": 9}}
     snaps = [{"vehicle_id": "a", "day": "2026-11-30", "odometer_m": 54_163_200},   # 109.5 km
              {"vehicle_id": "b", "day": "2026-11-30", "odometer_m": 1_300_000},    # 300 km over three days
              {"vehicle_id": "c", "day": "2026-11-30", "odometer_m": 100},          # went back: a box swapped
              {"vehicle_id": "d", "day": "2026-11-30", "odometer_m": 2_000_100},    # 2,000 km in a day: not driving
-             {"vehicle_id": "e", "day": "2026-11-30", "odometer_m": 5}]            # first night: nothing yet
+             {"vehicle_id": "e", "day": "2026-11-30", "odometer_m": 5},            # first night: nothing yet
+             {"vehicle_id": "f", "day": "2026-11-30", "odometer_m": 7, "cartrack_ts": "2025-11-25 15:13:39+07"},  # dead box
+             {"vehicle_id": "a2", "day": "2026-11-30", "odometer_m": 9, "cartrack_ts": "2026-11-28 17:17:01+07"}]  # parked Sunday
     rows, odd = cartrack.km_rows(prev, snaps)
     assert [(r["vehicle_id"], r["start_date"], r["end_date"], r["km"]) for r in rows] == [
-        ("a", "2026-11-30", "2026-11-30", 110), ("b", "2026-11-28", "2026-11-30", 300)]
+        ("a", "2026-11-30", "2026-11-30", 110), ("b", "2026-11-28", "2026-11-30", 300), ("a2", "2026-11-30", "2026-11-30", 0)]
     assert all(r["kind"] == "gps" and r["notes"] == cartrack.KM_NOTE for r in rows)
-    assert sorted(o["vehicle_id"] for o in odd) == ["c", "d"]
+    assert sorted(o["vehicle_id"] for o in odd) == ["c", "d", "f"]
+    assert next(o for o in odd if o["vehicle_id"] == "f")["silent"] == "2025-11-25"
 
 
 def test_the_nightly_reading_waits_for_half_past_eleven_and_runs_once_a_day():

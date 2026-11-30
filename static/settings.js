@@ -33,6 +33,16 @@ function renderAppSettings() {
   if (!$("stGps").firstChild) fill($("stGps"), gpsCard());
 }
 
+// A box that has sent nothing for more than 3 days (app/cartrack.py SILENT_DAYS): unplugged or dead -- its km is not counted.
+function silentLine(trucks) {
+  const cut = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
+  const dmy = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
+  const quiet = trucks.filter((x) => x.seen && String(x.seen).slice(0, 10) < cut);
+  if (!quiet.length) return null;
+  return el("div", { class: "error" }, `กล่อง GPS ไม่ส่งข้อมูลเกิน 3 วัน ${quiet.length} คัน (ไม่นับระยะทาง ให้ตรวจกล่อง): `,
+    quiet.map((x) => `#${x.truck} ${x.branch || ""} ล่าสุด ${dmy(String(x.seen))}`).join(", "));
+}
+
 // GPS รถ (Cartrack), step one: is the key in the server's settings working, and which of Cartrack's vehicles are trucks here?
 // The key itself is never typed or shown here: it lives in the server's settings (CARTRACK_USER, CARTRACK_API_KEY). The owner's
 // Cartrack user sees every branch of HQ, so the other vehicles are only counted. /api/cartrack/check (app/cartrack.py), owner only.
@@ -61,6 +71,7 @@ function gpsCard() {
       fill(out,
         el("div", { class: "pl-set-actions" }, el("span", { class: "muted", text: night }), n.ready ? now : null),
         el("div", {}, el("strong", { text: "เชื่อมต่อได้" }), ` — Cartrack มีรถ ${r.vehicles} คัน ตรงกับรถในระบบ ${r.matched} คัน`, by ? ` (${by})` : ""),
+        silentLine(r.trucks || []),
         r.not_here_count ? el("details", { open: (r.not_here || []).some((x) => x.guess) ? "" : null },
           el("summary", { text: `รถใน Cartrack ที่ไม่ตรงกับรถในระบบ ${r.not_here_count} คัน — ไม่นำมาใช้` + ((r.not_here || []).some((x) => x.guess) ? " (บางคันอาจเป็นรถเรา)" : "") }),
           el("div", { class: "muted", text: "ถ้าเป็นรถเรา ให้แก้ทะเบียนใน Cartrack หรือในหน้ารถให้ตรงกัน (ตัวอักษร + เลข) แล้วกดตรวจใหม่" }),
