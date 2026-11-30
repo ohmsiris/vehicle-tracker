@@ -760,7 +760,7 @@ def _pay_summary(K, s: Sheet, row: int, last: int, fit=None) -> None:
     pay = s.col("pay").letter
     net = s.col("net").letter
     first = FIRST
-    K.cell(row, 1, "สรุปการจ่าย (แบบใบสรุปของ HQ)")
+    K.cell(row, 1, "สรุปการจ่าย")
     _font(K.cell(row, 1), True, 12)
     row += 1
     rows = {}
