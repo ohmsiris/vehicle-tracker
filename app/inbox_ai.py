@@ -246,7 +246,8 @@ employee_codes: every employee code on the page (SB-FR076, SB-PD042, SB-KK012 ..
 work_rows: on a per-person table with a วันทำงาน column (days) and OT / ค่าเที่ยว columns -- "บันทึกการทำงาน" (often together with
   เบิกกลางเดือน). One row per person, top to bottom: code, name, days, ot, trip as WRITTEN (handwritten digits; "" for a blank cell;
   a word such as "เบี้ยขยัน" or "-" in a cell goes to note, not to the number); bonus "", off []. Such a page is still page_kind advance when it
-  has the advance column.
+  has the advance column. A handwritten 7 may look like "ฯ": read it as 7 (78, not 48). unsure = true whenever a days, OT or trip figure has
+  a digit that could be either 4 or 7.
   On a trip_sheet ALWAYS exactly one row, even when hard to read (then unsure true): code = the 3-digit staff number as written on the
   sheet (e.g. "016"; "" if none -- never invent one), name = the driver's name as written, days = จำนวนวันทำงาน as written, trip =
   รวมค่าเที่ยว (the total written on the sheet, not your own sum of the grid), ot = OT HOURS only when written as hours ("" when OT is

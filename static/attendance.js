@@ -27,7 +27,8 @@ const AT_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 const atMoney = (n) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 const atHM = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 const atKey = (eid, date) => `${eid}|${date}`;
-const atIsFlag = (d) => d.flag === "single" || d.flag === "short";
+// the flags the owner decides; "twice": a driver's / เด็กรถ's two shifts on one day (owner, 30 Nov 2026, SB-PD051 06/11)
+const atIsFlag = (d) => d.flag === "single" || d.flag === "short" || d.flag === "twice";
 
 // ------------------------------------------------------------------ วันเด็กรถ (owner, 29 Nov 2026): pure helpers (Node tests)
 // p.truck (app/attendance_truck.py block) is on everyone with a second rate (390 / 344): his เด็กรถ days (days). For someone who rides
@@ -286,6 +287,7 @@ const atTimesText = (d) => (d.shifts.length
 function atDayStatus(p, d) {
   return d.flag === "single" ? el("span", { class: "badge warn", text: d.single_no ? `สแกนขาเดียว ครั้งที่ ${d.single_no}` : "สแกนขาเดียว" })
     : d.flag === "short" ? el("span", { class: d.minor ? "badge" : "badge warn", text: `ขาด ${atHM(p.expected - d.minutes)} ชม.${d.minor ? " (นิดหน่อย)" : ""}` })
+    : d.flag === "twice" ? el("span", { class: "badge warn", title: "สแกนได้ 2 กะในวันเดียว: ควบกะ (นับ 2 วัน) หรือกะของวันถัดไปปนมา (นับ 1 วัน)", text: "2 กะในวันเดียว" })
     : d.flag === "manual" ? el("span", { class: "badge", text: "เพิ่มเอง" }) : el("span", { class: "badge ok", text: "ปกติ" });
 }
 

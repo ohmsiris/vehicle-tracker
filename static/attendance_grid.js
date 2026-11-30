@@ -90,6 +90,7 @@ function atCell(p, d, date) {
   const truck = x.on && r !== "unpaid";
   if (r === "unpaid") Object.assign(c, { l3: AT_SHORT.unpaid, tone: "strike" });
   else if (flagOpen && d.flag === "single") Object.assign(c, { l3: "ขาเดียว", tone: "warn" });
+  else if (flagOpen && d.flag === "twice") Object.assign(c, { l3: "2 กะ?", tone: "warn" });      // a driver's two shifts: ควบกะ or one day
   // a short day: "ขาด 3:11", or "−3:11" where a column is too narrow for the words (a phone, a laptop with the menu open: atNarrow)
   else if (flagOpen) { const gap = atHM(Math.max(0, p.expected - d.minutes)); Object.assign(c, { l3: `ขาด ${gap}`, l3s: `−${gap}`, tone: "warn" }); }
   else if (r === "half" || r === "full_penalty") Object.assign(c, { l3: AT_SHORT[r], tone: "warn" });
@@ -101,7 +102,7 @@ function atCell(p, d, date) {
   c.st = r === "unpaid" ? "unpaid" : flagOpen ? "need" : tAuto ? "tauto" : truck ? "truck" : "norm";
   const said = [sh.length ? `เข้า ${c.l1}${last.out ? ` ออก ${last.out}${last.next_day ? " วันถัดไป" : ""}` : " สแกนขาเดียว"}` : "เพิ่มเอง ไม่มีสแกน",
     sh.some((s) => s.out) ? `${atHM(d.minutes)} ชม.` : "",
-    flagOpen ? (d.flag === "single" ? "สแกนขาเดียว รอตัดสิน" : `${c.l3} ชม. รอตัดสิน`) : d.review ? (d.review.label || AT_SHORT[r] || "") : "",
+    flagOpen ? (d.flag === "single" ? "สแกนขาเดียว รอตัดสิน" : d.flag === "twice" ? "2 กะในวันเดียว รอตัดสิน" : `${c.l3} ชม. รอตัดสิน`) : d.review ? (d.review.label || AT_SHORT[r] || "") : "",
     tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", d.double ? "ควบกะ" : ""];
   return { ...c, label: `${when}: ${said.filter(Boolean).join(" · ")}` };
 }
@@ -465,7 +466,8 @@ function atDayPanel(p, date) {
   const note = d.review && d.review.note ? el("p", { class: "muted small atp-note", text: `หมายเหตุ: ${d.review.note}` }) : null;
   // a day the scans read as ควบกะ can be decided too: อนุมัติ = one day (often the morning scan of the night before, owner 29 Nov 2026)
   const decide = d.flag === "ok" && !d.double ? el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" })
-    : el("div", {}, d.flag === "ok" ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" }) : null,
+    : el("div", {}, d.flag === "ok" ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
+        : d.flag === "twice" ? el("p", { class: "muted small", text: "สแกนได้ 2 กะในวันเดียว — ทำควบกะจริง กด ควบกะ (2 วัน) · ถ้าเป็นกะของวันถัดไปปนมา กด อนุมัติ = นับ 1 วัน" }) : null,
         el("div", { class: "atp-row" }, atControls(p, d)));
   const truck = p.truck ? atTruckControls(p, d) : null;
   return [head, facts, p.truck ? atTruckChip(p, d) : null, note, decide, truck ? el("div", { class: "atp-row" }, truck) : null].filter(Boolean);

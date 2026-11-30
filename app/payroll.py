@@ -2328,8 +2328,10 @@ def count_attendance(person: dict, first: date, last: date) -> Optional[dict]:
 def two_shifts(d: dict, expected: int) -> bool:
     """Is this attendance day a real ควบกะ (two days' wage)? The page marks it double (two complete scan pairs, or one long day), it is
     not flagged short or a single scan or added by hand, and it is at least one and a half of his shifts long -- attendance's own
-    long-day measure (owner, 28 Nov 2026: a normal day with a break scan, 07:00-12:00 / 12:45-19:00, is one day, never two)."""
-    return bool(d.get("double")) and d.get("flag") not in ("short", "single", "manual") and int(d.get("minutes") or 0) >= expected * 3 // 2
+    long-day measure (owner, 28 Nov 2026: a normal day with a break scan, 07:00-12:00 / 12:45-19:00, is one day, never two). A driver's
+    or เด็กรถ's day of two shifts ("twice") is never one by itself: it waits for the owner, and only his ควบกะ makes it 2 (owner, 30 Nov
+    2026, SB-PD051 06/11)."""
+    return bool(d.get("double")) and d.get("flag") not in ("short", "single", "manual", "twice") and int(d.get("minutes") or 0) >= expected * 3 // 2
 
 
 def attendance_days(p: dict, ctx: dict) -> Optional[dict]:

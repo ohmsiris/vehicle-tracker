@@ -654,3 +654,11 @@ def test_a_kk_truck_helper_is_paid_from_his_trip_sheet_like_a_driver():
     got = pw.kk_row(table, sheet, need_sheet=False, driver=True)
     assert (got["days"], got["trip"]) == (27.0, 7600.0) and got["cross"]
     assert pw.HELPER == "เด็กรถ"
+
+
+def test_the_reader_is_told_a_7_written_like_the_thai_sign_is_a_7_and_a_4_or_7_is_unsure():
+    # owner, 30 Nov 2026: Kaeng Khoi's summary page -- this writer's 7 looks like "ฯ"; 78 / 75 / 72 / 77 were read 48 / 45 / 42 / 44 and
+    # not marked unsure (7 people underpaid 6,360)
+    p = inbox_ai.PROMPT
+    assert 'A handwritten 7 may look like "ฯ": read it as 7' in p
+    assert "unsure = true whenever a days, OT or trip figure has" in p and "a digit that could be either 4 or 7" in p

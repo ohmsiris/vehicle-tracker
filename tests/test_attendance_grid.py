@@ -348,3 +348,19 @@ def test_the_list_opened_from_the_grid_keeps_its_person_and_a_tap_just_after_a_m
       return { before, kept, branch, calm, after: atCalm() };""", tmp_path=tmp_path)
     assert got["before"] == ["W2"] and got["kept"] == ["W2", "W4"] and got["branch"] == ["W2", "W4"]
     assert got["calm"] is True and got["after"] is False
+
+
+@node
+def test_a_drivers_day_of_two_shifts_is_amber_and_waits_until_decided(tmp_path):
+    # owner, 30 Nov 2026 (SB-PD051 06/11): 03:46 - 15:16 and 18:19 - 04:05 on one day -- ควบกะ, or the next day's start read into it
+    two = [shift("03:46", "15:16", 690), shift("18:19", "04:05", 586, True)]
+    drv = {**B, "employee_id": "W4", "code": "SB-PD051", "position": "พนักงานขับรถหน้าโรง", "fixed": False, "free": True,
+           "days": [day("2026-11-06", "twice", 1276, two, double=True), day("2026-11-07", "twice", 1276, two, rv("double"), double=True)]}
+    got = js("""
+      const p = DATA.drv, c = (d) => { const x = atCell(p, d, d.date); return [x.st, x.l1, x.l2, x.l3, x.tone, x.wait]; };
+      return { open: c(p.days[0]), done: c(p.days[1]), label: atCell(p, p.days[0], p.days[0].date).label, flag: [atIsFlag(p.days[0]), atIsFlag(p.days[1])],
+               wait: atWaitList([p], atPages(DATA.start, DATA.end, "half", false), 1, "").map((x) => x.date) };""", {"drv": drv}, tmp_path=tmp_path)
+    assert got["open"] == ["need", "03:46 15:16", "18:19 04:05+1", "2 กะ?", "warn", True]
+    assert got["done"] == ["norm", "03:46 15:16", "18:19 04:05+1", "ควบกะ ×2", "ok", False]
+    assert "2 กะในวันเดียว รอตัดสิน" in got["label"] and got["flag"] == [True, True]
+    assert got["wait"] == ["2026-11-06"]

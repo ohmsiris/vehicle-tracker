@@ -10,6 +10,7 @@ A shift belongs to the day it STARTED. A scan that finds no partner is a single 
 What is flagged for the owner (review_flag):
   single  a scan with no partner                         -- every role
   short   worked less than the shift minus 10 minutes    -- ผลิต only (the one role with a fixed shift); never an automatic pay cut
+  twice   two complete shifts on one day                 -- free hours only (drivers, เด็กรถ): ควบกะ (2 days) or one day, the owner says
 The shift is 12 hours at Saraburi and 9 at Kaeng Khoi (where 3 hours of OT follow). Everyone else (ช่าง, drivers, clerks ...) has free hours: their hours are shown, and only single scans are flagged.
 The owner's choices (DECISIONS): อนุมัติ / ค่าแรงครึ่งวัน / ค่าแรงเต็ม + ใบเตือน + หักเงิน / ไม่จ่าย. The first FREE_SINGLES single scans of a month come with a
 suggestion of ค่าแรงครึ่งวัน; from the next one on there is no suggestion -- the owner decides. Nothing is ever decided automatically: a suggestion
@@ -29,6 +30,7 @@ DECISIONS = {"approve": "อนุมัติ", "half": "ค่าแรงค�
              "double": "ควบกะ (จ่าย 2 วัน)"}     # owner, 29 Nov 2026 (SB-FR008 14/11): a ควบกะ the scans do not show -- twice the pay
 FRACTION = {"approve": 1.0, "half": 0.5, "full_penalty": 1.0, "unpaid": 0.0, "double": 2.0}      # how much of a day's wage each decision pays
 FREE_HOURS = ("เด็กรถ", "พนักงานขับรถ")       # irregular hours: no shift time can be set, nothing is checked for length, no overtime
+FLAGS = ("single", "short", "twice")              # the flags the owner decides (review_flag); a day with one waits for the decision
 FIXED_POSITIONS = {"ผลิต"}                         # the roles with a fixed shift: their short days are flagged
 OT_BRANCH = "แก่งคอย"                                  # the branch whose ผลิต are paid overtime for what they work past the shift
 SHIFT_MINUTES = {"สระบุรี": 12 * 60, "แก่งคอย": 9 * 60}   # a ผลิต shift by branch: Kaeng Khoi's 9 hours are followed by 3 hours of OT (paid apart), Saraburi works 12 with none
@@ -354,12 +356,16 @@ def schedule_minutes(start, end) -> Optional[int]:
     return (b - a) % 1440
 
 
-def review_flag(shifts: list[dict], fixed: bool, expected: int = DEFAULT_SHIFT) -> str:
-    """'single' / 'short' / 'ok' for the shifts that started on one day."""
+def review_flag(shifts: list[dict], fixed: bool, expected: int = DEFAULT_SHIFT, free: bool = False) -> str:
+    """'single' / 'short' / 'twice' / 'ok' for the shifts that started on one day. 'twice': a free-hours worker (driver, เด็กรถ) with two
+    complete shifts on one day -- a ควบกะ, or the next day's start read into this one; the owner decides (owner, 30 Nov 2026, SB-PD051
+    06/11: 03:46 - 15:16 and 18:19 - 04:05 were one day counted once, and his 07/11 vanished)."""
     if any(s["out"] is None for s in shifts):
         return "single"
     if fixed and sum(minutes_of(s) for s in shifts) < expected - LATE_GRACE:
         return "short"
+    if free and sum(1 for s in shifts if s["out"]) >= 2:
+        return "twice"
     return "ok"
 
 
@@ -447,9 +453,16 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                 edge.setdefault(day, []).append(s)
         edge_starts = [[day.isoformat(), _hhmm(min(s["in"] for s in got))] for day, got in sorted(edge.items()) if all(s["out"] for s in got)]
         for s in shifts:
-            if not s["out"] and usual is not None and s["in"].date() <= start and is_exit(s["in"], usual, target)                     and (s["in"] - timedelta(minutes=target)).date() < start:
-                continue        # the exit of the last shift before this pay month (its IN is in the earlier file): not a day of this month
-            day = (s["in"] - timedelta(minutes=target)).date() if s.get("exit") else work_day(s["in"], usual)
+            # a lone exit at the month's start (or one split_last_start marked): it counts for the work day of the shift it closes -- by
+            # work_day, so the midnight crew's 11:59 on the 26th closes the 26th's 00:00 shift (in at 23:5x on the 25th, in the earlier file),
+            # a day of this month to approve (owner, 30 Nov 2026, SB-FR037); a night crew's 08:01 on the 26th closes the 25th's night (SB-FR054)
+            first_exit = not s["out"] and usual is not None and s["in"].date() <= start and is_exit(s["in"], usual, target)
+            if s.get("exit") or first_exit:
+                day = work_day(s["in"] - timedelta(minutes=target), usual)
+                if first_exit and day < start:
+                    continue    # the exit of the last shift before this pay month (its IN is in the earlier file): not a day of this month
+            else:
+                day = work_day(s["in"], usual)
             if start <= day <= end:
                 by_day.setdefault(day, []).append(s)
         for key, r in by_key.items():
@@ -458,7 +471,7 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
         days, singles = [], 0
         for day in sorted(by_day):
             shifts = by_day[day]
-            flag = review_flag(shifts, fixed, expected) if shifts else "manual"
+            flag = review_flag(shifts, fixed, expected, free) if shifts else "manual"
             if flag == "single":
                 singles += 1
             r = by_key.get((eid, day.isoformat()))
@@ -466,16 +479,17 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             worked = sum(minutes_of(s) for s in shifts)
             days.append({"date": day.isoformat(), "shifts": [_shift_card(s) for s in shifts], "flag": flag, "minutes": worked, "ot_minutes": ot,
                          "minor": flag == "short" and expected - worked <= MINOR_SHORT,
-                         "double": not free and (sum(1 for x in shifts if x["out"]) >= 2 or worked >= expected * 3 // 2),
+                         "double": flag == "twice" or not free and (sum(1 for x in shifts if x["out"]) >= 2 or worked >= expected * 3 // 2),
                          "single_no": singles if flag == "single" else None, "suggest": "half" if flag == "single" and singles <= FREE_SINGLES else None,
                          "review": review_card(r) if r else None})
         if not days:
             continue
-        flagged = [d for d in days if d["flag"] in ("single", "short")]
+        flagged = [d for d in days if d["flag"] in FLAGS]
         people.append({"employee_id": eid, "code": e["code"], "name": employees.display_name(e.get("prefix"), e["full_name"]), "position": e.get("position") or "",
                        "branch": e.get("branch") or "", "status": e.get("status") or "active", "fixed": fixed, "free": free, "expected": expected, "ot_applies": ot_applies,
                        "schedule": {"start": clock_text(parse_clock(e.get("shift_start"))), "end": clock_text(parse_clock(e.get("shift_end")))} if custom is not None else None,
                        "counts": {"days": len(days), "single": sum(d["flag"] == "single" for d in days), "short": sum(d["flag"] == "short" for d in days),
+                                  "twice": sum(d["flag"] == "twice" for d in days),
                                   "minor": sum(1 for d in days if d["minor"]), "double": sum(1 for d in days if d["double"]),
                                   "open": sum(d["review"] is None for d in flagged), "decided": sum(d["review"] is not None for d in flagged),
                                   "minutes": sum(d["minutes"] for d in days), "ot_minutes": sum(d["ot_minutes"] for d in days)},

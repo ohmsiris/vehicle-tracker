@@ -540,3 +540,90 @@ def test_a_night_workers_last_scan_is_the_start_of_a_shift_not_the_out_of_the_mo
     # a 12-hour crew's normal night (19:00 - 07:00) at the file's end is a shift, not split
     m = [datetime(2026, 11, 24, 19, 0), datetime(2026, 11, 25, 7, 0)]
     assert at.split_last_start(at.pair_shifts(m, 720), 7 * 60, 720) == at.pair_shifts(m, 720)
+
+
+# ------------------------------------------------------------------ HQ's November payroll against the app (owner, 30 Nov 2026)
+def _nights(first, last, start_hm, end_hm, off=()):
+    """A night crew's scans: in at start_hm on each work day (or the evening before, for a start after 12:00 on the clock that
+    belongs to the next day), out at end_hm the next morning; `off` = work days with no shift."""
+    out, d = [], first
+    sh, sm = map(int, start_hm.split(":"))
+    eh, em_ = map(int, end_hm.split(":"))
+    while d <= last:
+        if d not in off:
+            base = datetime.combine(d, datetime.min.time())
+            out += [base + timedelta(hours=sh, minutes=sm), base + timedelta(days=1, hours=eh, minutes=em_)]
+        d += timedelta(days=1)
+    return out
+
+
+def test_the_midnight_crews_lone_exit_on_the_26th_closes_the_26ths_shift_and_is_a_day_to_approve():
+    """SB-FR037, 00:00 - 12:00, in at 23:5x the evening before (work_day: the next day's shift). His 26/10 shift's IN (25/10 23:54) is in
+    the October file; the lone 26/10 11:59 was skipped as the exit of a shift before the month -- but that shift is 26/10's. Now 26/10 is
+    a single scan day the owner can approve; with the 25/10 IN loaded it is a whole shift."""
+    worker = {**emp(E1, "SB-FR037"), "shift_start": "00:00", "shift_end": "12:00"}
+    off = {date(2026, 11, 1), date(2026, 11, 8), date(2026, 11, 15)}         # work days off: the 31/10, 7/11, 14/11 evenings have no IN
+    stamps = [dt("2026-10-26", "11:59")] + _nights(date(2026, 10, 26), date(2026, 11, 24), "23:54", "11:58", off)
+    got = at.build_month("2026-11", {E1: worker}, {E1: sorted(stamps)}, [])["people"][0]
+    days = {d["date"]: d for d in got["days"]}
+    assert days["2026-10-26"]["flag"] == "single" and days["2026-10-26"]["shifts"][0]["in"] == "11:59"
+    assert days["2026-10-27"]["flag"] == "ok" and days["2026-10-27"]["shifts"][0]["in"] == "23:54"     # 26/10 23:54 -> 27/10's shift
+    assert len(got["days"]) == 28 and got["counts"]["open"] == 1
+    approved = at.build_month("2026-11", {E1: worker}, {E1: sorted(stamps)}, [{"employee_id": E1, "work_date": "2026-10-26", "decision": "approve"}])
+    from app import payroll
+    assert payroll.count_attendance(approved["people"][0], date(2026, 10, 26), date(2026, 11, 25))["total"] == 28
+    loaded = at.build_month("2026-11", {E1: worker}, {E1: sorted(stamps + [dt("2026-10-25", "23:55")])}, [])["people"][0]
+    first = loaded["days"][0]
+    assert first["date"] == "2026-10-26" and first["flag"] == "ok" and first["shifts"][0]["in"] == "23:55"
+
+
+def test_an_evening_or_night_crews_lone_exit_on_the_26th_still_belongs_to_the_month_before():
+    # SB-FR054, nights 20:00 - 08:00 (owner, 30 Nov 2026): a lone 26/10 08:01 is the exit of the 25/10 night -- not a day of November
+    worker = {**emp(E1, "SB-FR054"), "shift_start": "20:00", "shift_end": "08:00"}
+    off = {date(2026, 11, 2), date(2026, 11, 9), date(2026, 11, 16)}
+    stamps = [dt("2026-10-26", "08:01")] + _nights(date(2026, 10, 26), date(2026, 11, 24), "19:55", "08:02", off)
+    got = at.build_month("2026-11", {E1: worker}, {E1: sorted(stamps)}, [])["people"][0]
+    assert got["days"][0]["date"] == "2026-10-26" and got["days"][0]["flag"] == "ok" and got["days"][0]["shifts"][0]["in"] == "19:55"
+    assert got["counts"]["single"] == 0 and got["counts"]["open"] == 0
+    # 23:00 - 08:00 (9 hours) and 15:00 - 00:00: the same
+    nine = {**emp(E1, "SB-FR009", position="หัวหน้างาน"), "shift_start": "23:00", "shift_end": "08:00"}
+    stamps = [dt("2026-10-26", "08:01")] + _nights(date(2026, 10, 26), date(2026, 11, 24), "23:01", "08:03", off)
+    assert at.build_month("2026-11", {E1: nine}, {E1: sorted(stamps)}, [])["people"][0]["counts"]["single"] == 0
+    # a day shift's lone exit on the 26th is that day's, as before
+    day_ = {**emp(E1, "SB-FR001"), "shift_start": "08:00", "shift_end": "17:00"}
+    stamps = [dt("2026-10-26", "17:02")] + day_punches("2026-10-27", "2026-10-28", "2026-10-29", start="08:00", end="17:00")
+    got = at.build_month("2026-11", {E1: day_}, {E1: stamps}, [])["people"][0]["days"]
+    assert [(d["date"], d["flag"]) for d in got] == [("2026-10-26", "single"), ("2026-10-27", "ok"), ("2026-10-28", "ok"), ("2026-10-29", "ok")]
+
+
+def test_a_drivers_day_of_two_shifts_waits_for_the_owner_and_his_double_shift_counts_two():
+    """SB-PD051 (หน้าโรง driver, about 03:50 - 16:00; owner, 30 Nov 2026): 06/11 03:46, 15:16, 18:19 and 07/11 04:05 were read as
+    03:46 - 15:16 and 18:19 - 04:05, both on 06/11, counted once without asking -- 07/11 vanished. Now 06/11 is flagged "twice" (marked
+    ควบกะ), waits among the open days, and the owner's ควบกะ counts it 2; อนุมัติ 1; ครึ่งวัน ½."""
+    from app import payroll
+    drv = emp(E1, "SB-PD051", position="พนักงานขับรถหน้าโรง")
+    days_ = [date(2026, 11, 3) + timedelta(days=i) for i in range(6)]
+    stamps = [t for d in days_ if d not in (date(2026, 11, 6), date(2026, 11, 7)) for t in (dt(d.isoformat(), "03:50"), dt(d.isoformat(), "16:02"))]
+    stamps += [dt("2026-11-06", "03:46"), dt("2026-11-06", "15:16"), dt("2026-11-06", "18:19"), dt("2026-11-07", "04:05")]
+    got = at.build_month("2026-11", {E1: drv}, {E1: sorted(stamps)}, [])["people"][0]
+    d6 = next(d for d in got["days"] if d["date"] == "2026-11-06")
+    assert d6["flag"] == "twice" and d6["double"] and [(s["in"], s["out"]) for s in d6["shifts"]] == [("03:46", "15:16"), ("18:19", "04:05")]
+    assert got["counts"]["twice"] == 1 and got["counts"]["open"] == 1 and got["free"]
+    att = payroll.count_attendance(got, date(2026, 10, 26), date(2026, 11, 25))
+    assert att["open"] == [date(2026, 11, 6)] and att["total"] == 4
+    for decision, total in (("double", 6), ("approve", 5), ("half", 4.5), ("unpaid", 4)):
+        r = [{"employee_id": E1, "work_date": "2026-11-06", "decision": decision}]
+        person = at.build_month("2026-11", {E1: drv}, {E1: sorted(stamps)}, r)["people"][0]
+        assert person["counts"]["open"] == 0 and person["counts"]["decided"] == 1
+        assert payroll.count_attendance(person, date(2026, 10, 26), date(2026, 11, 25))["total"] == total, decision
+    # one shift a day stays "ok", never asked; a single scan is still "single"
+    assert at.review_flag([{"in": dt("2026-11-03", "03:50"), "out": dt("2026-11-03", "16:02")}], False, 720, True) == "ok"
+    assert at.review_flag([{"in": dt("2026-11-03", "03:50"), "out": None}, {"in": dt("2026-11-03", "18:00"), "out": dt("2026-11-03", "20:00")}], False, 720, True) == "single"
+
+
+def test_a_production_workers_two_shifts_are_unchanged():
+    # not free hours: two shifts on a day are still "ok" and read as ควบกะ by the scans (counted 2 when long enough), as before
+    own = dict(emp(E1, "SB-FR009", position="หัวหน้างาน"), shift_start="23:00", shift_end="08:00")
+    punches = [dt("2026-09-01", "22:54"), dt("2026-09-02", "14:50"), dt("2026-09-02", "22:58"), dt("2026-09-03", "08:01")]
+    days = month({E1: punches}, emps={E1: own})["people"][0]
+    assert [d["flag"] for d in days["days"]] == ["ok", "ok"] and days["counts"]["open"] == 0 and days["counts"]["twice"] == 0
