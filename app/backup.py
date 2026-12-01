@@ -134,6 +134,7 @@ TABLES: dict[str, str] = {
     "pay_closings": "month.asc",                          # the pay forms exported (schema_v99, owner 29 Nov 2026)
     "pay_closing_lines": "month.asc,employee_id.asc",
     "pay_closing_archive": "id.asc",                       # a form's exported figures as they were, kept when it is exported again
+    "line_messages": "id.asc",                             # the LINE group chat, stored silently (schema_v107, owner 1 Dec 2026)
     "pay_forms": "form.asc",                               # the form keys an export is recorded under (schema_v103: แก่งคอย's kk)
 }
 # the tables whose rows point at a file in Storage (storage_path, byte_size): bill photos and purchase-bill photos

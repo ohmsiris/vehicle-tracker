@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi.concurrency import run_in_threadpool
-from fastapi import BackgroundTasks, Body, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Body, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -3400,3 +3400,29 @@ def api_sales_route_check(day_id: int, body: dict = Body(default={}), x_app_toke
     from app import route_sales
     _check_token(x_app_token, token)
     return _route_call(route_sales.check_day, day_id, bool(body.get("checked", True)))
+
+
+# --------------------------------------------------------------------------------------------- LINE group chat, recorded (app/line_log.py)
+# The NongTick channel's webhook (owner, 1 Dec 2026): every event is stored, nothing is ever sent back. LINE's own signature is the only
+# check (no app token: LINE cannot send one); the small log is the owner's only.
+@app.post("/api/line/webhook")
+async def api_line_webhook(request: Request, background: BackgroundTasks,
+                           x_line_signature: str = Header(default="", alias="X-Line-Signature")) -> dict:
+    from app import line_log
+    body = await request.body()
+    if not line_log.signature_ok(body, x_line_signature):
+        raise HTTPException(400, "invalid signature")
+    try:
+        events = (json.loads(body or b"{}") or {}).get("events") or []
+    except ValueError:
+        events = []
+    if events:
+        background.add_task(line_log.record, events)
+    return {"status": "ok"}
+
+
+@app.get("/api/line/log")
+def api_line_log(limit: int = 100, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_log
+    _check_owner(x_app_token, token)
+    return line_log.recent(limit)
