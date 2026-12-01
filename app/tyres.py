@@ -189,11 +189,25 @@ def clean_change(data: dict, wheels: int, today: date, spec: Optional[dict] = No
     tyre = {"brand": _text(data.get("brand"), 60), "size": (norm_size(size) or size) if size else None, "fitted_on": fitted_on,
             "fitted_km": _int(data.get("fitted_km"), "เลขไมล์"), "price": _money(data.get("price")), "vendor": _text(data.get("vendor"), 100),
             "event_id": event_id, "notes": _text(data.get("notes"), 300)}
+    # each wheel's own size (front and rear changed together, the two axles' sizes differ): "sizes" = {position: size}; a wheel left out
+    # takes the one "size", else its axle's size from the truck's spec
+    own: dict = {}
+    for p, raw in (data.get("sizes") if isinstance(data.get("sizes"), dict) else {}).items():
+        t = _text(raw, 40)
+        if p in picked and t:
+            own[p] = norm_size(t) or t
     for p in picked:
-        why = wrong_axle(tyre["size"], p, spec)
+        why = wrong_axle(own.get(p) or tyre["size"], p, spec)
         if why:
             raise InvalidTyre(f"{why} (ถ้าขนาดยางที่บันทึกไว้ของรถผิด แก้ได้ที่ “ขนาดยาง”)")
-    return picked + [UNKNOWN] * unknown, tyre
+    out = picked + [UNKNOWN] * unknown
+    tyre["sizes"] = {p: own.get(p) or tyre["size"] or axle_size(p, spec) for p in out}
+    return out, tyre
+
+
+def axle_size(position: str, spec: Optional[dict]) -> Optional[str]:
+    """The truck's recorded size for that wheel's axle (a wheel of unknown position counts as a rear one, as before)."""
+    return (spec or {}).get("front_size") if position in FRONT else (spec or {}).get("rear_size")
 
 
 def clean_rotation(moves: dict, current: dict, wheels: int, spec: Optional[dict] = None) -> dict:
@@ -266,6 +280,67 @@ def bill_tyres(events: list[dict], placed_events: set) -> list[dict]:
     return sorted(out, key=lambda x: str(x["date"] or ""), reverse=True)
 
 
+IN_HOUSE_MECHANIC = "ช่างเอ๋"                          # the company's own mechanic: always one of the shops to pick
+
+
+def _ranked(counts: dict, shown: dict) -> list[str]:
+    """Most used first (then A-Z); `shown` = the spelling to show for each folded key."""
+    return [shown[k] for k in sorted(counts, key=lambda k: (-counts[k], shown[k]))]
+
+
+def pick_lists(tyre_rows: list[dict], bills: list[dict], stock_rows: list[dict] = (), fold=None) -> dict:
+    """The choice lists of "บันทึกเปลี่ยนยาง" (owner, 1 Dec 2026: "give me the list of ร้านยาง + ช่างเอ๋", "a dropdown might be better"):
+    vendors = the shops on past tyre records and on bills with tyre lines (ล้อและยาง), most used first, ช่างเอ๋ always there;
+    brands = brand / model as written on tyre records, the tyre store and tyre bill lines (one entry per spelling that differs only in
+    capitals or spaces, shown the way it is written most -- preferring one not in all capitals); sizes = every tyre size seen in the fleet.
+    `bills` = [{vendor, lines: [description, ...]}] (one per bill); `fold` = the shops list's name folding (shops.fold_vendor)."""
+    fold = fold or (lambda n: n)
+    vc: dict = {}
+    vshown: dict = {}
+
+    def vendor(name) -> None:
+        name = _text(name, 100)
+        if not name:
+            return
+        name = IN_HOUSE_MECHANIC if name.startswith(IN_HOUSE_MECHANIC) else (fold(name) or name)
+        key = re.sub(r"\s+", "", name)
+        vc[key] = vc.get(key, 0) + 1
+        vshown.setdefault(key, name)
+    for r in tyre_rows:
+        vendor(r.get("vendor"))
+    for b in bills:
+        vendor(b.get("vendor"))
+    if re.sub(r"\s+", "", IN_HOUSE_MECHANIC) not in vc:
+        vc[IN_HOUSE_MECHANIC], vshown[IN_HOUSE_MECHANIC] = 0, IN_HOUSE_MECHANIC
+
+    bc: dict = {}
+    spell: dict = {}
+
+    def brand(text) -> None:
+        text = _text(text, 60)
+        if not text:
+            return
+        key = text.upper()
+        bc[key] = bc.get(key, 0) + 1
+        ways = spell.setdefault(key, {})
+        ways[text] = ways.get(text, 0) + 1
+    for r in list(tyre_rows) + list(stock_rows):
+        brand(r.get("brand"))
+    for b in bills:
+        for d in b.get("lines") or []:
+            if is_tyre_line(d):
+                brand(brand_of(d))
+    bshown = {k: sorted(v, key=lambda t: (t == t.upper(), -v[t], t))[0] for k, v in spell.items()}
+
+    sc: dict = {}
+    for r in list(tyre_rows) + list(stock_rows):
+        raw = _text(r.get("size"), 40)
+        z = (norm_size(raw) or raw.upper().replace(" ", "")) if raw else ""
+        if z:
+            sc[z] = sc.get(z, 0) + 1
+    return {"vendors": _ranked(vc, vshown), "brands": _ranked(bc, bshown), "sizes": _ranked(sc, {z: z for z in sc})}
+
+
 # ------------------------------------------------------------------ database
 def _require() -> None:
     if not has_v36():
@@ -298,17 +373,45 @@ def _km_now(vehicle_id: str) -> Optional[int]:
     return int(rows[0]["last_known_mileage"]) if rows and rows[0].get("last_known_mileage") else None
 
 
+_choices = {"at": 0.0, "data": None}
+CHOICES_SECONDS = 300
+
+
+def forget_choices() -> None:
+    _choices.update(at=0.0, data=None)
+
+
+def fleet_choices() -> dict:
+    """pick_lists over the whole fleet, kept 5 minutes (it is fleet-wide and changes only when tyres are recorded)."""
+    now = time.time()
+    if _choices["data"] is not None and now - _choices["at"] < CHOICES_SECONDS:
+        return _choices["data"]
+    from app import shops, tyre_store
+    rows = supabase.select_all("tyres", {"select": "vendor,brand,size", "order": "id.asc"})
+    events = supabase.select_all("maintenance_events", {"select": "id,vendor,bill_line_items!inner(description,category)", "status": "eq.confirmed",
+                                                        "bill_line_items.category": "eq.ล้อและยาง", "order": "id.asc"})
+    stock = supabase.select_all("tyre_stock_moves", {"select": "brand,size", "order": "id.asc"}) if tyre_store.has_v40() else []
+    bills = [{"vendor": e.get("vendor"), "lines": [ln.get("description") for ln in e.get("bill_line_items") or []]} for e in events]
+    data = pick_lists(rows, bills, stock, fold=shops.fold_vendor)
+    _choices.update(at=now, data=data)
+    return data
+
+
 def vehicle_tyres(vehicle_id: str, *, today: Optional[date] = None) -> dict:
     from app.service_plan import today_th
     today = today or today_th()
     v = _vehicle(vehicle_id)
     if not has_v36():
-        return {"ready": False, **wheel_view(None, v, [], today, None), "bills": []}
+        return {"ready": False, **wheel_view(None, v, [], today, None), "bills": [], "choices": {"vendors": [IN_HOUSE_MECHANIC], "brands": [], "sizes": []}}
     rows = _rows(v["id"])
     events = supabase.select_all("maintenance_events", {"select": "id,event_date,mileage,vendor,bill_line_items(description,quantity,unit_cost,line_total)",
                                                         "vehicle_id": f"eq.{v['id']}", "status": "eq.confirmed", "order": "event_date.desc"})
     placed = {r["event_id"] for r in rows if r.get("event_id")}
-    return {"ready": True, **wheel_view(_spec(v["id"]), v, rows, today, _km_now(v["id"])), "bills": bill_tyres(events, placed)}
+    try:
+        choices = fleet_choices()
+    except supabase.SupabaseError:                      # the lists are a help, never a reason the tyres cannot be shown
+        choices = {"vendors": [IN_HOUSE_MECHANIC], "brands": [], "sizes": []}
+    return {"ready": True, **wheel_view(_spec(v["id"]), v, rows, today, _km_now(v["id"])), "bills": bill_tyres(events, placed), "choices": choices}
 
 
 def save_spec(vehicle_id: str, data: dict) -> dict:
@@ -338,8 +441,9 @@ def record_change(vehicle_id: str, data: dict) -> dict:
             raise InvalidTyre(f"ยางเดิมที่{LABELS.get(old['position'], '')}: เลือกว่าเปลี่ยนเพราะอะไร และเก็บเป็นยางสำรองหรือทิ้ง")
         else:
             supabase.update("tyres", {"id": f"eq.{old['id']}"}, {"removed_on": tyre["fitted_on"], "removed_km": tyre["fitted_km"]})
-    size_of = lambda p: tyre["size"] or ((spec or {}).get("front_size") if p in ("FL", "FR") else (spec or {}).get("rear_size"))   # noqa: E731
-    supabase.insert("tyres", [{"vehicle_id": v["id"], "position": p, **tyre, "size": size_of(p)} for p in picked])
+    sizes = tyre.pop("sizes")
+    supabase.insert("tyres", [{"vehicle_id": v["id"], "position": p, **tyre, "size": sizes.get(p)} for p in picked])
+    forget_choices()                                    # a new shop / brand / size is offered from the next opening on
     return vehicle_tyres(v["id"])
 
 
@@ -398,6 +502,7 @@ def edit_tyre(tyre_id: str, data: dict) -> dict:
         values["size"] = (norm_size(raw) or raw) if raw else None
     if values:
         supabase.update("tyres", {"id": f"eq.{tid}"}, values)
+        forget_choices()
     return vehicle_tyres(v["id"])
 
 
@@ -421,10 +526,11 @@ def history_rows(rows: list[dict]) -> list[dict]:
     for r in rows:
         if not r.get("fitted_on"):
             continue
-        key = (str(r["fitted_on"])[:10], r.get("event_id") or "", r.get("size") or "", r.get("brand") or "")
+        key = (str(r["fitted_on"])[:10], r.get("event_id") or "", r.get("brand") or "")       # front + rear in one go (two sizes) = one change
         groups.setdefault(key, []).append(r)
     out = []
-    for (day, event_id, size, brand), rs in groups.items():
+    for (day, event_id, brand), rs in groups.items():
+        size = " / ".join(dict.fromkeys(r["size"] for r in rs if r.get("size")))
         wheels = [LABELS.get(r["position"], r["position"]) for r in sorted(rs, key=lambda r: list(LABELS).index(r["position"]) if r["position"] in LABELS else 99)]
         out.append({"done_date": day, "item_key": "tyres", "label": f"เปลี่ยนยาง {len(rs)} เส้น ({' · '.join(wheels)})",
                     "odometer_km": next((r["fitted_km"] for r in rs if r.get("fitted_km")), None), "source": "bill" if event_id else "manual",

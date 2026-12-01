@@ -120,3 +120,107 @@ def test_a_ten_wheeler_has_two_dual_rear_axles():
         tyres.clean_spec({"wheels": "8"})
     v = tyres.wheel_view({"wheels": 10}, {"vehicle_class": "รถใหญ่"}, [], __import__("datetime").date(2026, 11, 12), None)
     assert [w["row"] for w in v["positions"]].count("mid") == 4 and v["positions"][2]["label"] == "กลางซ้ายนอก"
+
+
+# ---- owner, 1 Dec 2026: per-axle sizes, pick lists for shop / brand / size
+SPEC_DMAX = {"front_size": "205/70R15", "rear_size": "225/75R14"}
+
+
+def test_front_and_rear_changed_together_each_wheel_keeps_its_own_axles_size():
+    data = {"positions": ["FL", "FR", "RL", "RR"], "fitted_on": "2026-11-01", "size": "",
+            "sizes": {"FL": "205/70 R15", "FR": "205/70R15", "RL": "225/75R14", "RR": "225/75-14"}}
+    picked, t = ty.clean_change(data, 4, TODAY, SPEC_DMAX)
+    assert picked == ["FL", "FR", "RL", "RR"]
+    assert t["sizes"] == {"FL": "205/70R15", "FR": "205/70R15", "RL": "225/75R14", "RR": "225/75R14"}
+    # a wheel without its own size takes its axle's size from the truck (not the other axle's)
+    _, t = ty.clean_change({"positions": ["FL", "RL"], "fitted_on": "2026-11-01"}, 4, TODAY, SPEC_DMAX)
+    assert t["sizes"] == {"FL": "205/70R15", "RL": "225/75R14"}
+
+
+def test_the_old_single_size_still_works():
+    picked, t = ty.clean_change({"positions": ["RL", "RR"], "unknown_count": "1", "fitted_on": "2026-10-27", "size": "225/75 R14"}, 4, TODAY, SPEC_DMAX)
+    assert picked == ["RL", "RR", "?"] and t["size"] == "225/75R14" and t["sizes"] == {"RL": "225/75R14", "RR": "225/75R14", "?": "225/75R14"}
+    # sizes for wheels that were not ticked are ignored
+    _, t = ty.clean_change({"positions": ["RL"], "fitted_on": "2026-10-27", "sizes": {"FL": "225/75R14"}}, 4, TODAY, SPEC_DMAX)
+    assert t["sizes"] == {"RL": "225/75R14"}
+
+
+def test_a_real_wrong_axle_size_is_still_refused_per_wheel():
+    with pytest.raises(ty.InvalidTyre, match="ยางหลัง"):
+        ty.clean_change({"positions": ["FL", "RL"], "fitted_on": "2026-11-01", "sizes": {"FL": "225/75R14", "RL": "225/75R14"}}, 4, TODAY, SPEC_DMAX)
+    with pytest.raises(ty.InvalidTyre, match="ยางหน้า"):
+        ty.clean_change({"positions": ["RL"], "fitted_on": "2026-11-01", "sizes": {"RL": "205/70R15"}}, 4, TODAY, SPEC_DMAX)
+    with pytest.raises(ty.InvalidTyre):                     # the one shared size of the old body: still checked on every wheel
+        ty.clean_change({"positions": ["FL"], "fitted_on": "2026-11-01", "size": "225/75R14"}, 4, TODAY, SPEC_DMAX)
+
+
+def test_record_change_saves_each_wheel_with_its_own_size(monkeypatch):
+    from app import service_plan, supabase, tyre_store
+    inserted = []
+    monkeypatch.setattr(ty, "has_v36", lambda: True)
+    monkeypatch.setattr(tyre_store, "has_v40", lambda: False)
+    monkeypatch.setattr(ty, "_vehicle", lambda vid: {"id": vid, "vehicle_class": "รถเล็ก"})
+    monkeypatch.setattr(ty, "_spec", lambda vid: {**SPEC_DMAX, "wheels": 4})
+    monkeypatch.setattr(ty, "_rows", lambda vid: [])
+    monkeypatch.setattr(ty, "vehicle_tyres", lambda vid: {"ok": True})
+    monkeypatch.setattr(service_plan, "today_th", lambda: TODAY)
+    monkeypatch.setattr(supabase, "insert", lambda table, rows, **kw: inserted.extend(rows) or rows)
+    ty._choices.update(at=1e18, data={"x": 1})
+    ty.record_change("v1", {"positions": ["FL", "RL"], "fitted_on": "2026-11-01", "brand": "Michelin", "vendor": "โชคพัฒนา",
+                            "sizes": {"FL": "205/70R15", "RL": "225/75R14"}})
+    assert {r["position"]: r["size"] for r in inserted} == {"FL": "205/70R15", "RL": "225/75R14"}
+    assert all("sizes" not in r and r["vendor"] == "โชคพัฒนา" for r in inserted)
+    assert ty._choices["data"] is None                      # the shop just typed is offered next time
+
+
+def test_a_front_and_rear_change_is_one_line_in_the_history():
+    rows = [{"position": p, "fitted_on": "2026-11-01", "size": z, "brand": "Michelin", "event_id": None}
+            for p, z in (("FL", "205/70R15"), ("FR", "205/70R15"), ("RL", "225/75R14"), ("RR", "225/75R14"))]
+    h = ty.history_rows(rows)
+    assert len(h) == 1 and h[0]["label"].startswith("เปลี่ยนยาง 4 เส้น") and h[0]["notes"] == "Michelin 205/70R15 / 225/75R14"
+
+
+def test_pick_lists_shops_most_used_first_with_the_own_mechanic_always_there():
+    rows = [{"vendor": "โชคพัฒนา", "brand": "MICHELIN XCD2", "size": "225/75R14"}, {"vendor": "โชคพัฒนา", "brand": "Michelin XCD2", "size": "225/75 R14"},
+            {"vendor": "โชค พัฒนา", "brand": "Michelin XCD2", "size": "205/70R15"}, {"vendor": "ช่างเอ๋D", "brand": None, "size": None}]
+    bills = [{"vendor": "บริษัท จึงกงเฮง", "lines": ["ยางเรเดียล 205/70R15 BRIDGESTONE DURAVIS", "ค่าแรง"]},
+             {"vendor": "บริษัท จึงกงเฮง", "lines": ["ปะยาง"]}, {"vendor": None, "lines": []}]
+    stock = [{"brand": "Bridgestone", "size": "7.50-16"}]
+    fold = lambda n: "อิซูซุจึงกงเฮงแก่งคอย" if "จึงกงเฮง" in n else n                   # noqa: E731  (shops.fold_vendor)
+    out = ty.pick_lists(rows, bills, stock, fold=fold)
+    assert out["vendors"] == ["โชคพัฒนา", "อิซูซุจึงกงเฮงแก่งคอย", "ช่างเอ๋"]
+    assert out["brands"] == ["Michelin XCD2", "Bridgestone"]          # one entry per spelling, the not-all-capitals way
+    assert out["sizes"] == ["225/75R14", "205/70R15", "7.50-16"]
+    assert ty.pick_lists([], [])["vendors"] == ["ช่างเอ๋"]          # nothing recorded yet: the own mechanic is still there
+
+
+def test_the_tyres_page_data_carries_the_pick_lists(monkeypatch):
+    from app import shops, supabase, tyre_store
+    calls = []
+
+    def select_all(table, params):
+        calls.append(table)
+        return {"tyres": [{"vendor": "โชคพัฒนา", "brand": "Michelin", "size": "225/75R14"}],
+                "maintenance_events": [{"id": "e1", "vendor": "ชมรมย์การช่าง", "bill_line_items": [{"description": "ยางเรเดียล 225/75R14 MICHELIN", "category": "ล้อและยาง"}]}],
+                "tyre_stock_moves": [{"brand": "Deestone", "size": "7.50-16"}]}[table]
+    monkeypatch.setattr(supabase, "select_all", select_all)
+    monkeypatch.setattr(tyre_store, "has_v40", lambda: True)
+    monkeypatch.setattr(shops, "fold_vendor", lambda n: n)
+    ty.forget_choices()
+    out = ty.fleet_choices()
+    assert out["vendors"] == ["ชมรมย์การช่าง", "โชคพัฒนา", "ช่างเอ๋"]          # a tyre bill's shop counts as much as a tyre record's
+    assert set(out["brands"]) == {"Michelin", "Deestone"} and out["sizes"][0] == "225/75R14"
+    n = len(calls)
+    ty.fleet_choices()
+    assert len(calls) == n                                   # kept: not asked again on the next truck page
+    ty.forget_choices()
+
+
+def test_the_change_dialog_lists_and_the_unknown_wheel_field_only_with_a_bill():
+    src = (Path(__file__).resolve().parent.parent / "static" / "tyres.js").read_text(encoding="utf-8")
+    body = src[src.index("function openTyreChange("):src.index("function openTyreRotate(")]
+    assert "const unknown = need ? tyInput(" in body and "unknown ? tyField(\"ยางในบิลที่ไม่รู้ว่าใส่ล้อไหน (เส้น)\"" in body
+    assert "ไม่ทราบว่าล้อไหน (เส้น)" not in body                       # the old unclear name
+    assert "tyChoice(bill ? bill.vendor : \"\", ch.vendors" in body and "tyChoice(bill ? bill.brand : \"\", ch.brands" in body
+    assert "sizes: Object.fromEntries(t.map((p) => [p, sizeOf(p)]))" in body
+    assert "\"ขนาดยางหน้า\"" in body and "\"ขนาดยางหลัง\"" in body

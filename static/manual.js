@@ -10,20 +10,87 @@
 
 const manual = { mode: "queue", saving: false };   // the recording page opens on "แจ้งซ่อม / เข้าคิว"
 
-// Quick buttons for the jobs the mechanic does most. Categories must be names from the
-// categories table (the server refuses anything else).
+// Quick buttons for the jobs done most (owner, 1 Dec 2026: "update the blue cards so we have more"): every job found in about 5 or more
+// saved repairs (bills + entries, 473 checked on 1 Dec 2026, spellings folded: เบรค/เบรก, L/R/ซ้าย/ขวา, ไส้กรอง/กรอง, เปลี่ยน/ถ่าย ...), with
+// the category it was filed under most. Grouped by category (the group used most first), the jobs in a group most used first.
+// Categories must be names from the categories table (the server refuses anything else).
 const PRESETS = [
   ["ถ่ายน้ำมันเครื่อง", "ไส้กรองและของเหลว"],
   ["เปลี่ยนกรองน้ำมันเครื่อง", "ไส้กรองและของเหลว"],
+  ["ถ่ายน้ำมันเบรก", "ไส้กรองและของเหลว"],
   ["เปลี่ยนกรองโซล่า", "ไส้กรองและของเหลว"],
   ["ถ่ายน้ำมันเกียร์", "ไส้กรองและของเหลว"],
+  ["เติมน้ำกลั่นแบตเตอรี่", "ไส้กรองและของเหลว"],
   ["ถ่ายน้ำมันเฟืองท้าย", "ไส้กรองและของเหลว"],
+  ["เปลี่ยนน้ำยาหม้อน้ำ", "ไส้กรองและของเหลว"],
+  ["ถ่ายน้ำมันเพาเวอร์", "ไส้กรองและของเหลว"],
+  ["เป่า / ทำความสะอาดกรองอากาศ", "ไส้กรองและของเหลว"],
   ["อัดจาระบี", "ไส้กรองและของเหลว"],
-  ["เปลี่ยนผ้าเบรก", "เบรก"],
+  ["เปลี่ยนกรองอากาศ", "ไส้กรองและของเหลว"],
+  ["ถ่ายน้ำมันคลัตช์", "ไส้กรองและของเหลว"],
+  ["เปลี่ยนกรองแอร์", "ไส้กรองและของเหลว"],
+  ["เปลี่ยนซีลล้อ / จาระบีลูกปืนล้อ", "ช่วงล่าง"],
+  ["เปลี่ยนลูกปืนล้อ", "ช่วงล่าง"],
+  ["เปลี่ยนบุช", "ช่วงล่าง"],
   ["เช็คช่วงล่าง", "ช่วงล่าง"],
+  ["เปลี่ยนลูกหมาก", "ช่วงล่าง"],
+  ["เปลี่ยนลูกยางโช้ค", "ช่วงล่าง"],
+  ["เปลี่ยนผ้าเบรก", "เบรก"],
+  ["เปลี่ยนลูกยางเบรก", "เบรก"],
+  ["ตั้งเบรก / ล้างเบรก", "เบรก"],
+  ["ปรับตั้งวาล์ว", "เครื่องยนต์"],
+  ["เปลี่ยนสายพาน", "เครื่องยนต์"],
+  ["ล้างท่อไอดี / EGR", "เครื่องยนต์"],
+  ["ตรวจ / เติมลมยาง", "ล้อและยาง"],
+  ["ปะยาง", "ล้อและยาง"],
+  ["เปลี่ยนซีล / แหวนรองหัวฉีด", "ระบบเชื้อเพลิง"],
+  ["เปลี่ยนท่อยาง", "ระบบหล่อเย็น"],
+  ["ซ่อมหม้อน้ำ / ปั๊มน้ำ", "ระบบหล่อเย็น"],
+  ["เปลี่ยนชุดคลัตช์", "คลัตช์"],
+  ["เปลี่ยนกระจกมองข้าง", "ตัวถังและโครงรถ"],
+  ["เปลี่ยนใบปัดน้ำฝน", "ตัวถังและโครงรถ"],
+  ["เปลี่ยนแบตเตอรี่", "ระบบไฟฟ้า"],
   ["เปลี่ยนหลอดไฟ", "ระบบไฟฟ้า"],
-  ["ปะยาง / เปลี่ยนยาง", "ล้อและยาง"],
 ];
+// short names for the group labels (the categories' own names stay on the lines)
+const PRESET_GROUP = { "ไส้กรองและของเหลว": "ของเหลว / ไส้กรอง", "ตัวถังและโครงรถ": "ตัวถัง" };
+
+// "เปลี่ยนยาง" is not a line here (owner, 1 Dec 2026: "isn't gonna make it hard to track tires?"): it opens the truck's page at its tyres,
+// with "บันทึกเปลี่ยนยาง" open (tyres.js), so the new tyres go on their wheels with their size, brand and shop.
+function goTyreChange() {
+  const veh = selectedVehicle($("vehicleSelect"));
+  const note = $("mTyreNote");
+  if (!veh) {
+    note.hidden = false;
+    note.textContent = "เลือกรถด้านบนก่อน แล้วกด “เปลี่ยนยาง” อีกครั้ง — ระบบจะพาไปหน้ารถคันนั้นที่ส่วนยาง";
+    $("vehicleSelect").focus();
+    return;
+  }
+  if (typeof staffMayOpen === "function" && !staffMayOpen(`truck=${veh.id}`)) {
+    note.hidden = false;
+    note.textContent = "เปิดหน้ารถไม่ได้ (ไม่มีเมนูนี้) — ให้เจ้าของบันทึกเปลี่ยนยางที่หน้ารถ";
+    return;
+  }
+  note.hidden = true;
+  if (typeof ty !== "undefined") ty.openChangeFor = veh.id;
+  goHash(`#truck=${veh.id}`);
+}
+
+function renderPresets() {
+  const groups = [];
+  for (const p of PRESETS) {
+    let g = groups.find((x) => x.cat === p[1]);
+    if (!g) groups.push(g = { cat: p[1], items: [] });
+    g.items.push(p);
+  }
+  const chip = (p) => el("button", { class: "chipbtn", type: "button", text: p[0], onclick: () => addPreset(p) });
+  $("mPresets").replaceChildren(...groups.map((g) => el("div", { class: "preset-group" },
+    el("span", { class: "preset-label muted small", text: PRESET_GROUP[g.cat] || g.cat }),
+    ...g.items.map(chip),
+    g.cat === "ล้อและยาง" ? el("button", { class: "chipbtn chipgo", type: "button", id: "mTyreGo", text: "เปลี่ยนยาง →",
+      title: "เปิดหน้ารถคันนี้ที่ส่วนยาง เพื่อบันทึกว่าเปลี่ยนล้อไหน ขนาด ยี่ห้อ ร้าน", onclick: goTyreChange }) : null)),
+    el("p", { class: "warn-text small", id: "mTyreNote", hidden: true }));
+}
 
 const mRows = () => [...document.querySelectorAll("#manualLines tbody tr")];
 const mHooks = { changed: () => manualTotals(), renumber: () => mRows().forEach((tr, i) => { tr.querySelector(".n").textContent = String(i + 1); }) };
@@ -261,7 +328,7 @@ function initManual() {
     recategorize(rows);
   });
   $("manualSaveBtn").addEventListener("click", saveManual);
-  $("mPresets").replaceChildren(...PRESETS.map((p) => el("button", { class: "chipbtn", type: "button", text: p[0], onclick: () => addPreset(p) })));
+  renderPresets();
   bindDateField($("mDate"), $("mDateCap"));
   $("vehicleSelect").addEventListener("change", renderManualFixes);
   $("fixSelf").addEventListener("click", () => {

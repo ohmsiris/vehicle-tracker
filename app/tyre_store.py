@@ -21,7 +21,7 @@ from typing import Optional
 
 from app import supabase
 from app.tyres import (LABELS, UNKNOWN, InvalidTyre, NotFound, _date, _int, _money, _rows, _spec, _text, _vehicle, default_wheels, norm_size,
-                       positions, vehicle_tyres, wrong_axle)
+                       positions, vehicle_tyres, wrong_axle, forget_choices)
 
 REASONS = {"worn": "ดอกหมด", "burst": "แตก / บวม", "puncture": "ตะปู / ฉีก", "age": "ครบอายุ", "other": "อื่นๆ"}
 DESTINATIONS = {"spare": "เก็บเป็นยางสำรอง", "scrap": "ทิ้ง"}
@@ -187,6 +187,7 @@ def tyre_job(vehicle_id: str, data: dict) -> dict:
                                          "notes": job["notes"]}])[0]
         if a["source"] == "spare":
             _move(store_size(a["size"]), -1, "to_truck", job["done_on"], vehicle_id=v["id"], tyre_id=row["id"], brand=a["brand"], notes=f"ใส่{LABELS[a['position']]}")
+    forget_choices()
     return vehicle_tyres(v["id"])
 
 

@@ -6,7 +6,7 @@
 // wheels (it can start from a tyre bill already saved on the truck), "สลับยาง" moves tyres between wheels, "ขนาดยาง" edits the size /
 // wheel count. Data: /api/vehicles/<id>/tyres (app/tyres.py). Loaded after plan.js, before app.js.
 
-const ty = { v: null, d: null, sel: null, box: null };
+const ty = { v: null, d: null, sel: null, box: null, openChangeFor: null };
 // the section lives INSIDE the plan block (under its table), which re-draws itself: keep hold of the node so it can be moved, not lost
 const tyreBox = () => ty.box || (ty.box = $("tkTyres"));
 const TY_STATE = { ok: "ใหม่กว่า 1 ปี", warn: "1–2 ปี", old: "เกิน 2 ปี", unknown: "ไม่ทราบวันที่ใส่", none: "ยังไม่มีข้อมูล" };
@@ -22,10 +22,16 @@ async function renderTruckTyres(v, editing) {
     ty.d = await api(`/api/vehicles/${v.vehicle_id}/tyres`);
   } catch (err) {
     fill(box, el("p", { class: "error", text: `โหลดข้อมูลยางไม่สำเร็จ: ${err.message}` }));
+    ty.openChangeFor = null;
     return;
   }
   if (!tk.v || tk.v.vehicle_id !== v.vehicle_id || tk.editing) return;      // the page moved on while this was loading
   drawTyres();
+  if (ty.openChangeFor === v.vehicle_id) {             // came from the repair page's "เปลี่ยนยาง" (manual.js goTyreChange): straight to the dialog
+    ty.openChangeFor = null;
+    box.scrollIntoView({ block: "start" });
+    if (ty.d.ready !== false) openTyreChange({});
+  }
 }
 
 const tyAge = (m) => (m == null ? "?" : m < 12 ? `${m} ด.` : `${Math.floor(m / 12)} ปี${m % 12 ? ` ${m % 12} ด.` : ""}`);
@@ -156,8 +162,8 @@ function openTyreJob() {
       ...d.positions.filter((x) => x.position !== w.position && x.tyre && fits(x.tyre.size, w.position))
         .map((x) => el("option", { value: `move:${x.position}`, text: `ย้ายยางจาก${x.label}` })),
       el("option", { value: "new", text: "ยางใหม่" }), el("option", { value: "spare", text: "ยางสำรองจากสต็อก" }));
-    const size = tyInput(isFront(w.position) ? s.front_size : s.rear_size || s.front_size, { placeholder: "ขนาด" });
-    const brand = tyInput("", { placeholder: "ยี่ห้อ" });
+    const size = tyInput(isFront(w.position) ? s.front_size : s.rear_size || s.front_size, { placeholder: "ขนาด", list: "tySizeList" });
+    const brand = tyInput("", { placeholder: "ยี่ห้อ", list: "tyBrandList" });
     const price = tyInput("", { inputmode: "decimal", placeholder: "ราคา/เส้น" });
     const extra = el("div", { class: "ty-job-extra", hidden: true }, size, brand, price);
     sel.onchange = () => { extra.hidden = !["new", "spare"].includes(sel.value); price.hidden = sel.value !== "new"; redraw(); };
@@ -180,12 +186,12 @@ function openTyreJob() {
   const cap = el("div", { class: "datecap" });
   bindDateField(date, cap);
   const km = tyInput(d.km_now || "", { inputmode: "numeric", placeholder: "เลขไมล์" });
-  const vendor = tyInput("", { placeholder: "ร้าน (ถ้าซื้อยางใหม่)" });
+  const vendor = tyInput("", { placeholder: "ร้าน (ถ้าซื้อยางใหม่)", list: "tyVendorList" });
   const notes = tyInput("", { maxlength: "300" });
   tyreDialog("งานยาง", el("div", {},
     el("p", { class: "muted small", text: "เลือกว่าแต่ละล้อทำอะไร — เช่น รถ 6 ล้อ: ย้ายยางหน้าไปหลังใน แล้วใส่ยางใหม่ที่หน้า · อายุและไมล์ของยางติดไปกับเส้นนั้น" }),
     el("div", { class: "ty-job" }, ...rows.map((x) => x.node)), removedBox,
-    el("div", { class: "ty-fields" }, tyField("วันที่ทำ", date, cap), tyField("เลขไมล์", km), tyField("ร้าน", vendor), tyField("หมายเหตุ", notes))),
+    el("div", { class: "ty-fields" }, tyField("วันที่ทำ", date, cap), tyField("เลขไมล์", km), tyField("ร้าน", vendor), tyField("หมายเหตุ", notes)), tyLists()),
     (err) => {
       const wheels = {};
       for (const x of rows) {
@@ -232,8 +238,42 @@ function tyreDialog(title, body, onSave, saveText = "บันทึก") {
 const tyField = (label, input, extra) => el("label", { class: "ty-field" }, el("span", { class: "muted small", text: label }), input, extra || null);
 const tyInput = (value, attrs = {}) => { const i = el("input", { type: "text", autocomplete: "off", ...attrs }); i.value = value ?? ""; return i; };
 
+// a pick list that still takes a new name (owner, 1 Dec 2026: "a dropdown might be better"): the known ones, then "+ พิมพ์เอง…" opens a
+// text box -- the same pattern as plan.js plShopPick. `options` = values or [value, text]; a value given that is not in the list is added to it.
+function tyChoice(value, options, { placeholder = "", label = "" } = {}) {
+  const OWN = "__own", opts = [];
+  const add = (o, first) => { const [v, t] = Array.isArray(o) ? o : [o, o]; if (v && !opts.some((x) => x[0] === v)) { if (first) opts.unshift([v, t]); else opts.push([v, t]); } };
+  (options || []).forEach((o) => add(o));
+  const sel = el("select", { "aria-label": label });
+  const own = tyInput("", { placeholder, "aria-label": `${label} (พิมพ์เอง)`, hidden: true });
+  const draw = () => {
+    const keep = sel.value;
+    fill(sel, el("option", { value: "", text: "— เลือก —" }), ...opts.map(([v, t]) => el("option", { value: v, text: t })), el("option", { value: OWN, text: "+ พิมพ์เอง…" }));
+    sel.value = keep;
+  };
+  sel.addEventListener("change", () => { own.hidden = sel.value !== OWN; if (!own.hidden) { own.value = ""; own.focus(); } });
+  const c = {
+    node: el("div", { class: "ty-choice" }, sel, own), sel, own,
+    get value() { return sel.value === OWN ? own.value.trim() : sel.value; },
+    set value(v) { v = v == null ? "" : String(v).trim(); if (v && !opts.some((x) => x[0] === v)) { add(v, true); draw(); } sel.value = v; own.hidden = true; },
+    listen(fn) { sel.addEventListener("change", fn); own.addEventListener("input", fn); },
+  };
+  draw();
+  c.value = value;
+  return c;
+}
+
+// the shops / brands / sizes the fleet already used (server: tyres.pick_lists), as <datalist>s for the plain text boxes of the other tyre dialogs
+const tyChoices = () => ty.d.choices || { vendors: ["ช่างเอ๋"], brands: [], sizes: [] };
+const tyLists = () => el("div", { hidden: true },
+  el("datalist", { id: "tyVendorList" }, ...tyChoices().vendors.map((n) => el("option", { value: n }))),
+  el("datalist", { id: "tyBrandList" }, ...tyChoices().brands.map((n) => el("option", { value: n }))),
+  el("datalist", { id: "tySizeList" }, ...[ty.d.spec.front_size, ty.d.spec.rear_size, ...tyChoices().sizes].filter((x, i, a) => x && a.indexOf(x) === i).map((n) => el("option", { value: n }))));
+
+const tyIsFront = (p) => p === "FL" || p === "FR";
+
 function openTyreChange({ positions = [], bill = null }) {
-  const d = ty.d, s = d.spec;
+  const d = ty.d, s = d.spec, ch = tyChoices();
   // from a bill: pre-tick the wheels its size fits (front pair / rear pair / all), highlighted yellow so it is clear the app chose them
   const hint = bill && !positions.length && typeof tpSuggest === "function" ? tpSuggest(d, bill.size || "", Number(bill.qty) || 1) : null;
   const suggested = new Set(hint ? hint.picks : []);
@@ -244,76 +284,100 @@ function openTyreChange({ positions = [], bill = null }) {
     return el("label", { class: `check ty-pick${suggested.has(w.position) ? " ty-suggest" : ""}`, title: suggested.has(w.position) ? "ระบบเลือกให้จากขนาดยาง — แก้ได้" : "" },
       box, ` ${w.label}${w.tyre ? "" : " (ว่าง)"}`);
   });
+  const boxes = picks.map((p) => p.querySelector("input"));
+  const ticked = () => boxes.filter((b) => b.checked).map((b) => b.value);
   const removal = {};
   const removedBox = el("div", { class: "ty-removed" });
   const drawRemoved = () => {
-    const off = d.positions.filter((w) => w.tyre && picks.some((p) => p.querySelector("input").value === w.position && p.querySelector("input").checked));
+    const off = d.positions.filter((w) => w.tyre && ticked().includes(w.position));
     fill(removedBox, off.length ? el("div", { class: "muted small", text: "ยางเดิมที่ถูกเปลี่ยน — ต้องบอกว่าเปลี่ยนเพราะอะไร และไปไหน" }) : null,
       ...off.map((w) => tyRemovalRow(w.tyre, `ยางเดิม${w.label}`, removal)));
   };
-  picks.forEach((p) => p.querySelector("input").addEventListener("change", drawRemoved));
+  boxes.forEach((b) => b.addEventListener("change", drawRemoved));
   const hintNote = hint && (hint.picks.length || hint.why)
-    ? el("p", { class: `small ${hint.picks.length ? "ty-suggest-note" : "muted"}`, text: hint.picks.length ? `💡 ระบบเลือกให้ (ไฮไลต์เหลือง): ${hint.why} — แก้ได้` : hint.why }) : null;
+    ? el("p", { class: `small ${hint.picks.length ? "ty-suggest-note" : "muted"}`, text: hint.picks.length ? `ระบบเลือกให้ (ไฮไลต์เหลือง): ${hint.why} — แก้ได้` : hint.why }) : null;
   const date = tyInput(bill ? bill.date : todayISO(), { type: "date" });
   const cap = el("div", { class: "datecap" });
   bindDateField(date, cap);
-  const front = positions.length && positions.every((p) => p === "FL" || p === "FR");
-  const size = tyInput(bill && bill.size ? bill.size : front ? s.front_size : s.rear_size || s.front_size, { placeholder: "เช่น 225/75R14" });
-  const brand = tyInput(bill ? bill.brand : "", { placeholder: "เช่น Michelin XCD2" });
+
+  // ---- size: each axle has its own box, filled from the truck's sizes (owner, 1 Dec 2026: "there's no way i can remember all of them").
+  // Ticking front wheels shows the front size, rear wheels the rear size; front AND rear ticked (sizes differ) shows both, and each wheel is
+  // saved with its own axle's size. A bill's size wins for the axle it fits (both, when it fits neither). Ticks never change what is in a box.
+  const f = s.front_size || "", r = s.rear_size || "", twoSizes = !!(f && r && f !== r);
+  const sizeList = [...(twoSizes ? [[f, `${f} (ยางหน้าของรถคันนี้)`], [r, `${r} (ยางหลังของรถคันนี้)`]] : f || r ? [[f || r, `${f || r} (ขนาดของรถคันนี้)`]] : []), ...ch.sizes];
+  const billSize = bill && bill.size ? bill.size : "";
+  const billAxle = billSize && twoSizes ? (billSize === f ? "front" : billSize === r ? "rear" : "") : "";
+  const sizeF = tyChoice(billSize && billAxle !== "rear" ? billSize : f || r, sizeList, { placeholder: "เช่น 205/70R15", label: "ขนาดยางหน้า" });
+  const sizeR = tyChoice(billSize && billAxle !== "front" ? billSize : r || f, sizeList, { placeholder: "เช่น 225/75R14", label: "ขนาดยางหลัง" });
+  const sizeOf = (p) => (twoSizes && tyIsFront(p) ? sizeF : sizeR).value;      // one size for the whole truck: the one box (sizeR)
+  const fieldF = tyField("ขนาดยางหน้า", sizeF.node), fieldR = tyField("ขนาดยางหลัง", sizeR.node);
+  const drawSizes = () => {
+    const t = ticked(), hasF = t.some(tyIsFront), hasR = t.some((p) => !tyIsFront(p));
+    const both = twoSizes && hasF && hasR;
+    fieldF.hidden = !(twoSizes && hasF);
+    fieldR.hidden = twoSizes && hasF && !hasR;
+    fieldF.firstChild.textContent = both ? "ขนาดยางหน้า" : "ขนาด";
+    fieldR.firstChild.textContent = both ? "ขนาดยางหลัง" : "ขนาด";
+  };
+
+  const brand = tyChoice(bill ? bill.brand : "", ch.brands, { placeholder: "เช่น Michelin XCD2", label: "ยี่ห้อ / รุ่น" });
   const km = tyInput(bill ? bill.mileage : "", { inputmode: "numeric", placeholder: "เลขไมล์ตอนเปลี่ยน" });
   const price = tyInput(bill && bill.unit_cost ? Math.round(bill.unit_cost) : "", { inputmode: "decimal", placeholder: "ราคาต่อเส้น" });
-  const vendor = tyInput(bill ? bill.vendor : "", { placeholder: "ร้าน" });
-  const unknown = tyInput("", { inputmode: "numeric", placeholder: "0" });
+  const vendor = tyChoice(bill ? bill.vendor : "", ch.vendors, { placeholder: "ชื่อร้าน", label: "ร้าน" });
   const notes = tyInput("", { maxlength: "300" });
   const billNote = bill ? el("p", { class: "muted small", text: `จากบิล ${beDate(bill.date)} · ${bill.description}${bill.qty ? ` × ${bill.qty} เส้น — เลือกล้อให้ครบ ${bill.qty} ล้อ` : ""}` }) : null;
-  // a bill of N tyres: no more than N wheels can be ticked; fewer is fine when the rest go in "ไม่ทราบว่าล้อไหน"
+  // a bill of N tyres: no more than N wheels can be ticked; fewer is fine when the rest go in "ยางในบิลที่ไม่รู้ว่าใส่ล้อไหน" (only shown for a bill)
   const need = bill && Number(bill.qty) > 0 ? Number(bill.qty) : 0;
-  const boxes = picks.map((p) => p.querySelector("input"));
+  const unknown = need ? tyInput("", { inputmode: "numeric", placeholder: "0" }) : null;
+  const unknownCount = () => (unknown ? Number(unknown.value) || 0 : 0);
   const counter = need ? el("span", { class: "muted small" }) : null;
-  // a size that is one axle's cannot go on the other (same rule as the server: tyres.wrong_axle)
+  // a size that is one axle's cannot go on the other (same rule as the server: tyres.wrong_axle) -- said here, refused on saving
   const axleNote = el("p", { class: "warn-text small", hidden: true });
   const wrongAxle = (pos) => {
-    const sz = tpSize(size.value) || size.value.replace(/\s+/g, "").toUpperCase(), f = (s.front_size || "").toUpperCase(), r = (s.rear_size || "").toUpperCase();
-    if (!sz || !f || !r || f === r) return "";
-    if ((pos === "FL" || pos === "FR") && sz === r) return `${sz} เป็นขนาดยางหลังของรถคันนี้ — ใส่ล้อหน้าไม่ได้`;
-    if (pos !== "FL" && pos !== "FR" && sz === f) return `${sz} เป็นขนาดยางหน้าของรถคันนี้ — ใส่ล้อหลังไม่ได้`;
+    const raw = sizeOf(pos), sz = tpSize(raw) || raw.replace(/\s+/g, "").toUpperCase();
+    if (!sz || !twoSizes) return "";
+    if (tyIsFront(pos) && sz === r.toUpperCase()) return `${sz} เป็นขนาดยางหลังของรถคันนี้ — ใส่ล้อหน้าไม่ได้`;
+    if (!tyIsFront(pos) && sz === f.toUpperCase()) return `${sz} เป็นขนาดยางหน้าของรถคันนี้ — ใส่ล้อหลังไม่ได้`;
     return "";
   };
   const recount = () => {
-    const why = boxes.map((b) => wrongAxle(b.value)).find(Boolean) || "";
-    for (const b of boxes) if (wrongAxle(b.value)) b.checked = false;
+    drawSizes();
+    const why = ticked().map(wrongAxle).find(Boolean) || "";
     axleNote.hidden = !why;
-    axleNote.textContent = why ? `⛔ ${why}` : "";
-    const n = boxes.filter((b) => b.checked).length, u = Number(unknown.value) || 0;
-    for (const b of boxes) b.disabled = !!wrongAxle(b.value) || (need && !b.checked && n + u >= need);
+    axleNote.textContent = why;
+    const n = ticked().length, u = unknownCount();
+    for (const b of boxes) b.disabled = !!(need && !b.checked && n + u >= need);
     if (!need) return;
-    counter.textContent = `เลือกแล้ว ${n}${u ? ` + ไม่ทราบล้อ ${u}` : ""} / ${need} เส้น${n + u < need ? ` — ขาดอีก ${need - n - u}` : " ✓"}`;
+    counter.textContent = `เลือกแล้ว ${n}${u ? ` + ไม่รู้ว่าล้อไหน ${u}` : ""} / ${need} เส้น${n + u < need ? ` — ขาดอีก ${need - n - u}` : " — ครบ"}`;
     counter.className = `small ${n + u === need ? "muted" : "warn-text"}`;
   };
   boxes.forEach((b) => b.addEventListener("change", recount));
-  unknown.addEventListener("input", recount);
-  size.addEventListener("input", recount);
+  if (unknown) unknown.addEventListener("input", recount);
+  sizeF.listen(recount);
+  sizeR.listen(recount);
   recount();
   drawRemoved();
   tyreDialog("บันทึกเปลี่ยนยาง", el("div", {},
     billNote,
     el("div", { class: "muted small", text: "ล้อที่เปลี่ยน" }), el("div", { class: "ty-picks" }, ...picks), counter, axleNote, hintNote, removedBox,
     el("div", { class: "ty-fields" },
-      tyField("วันที่เปลี่ยน", date, cap), tyField("เลขไมล์", km), tyField("ขนาด", size), tyField("ยี่ห้อ / รุ่น", brand),
-      tyField("ราคาต่อเส้น (฿)", price), tyField("ร้าน", vendor),
-      tyField("ไม่ทราบว่าล้อไหน (เส้น)", unknown), tyField("หมายเหตุ", notes))),
+      tyField("วันที่เปลี่ยน", date, cap), tyField("เลขไมล์", km), fieldF, fieldR, tyField("ยี่ห้อ / รุ่น", brand.node),
+      tyField("ราคาต่อเส้น (฿)", price), tyField("ร้าน", vendor.node),
+      unknown ? tyField("ยางในบิลที่ไม่รู้ว่าใส่ล้อไหน (เส้น)", unknown,
+        el("span", { class: "muted small", text: "ใช้เมื่อบิลมียางหลายเส้นแต่ไม่รู้ว่าเส้นไหนใส่ล้อไหน — เก็บไว้เป็น “ยางที่ไม่ทราบว่าอยู่ล้อไหน” แล้วค่อยใส่ล้อทีหลัง" })) : null,
+      tyField("หมายเหตุ", notes))),
     (err) => {
-      const n = boxes.filter((b) => b.checked).length + (Number(unknown.value) || 0);
-      if (need && n !== need) {
-        err.hidden = false;
-        err.textContent = `บิลนี้มี ${need} เส้น — เลือกล้อ ${need} ล้อ (ถ้าไม่รู้ว่าล้อไหน ใส่จำนวนในช่อง “ไม่ทราบว่าล้อไหน”)`;
-        return false;
-      }
+      const t = ticked(), n = t.length + unknownCount();
+      const say = (text) => { err.hidden = false; err.textContent = text; return false; };
+      if (need && n !== need) return say(`บิลนี้มี ${need} เส้น — เลือกล้อ ${need} ล้อ (ถ้าไม่รู้ว่าล้อไหน ใส่จำนวนในช่อง “ยางในบิลที่ไม่รู้ว่าใส่ล้อไหน”)`);
+      const why = t.map(wrongAxle).find(Boolean);
+      if (why) return say(`${why} — เลือกขนาดใหม่ (ถ้าขนาดยางที่บันทึกไว้ของรถผิด แก้ได้ที่ “ขนาดยาง”)`);
       return tyreCall(`/api/vehicles/${ty.v.vehicle_id}/tyres`, jsonOpts("POST", {
-      positions: picks.map((p) => p.querySelector("input")).filter((b) => b.checked).map((b) => b.value), unknown_count: unknown.value,
-      fitted_on: date.value, fitted_km: km.value, size: size.value, brand: brand.value, price: price.value, vendor: vendor.value, notes: notes.value,
-      event_id: bill ? bill.event_id : null, removed: removal,
-    }), err);
+        positions: t, unknown_count: unknownCount(), sizes: Object.fromEntries(t.map((p) => [p, sizeOf(p)])),
+        size: unknownCount() ? billSize || sizeR.value : "",            // the tyres of unknown wheel (from a bill) take the bill's size
+        fitted_on: date.value, fitted_km: km.value, brand: brand.value, price: price.value, vendor: vendor.value, notes: notes.value,
+        event_id: bill ? bill.event_id : null, removed: removal,
+      }), err);
     });
 }
 
@@ -352,15 +416,15 @@ function openTyreSpec() {
 function openTyreEdit(t) {
   const date = tyInput(t.fitted_on, { type: "date" }), cap = el("div", { class: "datecap" });
   bindDateField(date, cap);
-  const km = tyInput(t.fitted_km, { inputmode: "numeric" }), size = tyInput(t.size), brand = tyInput(t.brand), price = tyInput(t.price, { inputmode: "decimal" });
-  const vendor = tyInput(t.vendor), notes = tyInput(t.notes, { maxlength: "300" });
+  const km = tyInput(t.fitted_km, { inputmode: "numeric" }), size = tyInput(t.size, { list: "tySizeList" }), brand = tyInput(t.brand, { list: "tyBrandList" });
+  const price = tyInput(t.price, { inputmode: "decimal" }), vendor = tyInput(t.vendor, { list: "tyVendorList" }), notes = tyInput(t.notes, { maxlength: "300" });
   const del = el("button", { class: "btn small danger", type: "button", text: "ลบยางเส้นนี้", onclick: async () => {
     if (!confirm("ลบข้อมูลยางเส้นนี้ใช่ไหม? (ใช้เมื่อบันทึกผิด — ถ้าเปลี่ยนยางให้ใช้ “เปลี่ยนยางล้อนี้”)")) return;
     if (await tyreCall(`/api/tyres/${t.id}`, { method: "DELETE" })) { $("tyDialog").close(); ty.sel = null; drawTyres(); }
   } });
   tyreDialog("แก้ไขยาง", el("div", { class: "ty-fields" },
     tyField("วันที่ใส่", date, cap), tyField("เลขไมล์ตอนใส่", km), tyField("ขนาด", size), tyField("ยี่ห้อ / รุ่น", brand),
-    tyField("ราคาต่อเส้น (฿)", price), tyField("ร้าน", vendor), tyField("หมายเหตุ", notes), el("div", {}, del)),
+    tyField("ราคาต่อเส้น (฿)", price), tyField("ร้าน", vendor), tyField("หมายเหตุ", notes), el("div", {}, del), tyLists()),
     (err) => tyreCall(`/api/tyres/${t.id}`, jsonOpts("PATCH", { fitted_on: date.value, fitted_km: km.value, size: size.value, brand: brand.value,
       price: price.value, vendor: vendor.value, notes: notes.value }), err));
 }

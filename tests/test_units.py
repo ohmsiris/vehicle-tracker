@@ -449,3 +449,42 @@ def test_the_page_has_the_manual_entry_pieces_and_no_top_bar_step_text():
                    "edVehicle", "edDate", "edDateCap", "edVendor", "edPerformedBy", "edBranch", "edMileage", "edNext", "edTotal", "edSummary", "edNotes",
                    "edTotals", "edSave", "edAiSummary", "editLines"}
         assert not (missing - created - dynamic), (js, sorted(missing - created - dynamic))
+
+
+# ---- owner, 1 Dec 2026: more quick buttons on "ทำอะไรบ้าง", and "เปลี่ยนยาง" goes to the truck's tyres instead of adding a line
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F]")
+
+
+def _presets():
+    src = (ROOT / "static" / "manual.js").read_text(encoding="utf-8")
+    block = src[src.index("const PRESETS = ["):src.index("];", src.index("const PRESETS = ["))]
+    return src, re.findall(r'\["([^"]+)", "([^"]+)"\]', block)
+
+
+def test_quick_buttons_use_real_categories_and_have_no_near_duplicates():
+    _, presets = _presets()
+    assert len(presets) >= 30
+    assert {c for _, c in presets} <= set(CATEGORIES)                     # the server refuses any other category
+    folded = [re.sub(r"\s|/|เปลี่ยน|ถ่าย", "", t).replace("เบรค", "เบรก") for t, _ in presets]
+    assert len(set(folded)) == len(folded), folded
+    for must in ("ถ่ายน้ำมันเครื่อง", "เปลี่ยนผ้าเบรก", "ปะยาง", "เปลี่ยนกรองโซล่า"):
+        assert must in [t for t, _ in presets]
+    # one category = one group: the buttons of a category are next to each other
+    cats = [c for _, c in presets]
+    assert all(cats.index(c) + cats.count(c) - 1 == len(cats) - 1 - cats[::-1].index(c) for c in set(cats))
+
+
+def test_tyre_change_is_a_go_to_button_not_a_line():
+    src, presets = _presets()
+    assert not any("เปลี่ยนยาง" in t for t, _ in presets)               # no "ปะยาง / เปลี่ยนยาง" line any more
+    assert "function goTyreChange()" in src and "goHash(`#truck=${veh.id}`)" in src and "ty.openChangeFor = veh.id" in src
+    assert 'class: "chipbtn chipgo"' in src and "onclick: goTyreChange" in src
+    assert "เลือกรถด้านบนก่อน" in src                                       # no truck chosen yet: asks for it first
+    tyres_js = (ROOT / "static" / "tyres.js").read_text(encoding="utf-8")
+    assert "ty.openChangeFor === v.vehicle_id" in tyres_js and "openTyreChange({})" in tyres_js
+
+
+def test_no_emoji_in_the_tyre_and_manual_scripts():
+    for js in ("tyres.js", "manual.js"):
+        hits = EMOJI.findall((ROOT / "static" / js).read_text(encoding="utf-8"))
+        assert not hits, (js, hits)
