@@ -29,7 +29,7 @@ const PRESETS = [
   ["เปลี่ยนกรองอากาศ", "ไส้กรองและของเหลว"],
   ["ถ่ายน้ำมันคลัตช์", "ไส้กรองและของเหลว"],
   ["เปลี่ยนกรองแอร์", "ไส้กรองและของเหลว"],
-  ["เปลี่ยนซีลล้อ / จาระบีลูกปืนล้อ", "ช่วงล่าง"],
+  ["จาระบีลูกปืนล้อ / เปลี่ยนซีลล้อ", "ช่วงล่าง"],
   ["เปลี่ยนลูกปืนล้อ", "ช่วงล่าง"],
   ["เปลี่ยนบุช", "ช่วงล่าง"],
   ["เช็คช่วงล่าง", "ช่วงล่าง"],
@@ -66,13 +66,18 @@ function goTyreChange() {
     $("vehicleSelect").focus();
     return;
   }
+  if (!veh.id) {                                         // the roster fell back to the CSV list: no truck page to go to
+    note.hidden = false;
+    note.textContent = "เปิดหน้ารถคันนี้ไม่ได้ตอนนี้ (โหลดรายชื่อรถจากฐานข้อมูลไม่สำเร็จ) — ลองโหลดหน้าใหม่";
+    return;
+  }
   if (typeof staffMayOpen === "function" && !staffMayOpen(`truck=${veh.id}`)) {
     note.hidden = false;
     note.textContent = "เปิดหน้ารถไม่ได้ (ไม่มีเมนูนี้) — ให้เจ้าของบันทึกเปลี่ยนยางที่หน้ารถ";
     return;
   }
   note.hidden = true;
-  if (typeof ty !== "undefined") ty.openChangeFor = veh.id;
+  if (typeof ty !== "undefined") ty.openChangeFor = { id: veh.id, until: Date.now() + TY_GO_MS };   // used once, and only soon (tyres.js)
   goHash(`#truck=${veh.id}`);
 }
 

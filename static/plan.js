@@ -413,6 +413,7 @@ async function renderTruckPlan(v, editing) {
   if (!tk.v || tk.v.vehicle_id !== v.vehicle_id || tk.editing) return;      // the page moved on while this was loading
   pl.detail = d;
   fill(box, ...truckPlanNodes(d));
+  if (typeof tyKeepInView === "function") tyKeepInView(v.vehicle_id);   // came from the repair page's "เปลี่ยนยาง": the tyres stay in view
 }
 
 // Top-ups (เติม) of each oil / fluid in the last 90 days: 2 or more is amber -- a leak to look at (owner, 29 Nov 2026). Pure: tested in Node.

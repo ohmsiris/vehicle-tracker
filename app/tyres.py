@@ -280,6 +280,7 @@ def bill_tyres(events: list[dict], placed_events: set) -> list[dict]:
     return sorted(out, key=lambda x: str(x["date"] or ""), reverse=True)
 
 
+TYRE_SHOP_WORK = re.compile(r"ปะ\s*ยาง|ยางรั่ว|ถอดประกอบยาง|ปะ\s*(?:แผล|สตีม)")   # tyre-shop work that is not a new tyre (owner's "ร้านยาง")
 IN_HOUSE_MECHANIC = "ช่างเอ๋"                          # the company's own mechanic: always one of the shops to pick
 
 
@@ -308,8 +309,9 @@ def pick_lists(tyre_rows: list[dict], bills: list[dict], stock_rows: list[dict] 
         vshown.setdefault(key, name)
     for r in tyre_rows:
         vendor(r.get("vendor"))
-    for b in bills:
-        vendor(b.get("vendor"))
+    for b in bills:                                     # a shop that sold a tyre or patched one -- not one whose ล้อและยาง line was only a
+        if any(is_tyre_line(d) or TYRE_SHOP_WORK.search(str(d or "")) for d in b.get("lines") or []):   # wheel nut / hub cap / air check
+            vendor(b.get("vendor"))
     if re.sub(r"\s+", "", IN_HOUSE_MECHANIC) not in vc:
         vc[IN_HOUSE_MECHANIC], vshown[IN_HOUSE_MECHANIC] = 0, IN_HOUSE_MECHANIC
 
@@ -516,6 +518,7 @@ def delete_tyre(tyre_id: str) -> dict:
     if not rows:
         raise NotFound()
     supabase.delete("tyres", {"id": f"eq.{tid}"})
+    forget_choices()                                    # its shop / brand / size may no longer be used anywhere
     return vehicle_tyres(rows[0]["vehicle_id"])
 
 

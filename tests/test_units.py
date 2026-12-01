@@ -477,14 +477,45 @@ def test_quick_buttons_use_real_categories_and_have_no_near_duplicates():
 def test_tyre_change_is_a_go_to_button_not_a_line():
     src, presets = _presets()
     assert not any("เปลี่ยนยาง" in t for t, _ in presets)               # no "ปะยาง / เปลี่ยนยาง" line any more
-    assert "function goTyreChange()" in src and "goHash(`#truck=${veh.id}`)" in src and "ty.openChangeFor = veh.id" in src
+    assert "function goTyreChange()" in src and "goHash(`#truck=${veh.id}`)" in src and "ty.openChangeFor = { id: veh.id" in src
     assert 'class: "chipbtn chipgo"' in src and "onclick: goTyreChange" in src
     assert "เลือกรถด้านบนก่อน" in src                                       # no truck chosen yet: asks for it first
     tyres_js = (ROOT / "static" / "tyres.js").read_text(encoding="utf-8")
-    assert "ty.openChangeFor === v.vehicle_id" in tyres_js and "openTyreChange({})" in tyres_js
+    assert "tyGoFor(v.vehicle_id)" in tyres_js and "openTyreChange({})" in tyres_js
 
 
 def test_no_emoji_in_the_tyre_and_manual_scripts():
     for js in ("tyres.js", "manual.js"):
         hits = EMOJI.findall((ROOT / "static" / js).read_text(encoding="utf-8"))
         assert not hits, (js, hits)
+
+
+def test_hub_grease_chip_resets_the_plan_item_on_small_and_big_trucks():
+    # review, 1 Dec 2026: "เปลี่ยนซีลล้อ / จาระบีลูกปืนล้อ" did not count as a big truck's hub grease (the plan matches the start of a line)
+    from app import service_plan as sp
+    _, presets = _presets()
+    chip = next(t for t, _ in presets if "ลูกปืนล้อ" in t and "จาระบี" in t)
+    assert sp.classify_items(chip, sp.BIG) == ["wheel_hub_grease"]
+    assert sp.classify_items(chip, sp.SMALL) == ["wheel_grease"]
+
+
+def test_the_go_to_tyres_request_cannot_fire_later():
+    # review, 1 Dec 2026: the "open บันทึกเปลี่ยนยาง" request expires, is dropped on leaving the truck page or when its load stops,
+    # and the tyres stay in view after the plan draws above them and when the dialog closes
+    src, _ = _presets()
+    assert "ty.openChangeFor = { id: veh.id, until: Date.now() + TY_GO_MS }" in src
+    assert "if (!veh.id)" in src                                         # roster from the CSV fallback: no truck page
+    tyres_js = (ROOT / "static" / "tyres.js").read_text(encoding="utf-8")
+    assert "const TY_GO_MS = 30000;" in tyres_js and "Date.now() < ty.openChangeFor.until" in tyres_js
+    assert 'window.addEventListener("hashchange"' in tyres_js
+    assert tyres_js.count("tyForgetGo();") >= 2                          # both early returns of renderTruckTyres
+    assert '$("tyDialog").addEventListener("close"' in tyres_js
+    plan_js = (ROOT / "static" / "plan.js").read_text(encoding="utf-8")
+    assert "tyKeepInView(v.vehicle_id)" in plan_js
+
+
+def test_no_picture_emoji_on_the_page_or_the_tyre_bill_card():
+    # review, 1 Dec 2026: 📋 🧾 🔧 sat on the repair page's tabs right above the quick buttons (plain marks like ✓ ✕ ☾ stay)
+    pictures = re.compile("[\U0001F000-\U0001FAFF]")
+    assert not pictures.findall((ROOT / "static" / "index.html").read_text(encoding="utf-8"))
+    assert "💡" not in (ROOT / "static" / "app.js").read_text(encoding="utf-8")

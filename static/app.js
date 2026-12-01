@@ -808,7 +808,7 @@ async function renderTyrePick() {
   limit();
   fill(card, el("h2", {}, "ยางในบิลนี้ ", el("span", { class: "muted small", text: `${lines.map((l) => `${tpSize(l.description) || l.description} × ${l.quantity || 1}`).join(", ")} — เลือกล้อที่เปลี่ยน (ไม่เลือกก็ได้ ใส่ทีหลังที่หน้ารถ)` })),
     el("div", { class: "ty-picks" }, ...boxes), count,
-    tp.suggested && !tp.touched ? el("p", { class: "muted small", text: `💡 ${tp.suggested}` }) : !hint.picks.length && hint.why ? el("p", { class: "muted small", text: hint.why }) : null);
+    tp.suggested && !tp.touched ? el("p", { class: "muted small", text: tp.suggested }) : !hint.picks.length && hint.why ? el("p", { class: "muted small", text: hint.why }) : null);
 }
 
 // after the bill is saved: the picked wheels get the new tyres, pointing at this bill

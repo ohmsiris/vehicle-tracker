@@ -6,7 +6,23 @@
 // wheels (it can start from a tyre bill already saved on the truck), "สลับยาง" moves tyres between wheels, "ขนาดยาง" edits the size /
 // wheel count. Data: /api/vehicles/<id>/tyres (app/tyres.py). Loaded after plan.js, before app.js.
 
-const ty = { v: null, d: null, sel: null, box: null, openChangeFor: null };
+const ty = { v: null, d: null, sel: null, box: null, openChangeFor: null, scrollFor: null };
+// the repair page's "เปลี่ยนยาง" (manual.js goTyreChange) leaves {id, until}: open บันทึกเปลี่ยนยาง when THAT truck's tyres load, within
+// TY_GO_MS -- a load that never finishes (left mid-load, truck not found) must not pop the dialog open on some later visit
+const TY_GO_MS = 30000;
+const tyGoFor = (id) => !!(ty.openChangeFor && ty.openChangeFor.id === id && Date.now() < ty.openChangeFor.until);
+function tyForgetGo() { ty.openChangeFor = null; ty.scrollFor = null; }
+// leaving that truck's page (any other hash) drops the request
+window.addEventListener("hashchange", () => {
+  const h = decodeURIComponent(location.hash.replace(/^#/, ""));
+  if (ty.openChangeFor && h !== `truck=${ty.openChangeFor.id}`) ty.openChangeFor = null;
+  if (ty.scrollFor && h !== `truck=${ty.scrollFor}`) ty.scrollFor = null;
+});
+// the plan (plan.js) draws its table and chart ABOVE the tyres, often after them: keep the tyres in view while the change dialog that
+// came from the repair page is open, and once more when it closes
+function tyKeepInView(id) {
+  if (ty.scrollFor && ty.scrollFor === id && tyreBox() && !tyreBox().hidden) tyreBox().scrollIntoView({ block: "start" });
+}
 // the section lives INSIDE the plan block (under its table), which re-draws itself: keep hold of the node so it can be moved, not lost
 const tyreBox = () => ty.box || (ty.box = $("tkTyres"));
 const TY_STATE = { ok: "ใหม่กว่า 1 ปี", warn: "1–2 ปี", old: "เกิน 2 ปี", unknown: "ไม่ทราบวันที่ใส่", none: "ยังไม่มีข้อมูล" };
@@ -22,16 +38,23 @@ async function renderTruckTyres(v, editing) {
     ty.d = await api(`/api/vehicles/${v.vehicle_id}/tyres`);
   } catch (err) {
     fill(box, el("p", { class: "error", text: `โหลดข้อมูลยางไม่สำเร็จ: ${err.message}` }));
-    ty.openChangeFor = null;
+    if (ty.openChangeFor && ty.openChangeFor.id === v.vehicle_id) tyForgetGo();
     return;
   }
-  if (!tk.v || tk.v.vehicle_id !== v.vehicle_id || tk.editing) return;      // the page moved on while this was loading
-  drawTyres();
-  if (ty.openChangeFor === v.vehicle_id) {             // came from the repair page's "เปลี่ยนยาง" (manual.js goTyreChange): straight to the dialog
-    ty.openChangeFor = null;
-    box.scrollIntoView({ block: "start" });
-    if (ty.d.ready !== false) openTyreChange({});
+  if (!tk.v || tk.v.vehicle_id !== v.vehicle_id || tk.editing) {       // the page moved on while this was loading
+    if (ty.openChangeFor && ty.openChangeFor.id === v.vehicle_id) tyForgetGo();
+    return;
   }
+  drawTyres();
+  if (tyGoFor(v.vehicle_id)) {                         // came from the repair page's "เปลี่ยนยาง" (manual.js goTyreChange): straight to the dialog
+    ty.openChangeFor = null;
+    ty.scrollFor = v.vehicle_id;
+    tyKeepInView(v.vehicle_id);
+    if (ty.d.ready !== false) {
+      openTyreChange({});
+      $("tyDialog").addEventListener("close", () => { tyKeepInView(v.vehicle_id); ty.scrollFor = null; }, { once: true });
+    } else ty.scrollFor = null;
+  } else if (ty.openChangeFor && Date.now() >= ty.openChangeFor.until) ty.openChangeFor = null;
 }
 
 const tyAge = (m) => (m == null ? "?" : m < 12 ? `${m} ด.` : `${Math.floor(m / 12)} ปี${m % 12 ? ` ${m % 12} ด.` : ""}`);

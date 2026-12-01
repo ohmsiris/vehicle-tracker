@@ -224,3 +224,29 @@ def test_the_change_dialog_lists_and_the_unknown_wheel_field_only_with_a_bill():
     assert "tyChoice(bill ? bill.vendor : \"\", ch.vendors" in body and "tyChoice(bill ? bill.brand : \"\", ch.brands" in body
     assert "sizes: Object.fromEntries(t.map((p) => [p, sizeOf(p)]))" in body
     assert "\"ขนาดยางหน้า\"" in body and "\"ขนาดยางหลัง\"" in body
+
+
+def test_pick_lists_shops_only_from_bills_that_sold_or_patched_a_tyre():
+    # review, 1 Dec 2026: the dealer and ชมรมย์การช่าง were "tyre shops" only for wheel nuts, hub caps and an air check (live data)
+    bills = [{"vendor": "อิซูซุจึงกงเฮงแก่งคอย", "lines": ["ตรวจ/เติมลมยาง (หน้า60/หลัง 100)*ตรวจเช็คสภาพยาง ความลึกดอกยางล้อหน้า 6 มม.", "นอตล้อ(อีซูซุ)(ใหม่)"]},
+             {"vendor": "อิซูซุจึงกงเฮงแก่งคอย", "lines": ["ฝาครอบดุมล้อ(อีซูซุ)(ใหม่)"]},
+             {"vendor": "อิซูซุจึงกงเฮงแก่งคอย", "lines": ["สลักล็อคนอตยึดดุมล้อ(ตรีเพชร)(ใหม่)"]},
+             {"vendor": "ชมรมย์การช่าง", "lines": ["น๊อตล้อหลัง"]}, {"vendor": "ชมรมย์การช่าง", "lines": ["ปลอกน็อตล้อหลัง R"]},
+             {"vendor": "โชคพัฒนา", "lines": ["ยางเรเดียล 225/75R14 MICHELIN XCD2"]},
+             {"vendor": "ร้านยางเจริญ", "lines": ["ปะยางใน ล้อหลังซ้าย"]}]
+    out = ty.pick_lists([], bills)
+    assert out["vendors"] == ["ร้านยางเจริญ", "โชคพัฒนา", "ช่างเอ๋"]
+    # a past tyre record's shop still counts whatever it is
+    assert ty.pick_lists([{"vendor": "ชมรมย์การช่าง"}], bills[3:5])["vendors"] == ["ชมรมย์การช่าง", "ช่างเอ๋"]
+
+
+def test_deleting_a_tyre_refreshes_the_pick_lists(monkeypatch):
+    from app import supabase
+    tid = "11111111-1111-1111-1111-111111111111"
+    monkeypatch.setattr(ty, "has_v36", lambda: True)
+    monkeypatch.setattr(supabase, "select", lambda table, params: [{"id": tid, "vehicle_id": "v1"}])
+    monkeypatch.setattr(supabase, "delete", lambda table, params: None)
+    monkeypatch.setattr(ty, "vehicle_tyres", lambda vid: {"vehicle": vid})
+    ty._choices.update(at=1e18, data={"vendors": ["old"]})
+    assert ty.delete_tyre(tid) == {"vehicle": "v1"}
+    assert ty._choices["data"] is None
