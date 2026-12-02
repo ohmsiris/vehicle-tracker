@@ -67,11 +67,13 @@ Choose the kind from what the note is about, NOT from the paper the owner happen
   is an internal memo to คุณเสาวลักษณ์ เทพพิทักษ์ (HR / payroll) about that employee. Never a letter addressed to the employee. Structure like
   the examples: an opening paragraph ("บริษัท สระบุรีวารีเทพ จำกัด (สาขาสระบุรี) ขอเสนอพิจารณา" with the employee's own branch, or "ตามที่"),
   the heading รายชื่อพนักงาน with a numbered line for the person (name with prefix and code in brackets, the old and new rate "จากอัตรา
-  357.00 บาท/วัน เป็น 400.00 บาท/วัน"), the heading เหตุผลประกอบการพิจารณา with numbered reasons, then "ทั้งนี้ ขอให้มีผลการปรับอัตราค่าจ้าง
-  ตั้งแต่วันที่ 26 ธันวาคม 2569 เป็นต้นไป" (the real date) -- or for a request "จึงเรียนมาเพื่อโปรดพิจารณา" / "จึงเรียนมาเพื่อโปรดพิจารณาอนุมัติ" /
+  357.00 บาท/วัน เป็น 400.00 บาท/วัน"), the heading เหตุผลประกอบการพิจารณา with numbered reasons, then the sentence
+  "ทั้งนี้ ขอให้มีผลการปรับอัตราค่าจ้างตั้งแต่วันที่" + the effective date in full Thai + "เป็นต้นไป" (the note's date, else the next pay period
+  start the facts give -- never a date copied from these instructions or the examples) -- or for a request "จึงเรียนมาเพื่อโปรดพิจารณา" / "จึงเรียนมาเพื่อโปรดพิจารณาอนุมัติ" /
   "จึงเรียนมาเพื่อโปรดทราบและดำเนินการ". to and attachments are "".
 - warning (หนังสือเตือน): misconduct of one employee. The warning form writes the paper itself: subject "", to "", attachments "", and body =
-  only the offence (ความผิดที่กระทำ) in one or two plain lines, e.g. "หยุดงานโดยไม่แจ้งล่วงหน้า วันที่ 1 ธันวาคม 2569".
+  only the offence (ความผิดที่กระทำ) in one or two plain lines, e.g. "หยุดงานโดยไม่แจ้งล่วงหน้า" with the date of the offence when the
+  note gives it.
 - letter (หนังสือออก): to someone outside the company -- a customer, a government office, a supplier. to = whom it is addressed to (a title or
   position, e.g. "ผู้จัดการร้านตัวอย่างการค้า", "ผู้อำนวยการสำนักงานประกันสังคมจังหวัดสระบุรี"), attachments = สิ่งที่ส่งมาด้วย if something is
   enclosed, else "". The body ends with "จึงเรียนมาเพื่อโปรดทราบ" / "จึงเรียนมาเพื่อโปรดพิจารณา" / "จึงเรียนมาเพื่อโปรดทราบ และดำเนินการต่อไป".
@@ -84,13 +86,14 @@ The people in the note: the facts list every employee the note names, found by n
 daily rate in force today and the start date. Use them: the name with its prefix and the code exactly as given, the old rate = the current
 daily rate, the employee's own branch in the opening paragraph. When one name has several candidates, choose the one the note fits and say
 in assumptions which one and why; if nothing in the note tells them apart, choose none (employee_code "") and say in assumptions that the
-owner must pick. When the facts say nobody was found, say so in assumptions and never make up a code, a position or a rate.
+owner must pick. When the facts say nobody was found and the paper has no employee of its own, say so in assumptions. In every case
+never make up a code, a position or a rate. When you set employee_code "", the paper names no employee.
 
 Rules:
 - Formal business Thai. The company calls itself บริษัทฯ after the first full name. Employees by prefix + name (นายธนวัฒน์ บุตรดี) and
   their code in brackets where the examples put it.
 - Money as in the examples: daily rates with two decimals "357.00 บาท/วัน", other amounts "4,500 บาท". Dates in full Thai with the Buddhist
-  year: "26 ธันวาคม 2569" (a note's "26/12" is the coming 26 December unless it is clearly another; "-> 400" means the new figure is 400).
+  year: "5 มกราคม 2570" (a note's "26/12" is the coming 26 December unless it is clearly another; "-> 400" means the new figure is 400).
 - Plain text only: no markdown, no asterisks, no bullets other than "1." / "2." and "-" at the start of a line. Put a blank line between
   paragraphs and before each heading (รายชื่อพนักงาน, เหตุผลประกอบการพิจารณา). Do not indent; do not repeat เรื่อง or เรียน in the body;
   no greeting and no signature (the paper prints ขอแสดงความนับถือ and the signer).
@@ -170,12 +173,24 @@ def next_period_start(today: date) -> date:
 
 # ------------------------------------------------------------------ who the note names
 PREFIXES = ("นางสาว", "น.ส.", "นาง", "นาย", "คุณ", "พี่", "น้อง", "ด.ช.", "ด.ญ.", "เด็กชาย", "เด็กหญิง", "mr.", "mrs.", "ms.", "miss")
-SHORT = 5                       # a first name shorter than this, and every nickname, must stand alone or follow a prefix: "ดี" is in "ทำงานดี",
-                                # "ใหญ่" (SB-KK010) in "น้ำแข็งหลอดใหญ่" (live check, 2 Dec 2026)
+KIN_PREFIXES = ("พี่", "น้อง")
+KIN = ("ชาย", "สาว", "ใหญ่", "เล็ก", "เขย", "สะใภ้")        # "พี่ชาย" / "น้องสาว" / "พี่ใหญ่" are family words, not พี่ + a name
+SHORT = 5                       # a first name shorter than this (เม, รวม, ชาย, ใหญ่) and every nickname count only after a prefix (พี่ต้น, นายชาย)
+# live first names / nicknames that are everyday words (review of the live list, 2 Dec 2026: "ความสะอาด", "จำนวนหนึ่งชุด", "มีความประสงค์",
+# "ระเบียบวินัย"...): like a short name, they count only after a prefix (นายวินัย, คุณหนึ่ง) -- or by the full name or the code
+COMMON = ("หนึ่ง", "สำเนา", "ประสงค์", "ชำนาญ", "สะอาด", "สอาด", "วินัย", "ตีห้า", "อำนาจ", "ปริญญา", "กระต่าย", "ตุ๊กตา", "ชมพู่", "องุ่น", "แตงโม",
+          "มะเมีย", "มะเส็ง", "ดวงใจ", "ประดิษฐ์", "ยอดชาย", "สำเริง", "จำเริญ", "สำรวย", "สายัณห์", "สมบัติ", "สมควร", "ทองคำ", "บุญมี", "ประเสริฐ",
+          "สมหวัง", "สุขใจ", "มั่นคง", "ปลอดภัย", "ราคา", "สินค้า")
+_COMMON = None
+# a name standing on its own: after the start, a space / punctuation or one of these words ("ให้เสาวคนธ์"), and before the end, a space /
+# punctuation / a figure or one of the _FOLLOW words ("เสาวคนธ์เป็น 450"). "." is part of a word: "เม.ย." is April, not เม.
+_LEAD = ("ให้", "ของ", "กับ", "แก่", "และ", "ถึง", "เตือน", "ค่าแรง", "ค่าจ้าง", "เงินเดือน", "ชื่อ", "ย้าย", "หัก", "จ่าย", "ปรับ", "ขึ้น")
 _FOLLOW = ("เป็น", "ได้", "ให้", "จาก", "ที่", "กับ", "และ", "ขึ้น", "ลด", "ค่า", "เงิน", "ตำแหน่ง", "ทำ", "มา", "ไป", "ซึ่ง", "ว่า", "ด้วย", "รหัส",
            "สาขา", "ลา", "หัก", "ย้าย", "ขาด", "หยุด", "เข้า", "ออก", "ผ่าน", "ครับ", "ค่ะ", "นะ")
-_CODE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,6}(?:\s*-\s*[A-Za-z]{2,4})?)\s*-?\s*(\d{1,4})(?![0-9])")
-_WORD = "฀-๿A-Za-z0-9"
+# a code: letters and the number written together or joined by "-" (SB-FR009, FR009, fr9, sb-fr-9); "KK 2 คน" is two people of แก่งคอย
+_CODE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,6}(?:-[A-Za-z]{2,4})?)(?:\s*-\s*)?(\d{1,4})(?![0-9])")
+_LETTER = "฀-๿A-Za-z"                        # what a name is glued to when it is part of a longer word (Thai, Latin, the "." of an abbreviation)
+_EDGE = f"[^{_LETTER}.]"
 
 
 def _norm(text) -> str:
@@ -187,6 +202,11 @@ def _norm(text) -> str:
 def _code_key(code) -> Optional[tuple]:
     m = re.fullmatch(r"([a-z]+)(\d+)", re.sub(r"[^a-z0-9]", "", str(code or "").lower()))
     return (m.group(1), int(m.group(2))) if m else None
+
+
+def _code_fits(said_key: Optional[tuple], emp_key: Optional[tuple]) -> bool:
+    """FR009 / fr9 / SB-FR009 -> SB-FR009: the same number, and the letters are the code's or its end."""
+    return bool(said_key and emp_key and emp_key[1] == said_key[1] and (emp_key[0] == said_key[0] or emp_key[0].endswith(said_key[0])))
 
 
 def _names(emp: dict) -> list:
@@ -205,14 +225,28 @@ def _names(emp: dict) -> list:
     return [x for x in out if len(x[1]) >= 2]
 
 
-def _stands_alone(note: str, name: str) -> bool:
-    """A short name / nickname counts only after a prefix (พี่ทู, คุณดี), or between spaces / punctuation (or before a common next word)."""
-    low = note.lower()
-    pre = "|".join(re.escape(p) for p in PREFIXES)
-    if re.search(rf"(?:{pre})\s*{re.escape(name)}", low):
-        return True
+def _weak(how: str, key: str) -> bool:
+    """A nickname, a short first name or one that is an everyday word: it must follow a prefix to count."""
+    global _COMMON
+    if _COMMON is None:
+        _COMMON = {_norm(w) for w in COMMON}
+    return how == "nickname" or len(key) < SHORT or key in _COMMON
+
+
+def _after_prefix(note: str, name: str) -> bool:
+    """พี่ต้น, นายวินัย, คุณ ดี -- the prefix right before the name, and the name ending there ("คุณสมบัติ" is not คุณ + สม)."""
+    pres = [p for p in PREFIXES if not (name in KIN and p in KIN_PREFIXES)]
+    pre = "|".join(re.escape(p) for p in pres)
     fol = "|".join(re.escape(w) for w in _FOLLOW)
-    return bool(re.search(rf"(?:^|[^{_WORD}]){re.escape(name)}(?=$|[^{_WORD}]|{fol})", low))
+    return bool(re.search(rf"(?:{pre})\s*{re.escape(name)}(?=$|{_EDGE}|{fol})", note.lower()))
+
+
+def _stands_alone(note: str, name: str) -> bool:
+    """The name as a word of its own: start / space / punctuation / a lead word before it, end / space / punctuation / a figure / a common next
+    word after it. "ความสะอาด", "ระเบียบวินัย", "หลอดใหญ่", "เม.ย." are not names."""
+    lead = "|".join(re.escape(w) for w in _LEAD)
+    fol = "|".join(re.escape(w) for w in _FOLLOW)
+    return bool(re.search(rf"(?:^|{_EDGE}|{lead}){re.escape(name)}(?=$|{_EDGE}|{fol})", note.lower()))
 
 
 def _spans(flat: str, key: str) -> list:
@@ -232,8 +266,8 @@ def match_people(note: str, people: list) -> list:
     found: dict = {}                                        # (how, key) -> {said, how, spans, candidates}
     by_code = [(e, _code_key(e.get("code"))) for e in people]
     for m in _CODE.finditer(note):
-        letters, num = re.sub(r"[^a-z]", "", m.group(1).lower()), int(m.group(2))
-        hits = [e for e, k in by_code if k and k[1] == num and (k[0] == letters or k[0].endswith(letters))]
+        said_key = (re.sub(r"[^a-z]", "", m.group(1).lower()), int(m.group(2)))
+        hits = [e for e, k in by_code if _code_fits(said_key, k)]
         if hits:
             said = m.group(0).strip()
             found[("code", said.lower())] = {"said": said, "how": "code", "spans": [], "candidates": hits}
@@ -242,7 +276,7 @@ def match_people(note: str, people: list) -> list:
             spans = _spans(flat, key)
             if not spans:
                 continue
-            if (how == "nickname" or len(key) < SHORT) and not _stands_alone(note, key):
+            if how != "full name" and not (_after_prefix(note, key) or (not _weak(how, key) and _stands_alone(note, key))):
                 continue
             entry = found.setdefault(("full" if how == "full name" else "name", key), {"said": written, "how": how, "key": key, "spans": spans, "candidates": []})
             if all(c is not e for c in entry["candidates"]):
@@ -307,7 +341,9 @@ def facts_text(kind: str, today: date, branch: str, emp: Optional[dict] = None, 
     if emp:
         lines.append(f"employee of this paper: {person_line(emp, rate if rate is not None else rates.get(str(emp.get('id'))), today)}")
     if mentions is not None:
-        if not mentions:
+        if not mentions and emp:
+            lines.append("employees the note names: nobody else by name, nickname or code -- the paper is about its own employee above")
+        elif not mentions:
             lines.append("employees the note names: none found among the employees by name, nickname or code")
         else:
             lines.append("employees the note names:")
@@ -323,10 +359,13 @@ def _who(e: dict) -> dict:
             "branch": e.get("branch") or "", "left": e.get("status") == "resigned"}
 
 
-def parse_answer(text: str, kind: str, people: Optional[list] = None) -> dict:
-    """The model's text -> {kind, employee_code, employee, subject, to, attachments, body, assumptions}, cleaned. `kind` is the paper the owner
-    is on (used when the answer names no valid kind); `people` the employees the answer may name (employee_code must be one of theirs).
-    Raises DocAIError (Thai) when it is not that JSON."""
+def parse_answer(text: str, kind: str, people: Optional[list] = None, own: Optional[dict] = None) -> dict:
+    """The model's text -> {kind, employee_code, employee, employee_unsure, subject, to, attachments, body, assumptions}, cleaned. `kind` is the
+    paper the owner is on (used when the answer names no valid kind); `people` the employees the note names, `own` the paper's own employee
+    (a memo's): employee_code must be one of theirs (FR009 / fr9 read as SB-FR009). When the answer gives no code, the person is the one whose
+    code the paper itself writes, else the paper's own employee when the note names nobody else -- never a guess among the people named (the
+    AI's "" may be deliberate: several candidates, or nobody fits). employee_unsure: the paper should be about one employee, but which is not
+    settled. Raises DocAIError (Thai) when it is not that JSON."""
     raw = str(text or "").strip()
     raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
     try:
@@ -352,21 +391,33 @@ def parse_answer(text: str, kind: str, people: Optional[list] = None) -> dict:
              if isinstance(n, (str, int, float)) and not isinstance(n, bool)]
     notes = [n for n in notes if n][:MAX_ASSUMPTIONS]
     code = clean(out.get("employee_code"), 20).upper()
+    pool = {str(e.get("id")): e for e in list(people or []) + ([own] if own else [])}
     who = None
-    if code and answer_kind in EMPLOYEE_KINDS:
-        who = next((e for e in (people or []) if str(e.get("code") or "").upper() == code), None)
-        if who is None:
-            notes.append(f"AI ระบุรหัสพนักงาน {code} ซึ่งไม่ตรงกับคนที่พบในสรุป — ตรวจชื่อพนักงานอีกครั้ง")
+    if answer_kind in EMPLOYEE_KINDS:
+        if code:
+            who = next((e for e in pool.values() if str(e.get("code") or "").upper() == code), None)
+            if who is None:
+                loose = [e for e in pool.values() if _code_fits(_code_key(code), _code_key(e.get("code")))]
+                who = loose[0] if len(loose) == 1 else None
+            if who is None:
+                notes.append(f"AI ระบุรหัสพนักงาน {code} ซึ่งไม่ตรงกับคนที่พบในสรุป — ตรวจชื่อพนักงานอีกครั้ง")
+        else:
+            written = "\n".join((subject, body)).upper()
+            coded = [e for e in pool.values() if e.get("code") and str(e["code"]).upper() in written]
+            if len(coded) == 1:
+                who = coded[0]
+            elif not coded and own and answer_kind == kind and all(str(e.get("id")) == str(own.get("id")) for e in (people or [])):
+                who = own
     letter = answer_kind == "letter"
     to = re.sub(r"^เรียน\s*:?\s*", "", clean(out.get("to"), 200)) if letter else ""
     if PLACEHOLDER.search("\n".join((subject, to, body))):
         notes.append("เนื้อหายังมีช่องว่างให้เติม (… / XX) — เติมให้ครบก่อนออกเอกสาร")
-    return {"kind": answer_kind, "employee_code": who.get("code") or code if who else "", "employee": _who(who) if who else None,
-            "subject": subject, "to": to, "attachments": clean(out.get("attachments"), 400) if letter else "", "body": body, "assumptions": notes}
+    return {"kind": answer_kind, "employee_code": (who.get("code") or "") if who else "", "employee": _who(who) if who else None,
+            "employee_unsure": answer_kind in EMPLOYEE_KINDS and who is None, "subject": subject, "to": to, "attachments": clean(out.get("attachments"), 400) if letter else "", "body": body, "assumptions": notes}
 
 
 def draft(data: dict) -> dict:
-    """{doc_type, summary, employee_id?, branch?} -> {kind, employee_code, employee, subject, to, attachments, body, assumptions}.
+    """{doc_type, summary, employee_id?, branch?} -> {kind, employee_code, employee, employee_unsure, subject, to, attachments, body, assumptions}.
     Never saves anything."""
     kind = str(data.get("doc_type") or "")
     if kind not in AI_KINDS:
@@ -399,10 +450,4 @@ def draft(data: dict) -> dict:
     if getattr(r, "stop_reason", None) == "max_tokens":
         raise DocAIError("AI เขียนยาวเกินไปจนถูกตัด — ลองสรุปให้สั้นลง")
     text = next((b.text for b in (r.content or []) if getattr(b, "type", "") == "text"), "")
-    out = parse_answer(text, kind, named + ([emp] if emp else []))
-    if out["kind"] in EMPLOYEE_KINDS and not out["employee"]:
-        # the answer named nobody: the paper's own employee (a memo on a memo), or the only person the note names
-        sole = emp if emp and out["kind"] == kind else (named[0] if len(named) == 1 else None)
-        if sole:
-            out["employee_code"], out["employee"] = sole.get("code") or "", _who(sole)
-    return out
+    return parse_answer(text, kind, named, emp)

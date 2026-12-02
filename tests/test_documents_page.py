@@ -199,7 +199,10 @@ def test_a_letter_with_writing_on_it_is_kept_and_the_answer_can_still_go_into_it
     got = run(f"""
       const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
       const calls = [];
-      API = async (url, opts) => {{ calls.push([opts && opts.method, url]); return url === "/api/documents/ai-draft" ? out : {{ id: "new-memo" }}; }};
+      API = async (url, opts) => {{
+        calls.push([opts && opts.method, url]);
+        return url === "/api/documents/ai-draft" ? out : url === "/api/documents/a" ? {{ ...paper("a"), ...opts.body }} : {{ id: "new-memo" }};
+      }};
       dc.aiNote = "ปรับเงินเดือนให้ เสาวคนธ์เป็น 450 บาท";
       await aiDraft();                                        // the letter already has เรื่อง "เดิม": confirm() says yes
       const before = {{ subject: dc.draft.subject, body: dc.draft.content.body, untouched: dcUntouched(dc.cur, dc.draft) }};
@@ -211,7 +214,7 @@ def test_a_letter_with_writing_on_it_is_kept_and_the_answer_can_still_go_into_it
       return {{ before, kept, here: [dc.draft.subject, dc.draft.content.body, dc.aiOut.sw] }};
     """, tmp_path)
     assert got["before"] == {"subject": "เดิม", "body": "เนื้อหาเดิม", "untouched": False}
-    assert got["kept"] == ["POST /api/documents/ai-draft", "POST /api/documents"]                    # no DELETE of a letter with writing on it
+    assert got["kept"] == ["POST /api/documents/ai-draft", "PATCH /api/documents/a", "POST /api/documents"]   # saved and kept, no DELETE
     assert got["here"] == [MEMO_OUT["subject"], MEMO_OUT["body"], None]
 
 
@@ -219,7 +222,10 @@ def test_a_failed_switch_is_said_in_thai_and_frees_the_buttons(tmp_path):
     got = run(f"""
       const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
       dc.aiOut = {{ paper: dc.cur.id, out, assumptions: [], sw: dcAiSwitch(dc.cur, out) }};
-      API = async () => {{ throw Object.assign(new Error("คนนี้ลาออกแล้ว — ออกเอกสารใหม่ไม่ได้"), {{ status: 422 }}); }};
+      API = async (url, opts) => {{
+        if (url === "/api/documents/a") return {{ ...paper("a"), ...opts.body }};       // the letter (with writing on it) is saved first
+        throw Object.assign(new Error("คนนี้ลาออกแล้ว — ออกเอกสารใหม่ไม่ได้"), {{ status: 422 }});
+      }};
       await aiSwitch();
       return {{ err: ERR.dcAiError, busy: dc.aiBusy, btn: [AIBTN.disabled, AIBTN.textContent], hashes: HASHES }};
     """, tmp_path)
@@ -244,3 +250,110 @@ def test_the_box_shows_the_switch_and_what_the_ai_assumed(tmp_path):
               "หนังสือออกฉบับนี้ยังว่างอยู่ (ยังไม่มีเลขที่) — จะลบทิ้งให้เมื่อสร้างฉบับใหม่", "ใส่ลงหนังสือออกฉบับนี้แทน"):
         assert t in got["box"], t
     assert "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร" in got["after"] and not any(t.startswith("เปลี่ยนเป็น") for t in got["after"]) and got["other"] == 0
+
+
+TEXTS = """const texts = (n) => (n == null ? [] : typeof n === "string" ? [n] : [n.props.text, ...n.kids.flatMap(texts)].filter((t) => typeof t === "string"));
+      const find = (n, id) => (n == null || typeof n === "string" ? null : n.props.id === id ? n : n.kids.map((k) => find(k, id)).find(Boolean) || null);"""
+
+
+def test_what_was_typed_on_the_paper_is_saved_before_the_switch(tmp_path):
+    """Review 3: the letter on the server was empty, the owner had typed เรียน / เรื่อง and not saved; the switch used to leave it behind."""
+    got = run(f"""
+      {TEXTS}
+      const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
+      dc.cur = paper("e", {{ type_label: "หนังสือออก", subject: "", content: {{ to: "", attachments: "", body: "" }} }});
+      dc.draft = dcDraftOf(dc.cur);
+      dc.draft.subject = "แจ้งปรับราคา";                           // typed, not saved
+      dc.draft.content.to = "ผู้จัดการร้านเอ";
+      const calls = [];
+      let failSave = false;
+      API = async (url, opts) => {{
+        calls.push([opts.method, url, JSON.parse(JSON.stringify(opts.body || null))]);
+        if (url === "/api/documents/e") {{ if (failSave) throw new Error("เครือข่ายขัดข้อง"); return {{ ...paper("e"), ...opts.body }}; }}
+        return {{ id: "new-memo" }};
+      }};
+      dc.aiOut = {{ paper: "e", out, assumptions: out.assumptions, sw: dcAiSwitch(dc.cur, out) }};
+      const said = texts(aiBox());
+      await aiSwitch();
+      const ok = {{ calls: calls.map((c) => [c[0], c[1]]), saved: calls[0][2], hashes: HASHES.slice() }};
+      calls.length = 0; HASHES.length = 0; failSave = true;
+      dc.cur = paper("e", {{ type_label: "หนังสือออก", subject: "", content: {{ to: "", body: "" }} }});
+      dc.draft = dcDraftOf(dc.cur);
+      dc.draft.content.body = "พิมพ์ไว้";
+      dc.aiOut = {{ paper: "e", out, assumptions: [], sw: dcAiSwitch(dc.cur, out) }};
+      await aiSwitch();
+      return {{ said, ok, failed: {{ calls: calls.map((c) => [c[0], c[1]]), err: ERR.dcAiError, hashes: HASHES, busy: dc.aiBusy }} }};
+    """, tmp_path)
+    assert "หนังสือออกฉบับนี้บันทึกและคงไว้ตามเดิม" in got["said"]
+    assert got["ok"]["calls"] == [["PATCH", "/api/documents/e"], ["POST", "/api/documents"]]               # saved first, kept (no DELETE), no /issue
+    assert got["ok"]["saved"]["subject"] == "แจ้งปรับราคา" and got["ok"]["saved"]["content"]["to"] == "ผู้จัดการร้านเอ"
+    assert got["ok"]["hashes"] == ["#document=new-memo"]
+    assert got["failed"] == {"calls": [["PATCH", "/api/documents/e"]], "err": "บันทึกหนังสือออกฉบับนี้ไม่สำเร็จ — ยังไม่ได้สร้างบันทึกข้อความ",
+                             "hashes": [], "busy": 0}
+
+
+def test_use_here_waits_while_the_switch_runs(tmp_path):
+    got = run(f"""
+      {TEXTS}
+      const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
+      dc.cur.type_label = "หนังสือออก";
+      dc.aiOut = {{ paper: "a", out, assumptions: [], sw: dcAiSwitch(dc.cur, out) }};
+      dc.aiBusy = 7;                                            // the switch is making the memo
+      const box = aiBox();
+      aiUseHere();
+      return {{ here: find(box, "dcAiHere").props.disabled, sw: find(box, "dcAiSwitch").props.disabled, subject: dc.draft.subject }};
+    """, tmp_path)
+    assert got == {"here": True, "sw": True, "subject": "เดิม"}
+
+
+def test_no_switch_button_for_someone_who_left(tmp_path):
+    got = run(f"""
+      {TEXTS}
+      const out = {json.dumps({**MEMO_OUT, "employee": {**SAO, "left": True}}, ensure_ascii=False)};
+      dc.cur.type_label = "หนังสือออก";
+      dc.aiOut = {{ paper: "a", out, assumptions: [], sw: dcAiSwitch(dc.cur, out) }};
+      const calls = [];
+      API = async (url) => {{ calls.push(url); return {{ id: "x" }}; }};
+      const box = aiBox();
+      await aiSwitch();
+      return {{ button: !!find(box, "dcAiSwitch"), said: texts(box), calls, here: !!find(box, "dcAiHere") }};
+    """, tmp_path)
+    assert got["button"] is False and got["calls"] == [] and got["here"] is True
+    assert "คนนี้ลาออกแล้ว — ออกเอกสารใหม่ให้ไม่ได้" in got["said"]
+
+
+def test_an_unsettled_employee_does_not_land_in_this_persons_memo(tmp_path):
+    """Review 2: on นายจรูญ's memo, "ขึ้นค่าแรง สมชาย 400" with two สมชาย -- the AI's words are not written into จรูญ's memo."""
+    got = run(f"""
+      const out = {{ ...{json.dumps(MEMO_OUT, ensure_ascii=False)}, employee: null, employee_code: "", employee_unsure: true }};
+      dc.cur = {{ ...paper("m", {{ subject: "", content: {{ body: "" }} }}), doc_type: "memo", employee_id: "e1", type_label: "บันทึกข้อความ" }};
+      dc.draft = dcDraftOf(dc.cur);
+      API = async () => out;
+      dc.aiNote = "ขึ้นค่าแรง สมชาย 400";
+      await aiDraft();
+      const kept = [dc.draft.subject, dc.draft.content.body], hint = dc.aiOut.sw.hint;
+      aiUseHere();                                               // the owner can still put it here himself
+      return {{ kept, hint, here: dc.draft.content.body, settled: dcAiSwitch(dc.cur, {{ ...out, employee_unsure: false }}) }};
+    """, tmp_path)
+    assert got["kept"] == ["", ""] and got["hint"].startswith("AI ไม่แน่ใจว่าเรื่องนี้เป็นของพนักงานคนไหน")
+    assert got["here"] == MEMO_OUT["body"] and got["settled"] is None
+
+
+def test_a_warning_made_from_the_answer_still_shows_what_the_ai_assumed(tmp_path):
+    """Review 4: the warning form has no AI box, and the assumptions were lost on it."""
+    got = run(f"""
+      {TEXTS}
+      globalThis.bindDateField = () => {{}};
+      globalThis.todayISO = () => "2026-12-02";
+      dc.opts = {{ levels: {{ "0": "ว่ากล่าวด้วยวาจา", "1": "ครั้งที่ 1" }}, offences: [] }};
+      dc.cur = {{ ...paper("w", {{ subject: "", content: {{ offence: "หยุดงานโดยไม่แจ้งล่วงหน้า" }} }}), doc_type: "warning", type_label: "หนังสือเตือน", employee_id: "e1",
+                 history: [], suggest_level: 1, warning_level: 1 }};
+      dc.draft = dcDraftOf(dc.cur);
+      dc.aiOut = {{ paper: "w", out: null, assumptions: ["วันที่กระทำผิดไม่ได้ระบุ — เติมก่อนออกเอกสาร"], sw: null }};
+      const withNotes = texts(editorCard());
+      dc.aiOut = null;
+      const without = texts(editorCard());
+      return {{ withNotes, without }};
+    """, tmp_path)
+    assert "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร" in got["withNotes"] and "วันที่กระทำผิดไม่ได้ระบุ — เติมก่อนออกเอกสาร" in got["withNotes"]
+    assert "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร" not in got["without"] and "สรุปสั้น ๆ ให้ AI ร่าง" not in got["withNotes"]

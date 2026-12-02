@@ -49,7 +49,7 @@ def test_the_prompt_is_built_from_the_examples_and_the_facts(ai, db):  # noqa: F
                    "body": "บริษัท สระบุรีวารีเทพ จำกัด (สาขาสระบุรี) ขอเสนอพิจารณา ...\n\nรายชื่อพนักงาน\n1. นายจรูญ มินฉิมพลี (SB-FR001) จากอัตรา 357.00 บาท/วัน เป็น 400.00 บาท/วัน",
                    "kind": "memo", "employee_code": "SB-FR001",                     # no kind / code in the answer: the memo's own employee
                    "employee": {"id": E1, "code": "SB-FR001", "display_name": "นายจรูญ มินฉิมพลี", "branch": "สระบุรี", "left": False},
-                   "assumptions": ["เนื้อหายังมีช่องว่างให้เติม (… / XX) — เติมให้ครบก่อนออกเอกสาร"]}   # the "..." left in the body is pointed out
+                   "employee_unsure": False, "assumptions": ["เนื้อหายังมีช่องว่างให้เติม (… / XX) — เติมให้ครบก่อนออกเอกสาร"]}   # the "..." left in the body is pointed out
     assert dc_draft is out and db.t == before                                     # nothing saved, nothing issued
     kw = c.calls[0]
     assert kw["model"] == "claude-opus-5-5" and kw["max_tokens"] <= 8000 and "thinking" not in kw and "budget_tokens" not in json.dumps(kw, ensure_ascii=False)
@@ -63,8 +63,9 @@ def test_the_prompt_is_built_from_the_examples_and_the_facts(ai, db):  # noqa: F
     for fact in ("employee of this paper: นายจรูญ มินฉิมพลี (SB-FR001)", "position ช่าง", "branch สาขาสระบุรี", "current daily rate 357.00 บาท/วัน",
                  f"today: {TODAY.day} ธันวาคม 2569", "letterhead of this paper: บริษัท สระบุรีวารีเทพ จำกัด (สาขาสระบุรี)",
                  "paper the owner started on: memo (บันทึกข้อความ)", "next pay period starts (the default effective date): 26 ธันวาคม 2569",
-                 "employees the note names: none found", "ขึ้นค่าแรง 357 -> 400 ตั้งแต่ 26/12 ทำงานดี ผ่านทดลองงาน"):
+                 "employees the note names: nobody else by name, nickname or code -- the paper is about its own employee above", "ขึ้นค่าแรง 357 -> 400 ตั้งแต่ 26/12 ทำงานดี ผ่านทดลองงาน"):
         assert fact in user, fact
+    assert "none found" not in user                                             # no "ไม่พบพนักงาน" for the memo's own employee (review 6)
 
 
 def test_a_letter_keeps_its_recipient_and_enclosure(ai):
@@ -126,7 +127,7 @@ def test_the_endpoint_returns_the_draft_to_the_form(ai, monkeypatch):
         h = {"X-App-Token": "tok", "X-HR-Pin": "4321"}
         r = TestClient(app).post("/api/documents/ai-draft", headers=h, json={"doc_type": "announcement", "summary": "หยุดปีใหม่"})
         assert r.status_code == 200 and r.json() == {"subject": "ก", "to": "", "attachments": "", "body": "ข", "kind": "announcement", "employee_code": "",
-                                                     "employee": None, "assumptions": []}
+                                                     "employee": None, "employee_unsure": False, "assumptions": []}
         bad = TestClient(app).post("/api/documents/ai-draft", headers=h, json={"doc_type": "announcement", "summary": "x"})
         assert bad.status_code == 422 and "สรุปสั้น" in bad.json()["detail"]
     finally:
@@ -227,23 +228,88 @@ def test_a_pay_change_typed_on_a_letter_comes_back_as_a_memo_for_that_employee(a
     assert staff.t == before                                                        # nothing saved, nothing issued
 
 
-def test_an_answer_naming_nobody_is_given_the_only_person_the_note_names(ai, staff):
-    ai(json.dumps({**MEMO_ANSWER, "employee_code": ""}, ensure_ascii=False))
-    assert doc_ai.draft({"doc_type": "letter", "summary": OWNER_NOTE})["employee"]["code"] == "SB-FR009"
-    ai(json.dumps({**MEMO_ANSWER, "employee_code": ""}, ensure_ascii=False))       # two สมชาย: no guess
+def test_an_answer_naming_nobody_is_given_the_person_its_own_paper_names(ai, staff):
+    ai(json.dumps({**MEMO_ANSWER, "employee_code": ""}, ensure_ascii=False))       # the code is not in employee_code but in the paper it wrote
+    out = doc_ai.draft({"doc_type": "letter", "summary": OWNER_NOTE})
+    assert out["employee"]["code"] == "SB-FR009" and out["employee_unsure"] is False
+    ai(json.dumps({**MEMO_ANSWER, "employee_code": ""}, ensure_ascii=False))       # two สมชาย, the paper names her: not a สมชาย
     out = doc_ai.draft({"doc_type": "letter", "summary": "ขึ้นค่าแรง สมชาย 400"})
-    assert out["kind"] == "memo" and out["employee"] is None and out["employee_code"] == ""
+    assert out["kind"] == "memo" and out["employee"] is None and out["employee_code"] == "" and out["employee_unsure"] is True
+
+
+NOBODY_MEMO = {"kind": "memo", "employee_code": "", "subject": "ขอปรับขึ้นค่าแรงรายวัน", "to": "", "attachments": "",
+               "body": "บริษัท สระบุรีวารีเทพ จำกัด (สาขาสระบุรี) ขอเสนอพิจารณาปรับอัตราค่าจ้างพนักงาน", "assumptions": ["มีสมชาย 2 คน — เลือกพนักงานเอง"]}
+
+
+def test_the_ais_deliberate_no_employee_is_kept(ai, staff):
+    """Review 2: the server used to put an employee back in when the AI said "" on purpose."""
+    # A: on นายจรูญ's memo the note is about one of two สมชาย, neither is จรูญ: not written into จรูญ's memo as if about him
+    ai(json.dumps(NOBODY_MEMO, ensure_ascii=False))
+    out = doc_ai.draft({"doc_type": "memo", "summary": "ขึ้นค่าแรง สมชาย 400", "employee_id": E1})
+    assert (out["kind"], out["employee"], out["employee_code"], out["employee_unsure"]) == ("memo", None, "", True)
+    # B: on a letter, the only person found is not the one the AI wrote about ("ช่างคนใหม่"): no button for him
+    ai(json.dumps({**NOBODY_MEMO, "assumptions": ["ไม่พบพนักงานที่ระบุ"]}, ensure_ascii=False))
+    out = doc_ai.draft({"doc_type": "letter", "summary": "ขึ้นค่าแรง ช่างคนใหม่ 400 บาท นายสมชาย ใจดี แนะนำมา"})
+    assert out["employee"] is None and out["employee_unsure"] is True and out["assumptions"] == ["ไม่พบพนักงานที่ระบุ"]
+    # the memo's own employee still fills in when the note names nobody else (or only him)
+    for note in ("ขึ้นค่าแรง 357 -> 400 ตั้งแต่ 26/12", "ขึ้นค่าแรง นายจรูญ 400"):
+        ai(json.dumps(NOBODY_MEMO, ensure_ascii=False))
+        out = doc_ai.draft({"doc_type": "memo", "summary": note, "employee_id": E1})
+        assert out["employee"]["code"] == "SB-FR001" and out["employee_unsure"] is False, note
+    # a letter that stays a letter is about nobody, and nobody is missing
+    ai(json.dumps({**NOBODY_MEMO, "kind": "letter"}, ensure_ascii=False))
+    assert doc_ai.draft({"doc_type": "letter", "summary": "แจ้งร้านปรับราคา"})["employee_unsure"] is False
+
+
+def test_a_code_written_another_way_is_the_person_without_a_false_warning():
+    out = doc_ai.parse_answer(json.dumps({**MEMO_ANSWER, "employee_code": "FR009"}, ensure_ascii=False), "letter", [PEOPLE[1]])
+    assert out["employee_code"] == "SB-FR009" and out["employee"]["id"] == SAO and out["assumptions"] == MEMO_ANSWER["assumptions"]
+    fr9 = doc_ai.parse_answer(json.dumps({**MEMO_ANSWER, "employee_code": "fr-9"}, ensure_ascii=False), "letter", [PEOPLE[1]])
+    assert fr9["employee_code"] == "SB-FR009"
+
+
+# live first names / nicknames that are everyday words (review of the live list, 2 Dec 2026), on people made up for the test
+WORDY = [{"id": f"w{i}", "code": f"SB-KK{100 + i}", "prefix": "นาย", "full_name": f"{n} ทดสอบ", "nickname": "", "branch": "แก่งคอย", "position": "ช่าง",
+          "status": "active"} for i, n in enumerate(["หนึ่ง", "สำเนา", "ประสงค์", "ชำนาญ", "สะอาด", "วินัย", "ตีห้า", "อำนาจ", "ปริญญา", "เม", "รวม", "ชาย",
+                                                       "ใหญ่", "ธนวัฒน์"])]
+WORDY.append({"id": "w99", "code": "SB-FR099", "prefix": "นาย", "full_name": "สมบัติ ใจดี", "nickname": "สม", "branch": "สระบุรี", "position": "ช่าง", "status": "active"})
+
+
+@pytest.mark.parametrize("note", [
+    "แจ้งร้านตัวอย่างการค้า ส่งสำเนาใบกำกับภาษีจำนวนหนึ่งชุด", "บริษัทมีความประสงค์จะปรับราคาน้ำแข็ง", "ประกาศ ให้ทุกคนช่วยรักษาความสะอาดในโรงงาน",
+    "ประกาศ เรื่องระเบียบวินัย ห้ามดื่มสุรา", "ประกาศ เรื่องระเบียบ วินัย ห้ามดื่มสุรา", "เข้างานตีห้า ทุกวัน", "ผู้มีอำนาจลงนาม", "สำเนาปริญญาบัตร",
+    "ประกาศวันหยุด สงกรานต์ 13-15 เม.ย.", "เงินช่วยเหลือ รวม 5,000 บาท", "รับสมัครพนักงาน ชาย-หญิง", "แจ้งคุณสมบัติผู้สมัคร", "พี่ชาย ไม่สบาย",
+    "น้องชายของพนักงานขอเข้าทำงาน", "ถุง ใหญ่ ขึ้นราคา 5 บาท", "น้ำแข็งหลอดใหญ่", "แจ้งสาขาแก่งคอย KK 2 คน", "มีความชำนาญ",
+])
+def test_everyday_words_are_not_people(note):
+    """Review 1: these named someone (and the AI was given his rate)."""
+    assert found(note, WORDY) == []
+
+
+@pytest.mark.parametrize("note, want", [
+    ("ขึ้นค่าแรง ธนวัฒน์ 400 มีความชำนาญ", [("ธนวัฒน์", "first name", ["SB-KK113"])]),             # the real name, not the word
+    ("ขึ้นค่าแรงธนวัฒน์400", [("ธนวัฒน์", "first name", ["SB-KK113"])]),                             # glued to a lead word and a figure
+    ("นายวินัย ขาดงาน 2 วัน", [("วินัย", "first name", ["SB-KK105"])]),                              # a word-name after a prefix
+    ("คุณหนึ่ง ย้ายไปสระบุรี", [("หนึ่ง", "first name", ["SB-KK100"])]),
+    ("นายชาย ขึ้นค่าแรง", [("ชาย", "first name", ["SB-KK111"])]),
+    ("คุณสม ย้ายสาขา", [("สม", "nickname", ["SB-FR099"])]),
+    ("ขึ้นค่าแรง ชำนาญ ทดสอบ 400", [("ชำนาญ ทดสอบ", "full name", ["SB-KK103"])]),                   # the full name always counts
+    ("kk100 ขึ้นค่าแรง", [("kk100", "code", ["SB-KK100"])]),
+])
+def test_word_names_still_count_with_a_prefix_a_full_name_or_a_code(note, want):
+    assert found(note, WORDY) == want
 
 
 def test_the_prompt_forbids_blanks_and_carries_the_defaults():
     system = doc_ai.system_prompt()
     for rule in ("NO PLACEHOLDERS. Never write \"…\", \"...\", \"XX\"", "the start of the next pay period, given in the facts (pay periods run from the 26th to the 25th)",
                  "\"เงินเดือน 450 บาท\" = 450.00 บาท/วัน", "Never a letter addressed to the employee", "NOT from the paper the owner happened to start on",
-                 "When one name has several candidates", "never make up a code, a position or a rate", "say in assumptions that the reasons were assumed",
+                 "When one name has several candidates", "never make up a code, a position or a rate", "never a date copied from these instructions", "say in assumptions that the reasons were assumed",
                  "Never invent money figures, dates, names or prices"):
         assert rule in system, rule
     rules = system[:system.index("THE OWNER'S REAL MEMOS")]
     assert rules.count("...") == 1 and rules.count("…") == 1                       # only inside the rule that forbids them
+    assert "26 ธันวาคม 2569" not in rules           # today's default: from 26 Dec the AI would copy a stale date (review 5); the facts give it
     schema = doc_ai.ANSWER_SCHEMA
     assert set(schema["required"]) == {"kind", "employee_code", "subject", "to", "attachments", "body", "assumptions"}
     assert schema["properties"]["kind"]["enum"] == ["memo", "warning", "letter", "announcement"] and schema["properties"]["assumptions"]["type"] == "array"

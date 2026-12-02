@@ -346,7 +346,8 @@ function editorCard() {
       dcField("แนบตารางหักจากเงินกู้", loanSel, "ยอดและตารางหักดึงจากหน้าเงินกู้ (ใช้ {ตารางหัก} กำหนดตำแหน่งตารางในเนื้อหา)"),
       el("label", { class: "check" }, ack, " พิมพ์ช่องให้พนักงานเซ็นรับทราบ / ยินยอม"));
   }
-  return el("section", { class: "card dcform" }, el("h3", { text: "กรอกข้อมูล" }), DC_AI_KINDS.includes(c.doc_type) ? aiBox() : null, ...fields,
+  const notes = DC_AI_KINDS.includes(c.doc_type) ? aiBox() : aiNotesOnly();
+  return el("section", { class: "card dcform" }, el("h3", { text: "กรอกข้อมูล" }), notes, ...fields,
     el("p", { class: "error", id: "dcError", hidden: true }));
 }
 
@@ -365,6 +366,12 @@ function aiBox() {
     el("p", { class: "error", id: "dcAiError", hidden: true }), ...aiResult());
 }
 
+// a paper without the AI box (หนังสือเตือน) made from the AI's answer on another paper: what the AI assumed, still shown (review 4)
+function aiNotesOnly() {
+  const parts = aiResult();
+  return parts.length ? el("div", { class: "dcfield dc-ai" }, ...parts) : null;
+}
+
 // what the AI's last answer says, under the box: the paper it should be (one button) and what it assumed
 function aiResult() {
   const a = dc.aiOut, c = dc.cur;
@@ -375,12 +382,13 @@ function aiResult() {
     const preview = el("details", { class: "small" }, el("summary", { text: "ดูร่างที่ AI เขียน" }),
       o.subject ? el("div", {}, el("b", { text: "เรื่อง " }), o.subject) : null, o.to ? el("div", {}, el("b", { text: "เรียน " }), o.to) : null,
       el("div", { class: "dc-ai-preview", text: o.body }));
+    const gone = !!(sw.employee && sw.employee.left);
     const what = sw.label ? `AI เห็นว่าเรื่องนี้ควรเป็น${DC_TYPE_LABEL[sw.kind]}${sw.employee ? `ของ ${sw.employee.display_name} (${sw.employee.code})` : ""} — ยังไม่ได้ใส่ร่างลงใน${c.type_label}ฉบับนี้` : sw.hint;
     parts.push(el("div", { class: "dc-ai-switch" }, el("div", { class: "small", text: what }),
-      sw.label ? el("button", { class: "btn small primary", type: "button", id: "dcAiSwitch", text: sw.label, disabled: !!dc.aiBusy, onclick: aiSwitch }) : null,
-      sw.label ? el("div", { class: "muted small", text: dcUntouched(c, dc.draft) ? `${c.type_label}ฉบับนี้ยังว่างอยู่ (ยังไม่มีเลขที่) — จะลบทิ้งให้เมื่อสร้างฉบับใหม่` : `${c.type_label}ฉบับนี้คงไว้ตามเดิม` }) : null,
-      sw.employee && sw.employee.left ? el("div", { class: "small", style: "color:var(--warn)", text: "คนนี้ลาออกแล้ว — ออกเอกสารใหม่ให้ไม่ได้" }) : null,
-      preview, el("button", { class: "btn small", type: "button", text: `ใส่ลง${c.type_label}ฉบับนี้แทน`, onclick: aiUseHere })));
+      sw.label && !gone ? el("button", { class: "btn small primary", type: "button", id: "dcAiSwitch", text: sw.label, disabled: !!dc.aiBusy, onclick: aiSwitch }) : null,
+      sw.label && !gone ? el("div", { class: "muted small", text: dcUntouched(c, dc.draft) ? `${c.type_label}ฉบับนี้ยังว่างอยู่ (ยังไม่มีเลขที่) — จะลบทิ้งให้เมื่อสร้างฉบับใหม่` : `${c.type_label}ฉบับนี้บันทึกและคงไว้ตามเดิม` }) : null,
+      gone ? el("div", { class: "small", style: "color:var(--warn)", text: "คนนี้ลาออกแล้ว — ออกเอกสารใหม่ให้ไม่ได้" }) : null,
+      preview, el("button", { class: "btn small", type: "button", id: "dcAiHere", text: `ใส่ลง${c.type_label}ฉบับนี้แทน`, disabled: !!dc.aiBusy, onclick: aiUseHere })));
   }
   if (a.assumptions.length) parts.push(el("div", { class: "dc-ai-notes" }, el("div", { class: "small", style: "font-weight:600", text: "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร" }),
     el("ul", { class: "small" }, ...a.assumptions.map((t) => el("li", { text: t })))));
@@ -388,13 +396,18 @@ function aiResult() {
 }
 
 // The AI's answer against the paper on screen. Pure. null = it belongs here (written into the form); {kind, employee, label} = make that paper
-// instead; {hint} = another kind, but no one to make it for (a memo needs an employee).
+// instead; {hint} = no one to make it for (a memo needs an employee) -- also on this very kind of paper when the AI could not settle who
+// (employee_unsure: two สมชาย, or someone not found), so a note about another person never lands in this person's memo.
 function dcAiSwitch(cur, out) {
   const kind = out && DC_TYPE_LABEL[out.kind] ? out.kind : cur.doc_type;
   const label = DC_TYPE_LABEL[kind];
   if (DC_EMP_KINDS.includes(kind)) {
     const e = out && out.employee;
-    if (!e) return kind === cur.doc_type ? null : { hint: `AI เห็นว่าเรื่องนี้ควรเป็น${label} แต่ไม่รู้ว่าเป็นพนักงานคนไหน — สร้างจากปุ่ม “+ ${label}” ที่หน้ารายการเอกสาร แล้วให้ AI ร่างอีกครั้ง` };
+    if (!e) {
+      if (kind === cur.doc_type && !(out && out.employee_unsure)) return null;
+      return { hint: kind === cur.doc_type ? `AI ไม่แน่ใจว่าเรื่องนี้เป็นของพนักงานคนไหน (ดูสิ่งที่ AI สมมติด้านล่าง) — ยังไม่ได้ใส่ร่างลงใน${label}ฉบับนี้`
+        : `AI เห็นว่าเรื่องนี้ควรเป็น${label} แต่ไม่รู้ว่าเป็นพนักงานคนไหน — สร้างจากปุ่ม “+ ${label}” ที่หน้ารายการเอกสาร แล้วให้ AI ร่างอีกครั้ง` };
+    }
     if (kind === cur.doc_type && e.id === cur.employee_id) return null;
     return { kind, employee: e, label: `เปลี่ยนเป็น${label}ของ ${e.display_name} (${e.code})` };
   }
@@ -415,8 +428,7 @@ function aiButtonState() {                                     // the buttons of
     b.disabled = !!dc.aiBusy || !!(dc.opts && dc.opts.ai === false);
     b.textContent = dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา";
   }
-  const s = $("dcAiSwitch");
-  if (s) s.disabled = !!dc.aiBusy;
+  for (const id of ["dcAiSwitch", "dcAiHere"]) { const s = $(id); if (s) s.disabled = !!dc.aiBusy; }
 }
 
 function aiFill(cur, kind, out) {                              // the answer into the form of this paper
@@ -460,18 +472,19 @@ async function aiDraft() {
 
 function aiUseHere() {                                          // "ใส่ลงฉบับนี้แทน": the owner keeps this paper after all
   const a = dc.aiOut;
-  if (!a || !a.out || !dc.draft || a.paper !== dc.cur.id) return;
+  if (!a || !a.out || !dc.draft || a.paper !== dc.cur.id || dc.aiBusy) return;     // not while the switch is making the other paper
   aiFill(dc.draft, dc.cur.doc_type, a.out);
   a.sw = null;
   renderDocForm();
   renderDocPaper();
 }
 
-// "เปลี่ยนเป็นบันทึกข้อความของ ...": a new DRAFT of the right kind carrying the AI's words (nothing issued); this paper is left as it was,
-// or removed when it is a draft nobody wrote on. The new paper opens with the AI's assumptions still shown.
+// "เปลี่ยนเป็นบันทึกข้อความของ ...": a new DRAFT of the right kind carrying the AI's words (nothing issued); this paper is saved as it is on
+// screen (what was typed and not yet saved is not lost, review 3) and kept, or removed when it is a draft nobody wrote on. The new paper opens
+// with the AI's assumptions still shown. Nobody who left: the server would refuse, so there is no button (review 7).
 async function aiSwitch() {
   const a = dc.aiOut, c = dc.cur;
-  if (!a || !a.sw || !a.sw.label || !a.out || a.paper !== c.id || dc.aiBusy) return;
+  if (!a || !a.sw || !a.sw.label || !a.out || a.paper !== c.id || dc.aiBusy || (a.sw.employee && a.sw.employee.left)) return;
   const o = a.out, sw = a.sw, branch = (dc.draft && dc.draft.branch) || c.branch || "สระบุรี";
   const body = sw.kind === "memo" ? { doc_type: "memo", employee_id: sw.employee.id, subject: o.subject, content: { body: o.body, preset: "general" } }
     : sw.kind === "warning" ? { doc_type: "warning", employee_id: sw.employee.id, content: { offence: o.body } }
@@ -483,6 +496,11 @@ async function aiSwitch() {
   showErr("dcAiError", "");
   try {
     const empty = dcUntouched(c, dc.draft);
+    if (!empty && dc.draft && !(await saveDraft(true))) {
+      if (dc.cur && dc.cur.id === c.id) showErr("dcAiError", `บันทึก${c.type_label || DC_TYPE_LABEL[c.doc_type]}ฉบับนี้ไม่สำเร็จ — ยังไม่ได้สร้าง${DC_TYPE_LABEL[sw.kind]}`);
+      return;
+    }
+    if (!dc.cur || dc.cur.id !== c.id) return;                  // another paper was opened meanwhile
     const made = await api("/api/documents", jsonOpts("POST", body));
     if (empty && dc.cur && dc.cur.id === c.id && dcUntouched(dc.cur, dc.draft)) {
       try { await api(`/api/documents/${c.id}`, { method: "DELETE" }); } catch (e) { /* kept: an empty draft does no harm */ }
