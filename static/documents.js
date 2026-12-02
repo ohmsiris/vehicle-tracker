@@ -11,7 +11,7 @@
 // (/api/documents/<id>/file.xlsx, app/doc_excel.py); a memo / letter / announcement can be drafted by AI from a short note (never saved by it).
 
 // emp = #documents/emp=<employee id>: only that person's papers (the pay page's "ใบเตือนของคนนี้", owner 29 Nov 2026)
-const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: false };
+const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: 0, aiTicket: 0 };
 const DC_COMPANY = ["letter", "announcement"];               // not about one employee
 const DC_AI_KINDS = ["memo", "letter", "announcement"];
 const dcIsCompany = (c) => DC_COMPANY.includes(c.doc_type);
@@ -212,6 +212,7 @@ async function openDocument(id) {
   }
   dc.draft = dc.cur.status === "draft" ? dcDraftOf(dc.cur) : null;
   dc.aiNote = "";
+  dc.aiBusy = 0;                                                // a draft still being written for the paper before is dropped when it comes
   renderDocument();
 }
 
@@ -349,41 +350,51 @@ function aiBox() {
     : c.doc_type === "letter" ? "เช่น แจ้งร้านตัวอย่างการค้า ปรับราคาน้ำแข็งหลอดใหญ่ 1 ม.ค. 70 เพราะค่าไฟขึ้น" : "เช่น หยุดปีใหม่ 1 ม.ค. 70 วันเดียว 31 ธ.ค. หน้าโรงปิด 15.00 น." });
   note.value = dc.aiNote;
   note.addEventListener("input", () => { dc.aiNote = note.value; });
-  const btn = el("button", { class: "btn small primary", type: "button", text: dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา", disabled: !ready || dc.aiBusy, onclick: () => aiDraft(btn) });
+  const btn = el("button", { class: "btn small primary", type: "button", id: "dcAiBtn", text: dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา", disabled: !ready || !!dc.aiBusy, onclick: aiDraft });
   return el("div", { class: "dcfield dc-ai" }, el("label", { text: "สรุปสั้น ๆ ให้ AI ร่าง" }), note,
     el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px" }, btn,
       el("span", { class: "muted small", text: ready ? "AI เขียนลงในช่องด้านล่างให้แก้ต่อ — ยังไม่บันทึกและไม่ออกเอกสารจนกว่าจะกดเอง" : "ยังไม่ได้ตั้งค่า ANTHROPIC_API_KEY บนเซิร์ฟเวอร์" })),
     el("p", { class: "error", id: "dcAiError", hidden: true }));
 }
 
-async function aiDraft(btn) {
+function aiButtonState() {                                     // the button of the form on screen now (a redraw makes a new one)
+  const b = $("dcAiBtn");
+  if (!b) return;
+  b.disabled = !!dc.aiBusy || !!(dc.opts && dc.opts.ai === false);
+  b.textContent = dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา";
+}
+
+async function aiDraft() {
   const c = dc.cur, d = dc.draft;
   if (!d || dc.aiBusy) return;
   if (!dc.aiNote.trim()) { showErr("dcAiError", "พิมพ์สรุปสั้น ๆ ก่อน"); return; }
   if ((d.subject || (d.content.body || "").trim()) && !confirm("ให้ AI เขียนเรื่องและเนื้อหาใหม่แทนที่พิมพ์ไว้?")) return;
-  dc.aiBusy = true;
-  btn.disabled = true;
-  btn.textContent = "กำลังร่าง…";
+  const ticket = ++dc.aiTicket;
+  dc.aiBusy = ticket;
+  aiButtonState();
   showErr("dcAiError", "");
+  let out = null, error = null;
   try {
-    const out = await api("/api/documents/ai-draft", jsonOpts("POST", { doc_type: c.doc_type, summary: dc.aiNote, employee_id: c.employee_id || null, branch: d.branch || c.branch }));
-    if (dc.cur !== c || dc.draft !== d) return;                  // moved to another paper meanwhile
-    d.subject = out.subject || d.subject;
-    d.content.body = out.body || "";
-    if (c.doc_type === "letter") {
-      if (out.to) d.content.to = out.to;
-      d.content.attachments = out.attachments || "";
-    }
-    if (c.doc_type === "memo") d.content.preset = d.content.preset || "general";
-    dc.aiBusy = false;
-    renderDocForm();
-    renderDocPaper();
-  } catch (err) {
-    dc.aiBusy = false;
-    btn.disabled = false;
-    btn.textContent = "ให้ AI ร่างเรื่องและเนื้อหา";
-    showErr("dcAiError", err.status === 423 ? "ล็อกอยู่ — ใส่ PIN ก่อน" : err.message);
+    out = await api("/api/documents/ai-draft", jsonOpts("POST", { doc_type: c.doc_type, summary: dc.aiNote, employee_id: c.employee_id || null, branch: d.branch || c.branch }));
+  } catch (err) { error = err; }
+  finally { if (dc.aiBusy === ticket) dc.aiBusy = 0; }          // never left "busy", whatever happened meanwhile
+  // still the same paper, still a draft? (saving it meanwhile -- บันทึกร่าง, ดาวน์โหลด Excel, หัวกระดาษ -- may have made a new draft object)
+  const cur = dc.cur && dc.cur.id === c.id ? dc.draft : null;
+  if (!cur) return;                                             // another paper is open, or this one was issued: nowhere to put it
+  if (error) {
+    aiButtonState();
+    showErr("dcAiError", error.status === 423 ? "ล็อกอยู่ — ใส่ PIN ก่อน" : error.message);
+    return;
   }
+  cur.subject = out.subject || cur.subject;
+  cur.content.body = out.body || "";
+  if (c.doc_type === "letter") {
+    if (out.to) cur.content.to = out.to;
+    cur.content.attachments = out.attachments || "";
+  }
+  if (c.doc_type === "memo") cur.content.preset = cur.content.preset || "general";
+  renderDocForm();
+  renderDocPaper();
 }
 
 // ------------------------------------------------------------------ Excel: the server builds the file (app/doc_excel.py)
@@ -541,8 +552,17 @@ function draftBody() {
 }
 
 async function saveDraft(quiet) {
+  const id = dc.cur.id;
   try {
-    dc.cur = await api(`/api/documents/${dc.cur.id}`, jsonOpts("PATCH", draftBody()));
+    const saved = await api(`/api/documents/${id}`, jsonOpts("PATCH", draftBody()));
+    if (!dc.cur || dc.cur.id !== id) return false;              // another paper was opened meanwhile: do not show this one over it
+    dc.cur = saved;
+    if (quiet && dc.draft) {
+      // a save in the background (ดาวน์โหลด Excel, หัวกระดาษ, เงินกู้, ก่อนออกเอกสาร): the form on screen keeps writing into dc.draft,
+      // so the same object stays -- replacing it would leave every later keystroke in a copy nobody saves
+      renderDocPaper();
+      return true;
+    }
     dc.draft = dcDraftOf(dc.cur);
     if (quiet) { renderDocPaper(); return true; }
     renderDocument();

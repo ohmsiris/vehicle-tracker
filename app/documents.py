@@ -464,13 +464,17 @@ def issue_document(doc_id: str) -> dict:
         taken = [d["doc_seq"] for d in supabase.select_all("employee_documents", params) if d.get("doc_seq")]
         seq = next_seq(taken)
         try:
-            supabase.update("employee_documents", {"id": f"eq.{doc['id']}"},
-                            {"status": "issued", "doc_year": year, "doc_seq": seq, "doc_number": number_of(doc["doc_type"], doc["branch"], year, seq),
-                             "snapshot": _snapshot(doc, emp, loan), "issued_at": datetime.now(employees.BANGKOK).isoformat()})
-            break
+            # only while it is still a draft: two clicks on ออกเอกสาร (two tabs, a retried request) must not number the same paper twice
+            done = supabase.update("employee_documents", {"id": f"eq.{doc['id']}", "status": "eq.draft"},
+                                   {"status": "issued", "doc_year": year, "doc_seq": seq, "doc_number": number_of(doc["doc_type"], doc["branch"], year, seq),
+                                    "snapshot": _snapshot(doc, emp, loan), "issued_at": datetime.now(employees.BANGKOK).isoformat()})
         except supabase.SupabaseError:                          # two issued at the same moment: the number was taken, try the next
             if attempt == 2:
                 raise
+            continue
+        if not done:
+            raise InvalidDocument("ออกเอกสารไปแล้ว")
+        break
     return get_document(doc["id"])
 
 

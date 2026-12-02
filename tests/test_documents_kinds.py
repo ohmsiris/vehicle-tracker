@@ -228,3 +228,25 @@ def test_no_emoji_in_the_changed_page_scripts():
     assert not re.findall("[\U0001F000-\U0001FAFF]", page)
     docs = page[page.index('<section id="documentsView"'):page.index('<section id="loansView"')]
     assert not emoji.findall(docs)
+
+
+def test_two_clicks_on_issue_for_the_same_draft_number_it_once(db, monkeypatch):
+    """The other tab issued this very paper between our draft check and our write: ours changes nothing and says so (no second number, no gap)."""
+    mine = dc.create_document(letter())
+    real = db.select_all
+    raced = {"done": False}
+
+    def racing_select(table, params=None):
+        rows = real(table, params)
+        if table == "employee_documents" and params and params.get("select") == "doc_seq" and not raced["done"]:
+            raced["done"] = True
+            for r in db.t["employee_documents"]:
+                if r["id"] == mine["id"]:
+                    r.update(status="issued", doc_year=2569, doc_seq=1, doc_number="สบ. 001/2569")
+        return rows
+
+    monkeypatch.setattr(dc.supabase, "select_all", racing_select)
+    with pytest.raises(dc.InvalidDocument, match="ออกเอกสารไปแล้ว"):
+        dc.issue_document(mine["id"])
+    row = next(r for r in db.t["employee_documents"] if r["id"] == mine["id"])
+    assert (row["doc_seq"], row["doc_number"]) == (1, "สบ. 001/2569")

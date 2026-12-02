@@ -30,10 +30,16 @@ from openpyxl.styles import Alignment, Border, Font, Side
 
 FONT = "Angsana New"
 WIDTHS = {"A": 5, "B": 4, "C": 14, "D": 14, "E": 14, "F": 14, "G": 14, "H": 14}
-LINE_CHARS = 110                       # characters of Thai on one full A:H line of Angsana New 16 (the owner's measure)
-LIST_CHARS = 99                        # ... on C:H (84 of the 93 width)
-VALUE_CHARS = 83                       # ... on D:H (a warning's ความผิด / การลงโทษ)
-LINE_PT = 21.7                         # one more wrapped line (the template: 3 lines = 65)
+# How many characters (marks above / below not counted) Excel puts on one wrapped line of Angsana New 16. Measured, not guessed: Excel's own
+# AutoFit of 269 Thai paragraphs and list items at these exact widths (the owner's 3 memos, the approved examples and random mixes of their
+# phrases, 2 Dec 2026) never fitted fewer than 84.1 on A:H, 74.5 on C:H and 61.3 on D:H -- Excel breaks Thai inside a word, so the count is
+# what matters, but a line holds less than its width when it breaks early. The values below keep a margin under those: a row too tall only
+# leaves a little white space, a row too short cuts the paragraph's last line off the printed paper (the first guess, 110, did).
+LINE_CHARS = 82                        # a full A:H line (a paragraph)
+LIST_CHARS = 72                        # C:H (a numbered / "-" item, a long เรื่อง after its label)
+VALUE_CHARS = 59                       # D:H (a warning's ความผิด / การลงโทษ, a letter's สิ่งที่ส่งมาด้วย)
+BOLD_SHARE = 0.9                       # bold Angsana is wider: a bold wrapped line holds about 90 per cent of the characters
+LINE_PT = 23.4                         # one wrapped line, as Excel's AutoFit sizes it (2 lines 46.8, 3 lines 70.2)
 INDENT = " " * 12                      # a paragraph's first-line indent, as the template
 HEADINGS = ("รายชื่อพนักงาน", "เหตุผลประกอบการพิจารณา", "รายละเอียด", "เหตุผล", "หมายเหตุ", "เงื่อนไข", "ข้อเท็จจริง")
 ITEM_RE = re.compile(r"^\s*(\d{1,2}[.)]|[-•])\s+(.*)$")
@@ -55,7 +61,7 @@ def line_count(text: str, per_line: int) -> int:
 
 def row_height(text: str, per_line: int, single: float = 21.0) -> float:
     n = line_count(text, per_line)
-    return single if n == 1 else round(n * LINE_PT + 1, 1)
+    return single if n == 1 else round(n * LINE_PT, 1)
 
 
 def thai_long(iso) -> str:
@@ -159,6 +165,8 @@ class _Paper:
             self.ws.merge_cells(f"{first}{r}:{last}{r}")
         c = self.ws[f"{first}{r}"]
         c.value = text
+        if isinstance(text, str) and text.startswith("="):     # openpyxl would store "=..." as a formula: Excel then drops the line
+            c.data_type = "s"
         c.font = self.font(size, bold, underline)
         c.alignment = Alignment(horizontal=h, vertical="top", wrap_text=wrap)
         return c
@@ -171,8 +179,11 @@ class _Paper:
     def gap(self, height: float = 8.0) -> None:
         self.row(height)
 
-    def line(self, text: str, *, first="A", last="H", per_line=LINE_CHARS, h="left", bold=False, underline=False, size=16, single=21.0) -> int:
-        """One text row in a merged span wide enough for it, wrapped, its height estimated."""
+    def line(self, text: str, *, first="A", last="H", per_line: Optional[int] = None, h="left", bold=False, underline=False, size=16, single=21.0) -> int:
+        """One text row in a merged span wide enough for it, wrapped, its height estimated (per_line: LINE_CHARS, read when called)."""
+        per_line = per_line or LINE_CHARS
+        if bold:
+            per_line = int(per_line * BOLD_SHARE)
         r = self.row(row_height(text, per_line, single) if h == "left" else single)
         self.put(first, last, text, size=size, bold=bold, underline=underline, h=h, wrap=h == "left")
         return r
@@ -189,6 +200,34 @@ def _letterhead(p: _Paper, head: dict) -> None:
     for col in WIDTHS:
         p.ws[f"{col}{r}"].border = Border(bottom=rule)
     p.gap(10.0)
+
+
+def _labelled(p: _Paper, label: str, text: str, *, gap: str = "     ") -> None:
+    """เรื่อง / เรียน as the template writes them ("เรื่อง     ...", one cell A:H); a line too long for one row is laid out with the label in
+    A:B and the text wrapped in C:H, so its second line starts under the text and not under the label."""
+    if line_count(f"{label}{gap}{text}", LINE_CHARS) == 1:
+        p.line(f"{label}{gap}{text}")
+        return
+    p.row(row_height(text, LIST_CHARS))
+    p.put("A", "B", label)
+    p.put("C", "H", text, wrap=True)
+
+
+def _attachments(p: _Paper, text: str) -> None:
+    """สิ่งที่ส่งมาด้วย: one item stays on the template's one line; several (or a long one) get one row each, the label in A:C and every
+    item's text in D:H under the first."""
+    items = [x.strip() for x in str(text or "").splitlines() if x.strip()]
+    if not items:
+        return
+    label = "สิ่งที่ส่งมาด้วย"
+    if len(items) == 1 and line_count(f"{label}     {items[0]}", LINE_CHARS) == 1:
+        p.line(f"{label}     {items[0]}")
+        return
+    for i, item in enumerate(items):
+        p.row(row_height(item, VALUE_CHARS))
+        if i == 0:
+            p.put("A", "C", label)
+        p.put("D", "H", item, wrap=True)
 
 
 def _meta_row(p: _Paper, left: str, right: str) -> None:
@@ -329,8 +368,8 @@ def to_xlsx(card: dict, signature_png: Optional[bytes] = None) -> bytes:
         prefix = "KK" if card.get("branch") == "แก่งคอย" else "SB"
         _meta_row(p, f"ที่  {number or f'{prefix}......../{year}'}", f"วันที่  {when}")
         p.gap()
-        p.line(f"เรื่อง     {fill(card.get('subject') or '', snap)}")
-        p.line(f"เรียน     {co.get('to') or ''}")
+        _labelled(p, "เรื่อง", fill(card.get("subject") or "", snap))
+        _labelled(p, "เรียน", co.get("to") or "")
         p.gap(22.0)
         _body(p, fill(co.get("body") or "", snap), snap)
         sign_rows = _sign_off(p, snap, "ขอแสดงความนับถือ")
@@ -341,17 +380,16 @@ def to_xlsx(card: dict, signature_png: Optional[bytes] = None) -> bytes:
         p.gap()
         _meta_row(p, f"ที่  {number or f'สบ. ......../{year}'}", f"วันที่  {when}")
         p.gap()
-        p.line(f"เรื่อง     {card.get('subject') or ''}")
-        p.line(f"เรียน     {co.get('to') or ''}")
-        if co.get("attachments"):
-            p.line(f"สิ่งที่ส่งมาด้วย     {' '.join(x.strip() for x in str(co['attachments']).splitlines() if x.strip())}")
+        _labelled(p, "เรื่อง", card.get("subject") or "")
+        _labelled(p, "เรียน", co.get("to") or "")
+        _attachments(p, co.get("attachments") or "")
         p.gap(22.0)
         _body(p, co.get("body") or "", snap)
         sign_rows = _sign_off(p, snap, "ขอแสดงความนับถือ")
     elif kind == "announcement":
         p.line(f"ประกาศ {snap.get('company') or COMPANY}", h="center", size=22, bold=True, single=31.9)
         p.line(f"ที่  {number or f'......../{year}'}", h="center")
-        r = p.row(row_height(card.get("subject") or "", LINE_CHARS - 10))
+        r = p.row(row_height(f"เรื่อง  {card.get('subject') or ''}", int(LINE_CHARS * BOLD_SHARE)))
         p.put("A", "H", f"เรื่อง  {card.get('subject') or ''}", bold=True, h="center", wrap=True)
         r = p.row(8.0)
         for col in "DEF":                                     # a short rule under เรื่อง, about the middle of the paper
@@ -375,7 +413,7 @@ def to_xlsx(card: dict, signature_png: Optional[bytes] = None) -> bytes:
             pass
         _meta_row(p, f"ที่  {number}" if number else "", f"วันที่ {d.day} เดือน {THAI_MONTHS[d.month - 1]} พ.ศ. {d.year + 543}" if d else "วันที่ ......")
         p.gap()
-        p.line(f"เรื่อง     {card.get('subject') or ''}")
+        _labelled(p, "เรื่อง", card.get("subject") or "")
         p.line(f"เรียน     {emp.get('display_name') or ''}")
         p.line(f"{' ' * 14}รหัสพนักงาน {emp.get('code') or ''}     ตำแหน่ง {emp.get('position') or ''}")
         p.gap(22.0)
