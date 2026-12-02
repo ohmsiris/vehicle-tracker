@@ -1253,6 +1253,9 @@ dialog.lndialog { max-width: 720px; width: calc(100vw - 32px); }
 .dcform textarea, .dcform select, .dcform input[type=text], .dcform input[type=date] { width: 100%; }
 .dcchips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .dcform .dc-ai { padding: 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); }
+.dc-ai-switch { margin-top: 8px; padding: 8px; border-radius: var(--radius-sm); background: var(--surface-2, rgba(127, 127, 127, .08)); display: grid; gap: 6px; justify-items: start; }
+.dc-ai-preview { white-space: pre-wrap; margin-top: 4px; }
+.dc-ai-notes { margin-top: 8px; } .dc-ai-notes ul { margin: 4px 0 0; padding-left: 18px; }
 .docpaper {
   background: #fff; color: #000; width: 210mm; max-width: 100%; min-height: 297mm; margin: 0 auto; padding: 18mm 20mm; box-shadow: 0 2px 12px rgba(0, 0, 0, .18);
   font-family: "Angsana New", "AngsanaUPC", "TH Sarabun New", "Sarabun", serif; font-size: 16pt; line-height: 1.2; box-sizing: border-box;

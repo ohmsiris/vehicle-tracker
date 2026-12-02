@@ -1004,8 +1004,9 @@ def api_document_xlsx(doc_id: str, x_app_token: str = Header(default=""), token:
 
 @app.post("/api/documents/ai-draft")
 def api_document_ai_draft(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
-    """Claude writes เรื่อง + the body of a memo / letter / announcement from the owner's short note (app/doc_ai.py). Only returned to the form:
-    nothing is saved, nothing issued."""
+    """Claude writes เรื่อง + the body of a memo / letter / announcement from the owner's short note (app/doc_ai.py), with the kind of paper
+    and the employee it should really be (the page offers to make that draft) and what it assumed. Only returned to the form: nothing is saved,
+    nothing issued."""
     from app import doc_ai
     _check_token(x_app_token, token)
     return _hr_call(x_hr_pin, doc_ai.draft, body)

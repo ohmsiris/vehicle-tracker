@@ -18,7 +18,7 @@ const [page, test] = process.argv.slice(2).map((p) => fs.readFileSync(p, "utf8")
 const ctx = vm.createContext({ console, JSON, Date, Promise, Intl, Number, Math, Map, Set, Object, Array, String, RegExp, setTimeout });
 ctx.globalThis = ctx;
 vm.runInContext(`
-  const el = () => ({});
+  const el = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.filter((k) => k != null), addEventListener() {} });   // a tree the tests can read
   const $ = (id) => (id === "dcAiBtn" ? AIBTN : null);
   const AIBTN = { disabled: false, textContent: "" };
   const ERR = {};
@@ -27,6 +27,8 @@ vm.runInContext(`
   const jsonOpts = (method, body) => ({ method, body });
   let API = null;                                           // the test's stub of the server
   const api = (url, opts) => API(url, opts);
+  const HASHES = [];
+  const goHash = (h) => { HASHES.push(h); };
 `, ctx);
 vm.runInContext(page, ctx, { filename: "documents.js" });
 vm.runInContext(`renderDocForm = () => { FORMS++; }; renderDocPaper = () => {}; renderDocument = () => { FORMS++; }; var FORMS = 0;`, ctx);
@@ -132,3 +134,113 @@ def test_the_ai_button_is_never_left_busy(tmp_path):
       return out;
     """, tmp_path)
     assert got == {"other": [0, ""], "error": [0, False, "ให้ AI ร่างเรื่องและเนื้อหา", "AI ตอบไม่เป็นรูปแบบที่อ่านได้"], "issued": [0, ""]}
+
+
+# ------------------------------------------------------------------ the AI says which paper it should be (owner, 2 Dec 2026)
+SAO = {"id": "44444444-4444-4444-4444-444444444444", "code": "SB-FR009", "display_name": "นางเสาวคนธ์ วังกิ่ง", "branch": "สระบุรี", "left": False}
+MEMO_OUT = {"kind": "memo", "employee_code": "SB-FR009", "employee": SAO, "subject": "ขอปรับขึ้นค่าแรงรายวัน นางเสาวคนธ์ วังกิ่ง (SB-FR009)", "to": "",
+            "attachments": "", "body": "1. นางเสาวคนธ์ วังกิ่ง (SB-FR009) จากอัตรา 350.00 บาท/วัน เป็น 450.00 บาท/วัน",
+            "assumptions": ["ให้มีผล 26 ธันวาคม 2569 (ต้นงวดเงินเดือนถัดไป)", "อ่าน “เงินเดือน 450 บาท” เป็นค่าแรงรายวัน"]}
+
+
+def test_which_paper_the_answer_belongs_to(tmp_path):
+    got = run(f"""
+      const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
+      const letter = paper("a"), memoOfHer = {{ ...paper("m"), doc_type: "memo", employee_id: out.employee.id }}, memoOfOther = {{ ...memoOfHer, employee_id: "x" }};
+      return {{
+        letterToMemo: dcAiSwitch(letter, out),
+        sameMemo: dcAiSwitch(memoOfHer, out),
+        otherMemo: dcAiSwitch(memoOfOther, out).label,
+        nobody: dcAiSwitch(letter, {{ ...out, employee: null }}).hint,
+        memoNobody: dcAiSwitch(memoOfOther, {{ ...out, employee: null }}),
+        announce: dcAiSwitch(letter, {{ ...out, kind: "announcement", employee: null }}).label,
+        oldAnswer: dcAiSwitch(letter, {{ subject: "ก", body: "ข" }}),
+        warning: dcAiSwitch(memoOfHer, {{ ...out, kind: "warning" }}).label,
+      }};
+    """, tmp_path)
+    assert got["letterToMemo"] == {"kind": "memo", "employee": SAO, "label": "เปลี่ยนเป็นบันทึกข้อความของ นางเสาวคนธ์ วังกิ่ง (SB-FR009)"}
+    assert got["sameMemo"] is None and got["memoNobody"] is None and got["oldAnswer"] is None            # these go into the form as before
+    assert got["otherMemo"] == "เปลี่ยนเป็นบันทึกข้อความของ นางเสาวคนธ์ วังกิ่ง (SB-FR009)"
+    assert got["nobody"].startswith("AI เห็นว่าเรื่องนี้ควรเป็นบันทึกข้อความ แต่ไม่รู้ว่าเป็นพนักงานคนไหน")
+    assert got["announce"] == "เปลี่ยนเป็นประกาศ" and got["warning"] == "เปลี่ยนเป็นหนังสือเตือนของ นางเสาวคนธ์ วังกิ่ง (SB-FR009)"
+
+
+def test_the_owners_note_on_an_empty_letter_becomes_her_memo(tmp_path):
+    """The letter is left alone while the answer is shown; the switch makes a DRAFT memo with the AI's words (nothing issued), removes the
+    never-touched empty letter, and opens the memo with the assumptions still shown."""
+    got = run(f"""
+      const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
+      dc.cur = paper("e", {{ subject: "", content: {{ to: "", attachments: "", body: "" }} }});
+      dc.draft = dcDraftOf(dc.cur);
+      const calls = [];
+      API = async (url, opts) => {{
+        calls.push([opts && opts.method || "GET", url, opts && opts.body ? JSON.parse(JSON.stringify(opts.body)) : null]);
+        if (url === "/api/documents/ai-draft") return out;
+        if (url === "/api/documents") return {{ id: "new-memo", ...opts.body }};
+        return {{ ok: true }};
+      }};
+      dc.aiNote = "ปรับเงินเดือนให้ เสาวคนธ์เป็น 450 บาท";
+      await aiDraft();
+      const shown = {{ label: dc.aiOut.sw.label, assumptions: dc.aiOut.assumptions, subject: dc.draft.subject, body: dc.draft.content.body, to: dc.draft.content.to,
+                      untouched: dcUntouched(dc.cur, dc.draft) }};
+      await aiSwitch();
+      return {{ shown, calls, hashes: HASHES, carry: dc.aiCarry, busy: dc.aiBusy }};
+    """, tmp_path)
+    assert got["shown"] == {"label": "เปลี่ยนเป็นบันทึกข้อความของ นางเสาวคนธ์ วังกิ่ง (SB-FR009)", "assumptions": MEMO_OUT["assumptions"],
+                            "subject": "", "body": "", "to": "", "untouched": True}                     # the letter's form is not written into
+    assert got["calls"][1:] == [
+        ["POST", "/api/documents", {"doc_type": "memo", "employee_id": SAO["id"], "subject": MEMO_OUT["subject"], "content": {"body": MEMO_OUT["body"], "preset": "general"}}],
+        ["DELETE", "/api/documents/e", None]]                                                           # no /issue anywhere
+    assert got["hashes"] == ["#document=new-memo"] and got["busy"] == 0
+    assert got["carry"] == {"id": "new-memo", "note": "ปรับเงินเดือนให้ เสาวคนธ์เป็น 450 บาท", "assumptions": MEMO_OUT["assumptions"]}
+
+
+def test_a_letter_with_writing_on_it_is_kept_and_the_answer_can_still_go_into_it(tmp_path):
+    got = run(f"""
+      const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
+      const calls = [];
+      API = async (url, opts) => {{ calls.push([opts && opts.method, url]); return url === "/api/documents/ai-draft" ? out : {{ id: "new-memo" }}; }};
+      dc.aiNote = "ปรับเงินเดือนให้ เสาวคนธ์เป็น 450 บาท";
+      await aiDraft();                                        // the letter already has เรื่อง "เดิม": confirm() says yes
+      const before = {{ subject: dc.draft.subject, body: dc.draft.content.body, untouched: dcUntouched(dc.cur, dc.draft) }};
+      await aiSwitch();
+      const kept = calls.map((c) => c.join(" "));
+      // the other way: the owner keeps the letter -- "ใส่ลงหนังสือออกฉบับนี้แทน"
+      dc.aiOut = {{ paper: dc.cur.id, out, assumptions: out.assumptions, sw: dcAiSwitch(dc.cur, out) }};
+      aiUseHere();
+      return {{ before, kept, here: [dc.draft.subject, dc.draft.content.body, dc.aiOut.sw] }};
+    """, tmp_path)
+    assert got["before"] == {"subject": "เดิม", "body": "เนื้อหาเดิม", "untouched": False}
+    assert got["kept"] == ["POST /api/documents/ai-draft", "POST /api/documents"]                    # no DELETE of a letter with writing on it
+    assert got["here"] == [MEMO_OUT["subject"], MEMO_OUT["body"], None]
+
+
+def test_a_failed_switch_is_said_in_thai_and_frees_the_buttons(tmp_path):
+    got = run(f"""
+      const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
+      dc.aiOut = {{ paper: dc.cur.id, out, assumptions: [], sw: dcAiSwitch(dc.cur, out) }};
+      API = async () => {{ throw Object.assign(new Error("คนนี้ลาออกแล้ว — ออกเอกสารใหม่ไม่ได้"), {{ status: 422 }}); }};
+      await aiSwitch();
+      return {{ err: ERR.dcAiError, busy: dc.aiBusy, btn: [AIBTN.disabled, AIBTN.textContent], hashes: HASHES }};
+    """, tmp_path)
+    assert got == {"err": "สร้างบันทึกข้อความไม่สำเร็จ: คนนี้ลาออกแล้ว — ออกเอกสารใหม่ไม่ได้", "busy": 0,
+                   "btn": [False, "ให้ AI ร่างเรื่องและเนื้อหา"], "hashes": []}
+
+
+def test_the_box_shows_the_switch_and_what_the_ai_assumed(tmp_path):
+    got = run(f"""
+      const out = {json.dumps(MEMO_OUT, ensure_ascii=False)};
+      const texts = (n) => (n == null ? [] : typeof n === "string" ? [n] : [n.props.text, ...n.kids.flatMap(texts)].filter((t) => typeof t === "string"));
+      dc.cur = paper("e", {{ type_label: "หนังสือออก", subject: "", content: {{ to: "", body: "" }} }});
+      dc.draft = dcDraftOf(dc.cur);
+      dc.aiOut = {{ paper: "e", out, assumptions: out.assumptions, sw: dcAiSwitch(dc.cur, out) }};
+      const box = texts(aiBox());
+      dc.aiOut = {{ paper: "e", out: null, assumptions: out.assumptions, sw: null }};         // the memo opened from it: the assumptions only
+      const after = texts(aiBox());
+      dc.aiOut = {{ paper: "other", out, assumptions: out.assumptions, sw: null }};          // another paper's answer: nothing
+      return {{ box, after, other: aiResult().length }};
+    """, tmp_path)
+    for t in ("เปลี่ยนเป็นบันทึกข้อความของ นางเสาวคนธ์ วังกิ่ง (SB-FR009)", "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร", *MEMO_OUT["assumptions"], MEMO_OUT["body"],
+              "หนังสือออกฉบับนี้ยังว่างอยู่ (ยังไม่มีเลขที่) — จะลบทิ้งให้เมื่อสร้างฉบับใหม่", "ใส่ลงหนังสือออกฉบับนี้แทน"):
+        assert t in got["box"], t
+    assert "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร" in got["after"] and not any(t.startswith("เปลี่ยนเป็น") for t in got["after"]) and got["other"] == 0

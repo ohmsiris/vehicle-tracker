@@ -9,11 +9,16 @@
 // Also (owner, 2 Dec 2026): หนังสือออก (letter, ที่ สบ. 001/2569) and ประกาศ (announcement, ประกาศที่ 1/2569), papers not about one employee,
 // with the letterhead chosen on the paper (schema_v108); every paper can be downloaded as Excel in the owner's memo template
 // (/api/documents/<id>/file.xlsx, app/doc_excel.py); a memo / letter / announcement can be drafted by AI from a short note (never saved by it).
+// The AI also says which paper the note should be (a pay change typed on a หนังสือออก is a บันทึกข้อความ of that employee): the page then
+// offers one button that makes that DRAFT with the AI's words, and lists what the AI assumed (สิ่งที่ AI สมมติ) under the box.
 
 // emp = #documents/emp=<employee id>: only that person's papers (the pay page's "ใบเตือนของคนนี้", owner 29 Nov 2026)
-const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: 0, aiTicket: 0 };
+// aiOut = the AI's last answer on this paper ({paper, out, assumptions, sw}); aiCarry = what goes with it to the paper made from it
+const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: 0, aiTicket: 0, aiOut: null, aiCarry: null };
 const DC_COMPANY = ["letter", "announcement"];               // not about one employee
 const DC_AI_KINDS = ["memo", "letter", "announcement"];
+const DC_EMP_KINDS = ["warning", "memo"];
+const DC_TYPE_LABEL = { warning: "หนังสือเตือน", memo: "บันทึกข้อความ", letter: "หนังสือออก", announcement: "ประกาศ" };
 const dcIsCompany = (c) => DC_COMPANY.includes(c.doc_type);
 const dcNumberText = (c) => (c.number ? (c.doc_type === "announcement" ? `ที่ ${c.number}` : c.number) : "");
 
@@ -211,7 +216,10 @@ async function openDocument(id) {
     return;
   }
   dc.draft = dc.cur.status === "draft" ? dcDraftOf(dc.cur) : null;
-  dc.aiNote = "";
+  const carry = dc.aiCarry && dc.aiCarry.id === dc.cur.id ? dc.aiCarry : null;   // made from the AI's answer on another paper
+  dc.aiCarry = null;
+  dc.aiNote = carry ? carry.note : "";
+  dc.aiOut = carry && carry.assumptions.length ? { paper: dc.cur.id, out: null, assumptions: carry.assumptions, sw: null } : null;
   dc.aiBusy = 0;                                                // a draft still being written for the paper before is dropped when it comes
   renderDocument();
 }
@@ -354,14 +362,71 @@ function aiBox() {
   return el("div", { class: "dcfield dc-ai" }, el("label", { text: "สรุปสั้น ๆ ให้ AI ร่าง" }), note,
     el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px" }, btn,
       el("span", { class: "muted small", text: ready ? "AI เขียนลงในช่องด้านล่างให้แก้ต่อ — ยังไม่บันทึกและไม่ออกเอกสารจนกว่าจะกดเอง" : "ยังไม่ได้ตั้งค่า ANTHROPIC_API_KEY บนเซิร์ฟเวอร์" })),
-    el("p", { class: "error", id: "dcAiError", hidden: true }));
+    el("p", { class: "error", id: "dcAiError", hidden: true }), ...aiResult());
 }
 
-function aiButtonState() {                                     // the button of the form on screen now (a redraw makes a new one)
+// what the AI's last answer says, under the box: the paper it should be (one button) and what it assumed
+function aiResult() {
+  const a = dc.aiOut, c = dc.cur;
+  if (!a || a.paper !== c.id) return [];
+  const parts = [];
+  if (a.sw && a.out) {
+    const o = a.out, sw = a.sw;
+    const preview = el("details", { class: "small" }, el("summary", { text: "ดูร่างที่ AI เขียน" }),
+      o.subject ? el("div", {}, el("b", { text: "เรื่อง " }), o.subject) : null, o.to ? el("div", {}, el("b", { text: "เรียน " }), o.to) : null,
+      el("div", { class: "dc-ai-preview", text: o.body }));
+    const what = sw.label ? `AI เห็นว่าเรื่องนี้ควรเป็น${DC_TYPE_LABEL[sw.kind]}${sw.employee ? `ของ ${sw.employee.display_name} (${sw.employee.code})` : ""} — ยังไม่ได้ใส่ร่างลงใน${c.type_label}ฉบับนี้` : sw.hint;
+    parts.push(el("div", { class: "dc-ai-switch" }, el("div", { class: "small", text: what }),
+      sw.label ? el("button", { class: "btn small primary", type: "button", id: "dcAiSwitch", text: sw.label, disabled: !!dc.aiBusy, onclick: aiSwitch }) : null,
+      sw.label ? el("div", { class: "muted small", text: dcUntouched(c, dc.draft) ? `${c.type_label}ฉบับนี้ยังว่างอยู่ (ยังไม่มีเลขที่) — จะลบทิ้งให้เมื่อสร้างฉบับใหม่` : `${c.type_label}ฉบับนี้คงไว้ตามเดิม` }) : null,
+      sw.employee && sw.employee.left ? el("div", { class: "small", style: "color:var(--warn)", text: "คนนี้ลาออกแล้ว — ออกเอกสารใหม่ให้ไม่ได้" }) : null,
+      preview, el("button", { class: "btn small", type: "button", text: `ใส่ลง${c.type_label}ฉบับนี้แทน`, onclick: aiUseHere })));
+  }
+  if (a.assumptions.length) parts.push(el("div", { class: "dc-ai-notes" }, el("div", { class: "small", style: "font-weight:600", text: "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร" }),
+    el("ul", { class: "small" }, ...a.assumptions.map((t) => el("li", { text: t })))));
+  return parts;
+}
+
+// The AI's answer against the paper on screen. Pure. null = it belongs here (written into the form); {kind, employee, label} = make that paper
+// instead; {hint} = another kind, but no one to make it for (a memo needs an employee).
+function dcAiSwitch(cur, out) {
+  const kind = out && DC_TYPE_LABEL[out.kind] ? out.kind : cur.doc_type;
+  const label = DC_TYPE_LABEL[kind];
+  if (DC_EMP_KINDS.includes(kind)) {
+    const e = out && out.employee;
+    if (!e) return kind === cur.doc_type ? null : { hint: `AI เห็นว่าเรื่องนี้ควรเป็น${label} แต่ไม่รู้ว่าเป็นพนักงานคนไหน — สร้างจากปุ่ม “+ ${label}” ที่หน้ารายการเอกสาร แล้วให้ AI ร่างอีกครั้ง` };
+    if (kind === cur.doc_type && e.id === cur.employee_id) return null;
+    return { kind, employee: e, label: `เปลี่ยนเป็น${label}ของ ${e.display_name} (${e.code})` };
+  }
+  return kind === cur.doc_type ? null : { kind, employee: null, label: `เปลี่ยนเป็น${label}` };
+}
+
+// a draft nobody has written anything on yet (neither saved nor in the form): safe to remove when the AI's paper replaces it. Pure.
+function dcUntouched(c, d) {
+  if (!c || c.status !== "draft" || c.number) return false;
+  const keys = ["body", "offence", "punishment", "attachments", ...(c.doc_type === "letter" ? ["to"] : [])];
+  const filled = (x) => !!x && (!!String(x.subject || "").trim() || !!x.loan_id || keys.some((k) => !!String((x.content || {})[k] || "").trim()));
+  return !filled(c) && !filled(d);
+}
+
+function aiButtonState() {                                     // the buttons of the form on screen now (a redraw makes new ones)
   const b = $("dcAiBtn");
-  if (!b) return;
-  b.disabled = !!dc.aiBusy || !!(dc.opts && dc.opts.ai === false);
-  b.textContent = dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา";
+  if (b) {
+    b.disabled = !!dc.aiBusy || !!(dc.opts && dc.opts.ai === false);
+    b.textContent = dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา";
+  }
+  const s = $("dcAiSwitch");
+  if (s) s.disabled = !!dc.aiBusy;
+}
+
+function aiFill(cur, kind, out) {                              // the answer into the form of this paper
+  cur.subject = out.subject || cur.subject;
+  cur.content.body = out.body || "";
+  if (kind === "letter") {
+    if (out.to) cur.content.to = out.to;
+    cur.content.attachments = out.attachments || "";
+  }
+  if (kind === "memo") cur.content.preset = cur.content.preset || "general";
 }
 
 async function aiDraft() {
@@ -386,15 +451,50 @@ async function aiDraft() {
     showErr("dcAiError", error.status === 423 ? "ล็อกอยู่ — ใส่ PIN ก่อน" : error.message);
     return;
   }
-  cur.subject = out.subject || cur.subject;
-  cur.content.body = out.body || "";
-  if (c.doc_type === "letter") {
-    if (out.to) cur.content.to = out.to;
-    cur.content.attachments = out.attachments || "";
-  }
-  if (c.doc_type === "memo") cur.content.preset = cur.content.preset || "general";
+  const sw = dcAiSwitch(c, out);
+  dc.aiOut = { paper: c.id, out, assumptions: Array.isArray(out.assumptions) ? out.assumptions : [], sw };
+  if (!sw) aiFill(cur, c.doc_type, out);                        // another paper's words stay out of this one until the owner says so
   renderDocForm();
   renderDocPaper();
+}
+
+function aiUseHere() {                                          // "ใส่ลงฉบับนี้แทน": the owner keeps this paper after all
+  const a = dc.aiOut;
+  if (!a || !a.out || !dc.draft || a.paper !== dc.cur.id) return;
+  aiFill(dc.draft, dc.cur.doc_type, a.out);
+  a.sw = null;
+  renderDocForm();
+  renderDocPaper();
+}
+
+// "เปลี่ยนเป็นบันทึกข้อความของ ...": a new DRAFT of the right kind carrying the AI's words (nothing issued); this paper is left as it was,
+// or removed when it is a draft nobody wrote on. The new paper opens with the AI's assumptions still shown.
+async function aiSwitch() {
+  const a = dc.aiOut, c = dc.cur;
+  if (!a || !a.sw || !a.sw.label || !a.out || a.paper !== c.id || dc.aiBusy) return;
+  const o = a.out, sw = a.sw, branch = (dc.draft && dc.draft.branch) || c.branch || "สระบุรี";
+  const body = sw.kind === "memo" ? { doc_type: "memo", employee_id: sw.employee.id, subject: o.subject, content: { body: o.body, preset: "general" } }
+    : sw.kind === "warning" ? { doc_type: "warning", employee_id: sw.employee.id, content: { offence: o.body } }
+    : sw.kind === "letter" ? { doc_type: "letter", branch, subject: o.subject, content: { to: o.to || "", attachments: o.attachments || "", body: o.body } }
+    : { doc_type: "announcement", branch, subject: o.subject, content: { body: o.body } };
+  const ticket = ++dc.aiTicket;
+  dc.aiBusy = ticket;
+  aiButtonState();
+  showErr("dcAiError", "");
+  try {
+    const empty = dcUntouched(c, dc.draft);
+    const made = await api("/api/documents", jsonOpts("POST", body));
+    if (empty && dc.cur && dc.cur.id === c.id && dcUntouched(dc.cur, dc.draft)) {
+      try { await api(`/api/documents/${c.id}`, { method: "DELETE" }); } catch (e) { /* kept: an empty draft does no harm */ }
+    }
+    dc.aiCarry = { id: made.id, note: dc.aiNote, assumptions: a.assumptions };
+    goHash(`#document=${made.id}`);
+  } catch (err) {
+    showErr("dcAiError", err.status === 423 ? "ล็อกอยู่ — ใส่ PIN ก่อน" : `สร้าง${DC_TYPE_LABEL[sw.kind]}ไม่สำเร็จ: ${err.message}`);
+  } finally {
+    if (dc.aiBusy === ticket) dc.aiBusy = 0;
+    aiButtonState();
+  }
 }
 
 // ------------------------------------------------------------------ Excel: the server builds the file (app/doc_excel.py)
