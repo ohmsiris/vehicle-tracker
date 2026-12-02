@@ -33,7 +33,7 @@ async function openRoutes() {
   try { rt_.data = await api("/api/routes"); }
   catch (err) { fill($("rtBody"), null); showErr("rtError", `โหลดไม่สำเร็จ: ${err.message}`); return; }
   const ms = rt_.data.months;
-  if (!ms.length) { fill($("rtBody"), el("div", { class: "card" }, el("p", { class: "muted", text: "ยังไม่มีข้อมูลยอดขายรถสาย" }))); return; }
+  if (!ms.length) { fill($("rtBody"), el("div", { class: "card" }, el("p", { class: "muted", text: "ยังไม่มีข้อมูลยอดขายรถสาย" }), rt_.data.note ? el("p", { class: "muted small", text: rt_.data.note }) : null)); return; }
   for (const id of ["rtFrom", "rtTo"]) fill($(id), ...ms.map((m) => el("option", { value: m.month, text: elMon(m.month) })));
   rtBestRange();
   renderRoutes();
@@ -82,6 +82,7 @@ function renderRoutes() {
   const short = months.some((m) => m.status === "short");
   fill($("rtBody"),
     el("div", { class: "rt-status" }, ...months.map((m) => el("span", { class: `badge ${RT_STATUS[m.status][1]}`, title: RT_STATUS[m.status][0], text: `${elMon(m.month)} · ${RT_STATUS[m.status][0]}` }))),
+    rt_.data.note ? el("p", { class: "muted small", text: rt_.data.note }) : null,
     short ? el("p", { class: "muted small", text: "เดือนที่ 'น้ำมันไม่ครบ': ไม่มีน้ำมันแยกคัน — รถใหญ่ยอดขายเต็มต่ำไป และน้ำมันเป็น 0 กำไรจึงสูงเกินจริง ไม่ควรใช้จัดอันดับ" }) : null,
     months.some((m) => m.status === "est") ? el("p", { class: "muted small", text: "เดือนที่ 'น้ำมันประมาณ' (ม.ค.–เม.ย.): บางจากสถานีวารีเทพตรงตามบิลรายคัน · อีกสถานี และ PT แบ่งจากยอดรวมเดือนตามสัดส่วนของแต่ละคันในเดือนที่มีข้อมูล · PT เม.ย. ไม่มียอด ใช้ค่าเฉลี่ย — ดูแนวโน้มได้ ตัวเลขรายคันคลาดได้" }) : null,
     rtKpis(rows, ranked, medR, months.length),

@@ -100,14 +100,14 @@ function renderAccounts() {
     el("h3", { text: `What's needed this period · สิ่งที่ต้องใส่งวดนี้ (${beDate(d.start)} – ${beDate(d.end)})` }),
     el("p", { class: "muted small", text: "ขึ้นเครื่องหมายถูกเองเมื่อลงบัญชีแล้ว (จากไฟล์ในกล่องรับไฟล์ด้านบน หรือที่ใส่เอง) · กดชื่อไฟล์เพื่อดูว่าลงอะไรไป" }),
     ...d.feeds.map((f) => {
-      const icon = f.state === "auto" || f.state === "done" ? "✓" : f.state === "none" ? "–" : f.state === "received" ? "•" : "○";
+      const icon = f.state === "auto" || f.state === "done" ? "✓" : f.state === "none" ? "–" : f.state === "received" ? "•" : f.state === "partial" ? "!" : "○";
       const myFiles = f.from !== "program" ? (d.files || []).filter((x) => x.feed === f.key && (!half || Number(x.period.slice(-1)) === Number(half))) : [];
       const drops = f.dropped || [];
       const waiting = drops.filter((x) => !x.booked).length;
       return el("div", { class: `acx-feed ${f.state}` },
         el("span", { class: "acx-feed-icon", text: icon }),
         el("div", {}, el("strong", { text: f.en }), el("span", { class: "muted small", text: ` · ${f.th} · ${ACX_FROM[f.from]}` }),
-          el("div", { class: "small muted", text: f.state === "auto" ? `อยู่ในโปรแกรมแล้ว · ${f.entries} รายการ · ${baht(f.total)} ฿${f.note ? ` · ${f.note}` : ""}`
+          el("div", { class: "small muted", text: f.state === "auto" || f.state === "partial" ? `อยู่ในโปรแกรมแล้ว · ${f.entries} รายการ · ${baht(f.total)} ฿${f.note ? ` · ${f.note}` : ""}`
             : f.state === "done" ? `ลงบัญชีแล้ว${f.entries ? ` · ${f.entries} รายการ · ${baht(f.total)} ฿` : ""}${waiting ? ` · อีก ${waiting} ไฟล์ยังไม่ได้ลงบัญชี` : ""}`
             : f.state === "none" ? "ไม่มีในงวดนี้"
             : f.state === "pending" ? (f.note || "ยังไม่ได้ลง")
@@ -120,7 +120,7 @@ function renderAccounts() {
           el("button", { class: "btn small", type: "button", text: "+ ใส่", onclick: () => acxAddDialog({ feed: f.key, account: f.account }) }),
           el("button", { class: "btn small", type: "button", text: f.state === "none" ? "ยกเลิก" : "ไม่มีงวดนี้",
             onclick: () => acxMark(f.key, periodKey, f.state === "none" ? "" : "none") }))
-          : f.key === "route_sales" && !isStaff() ? el("div", { class: "acx-feed-actions" },
+          : f.key === "route_sales" && f.rebook && !isStaff() ? el("div", { class: "acx-feed-actions" },
             el("button", { class: "btn small", type: "button", text: "ลงยอดใหม่", title: "คำนวณยอดขายสายรถของเดือนนี้ใหม่จากยอดขายรายวัน (หลังแก้ยอดย้อนหลัง)",
               onclick: () => acxRouteSales(d.month) })) : null);
     }));
@@ -146,7 +146,7 @@ function renderAccounts() {
     el("div", { class: `acx-line acx-total ${p.net_profit < 0 ? "neg" : "pos"}` }, el("span", { text: "Net profit · กำไรสุทธิ" }),
       el("span", { class: "acx-pct", text: acxPct(p.net_profit, p.revenue) }), el("strong", { text: acxMoney(p.net_profit) })));
   const toIn = el("p", { class: "muted small" }, "ยังขาดอะไรอยู่ ดูและโยนไฟล์ได้ที่ ", el("a", { href: "#accounts-in", text: "ลงข้อมูล / แนบไฟล์" }),
-    ` (${d.feeds.filter((f) => f.state === "missing" || f.state === "received").length} รายการยังไม่ครบ)`);
+    ` (${d.feeds.filter((f) => ["missing", "received", "pending", "partial"].includes(f.state)).length} รายการยังไม่ครบ)`);
   const toOut = el("p", { class: "muted small" }, "ดูผลที่ ", el("a", { href: "#accounts", text: "งบกำไรขาดทุน" }));
   const toElec = (d.electricity || []).length ? el("p", { class: "muted small" }, "ค่าไฟแยกมิเตอร์ กราฟ demand / Peak / power factor: ", el("a", { href: "#electricity", text: "หน้าค่าไฟฟ้า" })) : null;
   const toRoutes = el("p", { class: "muted small" }, "กำไรต่อคัน / น้ำมันต่อคัน: ", el("a", { href: "#routes", text: "หน้ารถสาย" }), " · ภาพรวมทั้งปี: เลือก \"ทั้งปี\" ที่ช่องเดือน");

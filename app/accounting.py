@@ -256,14 +256,16 @@ def pnl_tree(rows: list[dict], accounts: dict) -> dict:
 
 
 def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: int = 0, files: Optional[dict] = None,
-                dropped: Optional[dict] = None, branch: str = "") -> list[dict]:
+                dropped: Optional[dict] = None, branch: str = "", route: Optional[dict] = None) -> list[dict]:
     """The checklist: for each expected feed, whether this period has it. counts = {source: (entries, total)} (summed over the feed's
     sources, FEED_SOURCES); marks = {feed: status}; files = {feed: number of files attached the old way (แนบไฟล์)}; dropped = {feed:
     [{id, file_name, status, booked}]} from the drop box (inbox.feed_files). A row turns done by itself from booked data -- entries of
     its sources, or a dropped file that booked it -- and says which file(s) it came from. Files but nothing booked = "received".
     A row of one branch (route_sales: Saraburi) is left out when the page shows the other branch; a "booked_only" program row is
-    "auto" once it has entries and "pending" (the app books it itself, not yet) until then."""
-    files, dropped = files or {}, dropped or {}
+    "auto" once it has entries and "pending" (the app books it itself, not yet) until then.
+    route = acc_route_sales.checklist() for the route_sales row: {note (what is not typed / changed since booking), partial (a route
+    with no figure at all: booked but not complete -> state "partial"), rebook (the owner's ลงยอดใหม่ applies to this month)}."""
+    files, dropped, route = files or {}, dropped or {}, route or {}
     out = []
     for f in FEEDS:
         if half and f["half"] and f["half"] != half:
@@ -280,11 +282,18 @@ def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: 
         state = (("auto" if n or not f.get("booked_only") else "pending") if f["from"] == "program"
                  else "done" if n or booked or mark == "done" else "none" if mark == "none"
                  else "received" if files.get(f["key"]) or drops else "missing")
+        extra = None
+        if f["key"] == "route_sales":
+            extra = route.get("note")
+            if state == "auto" and route.get("partial"):
+                state = "partial"
+        note = (f"บิล {missing_amount} ใบไม่มียอดเงิน — ไม่ได้นับ" if f["key"] == "truck_bill" and missing_amount
+                else "ลงให้อัตโนมัติเมื่อยอดขายรายวันลงครบถึงวันที่ 25" if state == "pending" else None)
+        note = " · ".join(x for x in (note, extra) if x) or None
         cf_n, cf_total = counts.get(CASH_FUEL_PREFIX + f["key"], (0, 0.0))     # owner, 27 Nov 2026: the row said booked when only her fuel was
         out.append({**f, "entries": n, "total": round(total, 2), "state": state, "mark": mark, "files": files.get(f["key"], 0), "dropped": drops,
-                    "cash_fuel": {"entries": cf_n, "total": round(cf_total, 2)} if cf_n else None,
-                    "note": f"บิล {missing_amount} ใบไม่มียอดเงิน — ไม่ได้นับ" if f["key"] == "truck_bill" and missing_amount
-                    else "ลงให้อัตโนมัติเมื่อยอดขายรายวันลงครบถึงวันที่ 25" if state == "pending" else None})
+                    "cash_fuel": {"entries": cf_n, "total": round(cf_total, 2)} if cf_n else None, "note": note,
+                    **({"rebook": bool(route.get("rebook"))} if f["key"] == "route_sales" else {})})
     return out
 
 
@@ -293,12 +302,14 @@ def _accounts() -> dict:
     return {a["code"]: a for a in supabase.select_all("acc_accounts", {"select": "*", "order": "sort_order.asc"})}
 
 
-def _insert_entries(entries: list[dict]) -> None:
+def _insert_entries(entries: list[dict]) -> list[str]:
+    """Insert entries with their lines. An entry may bring its own "id" (acc_route_sales inserts the new month before it deletes the
+    old one, and must know the new ids to take them back out if anything fails). -> the ids written."""
     if not entries:
-        return
+        return []
     heads, lines = [], []
     for e in entries:
-        eid = str(uuid.uuid4())
+        eid = str(e.get("id") or uuid.uuid4())
         heads.append({k: e.get(k) for k in ("entry_date", "branch", "source", "source_id", "party", "description", "doc_type", "doc_no")} | {"id": eid}
                      | ({"doc_id": e["doc_id"]} if e.get("doc_id") else {}))
         for ln in e["lines"]:
@@ -308,6 +319,7 @@ def _insert_entries(entries: list[dict]) -> None:
         supabase.insert("acc_entries", heads[i:i + 200])
     for i in range(0, len(lines), 400):
         supabase.insert("acc_lines", lines[i:i + 400])
+    return [h["id"] for h in heads]
 
 
 SYNC_FRESH_SECONDS = 20.0
@@ -490,8 +502,15 @@ def report(month: str, half: Optional[int] = None, branch: str = "") -> dict:
         fuel = acc_docs.fuel_check(start, end, branch)
     except supabase.SupabaseError:          # schema_v42 not applied yet: the page works without the documents
         pass
+    route = None
+    if (not half or half == 2) and branch in ("", "สระบุรี"):
+        try:                                  # ยอดขายสายรถ (โปรแกรม): what is not typed / changed since booking, and whether ลงยอดใหม่ applies
+            from app import acc_route_sales
+            route = acc_route_sales.checklist(month)
+        except Exception:                     # the checklist note is a help, never a reason for the page to fail
+            route = None
     return {"month": month, "half": half, "branch": branch, "start": start.isoformat(), "end": end.isoformat(), "docs": docs, "fuel": fuel, "files": files, "electricity": elec,
-            "pnl": pnl_tree(rows, accounts), "feeds": feed_status(half, counts, marks, _missing_amount(start, end), file_counts, dropped, branch),
+            "pnl": pnl_tree(rows, accounts), "feeds": feed_status(half, counts, marks, _missing_amount(start, end), file_counts, dropped, branch, route),
             "accounts": [{"code": a["code"], "en": a["name_en"], "th": a["name_th"], "kind": a["kind"], "section": a["section"]} for a in accounts.values() if a["active"]],
             "branches": list(BRANCHES)}
 

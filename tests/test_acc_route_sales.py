@@ -10,9 +10,10 @@ from app import users
 
 M = "2026-11"                                   # 26/10 - 25/11/2026, 31 days
 TWAI, WINAI, NUENG = "e-twai", "e-winai", "e-kk"
-PEOPLE = [{"id": TWAI, "code": "SB-PD001", "full_name": "ทวาย กำจันทร์", "nickname": "เฉิ่ม", "branch": "สระบุรี"},
-          {"id": WINAI, "code": "SB-PD003", "full_name": "วินัย ทิพเนตร", "nickname": "", "branch": "สระบุรี"},
-          {"id": NUENG, "code": "SB-KK004", "full_name": "หนึ่ง ชื่นชม", "nickname": "", "branch": "แก่งคอย"}]
+ROUTE = {"status": "active", "position": "พนักงานขับรถสาย"}
+PEOPLE = [{"id": TWAI, "code": "SB-PD001", "full_name": "ทวาย กำจันทร์", "nickname": "เฉิ่ม", "branch": "สระบุรี", **ROUTE},
+          {"id": WINAI, "code": "SB-PD003", "full_name": "วินัย ทิพเนตร", "nickname": "", "branch": "สระบุรี", **ROUTE},
+          {"id": NUENG, "code": "SB-KK004", "full_name": "หนึ่ง ชื่นชม", "nickname": "", "branch": "แก่งคอย", **ROUTE}]
 DRIVERS = [{"id": 1, "name": "ทวาย  กำจันทร์"}, {"id": 2, "name": "วินัย ทิพเนตร"}, {"id": 3, "name": "หนึ่ง ชื่นชม"}]
 VEHICLES = [{"id": "v27", "vehicle_number": "27", "main_driver_id": 1, "usage": "รถสาย", "branch": "สระบุรี", "active": True},
             {"id": "v51", "vehicle_number": "51", "main_driver_id": 2, "usage": "รถสาย", "branch": "สระบุรี", "active": True},
@@ -78,6 +79,7 @@ def test_a_month_booked_from_hq_data_is_told_apart():
     hq = {"description": "ยอดขายสายรถ #27 ทวาย กำจันทร์ 10/2569 · ยอดเขียน 17,040 + ซอง 1,108 ถุง + น้ำมัน 29,740"}
     assert not rs.is_hq_month([], 0) and not rs.is_hq_month([mine], 0)
     assert rs.is_hq_month([hq], 0) and rs.is_hq_month([mine, hq], 0) and rs.is_hq_month([], 3)
+    assert not rs.is_hq_month([mine], 3)            # HQ's rows, but the owner replaced its entries: now a month of the daily sheets
 
 
 def test_the_job_books_the_month_just_ended_once_its_25th_is_typed():
@@ -98,17 +100,19 @@ def test_the_job_books_the_month_just_ended_once_its_25th_is_typed():
 class FakeDb:
     def __init__(self, rows, dsm=()):
         self.rows, self.dsm, self.store, self.writes = rows, list(dsm), [], 0
+        self.people, self.drivers, self.vehicles = list(PEOPLE), list(DRIVERS), [dict(v) for v in VEHICLES]
+        self.fail_insert, self.fail_delete = False, 0          # fail_delete: this many delete calls fail
 
     def select_all(self, table, params, page=1000):
         if table == "route_driver_days":
             lo, hi = params["day"][4:], params["and"][9:-1]
             return [r for r in self.rows if lo <= r["day"] <= hi]
         if table == "employees":
-            return PEOPLE
+            return self.people
         if table == "drivers":
-            return DRIVERS
+            return self.drivers
         if table == "vehicles":
-            return VEHICLES
+            return self.vehicles
         if table == "driver_sales_monthly":
             return [r for r in self.dsm if r["month"] < params["month"][3:]]
         if table == "acc_entries":
@@ -121,14 +125,21 @@ class FakeDb:
         return [r for r in self.dsm if r["month"] == params["month"][3:]]
 
     def delete(self, table, match):
-        assert table == "acc_entries" and match["source"] == "eq.driver_sales"
-        pre = match["source_id"][5:-1]
-        self.store = [e for e in self.store if not e["source_id"].startswith(pre)]
+        assert table == "acc_entries" and set(match) == {"id"} and match["id"].startswith("in.(")
+        ids = set(match["id"][4:-1].split(","))
+        if self.fail_delete:
+            self.fail_delete -= 1
+            raise RuntimeError("502 on delete")
+        self.store = [e for e in self.store if e["id"] not in ids]
 
     def insert_entries(self, es):
         self.writes += 1
-        self.store += [{"id": f"x{len(self.store) + i}", "source_id": e["source_id"], "description": e["description"],
-                        "acc_lines": [{k: ln[k] for k in ("account", "debit", "credit")} for ln in e["lines"]]} for i, e in enumerate(es)]
+        for i, e in enumerate(es):
+            if self.fail_insert and i == 1:                                     # half written, then the network fails
+                raise RuntimeError("502 on insert")
+            self.store.append({"id": e.get("id") or f"x{len(self.store)}", "source_id": e["source_id"], "description": e["description"],
+                               "acc_lines": [{k: ln[k] for k in ("account", "debit", "credit", "vehicle_id")} for ln in e["lines"]]})
+        return [e.get("id") for e in es]
 
 
 @pytest.fixture
@@ -262,3 +273,147 @@ def test_only_the_owner_rebooks_a_month(monkeypatch):
     assert r.status_code == 409 and "HQ" in r.json()["detail"]
     assert c.post("/api/accounts/route-sales", json={"month": "2026-10", "force": True}, headers={"X-App-Token": "secret"}).status_code == 200
     assert calls == [("สระบุรี", M, False, False), ("สระบุรี", "2026-10", False, False), ("สระบุรี", "2026-10", False, True)]
+
+
+# ------------------------------------------------------------------ review fixes (3 Dec 2026)
+def test_zero_baht_placeholder_days_are_days_with_no_figure():
+    """#9 จำเนียน on live November: 8 rows of money 0, no qty, no tick (18-25/11) -- not days driven, not a typed 25th."""
+    rows = [r for r in month_rows() if not (r["employee_id"] == WINAI and "2026-11-18" <= r["day"] <= "2026-11-25")]
+    rows = [r for r in rows if not (r["employee_id"] == TWAI and r["day"] == "2026-11-20")]
+    rows += [{"employee_id": WINAI, "day": f"2026-11-{d}", "qty": {}, "money": 0, "spare": False, "money_parts": None} for d in range(18, 26)]
+    rows += [{"employee_id": TWAI, "day": "2026-11-20", "qty": {}, "money": None, "spare": True, "money_parts": None}]   # a tick, no figure
+    s = rs.summarize(M, rows, people(), {})
+    w = next(r for r in s["routes"] if r["code"] == "SB-PD003")
+    assert len(w["own_days"]) == 31 - 1 - 8 and w["blank_days"] == [f"2026-11-{d}" for d in range(18, 26)]
+    assert w["missing"] == ["2026-11-15"] + [f"2026-11-{d}" for d in range(18, 26)]
+    t = next(r for r in s["routes"] if r["code"] == "SB-PD001")
+    assert "2026-11-20" not in t["spare_days"] + t["own_days"] and t["missing"] == ["2026-11-20"]
+    e = next(x for x in rs.entries(M, s["routes"]) if x["source_id"].endswith("SB-PD003"))
+    assert "ขับเอง 22 วัน" in e["description"] and "ไม่มียอด 9 วัน (15/11, 18/11-25/11)" in e["description"]
+    assert not rs.last_day_typed(M, s["routes"])                               # วินัย's 25th is a 0: 1 of 2 routes has it
+    assert "ไม่มียอด 10 วัน ใน 2 สาย" in rs.gaps(s["routes"])["text"]
+
+
+def test_a_route_with_nothing_typed_is_a_gap_not_silence():
+    """Some drivers' sheets not typed on the 26th: the others are not "100% of what is seen" -- the routes are the route drivers."""
+    ppl = people() | {"e-new": {"id": "e-new", "code": "SB-PD099", "full_name": "สมชาย ใหม่", "nickname": "", "branch": "สระบุรี", **ROUTE},
+                      "e-gone": {"id": "e-gone", "code": "SB-PD098", "full_name": "ลาออก แล้ว", "branch": "สระบุรี", "status": "resigned",
+                                 "position": "พนักงานขับรถสาย"}}
+    s = rs.summarize(M, month_rows(), ppl, {}, rs.expected_routes(ppl))
+    assert [r["code"] for r in s["routes"] if r["money"] <= 0] == ["SB-PD099"]  # the resigned one with no rows is not a route
+    assert len(rs.entries(M, s["routes"])) == 2                                   # nothing booked for him ...
+    assert not rs.last_day_typed(M, s["routes"])                                 # ... and the 25th is in for 2 of 3 routes only
+    g = rs.gaps(s["routes"])
+    assert g["empty"] == 1 and g["text"].startswith("ยังไม่ครบ: 1 สายยังไม่มียอดเลย (สมชาย)")
+    booked = {**s, "hq": False, "existing": [{"source_id": e["source_id"], "description": rs.MARK, "acc_lines": [
+        {"account": "4100", "debit": 0, "credit": e["lines"][1]["credit"], "vehicle_id": None}]} for e in rs.entries(M, s["routes"])]}
+    v = rs.checklist_view(M, booked, date(2026, 12, 3))
+    assert v["partial"] and v["rebook"] and "1 สายยังไม่มียอดเลย" in v["note"] and "แก้หลังลงบัญชี" not in v["note"]
+    row = {f["key"]: f for f in ac.feed_status(2, {"driver_sales": (2, 1.0)}, {}, route=v)}["route_sales"]
+    assert (row["state"], row["rebook"]) == ("partial", True) and "1 สายยังไม่มียอดเลย" in row["note"]
+    waiting = {f["key"]: f for f in ac.feed_status(2, {}, {}, route=v)}["route_sales"]
+    assert waiting["state"] == "pending" and waiting["note"].startswith("ลงให้อัตโนมัติ") and "สมชาย" in waiting["note"]
+
+
+def test_the_job_waits_for_a_route_with_nothing_typed_until_the_grace_days(db):
+    db.people = PEOPLE + [{"id": "e-new", "code": "SB-PD099", "full_name": "สมชาย ใหม่", "nickname": "", "branch": "สระบุรี", **ROUTE}]
+    assert rs.auto_book(today=date(2026, 11, 26)) is None and db.writes == 0
+    rs._auto["at"] = 0.0
+    out = rs.auto_book(today=date(2026, 12, 2))
+    assert out["entries"] == 2 and out["not_booked"] == ["สมชาย"] and out["gaps"].startswith("ยังไม่ครบ")
+
+
+def test_the_checklist_row_says_when_the_daily_sheets_changed_after_booking_and_when_the_button_applies():
+    s = rs.summarize(M, month_rows(), people(), {})
+    es = rs.entries(M, s["routes"])
+    stale = [{"source_id": e["source_id"], "description": rs.MARK, "acc_lines": [{"account": "4100", "debit": 0, "credit": 1.0, "vehicle_id": None}]} for e in es]
+    v = rs.checklist_view(M, {**s, "hq": False, "existing": stale}, date(2027, 1, 30))
+    assert "ยอดขายรายวันแก้หลังลงบัญชี" in v["note"] and "กด ลงยอดใหม่" in v["note"] and not v["partial"]
+    assert rs.checklist_view(M, {}, date(2026, 11, 25)) == {"note": None, "partial": False, "rebook": False}   # not ended: no button
+    assert rs.checklist_view("2026-10", {}, date(2026, 12, 3)) is None                                        # HQ's months: no button
+    hq = rs.checklist_view(M, {**s, "hq": True, "existing": [{"source_id": "x", "description": "ยอดเขียน", "acc_lines": []}]}, date(2026, 12, 3))
+    assert "ข้อมูล HQ" in hq["note"] and hq["rebook"]
+    assert {f["key"]: f for f in ac.feed_status(2, {}, {})}["route_sales"]["rebook"] is False
+
+
+def test_the_checklist_reads_the_month_only_once_it_has_ended(db):
+    assert rs.checklist(M, today=date(2026, 11, 20)) == {"note": None, "partial": False, "rebook": False}
+    assert rs.checklist(M, today=date(2026, 12, 3)) == {"note": "ยังไม่ครบ: ไม่มียอด 1 วัน ใน 1 สาย (#51 วินัย 15/11)", "partial": False, "rebook": True}
+    rs.book_month("สระบุรี", M, today=date(2026, 12, 3))
+    db.rows = month_rows(twai_money=6100)
+    assert "แก้หลังลงบัญชี" in rs.checklist(M, today=date(2027, 1, 3))["note"]
+
+
+def test_after_the_owner_replaces_an_hq_month_it_is_a_month_of_the_daily_sheets(db):
+    db.dsm = [{"month": M, "code": "SB-PD001", "vehicle_id": "v27"}]           # HQ's November rows stay (the per-truck page reads them)
+    db.store = [{"id": "h", "source_id": "dsales:2026-11:SB-PD001", "description": "ยอดเขียน 17,040", "acc_lines": []}]
+    with pytest.raises(rs.HqMonth):
+        rs.book_month("สระบุรี", M, today=date(2026, 12, 3))
+    rs.book_month("สระบุรี", M, force=True, today=date(2026, 12, 3))
+    assert not any(e["id"] == "h" for e in db.store) and all(rs.MARK in e["description"] for e in db.store)
+    assert rs.book_month("สระบุรี", M, today=date(2026, 12, 4))["written"]       # no second confirm
+    db.rows = month_rows(twai_money=6100)
+    assert rs.auto_book(today=date(2026, 12, 5))["entries"] == 2                # the job keeps it up to date
+    assert len(db.store) == 2
+
+
+def test_a_failed_insert_or_delete_leaves_the_month_as_it_was(db):
+    rs.book_month("สระบุรี", M, today=date(2026, 12, 3))
+    before = [(e["id"], e["acc_lines"][0]["debit"]) for e in db.store]
+    db.rows = month_rows(twai_money=7000)
+    db.fail_insert = True
+    with pytest.raises(RuntimeError):
+        rs.book_month("สระบุรี", M, today=date(2026, 12, 3))
+    assert [(e["id"], e["acc_lines"][0]["debit"]) for e in db.store] == before   # the half-written new entry was taken back out
+    db.fail_insert, db.fail_delete = False, 1
+    with pytest.raises(RuntimeError):
+        rs.book_month("สระบุรี", M, today=date(2026, 12, 3))
+    assert [(e["id"], e["acc_lines"][0]["debit"]) for e in db.store] == before   # never both sets of entries
+    assert rs.book_month("สระบุรี", M, today=date(2026, 12, 3))["written"]
+    assert len(db.store) == 2 and max(e["acc_lines"][0]["debit"] for e in db.store) == 31 * 7000
+
+
+def test_a_doubled_month_does_not_look_booked_to_the_job(db):
+    rs.book_month("สระบุรี", M, today=date(2026, 12, 3))
+    db.store += [dict(e, id=e["id"] + "-dup") for e in db.store]
+    assert rs.auto_book(today=date(2026, 12, 3))["entries"] == 2 and len(db.store) == 2
+
+
+def test_a_rebook_keeps_the_booked_truck_and_fills_one_that_was_missing(db):
+    db.drivers = [d for d in DRIVERS if d["id"] != 2]                          # วินัย: no fleet link yet, no HQ history
+    rs.book_month("สระบุรี", M, today=date(2026, 12, 3))
+    trucks = lambda: {e["source_id"][-8:]: e["acc_lines"][0]["vehicle_id"] for e in db.store}  # noqa: E731
+    assert trucks() == {"SB-PD001": "v27", "SB-PD003": None}
+    db.vehicles[0]["main_driver_id"] = 99                                       # #27 handed to someone else in December ...
+    db.vehicles.append({"id": "v40", "vehicle_number": "40", "main_driver_id": 1, "usage": "รถสาย", "branch": "สระบุรี", "active": True})
+    db.drivers = list(DRIVERS)                                                  # ... and วินัย's truck is now linked
+    out = rs.auto_book(today=date(2026, 12, 6))                                 # same money: the found truck alone re-books the month
+    assert out and trucks() == {"SB-PD001": "v27", "SB-PD003": "v51"}          # ทวาย's November stays on #27
+
+
+def test_a_driver_with_no_employee_code_is_booked_under_his_id():
+    ppl = people()
+    ppl[WINAI] = {**ppl[WINAI], "code": ""}
+    s = rs.summarize(M, month_rows(), ppl, {})
+    e = next(x for x in rs.entries(M, s["routes"]) if "วินัย" in x["party"])
+    assert e["source_id"] == f"dsales:2026-11:id-{WINAI}" and "ไม่มีรหัสพนักงาน" in e["description"]
+    assert sum(x["lines"][0]["debit"] for x in rs.entries(M, s["routes"])) == sum(r["money"] for r in s["routes"])
+
+
+def test_the_importer_leaves_a_month_booked_here_alone(db):
+    rs.book_month("สระบุรี", M, today=date(2026, 12, 3))
+    db.store.append({"id": "o", "source_id": "dsales:2026-10:SB-PD001", "description": "ยอดเขียน 17,040", "acc_lines": []})
+    assert rs.app_months(["2026-09", "2026-10", M]) == {M}
+    src = open("scripts/import_driver_sales.py", encoding="utf-8").read()
+    assert 'if "--force" not in sys.argv:' in src and "booked_by_app(months)" in src
+
+
+def test_the_routes_page_says_it_stops_where_hqs_data_stops():
+    from app import routes_report
+    assert "10/2569" in routes_report.daily_note(["2026-09", "2026-10"]) and "ยอดขายรายวัน" in routes_report.daily_note(["2026-10"])
+    assert routes_report.daily_note(["2026-10", "2026-11"]) is None
+
+
+def test_runs_of_days():
+    assert rs.runs(["2026-11-28", "2026-11-18", "2026-11-19", "2026-11-20"]) == "18/11-20/11, 28/11"
+    assert rs.runs(["2026-10-31", "2026-11-01"]) == "31/10-01/11" and rs.runs([]) == ""

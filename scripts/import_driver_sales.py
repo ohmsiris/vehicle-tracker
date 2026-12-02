@@ -120,11 +120,10 @@ def main() -> None:
     if "--write" in sys.argv:
         from app.accounting import _insert_entries, _require
         _require()
-        from app.acc_route_sales import MARK
+        from app.acc_route_sales import app_months as booked_by_app
         months = sorted(tot)
         if "--force" not in sys.argv:
-            app_months = {m for m in months if any(MARK in str(e.get("description") or "") for e in supabase.select_all(
-                "acc_entries", {"select": "description", "source": "eq.driver_sales", "source_id": f"like.dsales:{m}:*", "order": "id.asc"}))}
+            app_months = booked_by_app(months)
             if app_months:
                 print("left alone (booked from ยอดขายรายวัน; --force to replace):", sorted(app_months))
                 months = [m for m in months if m not in app_months]

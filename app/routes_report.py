@@ -14,6 +14,7 @@ missing (small); "ประมาณ" when the fuel per truck was split from a m
 summarize() is pure and unit-tested; report() reads the database.
 """
 from datetime import date
+from typing import Optional
 
 NOT_REPAIRS = ("6120", "6130")          # fuel: already counted
 
@@ -65,6 +66,19 @@ def summarize(rows: list[dict], repairs: dict, km: dict, vehicles: dict, current
             "trucks": sorted(trucks.values(), key=lambda t: (len(str(t["number"])) > 3, str(t["number"]).zfill(4)))}
 
 
+def daily_note(months: list[str]) -> Optional[str]:
+    """From 11/2569 the route sales are booked from ยอดขายรายวัน (app/acc_route_sales.py), which has no truck fuel or driver pay per
+    month: this page, built on HQ's driver_sales_monthly, ends where HQ's data ends -- said so rather than showing a profit with no
+    fuel or pay in it."""
+    from app.acc_route_sales import FIRST_MONTH
+    if any(m >= FIRST_MONTH for m in months):
+        return None
+    last = max(months) if months else None
+    upto = f" หน้านี้แสดงถึง {last[5:7]}/{int(last[:4]) + 543}" if last else ""
+    return (f"ตั้งแต่ {FIRST_MONTH[5:7]}/{int(FIRST_MONTH[:4]) + 543} ยอดขายสายรถลงบัญชีจากยอดขายรายวันแล้ว (ดูในงบกำไรขาดทุน) แต่ยังไม่มีน้ำมันและค่าแรงคนขับแยกคัน"
+            f" จึงยังไม่ขึ้นในหน้านี้ —{upto}")
+
+
 def report() -> dict:
     from app import supabase
     from app.acc_docs import km_rate
@@ -74,8 +88,9 @@ def report() -> dict:
     current = {vid: drivers.get(v.get("main_driver_id")) for vid, v in vehicles.items() if v.get("main_driver_id")}
     vids = sorted({r["vehicle_id"] for r in rows if r.get("vehicle_id")})
     months = sorted({r["month"] for r in rows})
+    note = daily_note(months)
     if not months:
-        return {"months": [], "trucks": []}
+        return {"months": [], "trucks": [], "note": note}
     first, last = month_range(months[0])[0], month_range(months[-1])[1]
     repairs: dict = {}
     entries = {e["id"]: e["entry_date"] for e in supabase.select_all("acc_entries", {"select": "id,entry_date", "entry_date": f"gte.{first.isoformat()}",
@@ -100,5 +115,5 @@ def report() -> dict:
             rate, _ = km_rate(mine, s, e)
             if rate:
                 km[(m, vid)] = round(rate * ((e - s).days + 1))
-    return summarize(rows, repairs, km, vehicles, current)
+    return summarize(rows, repairs, km, vehicles, current) | {"note": note}
 
