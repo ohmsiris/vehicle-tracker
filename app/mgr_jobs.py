@@ -181,9 +181,28 @@ def close_loans() -> int:
         return 0
 
 
+_line_at = 0.0
+LINE_EVERY = 600.0        # the LINE photos / videos not stored yet are retried every 10 minutes (app/line_log.py retry_media)
+
+
+def retry_line_media() -> int:
+    """LINE videos still being converted when they arrived are downloaded later (2 Dec 2026). Never raises."""
+    global _line_at
+    if time.monotonic() - _line_at < LINE_EVERY and _line_at:
+        return 0
+    _line_at = time.monotonic()
+    try:
+        from app import line_log
+        return line_log.retry_media()
+    except Exception:
+        logger.exception("line media retry failed")
+        return 0
+
+
 def tick() -> int:
     """Makes the recurring tickets that have come due, and closes the loans' pay month once it has ended. Never raises."""
     close_loans()
+    retry_line_media()
     try:
         from app import cartrack
         cartrack.nightly()          # Cartrack GPS km, once a night (never raises)

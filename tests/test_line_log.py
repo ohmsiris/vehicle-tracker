@@ -92,3 +92,32 @@ def test_line_log_off_stores_nothing_and_the_log_is_the_owners(env, monkeypatch)
     assert c.get("/api/line/log").status_code in (401, 403)
     r = c.get("/api/line/log", headers={"X-App-Token": "owner-code"})
     assert r.status_code == 200 and r.json()["rows"] == [{"id": 1, "text": "hi"}] and r.json()["on"] is False
+
+
+def test_a_video_still_being_converted_is_left_for_the_retry_and_stored_later(env, monkeypatch):
+    """2 Dec 2026: all 13 videos of the first night were missed -- LINE was still converting them. Not ready = no media yet; the
+    background retry stores it once LINE says "succeeded"."""
+    state = {"status": "processing"}
+
+    class R:
+        def __init__(self, url):
+            self.url, self.status_code, self.headers = url, 200, {"content-type": "video/mp4"}
+            self.content = b"" if url.endswith("/content") and state["status"] != "succeeded" else b"VIDEO"
+
+        def json(self):
+            return {"status": state["status"]} if self.url.endswith("/transcoding") else {"displayName": "khin"}
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(line_log.httpx, "get", lambda url, **kw: R(url))
+    ev = {"type": "message", "timestamp": 1764556800000, "source": {"type": "group", "groupId": "G1", "userId": "U3"},
+          "message": {"type": "video", "id": "v1", "duration": 7000}}
+    assert line_log.record([ev]) == 1
+    assert env["uploads"] == []                                     # not ready: nothing stored, the row has no media yet
+    monkeypatch.setattr(supabase, "select", lambda t, p=None: [{"id": 1, "event_at": "2025-12-01T02:40:00+00:00", "raw": ev}])
+    assert line_log.retry_media() == 0                              # still converting
+    state["status"] = "succeeded"
+    assert line_log.retry_media() == 1
+    assert env["uploads"] == [("line/2025-12-01/v1.mp4", b"VIDEO", supabase.PRIVATE_BUCKET)]
+    assert ("line_messages", {"id": "eq.1"}, {"media_path": "line/2025-12-01/v1.mp4"}) in env["updates"]

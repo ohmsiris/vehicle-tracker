@@ -90,9 +90,17 @@ def store_media(message: dict, day: str) -> Optional[str]:
     kind = message.get("type")
     if kind not in MEDIA or not message.get("id") or not access_token():
         return None
+    if kind in ("video", "audio"):
+        # LINE converts a video / voice message first; until that has "succeeded" the content is not there yet (2 Dec 2026: all 13
+        # videos of the first night were missed this way). Not ready = None, and retry_media() picks it up later.
+        t = _line_get(f"https://api-data.line.me/v2/bot/message/{message['id']}/content/transcoding")
+        if t.status_code != 200 or (t.json() or {}).get("status") != "succeeded":
+            return None
     r = _line_get(f"https://api-data.line.me/v2/bot/message/{message['id']}/content")
     r.raise_for_status()
     data = r.content
+    if r.status_code != 200 or not data:
+        return None
     if len(data) > MAX_MEDIA:
         logger.warning("line_log: media %s too large (%s bytes), not kept", message["id"], len(data))
         return None
@@ -103,6 +111,36 @@ def store_media(message: dict, day: str) -> Optional[str]:
     path = f"line/{day}/{message['id']}{ext}"
     supabase.storage_upload(path, data, r.headers.get("content-type") or ctype, upsert=True, bucket=supabase.PRIVATE_BUCKET)
     return path
+
+
+RETRY_DAYS = 6            # LINE keeps a message's content for a limited time; give up after this
+
+
+def retry_media(limit: int = 40) -> int:
+    """Download the photos / videos / files not stored yet (a video still being converted when it arrived). Run by the background
+    loop every few minutes; never raises. Returns how many were stored."""
+    if not enabled() or not access_token():
+        return 0
+    done = 0
+    try:
+        since = datetime.now(timezone.utc).timestamp() - RETRY_DAYS * 86400
+        rows = supabase.select("line_messages", {"select": "id,event_at,raw", "media_path": "is.null",
+                                                 "message_type": "in.(image,video,audio,file)",
+                                                 "received_at": f"gte.{datetime.fromtimestamp(since, tz=timezone.utc).isoformat()}",
+                                                 "order": "id.asc", "limit": str(limit)})
+    except Exception:  # noqa: BLE001
+        logger.exception("line_log: retry list failed")
+        return 0
+    for row in rows:
+        try:
+            day = (row.get("event_at") or datetime.now(timezone.utc).isoformat())[:10]
+            path = store_media((row.get("raw") or {}).get("message") or {}, day)
+            if path:
+                supabase.update("line_messages", {"id": f"eq.{row['id']}"}, {"media_path": path})
+                done += 1
+        except Exception:  # noqa: BLE001
+            logger.exception("line_log: retry failed for %s", row.get("id"))
+    return done
 
 
 def row_of(ev: dict) -> dict:
