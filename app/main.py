@@ -979,6 +979,38 @@ def api_delete_document(doc_id: str, x_app_token: str = Header(default=""), toke
     return {"ok": True}
 
 
+@app.get("/api/documents/{doc_id}/file.xlsx")
+def api_document_xlsx(doc_id: str, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> Response:
+    """The paper as an Excel file in the owner's memo template (app/doc_excel.py): an issued one from its frozen snapshot, a draft as it is now
+    (ร่าง in the file name only). The owner's signature goes in only when the paper says ใส่ลายเซ็น, as on the printed one."""
+    import base64
+    from urllib.parse import quote
+    from app import doc_excel
+    _check_token(x_app_token, token)
+
+    def build():
+        card = documents.get_document(doc_id)
+        png = None
+        if card.get("with_signature"):
+            uri = documents.get_signature() or ""
+            if uri.startswith("data:image/png;base64,"):
+                png = base64.b64decode(uri.split(",", 1)[1])
+        return doc_excel.to_xlsx(card, png), doc_excel.file_name(card)
+
+    data, name = _hr_call(x_hr_pin, build)
+    return Response(content=data, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename=\"document.xlsx\"; filename*=UTF-8''{quote(name)}",
+                                                            "Cache-Control": "no-store"})
+
+
+@app.post("/api/documents/ai-draft")
+def api_document_ai_draft(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """Claude writes เรื่อง + the body of a memo / letter / announcement from the owner's short note (app/doc_ai.py). Only returned to the form:
+    nothing is saved, nothing issued."""
+    from app import doc_ai
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, doc_ai.draft, body)
+
+
 @app.post("/api/vehicles")
 def api_create_vehicle(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)

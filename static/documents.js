@@ -6,9 +6,16 @@
 // The paper is Angsana New 16 pt, the title 22 pt, the letterhead (company, address, phone) 16 pt. The owner's signature is printed only when
 // "ใส่ลายเซ็น" is ticked. An issued paper is drawn from the snapshot frozen at issue (so it never changes). Data: /api/documents (app/documents.py).
 // Loaded BEFORE app.js: nothing here runs at load time; helpers from app.js / board.js / employees.js are used at call time.
+// Also (owner, 2 Dec 2026): หนังสือออก (letter, ที่ สบ. 001/2569) and ประกาศ (announcement, ประกาศที่ 1/2569), papers not about one employee,
+// with the letterhead chosen on the paper (schema_v108); every paper can be downloaded as Excel in the owner's memo template
+// (/api/documents/<id>/file.xlsx, app/doc_excel.py); a memo / letter / announcement can be drafted by AI from a short note (never saved by it).
 
 // emp = #documents/emp=<employee id>: only that person's papers (the pay page's "ใบเตือนของคนนี้", owner 29 Nov 2026)
-const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null };
+const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: false };
+const DC_COMPANY = ["letter", "announcement"];               // not about one employee
+const DC_AI_KINDS = ["memo", "letter", "announcement"];
+const dcIsCompany = (c) => DC_COMPANY.includes(c.doc_type);
+const dcNumberText = (c) => (c.number ? (c.doc_type === "announcement" ? `ที่ ${c.number}` : c.number) : "");
 
 // "emp=<employee id>" -> the id; anything else -> null. Pure.
 function dcParseSub(sub) {
@@ -70,11 +77,11 @@ async function openDocuments(sub = "") {
 
 function renderSignatureBox() {
   const box = $("docSigBox");
-  box.replaceChildren(
+  box.replaceChildren(...[
     el("span", { class: dc.hasSig ? "badge ok" : "badge warn", text: dc.hasSig ? "ลายเซ็น: ตั้งค่าแล้ว" : "ลายเซ็น: ยังไม่ได้ตั้งค่า" }),
     el("label", { class: "btn small", for: "docSigFile", text: dc.hasSig ? "เปลี่ยนรูปลายเซ็น" : "อัปโหลดรูปลายเซ็น" }),
     dc.hasSig ? el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: removeSignature }) : null,
-    el("span", { class: "muted small", text: "ใช้รูปที่เซ็นบนกระดาษขาว (jpg / png) — ระบบทำพื้นหลังให้โปร่งใสเอง และพิมพ์ลายเซ็นเมื่อติ๊ก “ใส่ลายเซ็น” เท่านั้น" }));
+    el("span", { class: "muted small", text: "ใช้รูปที่เซ็นบนกระดาษขาว (jpg / png) — ระบบทำพื้นหลังให้โปร่งใสเอง และพิมพ์ลายเซ็นเมื่อติ๊ก “ใส่ลายเซ็น” เท่านั้น" })].filter(Boolean));     // no "null" printed next to the buttons
 }
 
 // a photo / scan of the signature -> a PNG with a clear background (white becomes see-through), not wider than 700 px
@@ -137,16 +144,16 @@ function visibleDocuments() {
 
 function renderDocuments() {
   const rows = visibleDocuments();
-  const head = el("tr", {}, ...["เลขที่", "ประเภท", "พนักงาน", "เรื่อง", "วันที่", "สถานะ"].map((t) => el("th", { text: t })));
+  const head = el("tr", {}, ...["เลขที่", "ประเภท", "พนักงาน / ถึง", "เรื่อง", "วันที่", "สถานะ"].map((t) => el("th", { text: t })));
   const body = rows.map((d) => el("tr", { class: `emprow${d.status === "cancelled" ? " off" : ""}`, tabindex: "0", onclick: () => goHash(`#document=${d.id}`) },
-    el("td", { class: "emcode", text: d.number || "—" }), el("td", { text: `${d.type_label}${d.doc_type === "warning" && d.warning_level != null ? ` · ${dcLevelShort(d.warning_level)}` : ""}` }),
-    el("td", {}, el("div", { class: "emname", text: d.employee }), el("div", { class: "muted small", text: d.code })), el("td", { class: "small", text: d.subject }),
+    el("td", { class: "emcode", text: dcNumberText(d) || "—" }), el("td", { text: `${d.type_label}${d.doc_type === "warning" && d.warning_level != null ? ` · ${dcLevelShort(d.warning_level)}` : ""}` }),
+    el("td", {}, el("div", { class: "emname", text: d.employee || "—" }), el("div", { class: "muted small", text: d.company ? `หัวกระดาษ สาขา${d.branch}` : d.code })), el("td", { class: "small", text: d.subject }),
     el("td", { text: d.date_text }), el("td", {}, dcStatusBadge(d))));
   const mine = dc.emp ? dc.all.find((d) => d.employee_id === dc.emp) : null;
   fill($("dcCount"), `พบ ${rows.length} ฉบับ`, dc.emp ? el("span", { class: "muted", text: ` · เฉพาะ ${mine ? `${mine.code} ${mine.employee}` : "คนนี้"} ` }) : null,
     dc.emp ? el("button", { class: "btn small", type: "button", text: "ดูทุกคน", onclick: () => goHash("#documents") }) : null);
   $("dcList").replaceChildren(rows.length ? el("div", { class: "tablewrap" }, el("table", { class: "emptable lntable" }, el("thead", {}, head), el("tbody", {}, ...body)))
-    : el("p", { class: "muted empty", text: dc.all.length ? "ไม่พบเอกสารที่ตรงกับตัวกรอง" : "ยังไม่มีเอกสาร — กด “+ ใบเตือน” หรือ “+ บันทึกข้อความ”" }));
+    : el("p", { class: "muted empty", text: dc.all.length ? "ไม่พบเอกสารที่ตรงกับตัวกรอง" : "ยังไม่มีเอกสาร — กด “+ ใบเตือน” “+ บันทึกข้อความ” “+ หนังสือออก” หรือ “+ ประกาศ”" }));
 }
 
 const dcLevelShort = (n) => ({ 0: "ว่ากล่าวด้วยวาจา", 1: "ครั้งที่ 1", 2: "ครั้งที่ 2", 3: "ครั้งสุดท้าย" }[n] || "");
@@ -161,6 +168,14 @@ function clearDocFilters() {
 
 // ------------------------------------------------------------------ a new paper: pick the person, a draft is made, the form opens
 async function newDocument(docType, employeeId) {
+  if (DC_COMPANY.includes(docType)) {                       // a letter / announcement: no one to pick, the letterhead is chosen on the form
+    if (dc.opts && !dc.opts.company_ready) { showErr("docError", "ยังออกหนังสือออก / ประกาศไม่ได้ — ต้องรันไฟล์ schema_v108.sql ใน Supabase ก่อน"); return; }
+    try {
+      const d = await api("/api/documents", jsonOpts("POST", { doc_type: docType, branch: "สระบุรี" }));
+      goHash(`#document=${d.id}`);
+    } catch (err) { showErr("docError", err.message); }
+    return;
+  }
   if (!emp.loaded && !(await empLoad())) return;
   let person = employeeId ? emp.all.find((e) => e.id === employeeId) : null;
   if (!person) {
@@ -187,7 +202,7 @@ async function openDocument(id) {
     dc.cur = await api(`/api/documents/${id}`);
     dc.hasSig = dc.hasSig || dc.cur.with_signature;
     if (!dc.sig) { try { const s = await api("/api/documents/signature"); dc.sig = s.data_uri; dc.hasSig = !!s.data_uri; } catch (e) { /* no signature set yet */ } }
-    dc.loans = dc.cur.doc_type === "memo" ? (await api(`/api/loans?employee_id=${dc.cur.employee_id}`).catch(() => ({ loans: [] }))).loans : [];
+    dc.loans = dc.cur.doc_type === "memo" && dc.cur.employee_id ? (await api(`/api/loans?employee_id=${dc.cur.employee_id}`).catch(() => ({ loans: [] }))).loans : [];
   } catch (err) {
     if (err.status === 423) { showHrLock(); return; }
     showErr("docDetailError", err.message);
@@ -196,10 +211,11 @@ async function openDocument(id) {
     return;
   }
   dc.draft = dc.cur.status === "draft" ? dcDraftOf(dc.cur) : null;
+  dc.aiNote = "";
   renderDocument();
 }
 
-const dcDraftOf = (c) => ({ doc_date: c.doc_date, subject: c.subject, warning_level: c.warning_level, with_signature: c.with_signature, loan_id: c.loan_id || "", content: { ...c.content } });
+const dcDraftOf = (c) => ({ doc_date: c.doc_date, subject: c.subject, warning_level: c.warning_level, with_signature: c.with_signature, loan_id: c.loan_id || "", branch: c.branch, content: { ...c.content } });
 
 function dcCurrent() {                                      // what the paper shows now: the form while drafting, else what was issued
   const c = dc.cur;
@@ -210,7 +226,7 @@ function renderDocument() {
   const c = dc.cur;
   const btn = (text, onclick, cls = "") => el("button", { class: `btn${cls ? ` ${cls}` : ""}`, type: "button", text, onclick });
   fill($("docHead"),
-    el("div", { class: "tk-title" }, el("span", { class: "tk-plate", text: `${c.type_label}${c.number ? ` ${c.number}` : ""}` }), el("span", { class: "muted", text: c.employee })),
+    el("div", { class: "tk-title" }, el("span", { class: "tk-plate", text: `${c.type_label}${c.number ? ` ${dcNumberText(c)}` : ""}` }), el("span", { class: "muted", text: c.employee })),
     el("div", { class: "tk-badges" }, dcStatusBadge(c), c.frozen ? el("span", { class: "muted small", text: "ออกเอกสารแล้ว — แก้ไม่ได้" }) : null));
   const actions = [];
   if (c.status === "draft") actions.push(btn("ลบร่าง", deleteDraft, "danger"), btn("บันทึกร่าง", () => saveDraft(false)), btn("ออกเอกสาร (ใส่เลขที่ + ล็อก)", issueDocument, "primary"));
@@ -231,7 +247,8 @@ function renderDocForm() {
   const printBar = el("div", { class: "card doc-toolbar" },
     el("label", { class: "check" }, sig, " ใส่ลายเซ็น (ผู้ลงนามของบริษัท)"), dc.hasSig ? null : el("span", { class: "small", style: "color:var(--warn)", text: "ยังไม่ได้อัปโหลดรูปลายเซ็น (หน้ารายการเอกสาร)" }),
     c.doc_type === "warning" ? el("label", { class: "check" }, el("input", { type: "checkbox", id: "dcWit", checked: !!dcCurrent().content.show_witnesses, onchange: onWitnessToggle }), " พิมพ์ช่องพยาน (กรณีไม่ยอมเซ็น)") : null,
-    el("button", { class: "btn primary", type: "button", text: "พิมพ์ / บันทึกเป็น PDF", onclick: printDocument }));
+    el("button", { class: "btn primary", type: "button", text: "พิมพ์ / บันทึกเป็น PDF", onclick: printDocument }),
+    el("button", { class: "btn", type: "button", text: "ดาวน์โหลด Excel", title: "แบบฟอร์มบันทึกข้อความ (Angsana New, A4 หนึ่งหน้า) — ลายเซ็นตามช่อง “ใส่ลายเซ็น”", onclick: (e) => downloadExcel(e.currentTarget) }));
   parts.push(printBar);
   if (d) parts.push(editorCard());
   else parts.push(statusCard());
@@ -277,6 +294,21 @@ function editorCard() {
       dcField("ความผิดที่กระทำ", el("div", {}, area("offence", 3, "เช่น ไม่ส่งซีทีสายหลายครั้ง"), chips(dc.opts.offences, "offence", " / "))),
       dcField("การลงโทษ", el("div", {}, area("punishment", 2, "เช่น หักเงินวันที่ 1/10/2569 1,000 บาท"), chips(["ตักเตือนเป็นลายลักษณ์อักษร", "หักเงิน … บาท", "พักงาน … วัน"], "punishment", " · "))),
       dcField("ยอดเงินที่หัก (บาท) — ถ้ามี", input("penalty_amount", { content: true, max: "12", ph: "เก็บไว้ใช้ตรวจสลิปเงินเดือนภายหลัง" })));
+  } else if (dcIsCompany(c)) {
+    const head = el("select", {}, ...((dc.opts && dc.opts.branches) || ["สระบุรี", "แก่งคอย"]).map((b) => el("option", { value: b, text: `สาขา${b}` })));
+    head.value = d.branch || c.branch || "สระบุรี";
+    head.addEventListener("change", () => { d.branch = head.value; saveDraft(true); });   // the letterhead comes back from the server
+    fields.unshift(dcField("หัวกระดาษ", head, c.doc_type === "letter" ? "เลขที่หนังสือ (สบ. 001/2569) เป็นลำดับเดียวทั้งบริษัท ไม่ขึ้นกับสาขา" : "เลขที่ประกาศ (1/2569) เป็นลำดับเดียวทั้งบริษัท"));
+    if (c.doc_type === "letter") {
+      const att = area("attachments", 2, "เช่น แบบ สปส.6-09 จำนวน 1 ชุด (ไม่มีให้เว้นว่าง)");
+      att.maxLength = 400;
+      fields.push(dcField("เรียน", input("to", { content: true, max: "200", ph: "เช่น ผู้จัดการร้าน… / ผู้อำนวยการสำนักงานประกันสังคมจังหวัดสระบุรี" })),
+        dcField("เรื่อง", input("subject", { max: "200" })), dcField("สิ่งที่ส่งมาด้วย", att));
+    } else {
+      fields.push(dcField("เรื่อง", input("subject", { max: "200" })));
+    }
+    fields.push(dcField("เนื้อหา", area("body", 12, "พิมพ์เนื้อหา — เว้นบรรทัดเพื่อขึ้นย่อหน้าใหม่ · ขึ้นต้นบรรทัดด้วย 1. หรือ - เป็นรายการ"),
+      c.doc_type === "announcement" ? "ระบบเติม “จึงประกาศมาเพื่อทราบโดยทั่วกัน” และ “ประกาศ ณ วันที่ …” ให้เอง" : "ปิดท้ายด้วย “จึงเรียนมาเพื่อ…” ในเนื้อหา"));
   } else {
     const preset = el("select", {}, ...Object.entries(DC_PRESETS).map(([k, v]) => el("option", { value: k, text: v.label })));
     preset.value = d.content.preset || "general";
@@ -305,7 +337,74 @@ function editorCard() {
       dcField("แนบตารางหักจากเงินกู้", loanSel, "ยอดและตารางหักดึงจากหน้าเงินกู้ (ใช้ {ตารางหัก} กำหนดตำแหน่งตารางในเนื้อหา)"),
       el("label", { class: "check" }, ack, " พิมพ์ช่องให้พนักงานเซ็นรับทราบ / ยินยอม"));
   }
-  return el("section", { class: "card dcform" }, el("h3", { text: "กรอกข้อมูล" }), ...fields, el("p", { class: "error", id: "dcError", hidden: true }));
+  return el("section", { class: "card dcform" }, el("h3", { text: "กรอกข้อมูล" }), DC_AI_KINDS.includes(c.doc_type) ? aiBox() : null, ...fields,
+    el("p", { class: "error", id: "dcError", hidden: true }));
+}
+
+// ------------------------------------------------------------------ AI drafting: a short note -> เรื่อง + the body, put into the form only
+function aiBox() {
+  const c = dc.cur;
+  const ready = !dc.opts || dc.opts.ai !== false;
+  const note = el("textarea", { rows: "2", maxlength: "1000", placeholder: c.doc_type === "memo" ? "เช่น ขึ้นค่าแรง 357 -> 400 ตั้งแต่ 26/12 ทำงานดี ผ่านทดลองงาน"
+    : c.doc_type === "letter" ? "เช่น แจ้งร้านตัวอย่างการค้า ปรับราคาน้ำแข็งหลอดใหญ่ 1 ม.ค. 70 เพราะค่าไฟขึ้น" : "เช่น หยุดปีใหม่ 1 ม.ค. 70 วันเดียว 31 ธ.ค. หน้าโรงปิด 15.00 น." });
+  note.value = dc.aiNote;
+  note.addEventListener("input", () => { dc.aiNote = note.value; });
+  const btn = el("button", { class: "btn small primary", type: "button", text: dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา", disabled: !ready || dc.aiBusy, onclick: () => aiDraft(btn) });
+  return el("div", { class: "dcfield dc-ai" }, el("label", { text: "สรุปสั้น ๆ ให้ AI ร่าง" }), note,
+    el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px" }, btn,
+      el("span", { class: "muted small", text: ready ? "AI เขียนลงในช่องด้านล่างให้แก้ต่อ — ยังไม่บันทึกและไม่ออกเอกสารจนกว่าจะกดเอง" : "ยังไม่ได้ตั้งค่า ANTHROPIC_API_KEY บนเซิร์ฟเวอร์" })),
+    el("p", { class: "error", id: "dcAiError", hidden: true }));
+}
+
+async function aiDraft(btn) {
+  const c = dc.cur, d = dc.draft;
+  if (!d || dc.aiBusy) return;
+  if (!dc.aiNote.trim()) { showErr("dcAiError", "พิมพ์สรุปสั้น ๆ ก่อน"); return; }
+  if ((d.subject || (d.content.body || "").trim()) && !confirm("ให้ AI เขียนเรื่องและเนื้อหาใหม่แทนที่พิมพ์ไว้?")) return;
+  dc.aiBusy = true;
+  btn.disabled = true;
+  btn.textContent = "กำลังร่าง…";
+  showErr("dcAiError", "");
+  try {
+    const out = await api("/api/documents/ai-draft", jsonOpts("POST", { doc_type: c.doc_type, summary: dc.aiNote, employee_id: c.employee_id || null, branch: d.branch || c.branch }));
+    if (dc.cur !== c || dc.draft !== d) return;                  // moved to another paper meanwhile
+    d.subject = out.subject || d.subject;
+    d.content.body = out.body || "";
+    if (c.doc_type === "letter") {
+      if (out.to) d.content.to = out.to;
+      d.content.attachments = out.attachments || "";
+    }
+    if (c.doc_type === "memo") d.content.preset = d.content.preset || "general";
+    dc.aiBusy = false;
+    renderDocForm();
+    renderDocPaper();
+  } catch (err) {
+    dc.aiBusy = false;
+    btn.disabled = false;
+    btn.textContent = "ให้ AI ร่างเรื่องและเนื้อหา";
+    showErr("dcAiError", err.status === 423 ? "ล็อกอยู่ — ใส่ PIN ก่อน" : err.message);
+  }
+}
+
+// ------------------------------------------------------------------ Excel: the server builds the file (app/doc_excel.py)
+async function downloadExcel(btn) {
+  if (dc.draft && !(await saveDraft(true))) return;              // the file is made from what is saved
+  if (btn) btn.disabled = true;
+  try {
+    if (!isPlainAscii(state.token)) throw new Error(NOT_ENGLISH_KEYS);
+    const pin = hrPinValue();
+    const res = await fetch(`/api/documents/${dc.cur.id}/file.xlsx`, { headers: { "X-App-Token": state.token, ...(pin ? { "X-HR-Pin": pin } : {}) } });
+    if (!res.ok) { let msg = `HTTP ${res.status}`; try { msg = (await res.json()).detail || msg; } catch (e) { /* not json */ } throw new Error(msg); }
+    const cd = res.headers.get("Content-Disposition") || "";
+    const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+    let name = `${dc.cur.type_label}.xlsx`;
+    if (m) { try { name = decodeURIComponent(m[1]); } catch (e) { /* keep the plain name */ } }
+    const u = URL.createObjectURL(await res.blob());
+    const a = el("a", { href: u, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 5000);
+  } catch (err) { showErr("docDetailError", `ดาวน์โหลดไม่สำเร็จ: ${err.message}`); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 function statusCard() {
@@ -313,15 +412,16 @@ function statusCard() {
   const rows = [kvAll("สถานะ", "", dcStatusBadge(c)), kvAll("เลขที่", c.number), kvAll("วันที่ในเอกสาร", c.date_text), c.issued_at ? kvAll("ออกเมื่อ", dcLong(c.issued_at.slice(0, 10))) : null,
     c.acknowledged_date ? kvAll(c.status === "refused" ? "ปฏิเสธลงนามเมื่อ" : "เซ็นรับทราบเมื่อ", dcLong(c.acknowledged_date)) : null, c.witnesses ? kvAll("พยาน", c.witnesses) : null, kvAll("หมายเหตุ", c.notes)];
   const btn = (text, onclick, cls = "") => el("button", { class: `btn small${cls ? ` ${cls}` : ""}`, type: "button", text, onclick });
-  const acts = c.status === "cancelled" ? [] : [btn("พนักงานเซ็นรับทราบแล้ว", () => acknowledge("signed"), "primary"), btn("ปฏิเสธลงนาม (ใส่พยาน)", () => acknowledge("refused")),
+  const acts = c.status === "cancelled" || dcIsCompany(c) ? [] : [btn("พนักงานเซ็นรับทราบแล้ว", () => acknowledge("signed"), "primary"), btn("ปฏิเสธลงนาม (ใส่พยาน)", () => acknowledge("refused")),
     c.status === "issued" ? null : btn("กลับเป็นรอเซ็น", () => acknowledge("issued"))].filter(Boolean);
   return el("section", { class: "card" }, el("h3", { text: "สถานะเอกสาร" }), ...rows.filter(Boolean),
-    el("div", { class: "tk-link", style: "display:flex;gap:8px;flex-wrap:wrap" }, ...acts), c.status === "issued" ? el("p", { class: "muted small", text: "พิมพ์ → ให้พนักงานเซ็นบนกระดาษ → กดปุ่ม “พนักงานเซ็นรับทราบแล้ว” (หรือ “ปฏิเสธลงนาม” พร้อมชื่อพยาน)" }) : null);
+    el("div", { class: "tk-link", style: "display:flex;gap:8px;flex-wrap:wrap" }, ...acts), c.status === "issued" && !dcIsCompany(c) ? el("p", { class: "muted small", text: "พิมพ์ → ให้พนักงานเซ็นบนกระดาษ → กดปุ่ม “พนักงานเซ็นรับทราบแล้ว” (หรือ “ปฏิเสธลงนาม” พร้อมชื่อพยาน)" }) : null);
 }
 
 // ------------------------------------------------------------------ the paper
 function dcFill(text, snap) {                                   // {ชื่อ} {รหัส} ... in a memo's words
   const e = snap.employee, l = snap.loan;
+  if (!e) return text || "";                                    // a letter / announcement: no one's name to put in
   const map = { "{ชื่อ}": e.display_name, "{รหัส}": e.code, "{ตำแหน่ง}": e.position, "{สาขา}": e.branch, "{ยอดเงิน}": l ? lnMoney(l.amount) : "…", "{เริ่มหัก}": l && l.first_month ? dcLong(`${l.first_month}-01`).replace(/^1 /, "") : "…" };
   return Object.entries(map).reduce((s, [k, v]) => s.split(k).join(v), text || "");
 }
@@ -350,7 +450,7 @@ function buildPaper(c) {
     el("div", { class: "dp-letterhead" }, el("div", { class: "dp-co", text: head.name }), el("div", { text: head.address }), el("div", { text: head.phone })), el("hr", { class: "dp-rule" }));
   if (c.doc_type === "warning") {
     const lv = c.warning_level;
-    paper.append(el("div", { class: "dp-title", text: lv === 0 ? "บันทึกการตักเตือนด้วยวาจา" : "หนังสือเตือน" }),
+    dcAppend(paper, el("div", { class: "dp-title", text: lv === 0 ? "บันทึกการตักเตือนด้วยวาจา" : "หนังสือเตือน" }),
       lv ? el("div", { class: "dp-center", text: lv === 3 ? "(เตือนครั้งสุดท้าย)" : `(เตือนเป็นลายลักษณ์อักษร ครั้งที่ ${lv})` }) : null,
       el("div", { class: "dp-right", text: b ? `วันที่ ${b.d} เดือน ${b.m} พ.ศ. ${b.y}` : "วันที่ ……" }),
       dpRow("เรื่อง", c.subject), dpRow("เรียน", snap.employee.display_name), dpRow("", `รหัสพนักงาน ${snap.employee.code}     ตำแหน่ง ${snap.employee.position}`),
@@ -361,6 +461,23 @@ function buildPaper(c) {
     if (co.show_witnesses) paper.append(el("div", { class: "dp-gap" }), el("div", { class: "dp-witness" }, el("div", { text: "กรณีพนักงานไม่ลงชื่อรับทราบ" }),
       el("div", { class: "dp-wrow" }, el("div", {}, el("div", { class: "dp-sigline" }, el("span", { text: "ลงชื่อ" }), el("span", { class: "dp-signame" })), el("div", { text: BLANK_NAME }), el("div", { text: "พยาน" })),
         el("div", {}, el("div", { class: "dp-sigline" }, el("span", { text: "ลงชื่อ" }), el("span", { class: "dp-signame" })), el("div", { text: BLANK_NAME }), el("div", { text: "พยาน" })))));
+  } else if (dcIsCompany(c)) {
+    const year = b ? b.y : "";
+    const body = (co.body || "").split(/\n\s*\n/).filter((x) => x.trim()).map((p) => el("p", { class: "dp-p", text: p.trim() }));
+    const signOff = (lead) => el("div", { class: "dp-sig" }, el("div", { text: lead }),
+      el("div", { class: "dp-sigline", style: "justify-content:center" }, el("span", { class: "dp-signame wide" }, c.with_signature && dc.sig ? el("img", { src: dc.sig, alt: "" }) : null)),
+      el("div", { text: `(${snap.signer.name})` }), el("div", { text: snap.signer.title }), el("div", { text: "บริษัท สระบุรีวารีเทพ จำกัด" }));
+    if (c.doc_type === "letter") {
+      dcAppend(paper, el("div", { class: "dp-meta" }, el("span", { text: `ที่ ${c.number || `สบ. ......../${year}`}` }), el("span", { text: b ? `วันที่ ${b.d} ${b.m} ${b.y}` : "วันที่ ……" })),
+        dpRow("เรื่อง", c.subject), dpRow("เรียน", co.to || ""), co.attachments ? el("div", { class: "dp-row" }, el("span", { text: "สิ่งที่ส่งมาด้วย" }), el("span", { class: "dp-v", text: co.attachments })) : null,
+        el("div", { class: "dp-gap" }), ...body, el("div", { class: "dp-gap" }), signOff("ขอแสดงความนับถือ"));
+    } else {
+      const end = "จึงประกาศมาเพื่อทราบโดยทั่วกัน";
+      dcAppend(paper, el("div", { class: "dp-title", text: "ประกาศ บริษัท สระบุรีวารีเทพ จำกัด" }), el("div", { class: "dp-center", text: `ที่ ${c.number || `......../${year}`}` }),
+        el("div", { class: "dp-center", style: "font-weight:700", text: `เรื่อง ${c.subject || ""}` }), el("hr", { class: "dp-rule", style: "width:30%;margin:2px auto 14px;border-top-width:1px" }),
+        ...body, (co.body || "").includes(end) ? null : el("p", { class: "dp-p", text: end }), el("div", { class: "dp-gap" }),
+        signOff(b ? `ประกาศ ณ วันที่ ${b.d} ${b.m} ${b.y}` : "ประกาศ ณ วันที่ ……"));
+    }
   } else {
     paper.append(el("div", { class: "dp-title ul", text: "บันทึกข้อความ" }),
       el("div", { class: "dp-meta" }, el("span", { text: c.number ? `เลขที่ ${c.number}` : "" }), el("span", { text: b ? `วันที่ ${b.d} ${b.m} ${b.y}` : "วันที่ ……" })),
@@ -381,6 +498,9 @@ function buildPaper(c) {
   }
   return paper;
 }
+
+// append / replace, leaving out what is not there (Node.append(null) would print the word "null")
+function dcAppend(node, ...kids) { node.append(...kids.filter((k) => k != null)); }
 
 function dpRow(k, v) {
   return el("div", { class: "dp-row" }, el("span", { class: "dp-k", text: k }), el("span", { class: "dp-v", text: v || "" }));
@@ -415,7 +535,9 @@ async function onWitnessToggle() {
 
 function draftBody() {
   const d = dc.draft;
-  return { doc_date: d.doc_date, subject: d.subject, warning_level: d.warning_level, with_signature: d.with_signature, loan_id: d.loan_id || null, content: d.content };
+  const body = { doc_date: d.doc_date, subject: d.subject, warning_level: d.warning_level, with_signature: d.with_signature, loan_id: d.loan_id || null, content: d.content };
+  if (dcIsCompany(dc.cur)) { body.branch = d.branch || dc.cur.branch; delete body.loan_id; delete body.warning_level; }
+  return body;
 }
 
 async function saveDraft(quiet) {
@@ -430,7 +552,8 @@ async function saveDraft(quiet) {
 
 async function issueDocument() {
   if (!(await saveDraft(true))) return;
-  if (!confirm(`ออกเอกสารฉบับนี้?\n\nได้เลขที่ตามลำดับของสาขา${dc.cur.branch} และ “แก้ไขไม่ได้อีก” (ถ้าผิดต้องยกเลิกแล้วทำใหม่)`)) return;
+  const run = dc.cur.doc_type === "letter" ? "ของหนังสือออกทั้งบริษัท (สบ. …/ปี)" : dc.cur.doc_type === "announcement" ? "ของประกาศทั้งบริษัท (…/ปี)" : `ของสาขา${dc.cur.branch}`;
+  if (!confirm(`ออกเอกสารฉบับนี้?\n\nได้เลขที่ตามลำดับ${run} และ “แก้ไขไม่ได้อีก” (ถ้าผิดต้องยกเลิกแล้วทำใหม่)`)) return;
   try {
     dc.cur = await api(`/api/documents/${dc.cur.id}/issue`, jsonOpts("POST", {}));
     dc.draft = null;
@@ -495,6 +618,8 @@ function initDocuments() {
   $("dcClear").addEventListener("click", clearDocFilters);
   $("dcNewWarning").addEventListener("click", () => newDocument("warning"));
   $("dcNewMemo").addEventListener("click", () => newDocument("memo"));
+  $("dcNewLetter").addEventListener("click", () => newDocument("letter"));
+  $("dcNewAnnouncement").addEventListener("click", () => newDocument("announcement"));
   $("docSigFile").addEventListener("change", (e) => uploadSignature(e.target.files[0]));
   $("dcBack").addEventListener("click", () => goHash("#documents"));
 }

@@ -221,19 +221,19 @@
   <!-- ============ Documents: warnings and memos ============ -->
   <section id="documentsView" hidden>
     <div class="page-head">
-      <h2 class="page-title">ใบเตือน / บันทึกข้อความ</h2>
-      <p class="muted small">ออกเอกสารถึงพนักงาน พิมพ์ (Angsana New 16) ให้พนักงานเซ็น แล้วบันทึกสถานะไว้ — แต่ละฉบับมีเลขที่ของสาขา (SB001/2569, KK001/2569) และออกแล้วแก้ไม่ได้</p>
+      <h2 class="page-title">ใบเตือน / บันทึกข้อความ / หนังสือออก / ประกาศ</h2>
+      <p class="muted small">ออกเอกสาร พิมพ์ (Angsana New 16) หรือดาวน์โหลดเป็น Excel แล้วบันทึกสถานะไว้ — ใบเตือนและบันทึกข้อความมีเลขที่ของสาขา (SB001/2569, KK001/2569) หนังสือออก (สบ. 001/2569) และประกาศ (ที่ 1/2569) มีลำดับเดียวทั้งบริษัท ออกแล้วแก้ไม่ได้</p>
     </div>
     <p class="error" id="docError" hidden></p>
     <div class="edit-banner" id="docNeedsV24" hidden>ยังใช้เอกสารพนักงานไม่ได้ — ต้องรันไฟล์ <strong>schema_v24.sql</strong> ใน Supabase ก่อน</div>
     <div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div id="docSigBox" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"></div><input id="docSigFile" type="file" accept="image/*" hidden></div>
     <div class="card logfilters">
       <div class="lgtop rotop">
-        <input id="dcSearch" type="search" placeholder="ค้นหา: ชื่อ รหัส เลขที่ เรื่อง" autocomplete="off" aria-label="ค้นหาเอกสาร">
-        <div style="display:flex;gap:8px"><button id="dcNewWarning" class="btn primary" type="button">+ ใบเตือน</button><button id="dcNewMemo" class="btn primary" type="button">+ บันทึกข้อความ</button></div>
+        <input id="dcSearch" type="search" placeholder="ค้นหา: ชื่อ รหัส เลขที่ เรื่อง ผู้รับ" autocomplete="off" aria-label="ค้นหาเอกสาร">
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="dcNewWarning" class="btn primary" type="button">+ ใบเตือน</button><button id="dcNewMemo" class="btn primary" type="button">+ บันทึกข้อความ</button><button id="dcNewLetter" class="btn" type="button">+ หนังสือออก</button><button id="dcNewAnnouncement" class="btn" type="button">+ ประกาศ</button></div>
       </div>
       <div class="lggrid">
-        <div><label for="dcType">ประเภท</label><select id="dcType"><option value="">ทุกประเภท</option><option value="warning">หนังสือเตือน</option><option value="memo">บันทึกข้อความ</option></select></div>
+        <div><label for="dcType">ประเภท</label><select id="dcType"><option value="">ทุกประเภท</option><option value="warning">หนังสือเตือน</option><option value="memo">บันทึกข้อความ</option><option value="letter">หนังสือออก</option><option value="announcement">ประกาศ</option></select></div>
         <div><label for="dcStatus">สถานะ</label>
           <select id="dcStatus"><option value="">ทุกสถานะ</option><option value="draft">ร่าง</option><option value="issued">ออกแล้ว · รอเซ็น</option><option value="signed">เซ็นรับทราบแล้ว</option><option value="refused">ปฏิเสธลงนาม</option><option value="cancelled">ยกเลิก</option></select></div>
       </div>

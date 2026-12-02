@@ -11,6 +11,11 @@
 The paper itself (Angsana New 16, title 22) is drawn by static/documents.js and printed from the browser; the owner's signature (a PNG with a clear
 background, set once on the documents page) is added only when "ใส่ลายเซ็น" is ticked. Pure rules (clean_document, next_level, number_for ...) are
 unit-tested; the database calls are thin. Needs schema_v21 / v23 / v24. Same HR_PIN lock as the rest of พนักงาน.
+
+Papers not about one employee (schema_v108.sql, owner 2 Dec 2026): หนังสือออก ('letter', to a customer / government office / supplier) and
+ประกาศ ('announcement'). employee_id is null, the letterhead (branch) is chosen on the paper, and each has ONE company-wide run restarting every
+Buddhist year: ที่ สบ. 001/2569 for letters, ประกาศที่ 1/2569 for announcements. Warnings and memos keep their per-branch SB / KK run. Every kind
+can also be downloaded as an Excel file in the owner's memo template (app/doc_excel.py) and drafted by AI from a short note (app/doc_ai.py).
 """
 import base64
 import re
@@ -27,16 +32,21 @@ LETTERHEADS = {
     "แก่งคอย": {"prefix": "KK", "name": f"{COMPANY} (สาขาแก่งคอย)", "address": "เลขที่ 150 หมู่ 8 ตำบลบ้านป่า อำเภอแก่งคอย จังหวัดสระบุรี 18110", "phone": "โทร. 080-030-7033"},
 }
 SIGNER_NAME = "สิริวัชร์ สิริรัตนชัยกุล"
-SIGNER_TITLE = {"warning": "ผู้บริหาร", "memo": "รองผู้จัดการ"}          # as written on the existing papers
+SIGNER_TITLE = {"warning": "ผู้บริหาร", "memo": "รองผู้จัดการ", "letter": "รองผู้จัดการ", "announcement": "รองผู้จัดการ"}   # as on the existing papers
 MEMO_TO = "คุณเสาวลักษณ์ เทพพิทักษ์"
 WARNING_SUBJECT = "การฝ่าฝืนคำสั่ง ระเบียบ หรือข้อบังคับเกี่ยวกับการทำงาน"
-TYPES = {"warning": "หนังสือเตือน", "memo": "บันทึกข้อความ"}
+TYPES = {"warning": "หนังสือเตือน", "memo": "บันทึกข้อความ", "letter": "หนังสือออก", "announcement": "ประกาศ"}
+EMPLOYEE_TYPES = ("warning", "memo")                     # about one employee: numbered per branch (SB001/2569, KK001/2569)
+COMPANY_TYPES = ("letter", "announcement")               # not about one employee: one company-wide run each (schema_v108)
+LETTER_PREFIX = "สบ."
+ANNOUNCE_END = "จึงประกาศมาเพื่อทราบโดยทั่วกัน"
 LEVELS = {0: "ตักเตือนด้วยวาจา (บันทึกไว้)", 1: "เตือนเป็นลายลักษณ์อักษร ครั้งที่ 1", 2: "เตือนเป็นลายลักษณ์อักษร ครั้งที่ 2", 3: "เตือนครั้งสุดท้าย"}
 OFFENCES = ["หยุดงานโดยไม่แจ้งล่วงหน้า", "ขาดความรับผิดชอบในหน้าที่", "เล่นโทรศัพท์ขณะทำงาน", "ดื่มสุราในเวลาทำงาน", "ขับรถโดยประมาท", "มาสาย / ออกก่อนเวลา",
             "ทะเลาะวิวาทในที่ทำงาน", "ทำให้ทรัพย์สินของบริษัทเสียหาย"]
 STATUSES = ("draft", "issued", "signed", "refused", "cancelled")
 STATUS_LABELS = {"draft": "ร่าง", "issued": "ออกแล้ว · รอเซ็น", "signed": "เซ็นรับทราบแล้ว", "refused": "ปฏิเสธลงนาม", "cancelled": "ยกเลิก"}
 NEEDS_V24 = "ยังใช้เอกสารพนักงานไม่ได้ — ต้องรันไฟล์ schema_v24.sql ใน Supabase ก่อน"
+NEEDS_V108 = "ยังออกหนังสือออก / ประกาศไม่ได้ — ต้องรันไฟล์ schema_v108.sql ใน Supabase ก่อน"
 MAX_SIGNATURE_BYTES = 400_000
 
 InvalidDocument = type("InvalidDocument", (employees.InvalidEmployee,), {"__doc__": "User-fixable problem; str() is a Thai message safe to show."})
@@ -58,6 +68,23 @@ def thai_date(iso) -> str:
 def number_for(branch: str, year_be: int, seq: int) -> str:
     """SB001/2569 -- the branch's two letters, a three-digit running number, a slash and the Buddhist year."""
     return f"{LETTERHEADS[branch]['prefix']}{seq:03d}/{year_be}"
+
+
+def number_of(doc_type: str, branch: str, year_be: int, seq: int) -> str:
+    """The number of any kind of paper: SB001/2569 (warning / memo, per branch), สบ. 001/2569 (letter), 1/2569 (announcement: ประกาศที่ 1/2569)."""
+    if doc_type == "letter":
+        return f"{LETTER_PREFIX} {seq:03d}/{year_be}"
+    if doc_type == "announcement":
+        return f"{seq}/{year_be}"
+    return number_for(branch, year_be, seq)
+
+
+def run_filter(doc_type: str, branch: str, year_be: int) -> dict:
+    """The rows sharing a paper's running number: a warning / memo counts with both kinds of its branch, a letter / announcement with its own
+    kind across the company. The unique indexes of schema_v108 are the same runs, so two issued at once cannot share a number."""
+    if doc_type in COMPANY_TYPES:
+        return {"doc_type": f"eq.{doc_type}", "doc_year": f"eq.{year_be}"}
+    return {"branch": f"eq.{branch}", "doc_type": f"in.({','.join(EMPLOYEE_TYPES)})", "doc_year": f"eq.{year_be}"}
 
 
 def next_seq(taken: list[int]) -> int:
@@ -91,15 +118,22 @@ def clean_document(data: dict, *, existing: Optional[dict] = None, today: Option
     creating = existing is None
     values: dict = {}
     if creating:
-        doc_type = _text(data.get("doc_type"), 10)
+        doc_type = _text(data.get("doc_type"), 20)
         if doc_type not in TYPES:
             raise InvalidDocument("เลือกประเภทเอกสาร")
-        try:
-            values["employee_id"] = str(uuid.UUID(str(data.get("employee_id"))))
-        except ValueError:
-            raise InvalidDocument("เลือกพนักงานด้วย")
+        if doc_type in EMPLOYEE_TYPES:
+            try:
+                values["employee_id"] = str(uuid.UUID(str(data.get("employee_id"))))
+            except ValueError:
+                raise InvalidDocument("เลือกพนักงานด้วย")
         values["doc_type"] = doc_type
     doc_type = values.get("doc_type") or (existing or {}).get("doc_type")
+    company = doc_type in COMPANY_TYPES
+    if company and (creating or "branch" in data):
+        branch = _text(data.get("branch") or "สระบุรี", 20)
+        if branch not in LETTERHEADS:
+            raise InvalidDocument("เลือกหัวกระดาษ (สาขา)")
+        values["branch"] = branch
     if creating or "doc_date" in data:
         try:
             d = date.fromisoformat(str(data.get("doc_date") or today.isoformat())[:10])
@@ -119,7 +153,10 @@ def clean_document(data: dict, *, existing: Optional[dict] = None, today: Option
         values["with_signature"] = bool(data.get("with_signature", True))
     if "notes" in data:
         values["notes"] = _text(data.get("notes"), 500) or None
-    if "loan_id" in data or creating:
+    if company:
+        if creating:
+            values["loan_id"] = None                            # a loan table belongs to a memo about one employee
+    elif "loan_id" in data or creating:
         try:
             values["loan_id"] = str(uuid.UUID(str(data["loan_id"]))) if data.get("loan_id") else None
         except ValueError:
@@ -143,6 +180,15 @@ def clean_document(data: dict, *, existing: Optional[dict] = None, today: Option
             c = data.get("content") or {}
             values["content"] = {"to": _text(c.get("to") or MEMO_TO, 100), "body": _block(c.get("body"), 6000), "preset": _text(c.get("preset"), 30),
                                  "show_ack": bool(c.get("show_ack"))}
+    elif doc_type == "letter":
+        if creating or "content" in data:
+            c = data.get("content") or {}
+            values["content"] = {"to": _text(c.get("to"), 200), "attachments": _block(c.get("attachments"), 400), "body": _block(c.get("body"), 6000)}
+            values["recipient"] = values["content"]["to"] or None
+    elif doc_type == "announcement":
+        if creating or "content" in data:
+            c = data.get("content") or {}
+            values["content"] = {"body": _block(c.get("body"), 6000)}
     return values
 
 
@@ -186,6 +232,23 @@ def has_v24() -> bool:
     return ok
 
 
+_probe108 = {"at": 0.0, "ok": False}
+
+
+def has_v108() -> bool:
+    """schema_v108 (letters / announcements): the recipient column is there."""
+    now = time.time()
+    if now - _probe108["at"] < 30:
+        return _probe108["ok"]
+    try:
+        supabase.select("employee_documents", {"select": "recipient", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe108.update(at=now, ok=ok)
+    return ok
+
+
 def _require() -> None:
     if not (employees.has_v21() and loans.has_v23() and has_v24()):
         raise InvalidDocument(NEEDS_V24)
@@ -226,11 +289,12 @@ def clear_signature() -> dict:
     return {"has_signature": False}
 
 
-def _snapshot(doc: dict, emp: dict, loan: Optional[dict]) -> dict:
-    """What the paper says, as of now: written into the row at issue, and used (live) while it is still a draft."""
-    head = LETTERHEADS.get(emp.get("branch") or doc.get("branch")) or LETTERHEADS["สระบุรี"]
+def _snapshot(doc: dict, emp: Optional[dict], loan: Optional[dict]) -> dict:
+    """What the paper says, as of now: written into the row at issue, and used (live) while it is still a draft. A letter / announcement has no
+    employee (None) and uses the letterhead chosen on the paper."""
+    head = LETTERHEADS.get(emp.get("branch") or doc.get("branch") if emp else doc.get("branch")) or LETTERHEADS["สระบุรี"]
     snap = {"employee": {"id": emp["id"], "code": emp["code"], "prefix": emp.get("prefix") or "", "gender": emp.get("gender") or "", "full_name": emp["full_name"],
-                         "display_name": employees.display_name(emp.get("prefix"), emp["full_name"]), "position": emp.get("position") or "", "branch": emp["branch"]},
+                         "display_name": employees.display_name(emp.get("prefix"), emp["full_name"]), "position": emp.get("position") or "", "branch": emp["branch"]} if emp else None,
             "letterhead": {k: head[k] for k in ("name", "address", "phone")}, "signer": {"name": SIGNER_NAME, "title": SIGNER_TITLE.get(doc["doc_type"], "")},
             "loan": None}
     if loan:
@@ -241,20 +305,33 @@ def _snapshot(doc: dict, emp: dict, loan: Optional[dict]) -> dict:
 
 
 def _card(doc: dict, emp_by_id: dict, loan_by_id: Optional[dict] = None) -> dict:
-    emp = emp_by_id.get(doc["employee_id"]) or {}
-    live = doc.get("snapshot") or _snapshot(doc, emp, (loan_by_id or {}).get(doc.get("loan_id"))) if emp else (doc.get("snapshot") or {})
+    company = doc["doc_type"] in COMPANY_TYPES
+    emp = {} if company else (emp_by_id.get(doc.get("employee_id")) or {})
+    if company:
+        live = doc.get("snapshot") or _snapshot(doc, None, None)
+    else:
+        live = doc.get("snapshot") or _snapshot(doc, emp, (loan_by_id or {}).get(doc.get("loan_id"))) if emp else (doc.get("snapshot") or {})
     c = doc.get("content") or {}
-    return {"id": doc["id"], "doc_type": doc["doc_type"], "type_label": TYPES.get(doc["doc_type"], ""), "employee_id": doc["employee_id"], "code": emp.get("code") or "",
-            "employee": employees.display_name(emp.get("prefix"), emp.get("full_name") or "?"), "branch": doc["branch"], "doc_date": doc["doc_date"], "date_text": thai_date(doc["doc_date"]),
+    if doc["doc_type"] == "letter":
+        who = c.get("to") or ""
+    elif company:
+        who = "พนักงานทุกคน"
+    else:
+        who = employees.display_name(emp.get("prefix"), emp.get("full_name") or "?")
+    return {"id": doc["id"], "doc_type": doc["doc_type"], "type_label": TYPES.get(doc["doc_type"], ""), "employee_id": doc.get("employee_id"), "code": emp.get("code") or "",
+            "employee": who, "company": company, "branch": doc["branch"], "doc_date": doc["doc_date"], "date_text": thai_date(doc["doc_date"]),
             "subject": doc.get("subject") or "", "warning_level": doc.get("warning_level"), "level_label": LEVELS.get(doc.get("warning_level"), ""), "content": c, "loan_id": doc.get("loan_id"),
-            "with_signature": bool(doc.get("with_signature")), "status": doc["status"], "status_label": STATUS_LABELS.get(doc["status"], doc["status"]), "number": doc.get("doc_number") or "",
+            "with_signature": bool(doc.get("with_signature")), "status": doc["status"], "status_label": "ออกแล้ว" if company and doc["status"] == "issued" else STATUS_LABELS.get(doc["status"], doc["status"]), "number": doc.get("doc_number") or "",
             "issued_at": doc.get("issued_at"), "acknowledged_date": doc.get("acknowledged_date"), "witnesses": doc.get("witnesses") or "", "notes": doc.get("notes") or "",
             "render": live, "frozen": bool(doc.get("snapshot"))}
 
 
 def options() -> dict:
-    return {"ready": employees.has_v21() and loans.has_v23() and has_v24(), "types": TYPES, "levels": {str(k): v for k, v in LEVELS.items()}, "offences": OFFENCES,
-            "statuses": STATUS_LABELS, "memo_to": MEMO_TO, "warning_subject": WARNING_SUBJECT}
+    from app.config import settings
+    ready = employees.has_v21() and loans.has_v23() and has_v24()
+    return {"ready": ready, "types": TYPES, "levels": {str(k): v for k, v in LEVELS.items()}, "offences": OFFENCES,
+            "statuses": STATUS_LABELS, "memo_to": MEMO_TO, "warning_subject": WARNING_SUBJECT, "company_ready": bool(ready and has_v108()),
+            "company_types": list(COMPANY_TYPES), "branches": list(LETTERHEADS), "ai": bool(settings.anthropic_api_key)}
 
 
 def list_documents(employee_id: str = "", doc_type: str = "") -> dict:
@@ -277,9 +354,13 @@ def get_document(doc_id: str) -> dict:
         rows = supabase.select("employee_loans", {"select": "*", "id": f"eq.{doc['loan_id']}", "limit": "1"})
         loan = rows[0] if rows else None
     card = _card(doc, emps, {doc["loan_id"]: loan} if loan else {})
+    if not doc.get("employee_id"):                              # a letter / announcement: no one's warning history
+        card["history"], card["suggest_level"] = [], None
+        return card
+    mine = _all_docs(doc["employee_id"])
     card["history"] = [{"id": d["id"], "number": d.get("doc_number") or "", "date_text": thai_date(d["doc_date"]), "level": d.get("warning_level"), "status": d["status"],
-                        "subject": d.get("subject") or ""} for d in _all_docs(doc["employee_id"]) if d["id"] != doc["id"] and d["doc_type"] == "warning"]
-    card["suggest_level"] = next_level([d for d in _all_docs(doc["employee_id"]) if d["id"] != doc["id"]])
+                        "subject": d.get("subject") or ""} for d in mine if d["id"] != doc["id"] and d["doc_type"] == "warning"]
+    card["suggest_level"] = next_level([d for d in mine if d["id"] != doc["id"]])
     return card
 
 
@@ -292,9 +373,19 @@ def suggest(employee_id: str) -> dict:
                                                           for d in hist if d["doc_type"] == "warning"]}
 
 
+def _require_company(doc_type: str) -> None:
+    if doc_type in COMPANY_TYPES and not has_v108():
+        raise InvalidDocument(NEEDS_V108)
+
+
 def create_document(data: dict) -> dict:
     _require()
     values = clean_document(data)
+    _require_company(values["doc_type"])
+    if values["doc_type"] in COMPANY_TYPES:
+        values.setdefault("content", {})
+        row = supabase.insert("employee_documents", [values])[0]
+        return get_document(row["id"])
     emp = employees._get(values["employee_id"])
     if emp.get("status") == "resigned":
         raise InvalidDocument("คนนี้ลาออกแล้ว — ออกเอกสารใหม่ไม่ได้")
@@ -320,7 +411,7 @@ def update_document(doc_id: str, data: dict) -> dict:
     if doc["status"] != "draft":
         raise InvalidDocument("ออกเอกสารแล้วแก้ไม่ได้ — ยกเลิกแล้วสร้างฉบับใหม่")
     values = clean_document(data, existing=doc)
-    if values.get("loan_id"):
+    if values.get("loan_id") and doc.get("employee_id"):
         _check_loan(values["loan_id"], doc["employee_id"])
     if values:
         supabase.update("employee_documents", {"id": f"eq.{doc['id']}"}, values)
@@ -354,19 +445,28 @@ def issue_document(doc_id: str) -> dict:
         raise InvalidDocument("ใส่การลงโทษก่อนออกเอกสาร (เช่น ตักเตือนเป็นลายลักษณ์อักษร หรือ หักเงิน 500 บาท)")
     if doc["doc_type"] == "memo" and not content.get("body"):
         raise InvalidDocument("ใส่เนื้อหาของบันทึกข้อความก่อนออกเอกสาร")
-    emp = employees._get(doc["employee_id"])
+    if doc["doc_type"] in COMPANY_TYPES:
+        _require_company(doc["doc_type"])
+        if not (doc.get("subject") or "").strip():
+            raise InvalidDocument("ใส่เรื่องก่อนออกเอกสาร")
+        if doc["doc_type"] == "letter" and not content.get("to"):
+            raise InvalidDocument("ใส่ เรียน (ถึงใคร) ก่อนออกเอกสาร")
+        if not content.get("body"):
+            raise InvalidDocument(f"ใส่เนื้อหาของ{TYPES[doc['doc_type']]}ก่อนออกเอกสาร")
+    emp = None if doc["doc_type"] in COMPANY_TYPES else employees._get(doc["employee_id"])
     loan = None
-    if doc.get("loan_id"):
+    if doc.get("loan_id") and emp:
         rows = supabase.select("employee_loans", {"select": "*", "id": f"eq.{doc['loan_id']}", "limit": "1"})
         loan = rows[0] if rows else None
     year = date.fromisoformat(str(doc["doc_date"])[:10]).year + 543
     for attempt in range(3):
-        taken = [d["doc_seq"] for d in supabase.select_all("employee_documents", {"select": "doc_seq", "branch": f"eq.{doc['branch']}", "doc_year": f"eq.{year}", "order": "id.asc"}) if d.get("doc_seq")]
+        params = {"select": "doc_seq", **run_filter(doc["doc_type"], doc["branch"], year), "order": "id.asc"}
+        taken = [d["doc_seq"] for d in supabase.select_all("employee_documents", params) if d.get("doc_seq")]
         seq = next_seq(taken)
         try:
             supabase.update("employee_documents", {"id": f"eq.{doc['id']}"},
-                            {"status": "issued", "doc_year": year, "doc_seq": seq, "doc_number": number_for(doc["branch"], year, seq), "snapshot": _snapshot(doc, emp, loan),
-                             "issued_at": datetime.now(employees.BANGKOK).isoformat()})
+                            {"status": "issued", "doc_year": year, "doc_seq": seq, "doc_number": number_of(doc["doc_type"], doc["branch"], year, seq),
+                             "snapshot": _snapshot(doc, emp, loan), "issued_at": datetime.now(employees.BANGKOK).isoformat()})
             break
         except supabase.SupabaseError:                          # two issued at the same moment: the number was taken, try the next
             if attempt == 2:
@@ -378,6 +478,8 @@ def acknowledge(doc_id: str, data: dict) -> dict:
     """The employee signed (kind 'signed') or would not (kind 'refused', with the witnesses' names); 'issued' puts it back to waiting."""
     _require()
     doc = _get(doc_id)
+    if doc["doc_type"] in COMPANY_TYPES:
+        raise InvalidDocument("หนังสือออก / ประกาศ ไม่มีการเซ็นรับทราบของพนักงาน")
     if doc["status"] in ("draft", "cancelled"):
         raise InvalidDocument("ต้องออกเอกสารก่อน (หรือเอกสารถูกยกเลิกแล้ว)")
     kind = _text(data.get("kind"), 10)
@@ -422,6 +524,12 @@ def duplicate_document(doc_id: str) -> dict:
     """A new draft with the same content (to correct a cancelled paper, or write the next warning)."""
     _require()
     doc = _get(doc_id)
+    if doc["doc_type"] in COMPANY_TYPES:
+        _require_company(doc["doc_type"])
+        row = supabase.insert("employee_documents", [{"doc_type": doc["doc_type"], "employee_id": None, "branch": doc["branch"], "doc_date": employees.today_th().isoformat(),
+                                                       "subject": doc.get("subject"), "content": doc.get("content") or {}, "recipient": doc.get("recipient"),
+                                                       "loan_id": None, "with_signature": doc.get("with_signature", True)}])[0]
+        return get_document(row["id"])
     emp = employees._get(doc["employee_id"])
     if emp.get("status") == "resigned":
         raise InvalidDocument("คนนี้ลาออกแล้ว")
