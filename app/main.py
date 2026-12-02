@@ -954,6 +954,13 @@ def api_issue_document(doc_id: str, x_app_token: str = Header(default=""), token
     return _hr_call(x_hr_pin, documents.issue_document, doc_id)
 
 
+@app.post("/api/documents/{doc_id}/kind")
+def api_document_kind(doc_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """เปลี่ยนประเภทเอกสาร of a draft (warning / memo of one employee, letter / announcement): documents.change_kind."""
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, documents.change_kind, doc_id, body)
+
+
 @app.post("/api/documents/{doc_id}/acknowledge")
 def api_acknowledge_document(doc_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)

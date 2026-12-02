@@ -18,12 +18,19 @@ const [page, test] = process.argv.slice(2).map((p) => fs.readFileSync(p, "utf8")
 const ctx = vm.createContext({ console, JSON, Date, Promise, Intl, Number, Math, Map, Set, Object, Array, String, RegExp, setTimeout });
 ctx.globalThis = ctx;
 vm.runInContext(`
-  const el = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.filter((k) => k != null), addEventListener() {} });   // a tree the tests can read
+  const el = (tag, props, ...kids) => {                     // a tree the tests can read
+    const n = { tag, props: props || {}, kids: kids.filter((k) => k != null), addEventListener() {} };
+    n.append = (...more) => { n.kids.push(...more); };
+    return n;
+  };
   const $ = (id) => (id === "dcAiBtn" ? AIBTN : null);
   const AIBTN = { disabled: false, textContent: "" };
   const ERR = {};
   const showErr = (id, msg) => { ERR[id] = msg; };
-  const confirm = () => true;
+  const CONFIRMS = [], PROMPTS = [];
+  let CONFIRM = () => true, PROMPT = (msg, prefill) => prefill;   // the owner's answers (a test may change them)
+  const confirm = (msg) => { CONFIRMS.push(msg); return CONFIRM(msg); };
+  const prompt = (msg, prefill) => { PROMPTS.push([msg, prefill]); return PROMPT(msg, prefill); };
   const jsonOpts = (method, body) => ({ method, body });
   let API = null;                                           // the test's stub of the server
   const api = (url, opts) => API(url, opts);
@@ -357,3 +364,157 @@ def test_a_warning_made_from_the_answer_still_shows_what_the_ai_assumed(tmp_path
     """, tmp_path)
     assert "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร" in got["withNotes"] and "วันที่กระทำผิดไม่ได้ระบุ — เติมก่อนออกเอกสาร" in got["withNotes"]
     assert "สิ่งที่ AI สมมติ — ตรวจก่อนออกเอกสาร" not in got["without"] and "สรุปสั้น ๆ ให้ AI ร่าง" not in got["withNotes"]
+
+
+# ------------------------------------------------------------------ the owner chooses the kind of a draft (2 Dec 2026: "let me choose doc type")
+# A small stand-in for the server: PATCH stores the form, POST /kind changes the kind by documents.change_kind's rules (the main text moves,
+# a warning / memo takes the employee and his branch, a letter / announcement has no employee and keeps the letterhead).
+KIND_SERVER = """
+  globalThis.empNorm = (s) => String(s || "").toLowerCase().replace(/[\\s\\-_.()]/g, "");
+  const JR = { id: "e1", code: "SB-FR001", display_name: "นายจรูญ มินฉิมพลี", full_name: "จรูญ มินฉิมพลี", status: "active", branch: "สระบุรี", position: "ช่าง" };
+  const SAO = { id: "e2", code: "KK-FR009", display_name: "นางเสาวคนธ์ วังกิ่ง", full_name: "เสาวคนธ์ วังกิ่ง", status: "active", branch: "แก่งคอย", position: "แพ็ค" };
+  globalThis.emp = { loaded: true, all: [JR, SAO] };
+  dc.opts = { company_ready: true };
+  const people = { e1: JR, e2: SAO };
+  const render = (r) => ({ letterhead: { name: `หัวกระดาษ ${r.branch}`, address: "", phone: "" }, signer: { name: "ผู้ลงนาม", title: "รองผู้จัดการ" },
+                           employee: r.employee_id ? people[r.employee_id] : null, loan: null });
+  const LABEL = { warning: "หนังสือเตือน", memo: "บันทึกข้อความ", letter: "หนังสือออก", announcement: "ประกาศ" };
+  const card = (r) => ({ ...r, type_label: LABEL[r.doc_type], render: render(r), history: [], suggest_level: 1 });
+  let ROW = null;
+  const calls = [];
+  const server = async (url, opts) => {
+    calls.push([(opts && opts.method) || "GET", url, opts && opts.body ? JSON.parse(JSON.stringify(opts.body)) : null]);
+    if (url.startsWith("/api/loans")) return { loans: [] };
+    if (url.endsWith("/kind")) {
+      const b = opts.body, text = ROW.content[ROW.doc_type === "warning" ? "offence" : "body"] || "";
+      const person = b.employee_id ? people[b.employee_id] : null;
+      ROW = { ...ROW, doc_type: b.doc_type, employee_id: ["warning", "memo"].includes(b.doc_type) ? person.id : null,
+              branch: ["warning", "memo"].includes(b.doc_type) ? person.branch : ROW.branch,
+              content: b.doc_type === "warning" ? { offence: text } : { body: text } };
+      return card(ROW);
+    }
+    ROW = { ...ROW, ...opts.body };
+    return card(ROW);
+  };
+  const texts = (n) => (n == null ? [] : typeof n === "string" ? [n] : [n.props.text, ...n.kids.flatMap(texts)].filter((t) => typeof t === "string"));
+  const find = (n, id) => (n == null || typeof n === "string" ? null : n.props.id === id ? n : n.kids.map((k) => find(k, id)).find(Boolean) || null);
+  const open = (row) => { ROW = row; dc.cur = card(row); dc.draft = dcDraftOf(dc.cur); };
+  const number = () => texts(buildPaper(dcCurrent())).filter((t) => /\\.\\.\\.\\.\\.\\.\\.\\./.test(t));
+"""
+
+
+def test_a_draft_memo_becomes_a_letter_and_back_and_keeps_its_body(tmp_path):
+    got = run(KIND_SERVER + """
+      API = server;
+      open({ id: "p", doc_type: "memo", status: "draft", employee_id: "e1", branch: "สระบุรี", doc_date: "2026-12-02", subject: "แจ้งเรื่องค่าแรง",
+             with_signature: true, content: { to: "คุณเสาวลักษณ์", body: "เนื้อหาที่บันทึกแล้ว" } });
+      const out = {};
+      const field = kindField();
+      out.kinds = find(field, "dcKind").kids.map((o) => o.props.text);
+      out.memoNumber = number();
+      dc.draft.content.body = "พิมพ์เพิ่ม ยังไม่ได้บันทึก";            // typed on the form, not saved yet
+      const sel = { value: "letter" };
+      out.toLetter = await changeKind("letter", sel);
+      out.letter = { kind: dc.cur.doc_type, emp: dc.cur.employee_id, branch: dc.cur.branch, body: dc.draft.content.body, subject: dc.draft.subject,
+                     number: number(), asked: PROMPTS.length, sent: calls.map((c) => [c[0], c[1], c[2] && (c[2].content || {}).body || c[2] && c[2].doc_type]) };
+      // back to a memo: the employee is asked, filled with the person the AI found for this note
+      calls.length = 0;
+      dc.aiOut = { paper: "p", out: { kind: "memo", employee: SAO, subject: "ส", body: "ร่างของ AI" }, assumptions: [], sw: { kind: "memo", employee: SAO, label: "เปลี่ยนเป็นบันทึกข้อความของ ..." } };
+      out.toMemo = await changeKind("memo", { value: "memo" });
+      out.memo = { kind: dc.cur.doc_type, emp: dc.cur.employee_id, branch: dc.cur.branch, body: dc.draft.content.body, asked: PROMPTS.slice(), number: number(),
+                   kindSent: calls.find((c) => c[1] === "/api/documents/p/kind")[2], ai: dc.aiOut.sw };
+      aiUseHere();                                                // the AI's words, not used before, can still go in
+      out.used = dc.draft.content.body;
+      out.confirms = CONFIRMS.length;
+      return out;
+    """, tmp_path)
+    assert got["kinds"] == ["บันทึกข้อความ", "หนังสือเตือน", "หนังสือออก", "ประกาศ"] and got["memoNumber"] == ["เลขที่ SB......../2569"]
+    assert got["toLetter"] is True and got["letter"] == {
+        "kind": "letter", "emp": None, "branch": "สระบุรี", "body": "พิมพ์เพิ่ม ยังไม่ได้บันทึก", "subject": "แจ้งเรื่องค่าแรง", "number": ["ที่ สบ. ......../2569"],
+        "asked": 0, "sent": [["PATCH", "/api/documents/p", "พิมพ์เพิ่ม ยังไม่ได้บันทึก"], ["POST", "/api/documents/p/kind", "letter"]]}   # saved first, then switched
+    assert got["toMemo"] is True
+    m = got["memo"]
+    assert (m["kind"], m["emp"], m["branch"], m["body"]) == ("memo", "e2", "แก่งคอย", "พิมพ์เพิ่ม ยังไม่ได้บันทึก")
+    assert m["asked"] == [["บันทึกข้อความ ให้ใคร? พิมพ์รหัสพนักงาน (เช่น SB-FR001) หรือชื่อ", "KK-FR009"]] and m["kindSent"] == {"doc_type": "memo", "employee_id": "e2"}
+    assert m["number"] == ["เลขที่ KK......../2569"] and m["ai"] == {"hint": "เป็นบันทึกข้อความแล้ว — ร่างของ AI ยังไม่ได้ใส่ลงฉบับนี้"}
+    assert got["used"] == "ร่างของ AI" and got["confirms"] == 0                 # nothing lost: no question asked
+
+
+def test_an_announcement_and_a_warning_follow_too(tmp_path):
+    got = run(KIND_SERVER + """
+      API = server;
+      open({ id: "p", doc_type: "letter", status: "draft", employee_id: null, branch: "แก่งคอย", doc_date: "2026-12-02", subject: "ปีใหม่", with_signature: true,
+             content: { to: "", attachments: "", body: "หยุด 1 ม.ค." } });
+      await changeKind("announcement", { value: "announcement" });
+      const ann = [dc.cur.branch, number()];
+      PROMPT = () => "จรูญ";                                     // a name typed instead of the code
+      await changeKind("warning", { value: "warning" });
+      return { ann, warning: [dc.cur.doc_type, dc.cur.employee_id, dc.cur.branch, dc.draft.content.offence], prefill: PROMPTS[0][1] };
+    """, tmp_path)
+    assert got["ann"] == ["แก่งคอย", ["ที่ ......../2569"]]
+    assert got["warning"] == ["warning", "e1", "สระบุรี", "หยุด 1 ม.ค."] and got["prefill"] == ""
+
+
+def test_nothing_changes_when_the_owner_says_no_or_the_server_refuses(tmp_path):
+    got = run(KIND_SERVER + """
+      API = server;
+      const out = {};
+      // no one picked: nothing is sent, the selector goes back
+      open({ id: "p", doc_type: "letter", status: "draft", employee_id: null, branch: "สระบุรี", doc_date: "2026-12-02", subject: "", with_signature: true,
+             content: { to: "", body: "ราคา {ชื่อ}", kept: { memo: { loan_id: "L1", employee_id: "e1", to: "คุณเสาวลักษณ์" } } } });
+      PROMPT = () => null;
+      let sel = { value: "memo" };
+      out.cancelled = [await changeKind("memo", sel), sel.value, calls.length];
+      // what would be lost is said first: someone else's loan table; saying no changes nothing
+      PROMPT = () => "KK-FR009";
+      CONFIRM = () => false;
+      sel = { value: "memo" };
+      out.declined = [await changeKind("memo", sel), sel.value, calls.length, CONFIRMS[0]];
+      // the same person: the loan comes back, nothing to warn about
+      CONFIRMS.length = 0;
+      out.samePerson = dcKindLoss(dc.cur, dc.draft, "memo", JR);
+      out.toAnnouncement = dcKindLoss(dc.cur, dc.draft, "announcement", null);
+      dc.draft.content.body = "ก".repeat(900);
+      out.long = dcKindLoss(dc.cur, dc.draft, "warning", JR);
+      // the paper was issued in another tab: the server says no in Thai, the paper on screen stays a letter
+      CONFIRM = () => true;
+      dc.draft.content.body = "สั้น";
+      API = async (url, opts) => {
+        if (url.endsWith("/kind")) throw Object.assign(new Error("ออกเอกสารแล้วเปลี่ยนประเภทไม่ได้ — เลขที่เป็นของลำดับเลขของประเภทนั้นแล้ว ให้ยกเลิกแล้วสร้างฉบับใหม่"), { status: 422 });
+        return server(url, opts);
+      };
+      sel = { value: "announcement" };
+      out.refused = [await changeKind("announcement", sel), sel.value, dc.cur.doc_type, ERR.docDetailError, dc.kindBusy];
+      // an issued paper on screen has no form and no change
+      dc.cur = { ...dc.cur, status: "issued", number: "สบ. 001/2569" };
+      dc.draft = null;
+      calls.length = 0;
+      out.issued = [await changeKind("memo", { value: "memo" }), calls.length];
+      return out;
+    """, tmp_path)
+    assert got["cancelled"] == [False, "letter", 0]
+    assert got["declined"][:3] == [False, "letter", 0]
+    assert got["declined"][3] == "เปลี่ยนเป็นบันทึกข้อความ?\n\n- ตารางหักเงินกู้ที่แนบไว้เป็นเงินกู้ของอีกคน — จะถูกเอาออกจากบันทึกข้อความ"
+    assert got["samePerson"] == []
+    assert got["toAnnouncement"] == ["เนื้อหามีช่องเติมของพนักงาน เช่น {ชื่อ} — ประกาศไม่มีพนักงานให้เติม จะพิมพ์ออกมาตามที่เขียนไว้"]
+    assert got["long"] == ["ช่อง “ความผิดที่กระทำ” ยาวได้ไม่เกิน 800 ตัวอักษร — ข้อความส่วนท้าย 100 ตัวอักษรจะถูกตัดทิ้ง"]
+    assert got["refused"] == [False, "letter", "letter", "เปลี่ยนประเภทไม่สำเร็จ: ออกเอกสารแล้วเปลี่ยนประเภทไม่ได้ — เลขที่เป็นของลำดับเลขของประเภทนั้นแล้ว ให้ยกเลิกแล้วสร้างฉบับใหม่", False]
+    assert got["issued"] == [False, 0]
+
+
+def test_the_kind_waits_for_the_ai_and_the_ai_switch_waits_for_the_kind(tmp_path):
+    got = run(KIND_SERVER + """
+      API = server;
+      open({ id: "p", doc_type: "letter", status: "draft", employee_id: null, branch: "สระบุรี", doc_date: "2026-12-02", subject: "", with_signature: true,
+             content: { to: "", body: "" } });
+      dc.aiBusy = 3;
+      const sel = { value: "announcement" };
+      const waited = [await changeKind("announcement", sel), sel.value, calls.length, ERR.docDetailError, find(kindField(), "dcKind").props.disabled];
+      dc.aiBusy = 0;
+      dc.kindBusy = true;
+      dc.aiOut = { paper: "p", out: { kind: "memo", employee: SAO, body: "x" }, assumptions: [], sw: { kind: "memo", employee: SAO, label: "เปลี่ยน" } };
+      await aiSwitch();
+      return { waited, aiSwitchCalls: calls.length };
+    """, tmp_path)
+    assert got["waited"] == [False, "letter", 0, "รอให้ AI ทำงานเสร็จก่อนแล้วค่อยเปลี่ยนประเภท", True]
+    assert got["aiSwitchCalls"] == 0

@@ -16,6 +16,14 @@ Papers not about one employee (schema_v108.sql, owner 2 Dec 2026): หนัง�
 ประกาศ ('announcement'). employee_id is null, the letterhead (branch) is chosen on the paper, and each has ONE company-wide run restarting every
 Buddhist year: ที่ สบ. 001/2569 for letters, ประกาศที่ 1/2569 for announcements. Warnings and memos keep their per-branch SB / KK run. Every kind
 can also be downloaded as an Excel file in the owner's memo template (app/doc_excel.py) and drafted by AI from a short note (app/doc_ai.py).
+
+The kind of a DRAFT can be changed (change_kind, owner 2 Dec 2026: "let me choose doc type"): only while it is a draft with no number (a number
+belongs to its kind's run), in one write filtered on status = draft. What was typed moves with it -- เรื่อง, the date, ใส่ลายเซ็น, the main text
+(a memo / letter / announcement's body <-> a warning's ความผิดที่กระทำ) -- and what the new kind has no place for is put aside in
+content["kept"][<old kind>] (switch_values), so switching back brings it back: a letter's เรียน / สิ่งที่ส่งมาด้วย, a memo's เรียน / แบบ / ช่องเซ็น
+รับทราบ / เงินกู้, a warning's วันที่กระทำผิด / การลงโทษ / ยอดหัก / ระดับ. A loan table and a warning level belong to one person: they come back
+only for the same employee. To a warning / memo the employee is required and the letterhead becomes his branch (as when one is made); to a
+letter / announcement the employee is cleared (schema_v108's check) and the letterhead stays what it was.
 """
 import base64
 import re
@@ -189,6 +197,65 @@ def clean_document(data: dict, *, existing: Optional[dict] = None, today: Option
         if creating or "content" in data:
             c = data.get("content") or {}
             values["content"] = {"body": _block(c.get("body"), 6000)}
+    kept = ((existing or {}).get("content") or {}).get("kept")
+    if kept and "content" in values:
+        values["content"]["kept"] = kept                       # put aside by change_kind: kept by the server, never taken from the form
+    return values
+
+
+# the main text of each kind (it moves when the kind changes) and what only that kind has (put aside, brought back when the kind returns)
+MAIN_TEXT = {"warning": "offence", "memo": "body", "letter": "body", "announcement": "body"}
+TEXT_LIMIT = {"warning": 800, "memo": 6000, "letter": 6000, "announcement": 6000}
+OWN_FIELDS = {"warning": ("offence_date", "punishment", "penalty_amount", "show_witnesses"), "memo": ("to", "preset", "show_ack"),
+              "letter": ("to", "attachments"), "announcement": ()}
+KIND_FROZEN = "ออกเอกสารแล้วเปลี่ยนประเภทไม่ได้ — เลขที่เป็นของลำดับเลขของประเภทนั้นแล้ว ให้ยกเลิกแล้วสร้างฉบับใหม่"
+
+
+def switch_values(doc: dict, new_type: str, employee_id: Optional[str]) -> dict:
+    """The row's new fields when a draft becomes `new_type` (of `employee_id`; None for a letter / announcement). Pure. warning_level is None
+    when it has to be worked out for the person (create_document's rule); the branch is the caller's (the employee's, or the paper's own)."""
+    old = doc["doc_type"]
+    content = dict(doc.get("content") or {})
+    kept = {k: dict(v) for k, v in (content.pop("kept", None) or {}).items() if isinstance(v, dict)}
+    text = str(content.get(MAIN_TEXT.get(old, "body")) or "")
+    mine = {k: content[k] for k in OWN_FIELDS.get(old, ()) if k in content}
+    if old == "warning":
+        mine["warning_level"] = doc.get("warning_level")
+    if old == "memo":
+        mine["loan_id"] = doc.get("loan_id")
+    if old in EMPLOYEE_TYPES:
+        mine["employee_id"] = doc.get("employee_id")
+    if old != new_type:
+        kept[old] = mine
+        back = kept.pop(new_type, {})
+    else:                                                       # the same kind for someone else: the fields stay, what was the other person's does not
+        back = mine
+    same_person = bool(employee_id) and back.get("employee_id") == employee_id
+    subject = doc.get("subject") or ""
+    if old == "warning" and new_type != "warning" and subject == WARNING_SUBJECT:
+        subject = ""                                            # the standard warning subject is no memo's / letter's เรื่อง (it comes back on return)
+    if new_type == "warning" and not subject:
+        subject = WARNING_SUBJECT
+    values = {"doc_type": new_type, "employee_id": employee_id if new_type in EMPLOYEE_TYPES else None, "subject": subject or None,
+              "warning_level": None, "loan_id": None, "recipient": None}
+    text = text[:TEXT_LIMIT[new_type]]
+    if new_type == "warning":
+        values["content"] = {"offence_date": back.get("offence_date") or "", "offence": text, "punishment": back.get("punishment") or "",
+                             "penalty_amount": back.get("penalty_amount"), "show_witnesses": bool(back.get("show_witnesses"))}
+        if same_person and back.get("warning_level") in LEVELS:
+            values["warning_level"] = back["warning_level"]
+    elif new_type == "memo":
+        values["content"] = {"to": back.get("to") or MEMO_TO, "body": text, "preset": back.get("preset") or "", "show_ack": bool(back.get("show_ack"))}
+        if same_person and back.get("loan_id"):
+            values["loan_id"] = back["loan_id"]
+    elif new_type == "letter":
+        values["content"] = {"to": back.get("to") or "", "attachments": back.get("attachments") or "", "body": text}
+        values["recipient"] = values["content"]["to"] or None
+    else:
+        values["content"] = {"body": text}
+    kept = {k: v for k, v in kept.items() if any(x not in (None, "", False) for x in v.values())}
+    if kept:
+        values["content"]["kept"] = kept
     return values
 
 
@@ -415,6 +482,48 @@ def update_document(doc_id: str, data: dict) -> dict:
         _check_loan(values["loan_id"], doc["employee_id"])
     if values:
         supabase.update("employee_documents", {"id": f"eq.{doc['id']}"}, values)
+    return get_document(doc["id"])
+
+
+def change_kind(doc_id: str, data: dict) -> dict:
+    """เปลี่ยนประเภทเอกสาร of a DRAFT: {doc_type, employee_id (a warning / memo)}. The same checks as a new paper of that kind; the paper keeps its
+    id, date and what was typed (switch_values). An issued paper refuses: its number is in its kind's run (cancel it and make a new one)."""
+    _require()
+    doc = _get(doc_id)
+    if doc["status"] != "draft" or doc.get("doc_seq") or doc.get("doc_number"):
+        raise InvalidDocument(KIND_FROZEN)
+    new_type = _text(data.get("doc_type"), 20)
+    if new_type not in TYPES:
+        raise InvalidDocument("เลือกประเภทเอกสาร")
+    _require_company(new_type)
+    emp = None
+    if new_type in EMPLOYEE_TYPES:
+        try:
+            emp = employees._get(str(uuid.UUID(str(data.get("employee_id")))))
+        except ValueError:
+            raise InvalidDocument("เลือกพนักงานด้วย")
+        if emp.get("status") == "resigned":
+            raise InvalidDocument("คนนี้ลาออกแล้ว — ออกเอกสารใหม่ไม่ได้")
+    if new_type == doc["doc_type"] and (emp or {}).get("id") == doc.get("employee_id"):
+        return get_document(doc["id"])                          # nothing to change
+    values = switch_values(doc, new_type, emp["id"] if emp else None)
+    values["branch"] = emp["branch"] if emp else doc["branch"]  # a warning / memo: the employee's letterhead; a letter / announcement keeps its own
+    if new_type == "warning" and values["warning_level"] is None:
+        values["warning_level"] = next_level([d for d in _all_docs(emp["id"]) if d["id"] != doc["id"]])
+    if values.get("loan_id"):
+        try:
+            _check_loan(values["loan_id"], emp["id"])
+        except InvalidDocument:
+            values["loan_id"] = None
+    # one write, only while it is still the draft it was read as: issued meanwhile (another tab) or changed meanwhile -> nothing is written
+    match = {"id": f"eq.{doc['id']}", "status": "eq.draft", "doc_seq": "is.null", "doc_type": f"eq.{doc['doc_type']}"}
+    if doc.get("updated_at"):
+        match["updated_at"] = f"eq.{doc['updated_at']}"
+    if not supabase.update("employee_documents", match, values):
+        now = _get(doc["id"])
+        if now["status"] != "draft" or now.get("doc_seq"):
+            raise InvalidDocument(KIND_FROZEN)
+        raise InvalidDocument("เอกสารนี้ถูกแก้จากที่อื่นพร้อมกัน — เปิดใหม่แล้วลองอีกครั้ง")
     return get_document(doc["id"])
 
 

@@ -11,14 +11,19 @@
 // (/api/documents/<id>/file.xlsx, app/doc_excel.py); a memo / letter / announcement can be drafted by AI from a short note (never saved by it).
 // The AI also says which paper the note should be (a pay change typed on a หนังสือออก is a บันทึกข้อความ of that employee): the page then
 // offers one button that makes that DRAFT with the AI's words, and lists what the AI assumed (สิ่งที่ AI สมมติ) under the box.
+// The owner chooses the kind himself too (2 Dec 2026, "let me choose doc type"): ประเภทเอกสาร at the top of a DRAFT's form changes the paper in
+// place (POST /api/documents/<id>/kind, documents.change_kind): what was typed is saved first and moves with it, a warning / memo asks for the
+// employee (the picker of a new paper, filled with the person the AI found), and the preview, the number placeholder and the Excel file follow.
 
 // emp = #documents/emp=<employee id>: only that person's papers (the pay page's "ใบเตือนของคนนี้", owner 29 Nov 2026)
 // aiOut = the AI's last answer on this paper ({paper, out, assumptions, sw}); aiCarry = what goes with it to the paper made from it
-const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: 0, aiTicket: 0, aiOut: null, aiCarry: null };
+const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: 0, aiTicket: 0, aiOut: null, aiCarry: null, kindBusy: false };
 const DC_COMPANY = ["letter", "announcement"];               // not about one employee
 const DC_AI_KINDS = ["memo", "letter", "announcement"];
 const DC_EMP_KINDS = ["warning", "memo"];
 const DC_TYPE_LABEL = { warning: "หนังสือเตือน", memo: "บันทึกข้อความ", letter: "หนังสือออก", announcement: "ประกาศ" };
+const DC_KIND_ORDER = ["memo", "warning", "letter", "announcement"];          // the kind selector of a draft
+const DC_NEEDS_V108 = "ยังออกหนังสือออก / ประกาศไม่ได้ — ต้องรันไฟล์ schema_v108.sql ใน Supabase ก่อน";
 const dcIsCompany = (c) => DC_COMPANY.includes(c.doc_type);
 const dcNumberText = (c) => (c.number ? (c.doc_type === "announcement" ? `ที่ ${c.number}` : c.number) : "");
 
@@ -174,7 +179,7 @@ function clearDocFilters() {
 // ------------------------------------------------------------------ a new paper: pick the person, a draft is made, the form opens
 async function newDocument(docType, employeeId) {
   if (DC_COMPANY.includes(docType)) {                       // a letter / announcement: no one to pick, the letterhead is chosen on the form
-    if (dc.opts && !dc.opts.company_ready) { showErr("docError", "ยังออกหนังสือออก / ประกาศไม่ได้ — ต้องรันไฟล์ schema_v108.sql ใน Supabase ก่อน"); return; }
+    if (dc.opts && !dc.opts.company_ready) { showErr("docError", DC_NEEDS_V108); return; }
     try {
       const d = await api("/api/documents", jsonOpts("POST", { doc_type: docType, branch: "สระบุรี" }));
       goHash(`#document=${d.id}`);
@@ -183,18 +188,30 @@ async function newDocument(docType, employeeId) {
   }
   if (!emp.loaded && !(await empLoad())) return;
   let person = employeeId ? emp.all.find((e) => e.id === employeeId) : null;
-  if (!person) {
-    const typed = prompt(`${dc.opts ? dc.opts.types[docType] : ""} ให้ใคร? พิมพ์รหัสพนักงาน (เช่น SB-FR001) หรือชื่อ`);
-    if (!typed) return;
-    const t = empNorm(typed);
-    const hits = emp.all.filter((e) => e.status !== "resigned" && (empNorm(e.code) === t || empNorm(e.display_name).includes(t) || empNorm(e.full_name).includes(t)));
-    if (hits.length !== 1) { showErr("docError", hits.length ? `พบ ${hits.length} คน — พิมพ์รหัสพนักงานให้ชัดขึ้น` : "ไม่พบพนักงานคนนี้ (ที่ยังทำงานอยู่)"); return; }
-    person = hits[0];
-  }
+  if (!person) person = dcAskPerson(docType, "", "docError");
+  if (!person) return;
   try {
     const d = await api("/api/documents", jsonOpts("POST", { doc_type: docType, employee_id: person.id }));
     goHash(`#document=${d.id}`);
   } catch (err) { showErr("docError", err.message); showErr("empDetailError", err.message); }
+}
+
+// The employee picker of a warning / memo: a code or a name typed into a prompt (prefill: what is already in the box) -> the person still working
+// whose code it is, else the one whose name has it.
+function dcFindPeople(all, typed) {                             // pure
+  const t = empNorm(typed || "");
+  if (!t) return [];
+  const live = (all || []).filter((e) => e.status !== "resigned");
+  const exact = live.filter((e) => empNorm(e.code) === t);
+  return exact.length ? exact : live.filter((e) => empNorm(e.display_name).includes(t) || empNorm(e.full_name).includes(t));
+}
+
+function dcAskPerson(docType, prefill, errId) {
+  const typed = prompt(`${DC_TYPE_LABEL[docType] || ""} ให้ใคร? พิมพ์รหัสพนักงาน (เช่น SB-FR001) หรือชื่อ`, prefill || "");
+  if (!typed) return null;
+  const hits = dcFindPeople(emp.all, typed);
+  if (hits.length !== 1) { showErr(errId, hits.length ? `พบ ${hits.length} คน — พิมพ์รหัสพนักงานให้ชัดขึ้น` : "ไม่พบพนักงานคนนี้ (ที่ยังทำงานอยู่)"); return null; }
+  return hits[0];
 }
 
 // ------------------------------------------------------------------ one paper
@@ -347,8 +364,93 @@ function editorCard() {
       el("label", { class: "check" }, ack, " พิมพ์ช่องให้พนักงานเซ็นรับทราบ / ยินยอม"));
   }
   const notes = DC_AI_KINDS.includes(c.doc_type) ? aiBox() : aiNotesOnly();
-  return el("section", { class: "card dcform" }, el("h3", { text: "กรอกข้อมูล" }), notes, ...fields,
+  return el("section", { class: "card dcform" }, el("h3", { text: "กรอกข้อมูล" }), kindField(), notes, ...fields,
     el("p", { class: "error", id: "dcError", hidden: true }));
+}
+
+// ------------------------------------------------------------------ the kind of a draft (owner, 2 Dec 2026: "let me choose doc type")
+function kindField() {
+  const c = dc.cur;
+  const sel = el("select", { id: "dcKind", disabled: !!dc.aiBusy || !!dc.kindBusy },
+    ...DC_KIND_ORDER.map((k) => el("option", { value: k, text: DC_TYPE_LABEL[k], disabled: DC_COMPANY.includes(k) && !!dc.opts && dc.opts.company_ready === false })));
+  sel.value = c.doc_type;
+  sel.addEventListener("change", () => changeKind(sel.value, sel));
+  return dcField("ประเภทเอกสาร", sel, "เปลี่ยนได้เฉพาะร่าง (ยังไม่มีเลขที่) — ข้อความที่พิมพ์ไว้ไปด้วย ช่องที่ประเภทใหม่ไม่มีเก็บไว้ให้เมื่อเปลี่ยนกลับ");
+}
+
+// who goes in the picker when a draft becomes a warning / memo: the person the AI found for this note, else the paper's own employee, else the
+// one it had as that kind before (content.kept). A code, or "". Pure.
+function dcKindPrefill(c, kind, aiOut, people) {
+  const ai = aiOut && aiOut.paper === c.id && aiOut.out && aiOut.out.employee && !aiOut.out.employee.left ? aiOut.out.employee : null;
+  if (ai && ai.code) return ai.code;
+  const kept = (c.content || {}).kept || {};
+  const id = c.employee_id || (kept[kind] || {}).employee_id || Object.values(kept).map((v) => v && v.employee_id).find(Boolean);
+  const p = id ? (people || []).find((e) => e.id === id) : null;
+  return p ? p.code : "";
+}
+
+// What the change would really lose (Thai lines for a confirm; [] = nothing, no question asked): everything else moves with the paper or is
+// kept aside by the server for the way back (documents.switch_values). Pure.
+function dcKindLoss(c, d, kind, person) {
+  const out = [], co = (d && d.content) || {}, kept = (c.content || {}).kept || {};
+  const loan = c.doc_type === "memo" ? { id: d && d.loan_id, owner: c.employee_id } : { id: (kept.memo || {}).loan_id, owner: (kept.memo || {}).employee_id };
+  if (kind === "memo" && loan.id && person && person.id !== loan.owner) out.push("ตารางหักเงินกู้ที่แนบไว้เป็นเงินกู้ของอีกคน — จะถูกเอาออกจากบันทึกข้อความ");
+  const text = String((c.doc_type === "warning" ? co.offence : co.body) || "");
+  if (kind === "warning" && text.length > 800) out.push(`ช่อง “ความผิดที่กระทำ” ยาวได้ไม่เกิน 800 ตัวอักษร — ข้อความส่วนท้าย ${text.length - 800} ตัวอักษรจะถูกตัดทิ้ง`);
+  if (DC_COMPANY.includes(kind) && /\{(ชื่อ|รหัส|ตำแหน่ง|สาขา|ยอดเงิน|เริ่มหัก|ตารางหัก)\}/.test(`${(d && d.subject) || ""}\n${text}`)) {
+    out.push(`เนื้อหามีช่องเติมของพนักงาน เช่น {ชื่อ} — ${DC_TYPE_LABEL[kind]}ไม่มีพนักงานให้เติม จะพิมพ์ออกมาตามที่เขียนไว้`);
+  }
+  return out;
+}
+
+// เปลี่ยนประเภทเอกสาร: the draft on screen is saved as it is (nothing typed is lost), then changed on the server, and the form, the paper and its
+// number placeholder are drawn again from the answer. sel: the select to put back when nothing changed. true = changed.
+async function changeKind(kind, sel) {
+  const c = dc.cur, d = dc.draft;
+  const back = () => { if (sel) sel.value = c ? c.doc_type : ""; };
+  if (!c || !d || c.status !== "draft" || c.number || dc.kindBusy || !DC_TYPE_LABEL[kind]) { back(); return false; }
+  if (dc.aiBusy) { back(); showErr("docDetailError", "รอให้ AI ทำงานเสร็จก่อนแล้วค่อยเปลี่ยนประเภท"); return false; }
+  showErr("docDetailError", "");
+  let person = null;
+  if (DC_EMP_KINDS.includes(kind)) {
+    if (!emp.loaded && !(await empLoad())) { back(); return false; }
+    person = dcAskPerson(kind, dcKindPrefill(c, kind, dc.aiOut, emp.all), "docDetailError");
+    if (!person || (kind === c.doc_type && person.id === c.employee_id)) { back(); return false; }
+  } else if (kind === c.doc_type) {
+    return false;
+  } else if (dc.opts && dc.opts.company_ready === false) {
+    back();
+    showErr("docDetailError", DC_NEEDS_V108);
+    return false;
+  }
+  const loss = dcKindLoss(c, d, kind, person);
+  if (loss.length && !confirm(`เปลี่ยนเป็น${DC_TYPE_LABEL[kind]}?\n\n${loss.map((t) => `- ${t}`).join("\n")}`)) { back(); return false; }
+  dc.kindBusy = true;
+  aiButtonState();
+  let changed = false;
+  try {
+    if (!(await saveDraft(true))) { back(); return false; }      // what was typed and not saved yet goes with the paper
+    if (!dc.cur || dc.cur.id !== c.id) return false;            // another paper was opened meanwhile
+    const card = await api(`/api/documents/${c.id}/kind`, jsonOpts("POST", { doc_type: kind, employee_id: person ? person.id : null }));
+    if (!dc.cur || dc.cur.id !== c.id) return false;
+    const loans = card.doc_type === "memo" && card.employee_id ? ((await api(`/api/loans?employee_id=${card.employee_id}`).catch(() => ({ loans: [] }))).loans || []) : [];
+    if (!dc.cur || dc.cur.id !== c.id) return false;
+    dc.cur = card;
+    dc.loans = loans;
+    dc.draft = card.status === "draft" ? dcDraftOf(card) : null;
+    const a = dc.aiOut;                                         // the AI's answer not used yet: still offered on the new kind
+    if (a && a.paper === card.id && a.out && a.sw) a.sw = dcAiSwitch(card, a.out) || { hint: `เป็น${DC_TYPE_LABEL[card.doc_type]}แล้ว — ร่างของ AI ยังไม่ได้ใส่ลงฉบับนี้` };
+    changed = true;
+    return true;
+  } catch (err) {
+    back();
+    showErr("docDetailError", err.status === 423 ? "ล็อกอยู่ — ใส่ PIN ก่อน" : `เปลี่ยนประเภทไม่สำเร็จ: ${err.message}`);
+    return false;
+  } finally {
+    dc.kindBusy = false;
+    if (changed) renderDocument();                              // the head, the form of the new kind and the paper with its number placeholder
+    else aiButtonState();
+  }
 }
 
 // ------------------------------------------------------------------ AI drafting: a short note -> เรื่อง + the body, put into the form only
@@ -428,10 +530,11 @@ function aiButtonState() {                                     // the buttons of
     b.disabled = !!dc.aiBusy || !!(dc.opts && dc.opts.ai === false);
     b.textContent = dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา";
   }
-  for (const id of ["dcAiSwitch", "dcAiHere"]) { const s = $(id); if (s) s.disabled = !!dc.aiBusy; }
+  for (const id of ["dcAiSwitch", "dcAiHere", "dcKind"]) { const s = $(id); if (s) s.disabled = !!dc.aiBusy || !!dc.kindBusy; }
 }
 
 function aiFill(cur, kind, out) {                              // the answer into the form of this paper
+  if (kind === "warning") { cur.content.offence = out.body || ""; return; }     // a warning keeps its standard เรื่อง
   cur.subject = out.subject || cur.subject;
   cur.content.body = out.body || "";
   if (kind === "letter") {
@@ -463,9 +566,9 @@ async function aiDraft() {
     showErr("dcAiError", error.status === 423 ? "ล็อกอยู่ — ใส่ PIN ก่อน" : error.message);
     return;
   }
-  const sw = dcAiSwitch(c, out);
+  const sw = dcAiSwitch(dc.cur, out);                           // the paper as it is now
   dc.aiOut = { paper: c.id, out, assumptions: Array.isArray(out.assumptions) ? out.assumptions : [], sw };
-  if (!sw) aiFill(cur, c.doc_type, out);                        // another paper's words stay out of this one until the owner says so
+  if (!sw) aiFill(cur, dc.cur.doc_type, out);                   // another paper's words stay out of this one until the owner says so
   renderDocForm();
   renderDocPaper();
 }
@@ -484,7 +587,7 @@ function aiUseHere() {                                          // "ใส่ล
 // with the AI's assumptions still shown. Nobody who left: the server would refuse, so there is no button (review 7).
 async function aiSwitch() {
   const a = dc.aiOut, c = dc.cur;
-  if (!a || !a.sw || !a.sw.label || !a.out || a.paper !== c.id || dc.aiBusy || (a.sw.employee && a.sw.employee.left)) return;
+  if (!a || !a.sw || !a.sw.label || !a.out || a.paper !== c.id || dc.aiBusy || dc.kindBusy || (a.sw.employee && a.sw.employee.left)) return;
   const o = a.out, sw = a.sw, branch = (dc.draft && dc.draft.branch) || c.branch || "สระบุรี";
   const body = sw.kind === "memo" ? { doc_type: "memo", employee_id: sw.employee.id, subject: o.subject, content: { body: o.body, preset: "general" } }
     : sw.kind === "warning" ? { doc_type: "warning", employee_id: sw.employee.id, content: { offence: o.body } }
@@ -609,7 +712,7 @@ function buildPaper(c) {
     }
   } else {
     paper.append(el("div", { class: "dp-title ul", text: "บันทึกข้อความ" }),
-      el("div", { class: "dp-meta" }, el("span", { text: c.number ? `เลขที่ ${c.number}` : "" }), el("span", { text: b ? `วันที่ ${b.d} ${b.m} ${b.y}` : "วันที่ ……" })),
+      el("div", { class: "dp-meta" }, el("span", { text: `เลขที่ ${c.number || `${c.branch === "แก่งคอย" ? "KK" : "SB"}......../${b ? b.y : ""}`}` }), el("span", { text: b ? `วันที่ ${b.d} ${b.m} ${b.y}` : "วันที่ ……" })),
       dpRow("เรื่อง", dcFill(c.subject, snap)), dpRow("เรียน", co.to || ""));
     const body = dcFill(co.body, snap), paras = body.split(/\n\s*\n/).filter((x) => x.trim());
     let tableDone = false;
