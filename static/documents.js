@@ -17,7 +17,7 @@
 
 // emp = #documents/emp=<employee id>: only that person's papers (the pay page's "ใบเตือนของคนนี้", owner 29 Nov 2026)
 // aiOut = the AI's last answer on this paper ({paper, out, assumptions, sw}); aiCarry = what goes with it to the paper made from it
-const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: 0, aiTicket: 0, aiOut: null, aiCarry: null, kindBusy: false };
+const dc = { all: [], opts: null, ready: true, hasSig: false, sig: null, cur: null, loans: [], draft: null, emp: null, aiNote: "", aiBusy: 0, aiTicket: 0, aiOut: null, aiCarry: null, kindBusy: false, kindGen: 0, locked: [] };
 const DC_COMPANY = ["letter", "announcement"];               // not about one employee
 const DC_AI_KINDS = ["memo", "letter", "announcement"];
 const DC_EMP_KINDS = ["warning", "memo"];
@@ -426,11 +426,13 @@ async function changeKind(kind, sel) {
   const loss = dcKindLoss(c, d, kind, person);
   if (loss.length && !confirm(`เปลี่ยนเป็น${DC_TYPE_LABEL[kind]}?\n\n${loss.map((t) => `- ${t}`).join("\n")}`)) { back(); return false; }
   dc.kindBusy = true;
+  dcLockForm(true);
   aiButtonState();
   let changed = false;
   try {
     if (!(await saveDraft(true))) { back(); return false; }      // what was typed and not saved yet goes with the paper
     if (!dc.cur || dc.cur.id !== c.id) return false;            // another paper was opened meanwhile
+    dc.kindGen++;                                               // a save of the form of the kind before, still on its way, is not shown over the answer
     const card = await api(`/api/documents/${c.id}/kind`, jsonOpts("POST", { doc_type: kind, employee_id: person ? person.id : null }));
     if (!dc.cur || dc.cur.id !== c.id) return false;
     const loans = card.doc_type === "memo" && card.employee_id ? ((await api(`/api/loans?employee_id=${card.employee_id}`).catch(() => ({ loans: [] }))).loans || []) : [];
@@ -448,8 +450,19 @@ async function changeKind(kind, sel) {
     return false;
   } finally {
     dc.kindBusy = false;
+    dcLockForm(false);
     if (changed) renderDocument();                              // the head, the form of the new kind and the paper with its number placeholder
     else aiButtonState();
+  }
+}
+
+// The form and the paper's buttons on screen, read-only while the kind changes (on = false gives back exactly what it took).
+function dcLockForm(on) {
+  if (!on) { for (const n of dc.locked) n.disabled = false; dc.locked = []; return; }
+  for (const id of ["docForm", "docActions"]) {
+    const box = $(id);
+    if (!box || !box.querySelectorAll) continue;
+    for (const n of box.querySelectorAll("input, textarea, select, button")) if (!n.disabled) { n.disabled = true; dc.locked.push(n); }
   }
 }
 
@@ -461,7 +474,7 @@ function aiBox() {
     : c.doc_type === "letter" ? "เช่น แจ้งร้านตัวอย่างการค้า ปรับราคาน้ำแข็งหลอดใหญ่ 1 ม.ค. 70 เพราะค่าไฟขึ้น" : "เช่น หยุดปีใหม่ 1 ม.ค. 70 วันเดียว 31 ธ.ค. หน้าโรงปิด 15.00 น." });
   note.value = dc.aiNote;
   note.addEventListener("input", () => { dc.aiNote = note.value; });
-  const btn = el("button", { class: "btn small primary", type: "button", id: "dcAiBtn", text: dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา", disabled: !ready || !!dc.aiBusy, onclick: aiDraft });
+  const btn = el("button", { class: "btn small primary", type: "button", id: "dcAiBtn", text: dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา", disabled: !ready || !!dc.aiBusy || !!dc.kindBusy, onclick: aiDraft });
   return el("div", { class: "dcfield dc-ai" }, el("label", { text: "สรุปสั้น ๆ ให้ AI ร่าง" }), note,
     el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px" }, btn,
       el("span", { class: "muted small", text: ready ? "AI เขียนลงในช่องด้านล่างให้แก้ต่อ — ยังไม่บันทึกและไม่ออกเอกสารจนกว่าจะกดเอง" : "ยังไม่ได้ตั้งค่า ANTHROPIC_API_KEY บนเซิร์ฟเวอร์" })),
@@ -527,7 +540,7 @@ function dcUntouched(c, d) {
 function aiButtonState() {                                     // the buttons of the form on screen now (a redraw makes new ones)
   const b = $("dcAiBtn");
   if (b) {
-    b.disabled = !!dc.aiBusy || !!(dc.opts && dc.opts.ai === false);
+    b.disabled = !!dc.aiBusy || !!dc.kindBusy || !!(dc.opts && dc.opts.ai === false);
     b.textContent = dc.aiBusy ? "กำลังร่าง…" : "ให้ AI ร่างเรื่องและเนื้อหา";
   }
   for (const id of ["dcAiSwitch", "dcAiHere", "dcKind"]) { const s = $(id); if (s) s.disabled = !!dc.aiBusy || !!dc.kindBusy; }
@@ -546,7 +559,7 @@ function aiFill(cur, kind, out) {                              // the answer int
 
 async function aiDraft() {
   const c = dc.cur, d = dc.draft;
-  if (!d || dc.aiBusy) return;
+  if (!d || dc.aiBusy || dc.kindBusy) return;
   if (!dc.aiNote.trim()) { showErr("dcAiError", "พิมพ์สรุปสั้น ๆ ก่อน"); return; }
   if ((d.subject || (d.content.body || "").trim()) && !confirm("ให้ AI เขียนเรื่องและเนื้อหาใหม่แทนที่พิมพ์ไว้?")) return;
   const ticket = ++dc.aiTicket;
@@ -767,16 +780,18 @@ async function onWitnessToggle() {
 
 function draftBody() {
   const d = dc.draft;
-  const body = { doc_date: d.doc_date, subject: d.subject, warning_level: d.warning_level, with_signature: d.with_signature, loan_id: d.loan_id || null, content: d.content };
+  const body = { doc_type: dc.cur.doc_type, employee_id: dc.cur.employee_id || null,     // the form's kind: a form of the kind before is refused (documents.update_document)
+                 doc_date: d.doc_date, subject: d.subject, warning_level: d.warning_level, with_signature: d.with_signature, loan_id: d.loan_id || null, content: d.content };
   if (dcIsCompany(dc.cur)) { body.branch = d.branch || dc.cur.branch; delete body.loan_id; delete body.warning_level; }
   return body;
 }
 
 async function saveDraft(quiet) {
-  const id = dc.cur.id;
+  const id = dc.cur.id, gen = dc.kindGen;
+  const stale = () => !dc.cur || dc.cur.id !== id || dc.kindGen !== gen;
   try {
     const saved = await api(`/api/documents/${id}`, jsonOpts("PATCH", draftBody()));
-    if (!dc.cur || dc.cur.id !== id) return false;              // another paper was opened meanwhile: do not show this one over it
+    if (stale()) return false;                                  // another paper was opened, or the kind changed meanwhile: do not show this one over it
     dc.cur = saved;
     if (quiet && dc.draft) {
       // a save in the background (ดาวน์โหลด Excel, หัวกระดาษ, เงินกู้, ก่อนออกเอกสาร): the form on screen keeps writing into dc.draft,
@@ -788,11 +803,14 @@ async function saveDraft(quiet) {
     if (quiet) { renderDocPaper(); return true; }
     renderDocument();
     return true;
-  } catch (err) { showErr("docDetailError", err.message); return false; }
+  } catch (err) {
+    if (!stale()) showErr("docDetailError", err.message);       // a save sent before a change of kind here is refused by the server: nothing to say
+    return false;
+  }
 }
 
 async function issueDocument() {
-  if (!(await saveDraft(true))) return;
+  if (dc.kindBusy || !(await saveDraft(true))) return;
   const run = dc.cur.doc_type === "letter" ? "ของหนังสือออกทั้งบริษัท (สบ. …/ปี)" : dc.cur.doc_type === "announcement" ? "ของประกาศทั้งบริษัท (…/ปี)" : `ของสาขา${dc.cur.branch}`;
   if (!confirm(`ออกเอกสารฉบับนี้?\n\nได้เลขที่ตามลำดับ${run} และ “แก้ไขไม่ได้อีก” (ถ้าผิดต้องยกเลิกแล้วทำใหม่)`)) return;
   try {

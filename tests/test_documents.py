@@ -77,7 +77,8 @@ class Fake:
 
     def _eq(self, rows, params):
         eq = {k: v[3:] for k, v in (params or {}).items() if isinstance(v, str) and v.startswith("eq.")}
-        return [r for r in rows if all(str(r.get(k)) == v for k, v in eq.items())]
+        null = [k for k, v in (params or {}).items() if v == "is.null"]
+        return [r for r in rows if all(str(r.get(k)) == v for k, v in eq.items()) and all(r.get(k) is None for k in null)]
 
     def select(self, table, params=None):
         return [dict(r) for r in self._eq(self.t[table], params)]

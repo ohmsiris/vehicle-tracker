@@ -209,6 +209,7 @@ TEXT_LIMIT = {"warning": 800, "memo": 6000, "letter": 6000, "announcement": 6000
 OWN_FIELDS = {"warning": ("offence_date", "punishment", "penalty_amount", "show_witnesses"), "memo": ("to", "preset", "show_ack"),
               "letter": ("to", "attachments"), "announcement": ()}
 KIND_FROZEN = "ออกเอกสารแล้วเปลี่ยนประเภทไม่ได้ — เลขที่เป็นของลำดับเลขของประเภทนั้นแล้ว ให้ยกเลิกแล้วสร้างฉบับใหม่"
+CHANGED_ELSEWHERE = "เอกสารนี้ถูกเปลี่ยนประเภทหรือพนักงานจากที่อื่นแล้ว — เปิดเอกสารนี้ใหม่ก่อนแก้ต่อ (ที่พิมพ์ในหน้านี้ยังไม่ได้บันทึก)"
 
 
 def switch_values(doc: dict, new_type: str, employee_id: Optional[str]) -> dict:
@@ -237,7 +238,9 @@ def switch_values(doc: dict, new_type: str, employee_id: Optional[str]) -> dict:
     if new_type == "warning" and not subject:
         subject = WARNING_SUBJECT
     values = {"doc_type": new_type, "employee_id": employee_id if new_type in EMPLOYEE_TYPES else None, "subject": subject or None,
-              "warning_level": None, "loan_id": None, "recipient": None}
+              "warning_level": None, "loan_id": None}
+    if old == "letter":
+        values["recipient"] = None                              # recipient is a schema_v108 column: written only when a letter is involved
     text = text[:TEXT_LIMIT[new_type]]
     if new_type == "warning":
         values["content"] = {"offence_date": back.get("offence_date") or "", "offence": text, "punishment": back.get("punishment") or "",
@@ -472,16 +475,29 @@ def _check_loan(loan_id: str, employee_id: str) -> None:
         raise InvalidDocument("เงินกู้ที่เลือกไม่ใช่ของพนักงานคนนี้")
 
 
+def _eq_or_null(value) -> str:
+    return f"eq.{value}" if value not in (None, "") else "is.null"
+
+
 def update_document(doc_id: str, data: dict) -> dict:
+    """บันทึกร่าง. The form says which kind / employee it was drawn for (doc_type, employee_id): a form of the kind before a change of kind
+    (another tab, a save sent before the change) is refused instead of being cleaned as the new kind (that would wipe what moved there)."""
     _require()
     doc = _get(doc_id)
     if doc["status"] != "draft":
         raise InvalidDocument("ออกเอกสารแล้วแก้ไม่ได้ — ยกเลิกแล้วสร้างฉบับใหม่")
+    if ("doc_type" in data and data.get("doc_type") != doc["doc_type"]) or ("employee_id" in data and (data.get("employee_id") or None) != (doc.get("employee_id") or None)):
+        raise InvalidDocument(CHANGED_ELSEWHERE)
     values = clean_document(data, existing=doc)
     if values.get("loan_id") and doc.get("employee_id"):
         _check_loan(values["loan_id"], doc["employee_id"])
     if values:
-        supabase.update("employee_documents", {"id": f"eq.{doc['id']}"}, values)
+        # only onto the draft it was cleaned for: a change of kind or an issue landing between the read and this write -> nothing is written
+        match = {"id": f"eq.{doc['id']}", "status": "eq.draft", "doc_type": f"eq.{doc['doc_type']}", "employee_id": _eq_or_null(doc.get("employee_id"))}
+        if not supabase.update("employee_documents", match, values):
+            if _get(doc["id"])["status"] != "draft":
+                raise InvalidDocument("ออกเอกสารแล้วแก้ไม่ได้ — ยกเลิกแล้วสร้างฉบับใหม่")
+            raise InvalidDocument(CHANGED_ELSEWHERE)
     return get_document(doc["id"])
 
 
@@ -568,13 +584,17 @@ def issue_document(doc_id: str) -> dict:
         rows = supabase.select("employee_loans", {"select": "*", "id": f"eq.{doc['loan_id']}", "limit": "1"})
         loan = rows[0] if rows else None
     year = date.fromisoformat(str(doc["doc_date"])[:10]).year + 543
+    # only while it is still the draft the number and the snapshot were worked out from: two clicks on ออกเอกสาร (two tabs, a retried request)
+    # must not number the same paper twice, and a change of kind / employee / letterhead / date meanwhile (another tab) must not get the
+    # number of the run it was read in (a duplicate SB001 on a letter) or someone else's snapshot
+    match = {"id": f"eq.{doc['id']}", "status": "eq.draft", "doc_seq": "is.null", "doc_type": f"eq.{doc['doc_type']}", "branch": f"eq.{doc['branch']}",
+             "doc_date": f"eq.{str(doc['doc_date'])[:10]}", "employee_id": _eq_or_null(doc.get("employee_id")), "loan_id": _eq_or_null(doc.get("loan_id"))}
     for attempt in range(3):
         params = {"select": "doc_seq", **run_filter(doc["doc_type"], doc["branch"], year), "order": "id.asc"}
         taken = [d["doc_seq"] for d in supabase.select_all("employee_documents", params) if d.get("doc_seq")]
         seq = next_seq(taken)
         try:
-            # only while it is still a draft: two clicks on ออกเอกสาร (two tabs, a retried request) must not number the same paper twice
-            done = supabase.update("employee_documents", {"id": f"eq.{doc['id']}", "status": "eq.draft"},
+            done = supabase.update("employee_documents", match,
                                    {"status": "issued", "doc_year": year, "doc_seq": seq, "doc_number": number_of(doc["doc_type"], doc["branch"], year, seq),
                                     "snapshot": _snapshot(doc, emp, loan), "issued_at": datetime.now(employees.BANGKOK).isoformat()})
         except supabase.SupabaseError:                          # two issued at the same moment: the number was taken, try the next
@@ -582,7 +602,9 @@ def issue_document(doc_id: str) -> dict:
                 raise
             continue
         if not done:
-            raise InvalidDocument("ออกเอกสารไปแล้ว")
+            if _get(doc["id"])["status"] != "draft":
+                raise InvalidDocument("ออกเอกสารไปแล้ว")
+            raise InvalidDocument("เอกสารนี้ถูกแก้จากที่อื่นระหว่างออกเลขที่ (ประเภท / พนักงาน / หัวกระดาษ / วันที่) — ยังไม่ได้ออก เปิดใหม่ ตรวจแล้วกดออกเอกสารอีกครั้ง")
         break
     return get_document(doc["id"])
 

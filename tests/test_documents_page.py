@@ -23,7 +23,8 @@ vm.runInContext(`
     n.append = (...more) => { n.kids.push(...more); };
     return n;
   };
-  const $ = (id) => (id === "dcAiBtn" ? AIBTN : null);
+  const DOM = {};                                           // elements a test puts on the page (by id)
+  const $ = (id) => (id === "dcAiBtn" ? AIBTN : DOM[id] || null);
   const AIBTN = { disabled: false, textContent: "" };
   const ERR = {};
   const showErr = (id, msg) => { ERR[id] = msg; };
@@ -518,3 +519,64 @@ def test_the_kind_waits_for_the_ai_and_the_ai_switch_waits_for_the_kind(tmp_path
     """, tmp_path)
     assert got["waited"] == [False, "letter", 0, "รอให้ AI ทำงานเสร็จก่อนแล้วค่อยเปลี่ยนประเภท", True]
     assert got["aiSwitchCalls"] == 0
+
+
+def test_a_save_sent_before_a_change_of_kind_is_not_shown_over_it(tmp_path):
+    got = run(KIND_SERVER + """
+      const out = {};
+      let held = null;
+      API = async (url, opts) => {                              // the first save is slow (the loan select's save in the background)
+        if (opts && opts.method === "PATCH" && !held) { held = deferred(); calls.push(["PATCH", url, JSON.parse(JSON.stringify(opts.body))]); return held.p; }
+        return server(url, opts);
+      };
+      open({ id: "p", doc_type: "memo", status: "draft", employee_id: "e1", branch: "สระบุรี", doc_date: "2026-12-02", subject: "ค่าแรง", with_signature: true,
+             content: { to: "คุณเสาวลักษณ์", body: "เนื้อหา" } });
+      const memoCard = card(ROW);
+      const late = saveDraft(true);
+      out.sent = [calls[0][2].doc_type, calls[0][2].employee_id];   // the form says which kind and whose it is
+      out.changed = await changeKind("letter", { value: "letter" });
+      held.resolve(memoCard);                                   // the memo as it was saved before the change: not drawn over the letter
+      out.late = await late;
+      out.after = [dc.cur.doc_type, dc.cur.employee_id, dc.draft.content.body, ERR.docDetailError];
+      // the server refused a save of the letter form after it became an announcement: no error shown for it here
+      held = null;
+      const late2 = saveDraft(true);
+      out.sent2 = [calls.find((c) => c[0] === "PATCH" && c[2].doc_type === "letter")[2].employee_id];
+      await changeKind("announcement", { value: "announcement" });
+      held.reject(Object.assign(new Error("เอกสารนี้ถูกเปลี่ยนประเภทหรือพนักงานจากที่อื่นแล้ว"), { status: 422 }));
+      out.late2 = [await late2, dc.cur.doc_type, ERR.docDetailError];
+      // a refusal of a save of the kind still on screen is said
+      API = async () => { throw Object.assign(new Error("เอกสารนี้ถูกเปลี่ยนประเภทหรือพนักงานจากที่อื่นแล้ว — เปิดเอกสารนี้ใหม่ก่อนแก้ต่อ"), { status: 422 }); };
+      out.refused = [await saveDraft(true), ERR.docDetailError];
+      return out;
+    """, tmp_path)
+    assert got["sent"] == ["memo", "e1"] and got["changed"] is True and got["late"] is False
+    assert got["after"] == ["letter", None, "เนื้อหา", ""]
+    assert got["sent2"] == [None] and got["late2"] == [False, "announcement", ""]
+    assert got["refused"] == [False, "เอกสารนี้ถูกเปลี่ยนประเภทหรือพนักงานจากที่อื่นแล้ว — เปิดเอกสารนี้ใหม่ก่อนแก้ต่อ"]
+
+
+def test_the_form_and_the_ai_wait_while_the_kind_changes(tmp_path):
+    got = run(KIND_SERVER + """
+      const gate = deferred();
+      API = async (url, opts) => { if (url.endsWith("/kind")) await gate.p; return server(url, opts); };
+      open({ id: "p", doc_type: "letter", status: "draft", employee_id: null, branch: "สระบุรี", doc_date: "2026-12-02", subject: "ปีใหม่", with_signature: true,
+             content: { to: "", attachments: "", body: "หยุด 1 ม.ค." } });
+      const input = { disabled: false }, off = { disabled: true }, issue = { disabled: false };
+      DOM.docForm = { querySelectorAll: () => [input, off] };
+      DOM.docActions = { querySelectorAll: () => [issue] };
+      dc.aiNote = "ขึ้นค่าแรง";
+      const changing = changeKind("announcement", { value: "announcement" });
+      await tick(); await tick();
+      const during = [input.disabled, off.disabled, issue.disabled, AIBTN.disabled, dc.kindBusy, find(aiBox(), "dcAiBtn").props.disabled];
+      const n = calls.length;
+      await aiDraft();                                          // nothing is asked of the AI meanwhile
+      await issueDocument();                                    // nor issued
+      const sentMeanwhile = calls.slice(n).map((c) => c[1]);
+      gate.resolve();
+      await changing;
+      return { during, sentMeanwhile, after: [input.disabled, off.disabled, issue.disabled, dc.kindBusy, dc.cur.doc_type, dc.locked.length] };
+    """, tmp_path)
+    assert got["during"] == [True, True, True, True, True, True]
+    assert got["sentMeanwhile"] == []
+    assert got["after"] == [False, True, False, False, "announcement", 0]          # what was disabled before stays so
