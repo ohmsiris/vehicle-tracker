@@ -60,7 +60,8 @@ ROWS (what the owner sees before ลงบัญชี):
 The driver summary is also the fallback source of route-truck revenue (scripts/import_driver_sales.py, payroll-PDF mode). That is NOT
 booked here: its revenue needs Drivers.xlsx (truck per driver), the card fuel already in the books and the Route Summary's cash fuel, and
 its replace scope is the whole month (dsales:YYYY-MM:* and driver_sales_monthly by month, where Drivers.xlsx is the main source). It
-is not cleanly separable from this file alone, so it stays with its own importer.
+is not cleanly separable from this file alone, so it stays with its own importer. From 2026-11 the app books route revenue itself from
+ยอดขายรายวัน (app/acc_route_sales.py); the importer leaves such a month alone unless forced.
 """
 from __future__ import annotations
 

@@ -47,12 +47,16 @@ FEEDS = [
     {"key": "hq_cheques", "from": "hq", "half": 2, "en": "HQ cheques (salt, chemicals, bags)", "th": "เช็คจาก HQ (เกลือ เคมี ถุง)", "account": "5300"},
     {"key": "hq_salary", "from": "hq", "half": 2, "en": "Salaries (HQ)", "th": "เงินเดือน (HQ)", "account": "5400"},
     {"key": "sales_program", "from": "you", "half": 2, "en": "Front-yard sales (ice program)", "th": "ยอดขายหน้าโรง (โปรแกรมขาย)", "account": "4100"},
+    # owner, 3 Dec 2026 ("you havent inserted รถขาย sales have you"): Saraburi's route trucks, booked by the app itself from ยอดขายรายวัน
+    # once the month's 25th is typed (app/acc_route_sales.py); "program" but ticked only when the month is booked ("pending" until then)
+    {"key": "route_sales", "from": "program", "half": 2, "en": "Route-truck sales (daily sales sheets)", "th": "ยอดขายสายรถ (โปรแกรม)", "account": "4100",
+     "branch": "สระบุรี", "booked_only": True},
 ]
 FEED_BY_KEY = {f["key"]: f for f in FEEDS}
 # Which acc_entries sources fill each checklist row (owner, 24 Nov 2026: "the checklist becomes an automatic status board"). A row was
 # only ever matched to a source of its own name, so the fuel card booked by acc_cardfuel (source "card_fuel") and HQ salaries booked by
 # acc_payroll (source "payroll") never ticked their rows. A typed cost ("+ ใส่") keeps the row's own key as its source.
-FEED_SOURCES = {"fuel_card": ("fuel_card", "card_fuel"), "hq_salary": ("hq_salary", "payroll")}
+FEED_SOURCES = {"fuel_card": ("fuel_card", "card_fuel"), "hq_salary": ("hq_salary", "payroll"), "route_sales": ("driver_sales",)}
 
 
 def feed_sources(key: str) -> tuple:
@@ -252,15 +256,19 @@ def pnl_tree(rows: list[dict], accounts: dict) -> dict:
 
 
 def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: int = 0, files: Optional[dict] = None,
-                dropped: Optional[dict] = None) -> list[dict]:
+                dropped: Optional[dict] = None, branch: str = "") -> list[dict]:
     """The checklist: for each expected feed, whether this period has it. counts = {source: (entries, total)} (summed over the feed's
     sources, FEED_SOURCES); marks = {feed: status}; files = {feed: number of files attached the old way (แนบไฟล์)}; dropped = {feed:
     [{id, file_name, status, booked}]} from the drop box (inbox.feed_files). A row turns done by itself from booked data -- entries of
-    its sources, or a dropped file that booked it -- and says which file(s) it came from. Files but nothing booked = "received"."""
+    its sources, or a dropped file that booked it -- and says which file(s) it came from. Files but nothing booked = "received".
+    A row of one branch (route_sales: Saraburi) is left out when the page shows the other branch; a "booked_only" program row is
+    "auto" once it has entries and "pending" (the app books it itself, not yet) until then."""
     files, dropped = files or {}, dropped or {}
     out = []
     for f in FEEDS:
         if half and f["half"] and f["half"] != half:
+            continue
+        if branch and f.get("branch") and f["branch"] != branch:
             continue
         n, total = 0, 0.0
         for src in feed_sources(f["key"]):
@@ -269,12 +277,14 @@ def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: 
         mark = marks.get(f["key"])
         drops = dropped.get(f["key"], [])
         booked = [d for d in drops if d.get("booked")]
-        state = ("auto" if f["from"] == "program" else "done" if n or booked or mark == "done" else "none" if mark == "none"
+        state = (("auto" if n or not f.get("booked_only") else "pending") if f["from"] == "program"
+                 else "done" if n or booked or mark == "done" else "none" if mark == "none"
                  else "received" if files.get(f["key"]) or drops else "missing")
         cf_n, cf_total = counts.get(CASH_FUEL_PREFIX + f["key"], (0, 0.0))     # owner, 27 Nov 2026: the row said booked when only her fuel was
         out.append({**f, "entries": n, "total": round(total, 2), "state": state, "mark": mark, "files": files.get(f["key"], 0), "dropped": drops,
                     "cash_fuel": {"entries": cf_n, "total": round(cf_total, 2)} if cf_n else None,
-                    "note": f"บิล {missing_amount} ใบไม่มียอดเงิน — ไม่ได้นับ" if f["key"] == "truck_bill" and missing_amount else None})
+                    "note": f"บิล {missing_amount} ใบไม่มียอดเงิน — ไม่ได้นับ" if f["key"] == "truck_bill" and missing_amount
+                    else "ลงให้อัตโนมัติเมื่อยอดขายรายวันลงครบถึงวันที่ 25" if state == "pending" else None})
     return out
 
 
@@ -481,7 +491,7 @@ def report(month: str, half: Optional[int] = None, branch: str = "") -> dict:
     except supabase.SupabaseError:          # schema_v42 not applied yet: the page works without the documents
         pass
     return {"month": month, "half": half, "branch": branch, "start": start.isoformat(), "end": end.isoformat(), "docs": docs, "fuel": fuel, "files": files, "electricity": elec,
-            "pnl": pnl_tree(rows, accounts), "feeds": feed_status(half, counts, marks, _missing_amount(start, end), file_counts, dropped),
+            "pnl": pnl_tree(rows, accounts), "feeds": feed_status(half, counts, marks, _missing_amount(start, end), file_counts, dropped, branch),
             "accounts": [{"code": a["code"], "en": a["name_en"], "th": a["name_th"], "kind": a["kind"], "section": a["section"]} for a in accounts.values() if a["active"]],
             "branches": list(BRANCHES)}
 

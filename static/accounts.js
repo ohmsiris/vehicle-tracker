@@ -110,6 +110,7 @@ function renderAccounts() {
           el("div", { class: "small muted", text: f.state === "auto" ? `อยู่ในโปรแกรมแล้ว · ${f.entries} รายการ · ${baht(f.total)} ฿${f.note ? ` · ${f.note}` : ""}`
             : f.state === "done" ? `ลงบัญชีแล้ว${f.entries ? ` · ${f.entries} รายการ · ${baht(f.total)} ฿` : ""}${waiting ? ` · อีก ${waiting} ไฟล์ยังไม่ได้ลงบัญชี` : ""}`
             : f.state === "none" ? "ไม่มีในงวดนี้"
+            : f.state === "pending" ? (f.note || "ยังไม่ได้ลง")
             : f.state === "received" ? (drops.length ? "ได้รับไฟล์แล้ว · ยังไม่ได้ลงบัญชี (กด ลงบัญชี ที่กล่องรับไฟล์ด้านบน)" : "ได้รับไฟล์แล้ว · ยังไม่ได้ลงตัวเลข") : "ยังไม่ได้ใส่ — โยนไฟล์ลงกล่องด้านบน" }),
           f.cash_fuel ? el("div", { class: "small muted", text: `น้ำมันเงินสดที่พนักงานบัญชีติ๊กแล้ว ${f.cash_fuel.entries} รายการ · ${baht(f.cash_fuel.total)} ฿ — ลงให้อัตโนมัติ ไม่ใช่เอกสารเบิก` }) : null,
           drops.length ? el("div", { class: "acx-files" }, ...drops.map((x) => el("button", { class: `linkbtn small acx-src${x.booked ? "" : " waiting"}`, type: "button",
@@ -118,7 +119,10 @@ function renderAccounts() {
         f.from !== "program" ? el("div", { class: "acx-feed-actions" },
           el("button", { class: "btn small", type: "button", text: "+ ใส่", onclick: () => acxAddDialog({ feed: f.key, account: f.account }) }),
           el("button", { class: "btn small", type: "button", text: f.state === "none" ? "ยกเลิก" : "ไม่มีงวดนี้",
-            onclick: () => acxMark(f.key, periodKey, f.state === "none" ? "" : "none") })) : null);
+            onclick: () => acxMark(f.key, periodKey, f.state === "none" ? "" : "none") }))
+          : f.key === "route_sales" && !isStaff() ? el("div", { class: "acx-feed-actions" },
+            el("button", { class: "btn small", type: "button", text: "ลงยอดใหม่", title: "คำนวณยอดขายสายรถของเดือนนี้ใหม่จากยอดขายรายวัน (หลังแก้ยอดย้อนหลัง)",
+              onclick: () => acxRouteSales(d.month) })) : null);
     }));
   const prev = !half && acx.year ? acx.year.months.find((x) => x.month === acxPrevMonth(d.month)) : null;
   const summary = el("div", { class: "acx-kpis" },
@@ -227,6 +231,21 @@ function acxEntry(e) {
   return el("div", { class: "acx-entry small" },
     el("span", { text: beDate(e.date) }), el("span", { class: "acx-label", text: [e.description, e.doc_no ? `เลขที่ ${e.doc_no}` : null, e.doc_type === "tax_invoice" ? "ใบกำกับภาษี" : null].filter(Boolean).join(" · ") || "–" }),
     el("span", { class: "muted", text: e.branch || "" }), link, del, el("strong", { text: acxMoney(e.amount) }));
+}
+
+// ยอดขายสายรถ (โปรแกรม): the app books the month that has just ended by itself; after a late correction on ยอดขายรายวัน the owner
+// re-books the month here (app/acc_route_sales.py). A month booked from HQ's data asks once more before it is replaced.
+async function acxRouteSales(month) {
+  if (!confirm(`ลงยอดขายสายรถ ${acxMonthLabel(month)} ใหม่จากยอดขายรายวัน? (แทนยอดเดิมของเดือนนี้ทั้งหมด ไม่ลงซ้ำ)`)) return;
+  const send = (force) => api("/api/accounts/route-sales", jsonOpts("POST", { month, branch: "สระบุรี", force }));
+  let r;
+  try { r = await send(false); }
+  catch (err) {
+    if (err.status !== 409 || !confirm(err.message)) { if (err.status !== 409) alert(err.message); return; }
+    try { r = await send(true); } catch (err2) { alert(err2.message); return; }
+  }
+  alert(`ลงแล้ว ${r.entries} สาย · ${baht(r.total)} ฿`);
+  await loadAccounts();
 }
 
 async function acxMark(feed, period, status) {

@@ -1242,6 +1242,23 @@ def api_accounts_doc_checked(doc_id: str, x_app_token: str = Header(default=""),
     return {"ok": True}
 
 
+@app.post("/api/accounts/route-sales")
+def api_accounts_route_sales(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ยอดขายสายรถ (โปรแกรม): re-book a month of Saraburi's route-truck sales from ยอดขายรายวัน after late corrections -- the owner only
+    (app/acc_route_sales.py; the background job books the month that has just ended by itself). dry_run = only show what it would book;
+    a month booked from HQ's data answers 409 until it is sent again with force."""
+    from app import acc_route_sales
+    _check_owner(x_app_token, token)
+
+    def book():
+        try:
+            return acc_route_sales.book_month(str(body.get("branch") or acc_route_sales.BRANCH), str(body.get("month") or ""),
+                                              dry_run=body.get("dry_run") is True, force=body.get("force") is True)
+        except acc_route_sales.HqMonth as exc:          # before _acc_call turns every InvalidEntry into a 422
+            raise HTTPException(409, str(exc))
+    return _acc_call(book)
+
+
 @app.post("/api/accounts/feed-mark")
 def api_accounts_feed_mark(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)

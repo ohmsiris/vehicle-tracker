@@ -1857,6 +1857,7 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .acx-feed-icon { font-weight: 700; text-align: center; }
 .acx-feed.auto .acx-feed-icon, .acx-feed.done .acx-feed-icon { color: var(--ok); }
 .acx-feed.missing .acx-feed-icon { color: var(--warn); }
+.acx-feed.pending .acx-feed-icon { color: var(--muted, #6b7280); }
 .acx-feed.none { opacity: .6; }
 .acx-feed-actions { display: flex; gap: 6px; }
 .acx-line { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 6px; align-items: center; width: 100%; text-align: left; background: none; border: 0;

@@ -24,7 +24,7 @@ Roles (one row per customer per month):
   * transfer -- ice to the company's other branch (Kaeng Khoi's "สระบุรี" / "ทวาย", Saraburi's "...แก่งคอย"): Dr 1600 / Cr 4150 here,
                 Dr 5060 / Cr 1600 at the other branch -- not revenue of the company;
   * info     -- in the file but booked elsewhere: Saraburi's route-truck "customers" ("58.เมืองสระบุรี-...", booked from the drivers'
-                sheets) and Kaeng Khoi's CP / CPF deliveries (booked from the tax-invoice book, owner 9 Nov 2026: the program carries
+                sheets up to 2026-10, from ยอดขายรายวัน after that: app/acc_route_sales.py) and Kaeng Khoi's CP / CPF deliveries (booked from the tax-invoice book, owner 9 Nov 2026: the program carries
                 price 0 for several CP plants);
   * revenue rows flagged "จากใบกำกับภาษี" -- Kaeng Khoi's CP / CPF revenue for the month (app/acc_cp_invoice.build from the
                 #tax-invoices page, spread over the program's delivery days; "ประมาณ" when the month has no invoices yet). Those rows are
@@ -201,7 +201,7 @@ def _batch(branch: str, month: str, ms: list[dict], cp_entries: list[dict], file
         if not amt:
             continue                                   # tanks lent (ยืมถัง...): 0 baht, kept in sales_lines only
         if acc_sales.is_route(branch, cust):
-            role, acct, flag = "info", None, "ยอดรถสาย — นับจากใบขายคนขับแล้ว ไม่นับซ้ำ"
+            role, acct, flag = "info", None, "ยอดรถสาย — นับในยอดขายสายรถแล้ว (ใบสรุปคนขับ / ยอดขายรายวัน) ไม่นับซ้ำ"
         elif kk and acc_sales._cp_channel(cust):
             role, acct, flag = "info", None, "CP/CPF — ลงตามใบกำกับภาษีแทน (แถวด้านล่าง)"
         elif acc_sales.is_internal(branch, cust):

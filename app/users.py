@@ -31,7 +31,8 @@ GROUPS = ["หน้าแรก", "บัญชี", "รถสาย", "ผู
 _BILL = ['/api/events', '/api/categorize', '/api/summarize']
 _TRUCK = ['/api/vehicles', '/api/drivers', '/api/tyres', '/api/plan/']
 _ACC_PNL = ['/api/accounts/report', '/api/accounts/year', '/api/accounts/unit-cost', '/api/accounts/entries', '/api/accounts/docs',
-            '/api/accounts/files', '/api/accounts/feed-mark', '/api/accounts/checks']
+            '/api/accounts/files', '/api/accounts/feed-mark', '/api/accounts/checks',
+            '/api/accounts/route-sales']     # re-booking route sales: the endpoint itself lets only the owner through (3 Dec 2026)
 MENUS = {
     "sales_sheets": {"label": "ใบขายรถสาย (มือถือ)", "group": "รถสาย", "pos": 2, "nav": ["navSalesSheets"], "hash": "#sales-sheets", "api": ["/api/sales-routes"]},
     "routes": {"label": "รถสาย · กำไรต่อคัน", "group": "รถสาย", "pos": 1, "nav": ["navRoutes"], "hash": "#routes", "api": ["/api/routes"]},

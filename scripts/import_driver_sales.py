@@ -6,6 +6,8 @@ The sheet's "Driver Sales 2026" gives every month it has; a month it does not ha
 (สรุปเงินเดือน พขร.). Fuel per truck: card fuel already in the books (PT + Bangchak, VAT included) + cash fuel from Fuel2 where the
 sheet has it. Gross sales per app/driver_sales.gross. Books: Dr 1200 / Cr 4100 per driver per month, dated the 25th, the truck on the
 lines; re-running replaces the months it reads.
+From 2026-11 the app books route sales itself from ยอดขายรายวัน (app/acc_route_sales.py, same source_id keys): a month the app has
+booked is left alone unless --force is given.
 """
 import os
 import re
@@ -38,7 +40,7 @@ def main() -> None:
     path, year = sys.argv[1], int(sys.argv[2])
     wb = load_workbook(path, data_only=True)
     rows = ds.parse(list(wb["Driver Sales 2026"].iter_rows(values_only=True)), year)
-    rest = [a for a in sys.argv[3:] if a != "--write"]
+    rest = [a for a in sys.argv[3:] if a not in ("--write", "--force")]
     latest_truck = {}
     for r in sorted(rows, key=lambda x: x["month"]):
         if r["truck"]:
@@ -118,11 +120,21 @@ def main() -> None:
     if "--write" in sys.argv:
         from app.accounting import _insert_entries, _require
         _require()
+        from app.acc_route_sales import MARK
         months = sorted(tot)
+        if "--force" not in sys.argv:
+            app_months = {m for m in months if any(MARK in str(e.get("description") or "") for e in supabase.select_all(
+                "acc_entries", {"select": "description", "source": "eq.driver_sales", "source_id": f"like.dsales:{m}:*", "order": "id.asc"}))}
+            if app_months:
+                print("left alone (booked from ยอดขายรายวัน; --force to replace):", sorted(app_months))
+                months = [m for m in months if m not in app_months]
+                out_rows = [r for r in out_rows if r["month"] in months]
+                entries = [e for e in entries if e["source_id"].split(":")[1] in months]
         for m in months:
             supabase.delete("driver_sales_monthly", {"month": f"eq.{m}"})
             supabase.delete("acc_entries", {"source": "eq.driver_sales", "source_id": f"like.dsales:{m}:*"})
-        supabase.insert("driver_sales_monthly", out_rows)
+        if out_rows:
+            supabase.insert("driver_sales_monthly", out_rows)
         _insert_entries(entries)
         print("written", len(out_rows), "rows,", len(entries), "entries")
 

@@ -35,7 +35,8 @@ ROUTE = re.compile(r"^\s*\d+\s*\.")
 
 def is_route(branch: str, customer: str) -> bool:
     """Saraburi May-Jul 2026: the route trucks' sales were also keyed into the program as "customers" named after the route
-    ("58.เมืองสระบุรี-เฉลิมพระเกียรติ"). Those sales are already in the books from the drivers' payroll (driver_sales) -- not booked twice."""
+    ("58.เมืองสระบุรี-เฉลิมพระเกียรติ"). Those sales are already in the books from the drivers' payroll (driver_sales; from 2026-11 from ยอดขายรายวัน, app/acc_route_sales.py)
+    -- not booked twice."""
     return branch == "สระบุรี" and bool(ROUTE.match(customer or ""))
 
 
