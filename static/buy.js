@@ -285,6 +285,7 @@ function buMakeReview(draft, purpose = "stock") {
     source: draft ? "bill" : "manual",
     purpose, machine_id: purpose === "repair" ? (bu.presetMachine || "") : "", machine_model: models.length === 1 ? models[0] : "",
     vendor_id: d.vendor_id || "", vendor_name: d.vendor_name || "", new_vendor: d.vendor_id ? "" : (d.vendor_name || ""),
+    vendor_usual: d.vendor_usual || "",                                                     // what this supplier's bills always were
     bill_date: d.date || todayISO(), bill_no: d.bill_no || "", branch: "สระบุรี", vat_mode: d.vat_mode || "none",
     subtotal: d.subtotal ?? "", vat_amount: d.vat_amount ?? "", discount: d.discount ?? "", total: d.total ?? "", notes: "", receive_stock: true,
     low: d.low_confidence_fields || [],
@@ -1161,6 +1162,11 @@ function buPurposeBlock(d) {
   sel.value = d.purpose;
   sel.addEventListener("change", () => { d.purpose = sel.value; buRenderReview(); });
   const parts = [el("div", { class: "mfield" }, el("label", { for: "bnPurpose", text: "บิลนี้คือ" }), sel)];
+  if (d.purpose === "stock" && d.vendor_usual && d.vendor_usual !== "stock" && purposes[d.vendor_usual]) {
+    // the supplier's earlier bills were all repairs (หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า: motor work, owner 2 Dec 2026): suggest, never switch by itself
+    parts.push(el("div", { class: "mfield" }, el("p", { class: "warn-text small", text: "บิลของร้านนี้ที่ผ่านมาเป็น “" + purposes[d.vendor_usual] + "” ทุกใบ" }),
+      el("button", { class: "btn small", type: "button", text: "เปลี่ยนเป็น " + purposes[d.vendor_usual], onclick: () => { d.purpose = d.vendor_usual; buRenderReview(); } })));
+  }
   if (d.purpose === "repair") {
     parts.push(mselect(d, "machine_id", "เครื่องที่ซ่อม", (bu.opts.machines || []).filter((m) => m.active !== false || m.id === d.machine_id).map((m) => [m.id, m.name]), { blank: "— เลือกเครื่อง —" }));
   } else if (d.purpose === "reference") {

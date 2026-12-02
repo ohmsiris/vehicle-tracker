@@ -172,3 +172,31 @@ def test_a_reference_parts_list_belongs_to_every_machine_of_that_model():
     assert pu.model_matches(m, "MYCOM 8WB-HE") and pu.model_matches(m, "mycom 8wbhe") and not pu.model_matches(m, "SMC108L")
     assert not pu.model_matches({"id": "m2", "model": None}, "MYCOM 8WB-HE")
     assert pu.machine_models([m, {"model": "8WB-HE", "make": "MYCOM"}, {"model": "SMC108L", "make": None}, {"model": None}]) == ["MYCOM 8WB-HE", "SMC108L"]
+
+
+def test_a_supplier_whose_bills_were_all_repairs_is_suggested_as_repair():
+    """Owner, 2 Dec 2026: หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า's bills are motor repairs (services), never shelf parts."""
+    assert pu.usual_purpose(["repair", "repair"]) == "repair"
+    assert pu.usual_purpose(["reference"]) == "reference"
+    assert pu.usual_purpose(["repair", "stock"]) is None and pu.usual_purpose([]) is None and pu.usual_purpose([None, "stock"]) is None
+    js = open("static/buy.js", encoding="utf-8").read()
+    assert "vendor_usual" in js and "ทุกใบ" in js
+
+
+def test_only_a_stock_purchase_waits_to_be_matched_on_the_price_page(monkeypatch):
+    def line(lid, desc, purpose):
+        b = {"bill_date": "2026-11-03", "vendor_id": None, "vendor_name": "ร้าน", "bill_no": lid}
+        if purpose:
+            b["purpose"] = purpose
+        return {"id": lid, "bill_id": "b" + lid, "description": desc, "item_id": None, "quantity": 1, "unit": "ตลับ", "unit_cost": 100,
+                "unit_cost_ex_vat": 100, "created_at": "2026-11-12", "purchase_bills": b}
+    lines = [line("l1", "เปลี่ยนแบริ่ง 6207-2Z-C3-SKF", "repair"), line("l2", "ลูกปืน 6205", "stock"), line("l3", "ลูกปืน 6206", None),
+             line("l4", "คู่มือ", "reference")]
+    monkeypatch.setattr(pu.supabase, "configured", lambda: True)
+    monkeypatch.setattr(pu, "has_v16", lambda: True)
+    monkeypatch.setattr(pu, "has_v30", lambda: True)
+    monkeypatch.setattr(pu, "has_v31", lambda: False)
+    monkeypatch.setattr(pu, "_vendor_names", lambda: {})
+    monkeypatch.setattr(pu.supabase, "select_all", lambda t, p=None: [dict(x, purchase_bills=dict(x["purchase_bills"])) for x in lines] if t == "purchase_lines" else [])
+    out = pu.prices()
+    assert [r["id"] for r in out["unlinked"]] == ["l2", "l3"]      # repair / reference lines are not asked about; an old bill with no purpose is stock

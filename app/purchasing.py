@@ -392,14 +392,34 @@ def options() -> dict:
             "purposes": PURPOSES, "machine_models": machine_models(machines), "purpose_ready": has_v30()}
 
 
+def usual_purpose(purposes: list) -> Optional[str]:
+    """What a supplier's bills always are, from the purposes of his earlier bills: "repair" / "reference" when every one of them was
+    that (at least one bill), else None. Pure. (Owner, 2 Dec 2026: หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า's bills are motor repairs, never
+    parts for the shelf -- three were filed as stock purchases and their lines sat on the price page waiting to be matched.)"""
+    kinds = {p or "stock" for p in purposes}
+    return next(iter(kinds)) if len(kinds) == 1 and kinds != {"stock"} else None
+
+
+def _vendor_usual(vendor_id: Optional[str]) -> Optional[str]:
+    if not vendor_id or not has_v30():
+        return None
+    try:
+        rows = supabase.select("purchase_bills", {"select": "purpose", "vendor_id": f"eq.{vendor_id}", "limit": "50"})
+    except supabase.SupabaseError:
+        return None
+    return usual_purpose([r.get("purpose") for r in rows])
+
+
 def draft_from_extraction(ex: dict, items: list[dict]) -> dict:
-    """The reader's output -> what the review page shows: the supplier and every line already matched where we can."""
+    """The reader's output -> what the review page shows: the supplier and every line already matched where we can, and what this
+    supplier's bills usually are (vendor_usual: the page suggests that kind of bill when the owner picked another)."""
     supplier = shops.find_supplier(ex.get("vendor_name"))
     lines = []
     for ln in ex.get("line_items") or []:
         m = match_item(ln.get("description"), items)
         lines.append({**ln, "item_id": m["id"] if m else None, "item_match": m})
-    return {**ex, "vendor_id": supplier["id"] if supplier else None, "vendor_match": supplier["name"] if supplier else None, "line_items": lines}
+    return {**ex, "vendor_id": supplier["id"] if supplier else None, "vendor_match": supplier["name"] if supplier else None, "line_items": lines,
+            "vendor_usual": _vendor_usual(supplier["id"] if supplier else None)}
 
 
 def _create_supplier(name: str) -> str:
@@ -630,7 +650,8 @@ def item_prices(item_id: str) -> dict:
     flat = []
     for ln in rows:
         b = ln.pop("purchase_bills", None) or {}
-        flat.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name")})
+        flat.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name"),
+                     "purpose": b.get("purpose") or "stock"})
     flat.sort(key=lambda r: (str(r["bill_date"]), r.get("created_at") or ""), reverse=True)
     return {**price_stats(flat), "history": flat[:50]}
 
@@ -707,12 +728,14 @@ def prices(q: str = "") -> dict:
     if not (supabase.configured() and has_v16()):
         return {"ready": False, "items": [], "unlinked": []}
     lines = supabase.select_all("purchase_lines", {"select": "id,bill_id,description,item_id,quantity,unit,unit_cost,unit_cost_ex_vat,created_at," + ("brand," if has_v31() else "")
-                                                             + "purchase_bills(bill_date,vendor_id,vendor_name,bill_no)", "order": "created_at.desc"})
+                                                             + "purchase_bills(bill_date,vendor_id,vendor_name,bill_no" + (",purpose" if has_v30() else "") + ")",
+                                                   "order": "created_at.desc"})
     names = _vendor_names()
     flat = []
     for ln in lines:
         b = ln.pop("purchase_bills", None) or {}
-        flat.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name")})
+        flat.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name"),
+                     "purpose": b.get("purpose") or "stock"})
     items = supabase.select_all("stock_items", {"select": "id,name,unit,category,spec" + (",remark" if has_v31() else ""), "order": "name.asc"})
     needle = _text(q, 80).lower()
     out = []
@@ -721,5 +744,7 @@ def prices(q: str = "") -> dict:
         if needle and needle not in " ".join([it["name"], it.get("category") or "", it.get("spec") or ""] + [r["description"] for r in rows] + [r["vendor"] or "" for r in rows]).lower():
             continue
         out.append({**it, **price_stats(rows), "history": rows[:30]})
-    unlinked = [r for r in flat if not r["item_id"] and (not needle or needle in f"{r['description']} {r['vendor'] or ''}".lower())]
+    # only a stock purchase's lines wait to be matched to a shelf item: a machine repair's (a motor rewound, a bearing changed by the
+    # shop -- services) and a reference parts list's never go on the shelf (owner, 2 Dec 2026)
+    unlinked = [r for r in flat if not r["item_id"] and r["purpose"] == "stock" and (not needle or needle in f"{r['description']} {r['vendor'] or ''}".lower())]
     return {"ready": True, "items": out, "unlinked": unlinked[:200]}
