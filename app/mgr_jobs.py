@@ -209,12 +209,23 @@ def book_route_sales() -> None:
         logger.exception("route sales booking failed")
 
 
+def book_app_payroll() -> None:
+    """The salaries of every exported pay form from 2026-11 on, from the pay page, into the books (owner, 3 Dec 2026). Checks at most
+    once an hour itself (acc_app_payroll.auto_book). Never raises."""
+    try:
+        from app import acc_app_payroll
+        acc_app_payroll.auto_book()
+    except Exception:
+        logger.exception("payroll booking failed")
+
+
 def tick() -> int:
     """Makes the recurring tickets that have come due, closes the loans' pay month once it has ended, and books the route sales of
     the month that has ended. Never raises."""
     close_loans()
     retry_line_media()
     book_route_sales()
+    book_app_payroll()
     try:
         from app import cartrack
         cartrack.nightly()          # Cartrack GPS km, once a night (never raises)

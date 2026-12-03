@@ -357,10 +357,36 @@ def _booked(grp: str) -> Optional[list[dict]]:
         if len(parts) != 3:
             continue
         lines = r.get("acc_lines") or []
-        wages = sum(float(ln.get("debit") or 0) for ln in lines if ln.get("account") in ("5400", "6200"))
+        wages = sum(float(ln.get("debit") or 0) for ln in lines if ln.get("account") in ("5400", "6200", "7100"))
         net = sum(float(ln.get("credit") or 0) for ln in lines if ln.get("account") == "1100")
         out.append({"month": parts[1], "wages": round(wages, 2), "net": round(net, 2)})
     return out
+
+
+def _app_booked(month: Optional[str], grp: Optional[str]) -> bool:
+    """From 2026-11 the pay is worked out and exported on the pay page and booked from there (app/acc_app_payroll.py): such a
+    month and group is never booked from HQ's file -- it would replace the app's entry and its employee_pay_months would make the pay
+    page treat the month as HQ's."""
+    from app import supabase
+    if not month or not grp or not supabase.configured():
+        return False
+    from app import acc_app_payroll
+    return acc_app_payroll.app_booked(month, grp)
+
+
+def _app_note(month: str, grp: str, s: dict) -> str:
+    from app import acc_app_payroll
+    back = sum(s.get("reimburse") or [])
+    wages, net = s["gross"] - back, s["net"] - back
+    head = f"เงินเดือน {GROUP_TH[grp]} {month_label(month)} ลงบัญชีจากหน้าคำนวณเงินเดือนแล้ว — เก็บไฟล์ของ HQ ไว้เทียบ ไม่ลงบัญชีซ้ำ"
+    try:
+        b = acc_app_payroll.booked_figures(month, grp)
+    except Exception:
+        b = None
+    if not b:
+        return head + f" · ในไฟล์: ค่าจ้าง {wages:,.0f} สุทธิ {net:,.0f}"
+    return (head + f" · ในไฟล์: ค่าจ้าง {wages:,.0f} สุทธิ {net:,.0f} · ในบัญชี: ค่าจ้าง {b['wages']:,.0f} สุทธิ {b['net']:,.0f}"
+            + (" · ตรงกัน" if abs(b["wages"] - wages) <= 1 and abs(b["net"] - net) <= 1 else f" · ต่าง ค่าจ้าง {wages - b['wages']:+,.0f} สุทธิ {net - b['net']:+,.0f}"))
 
 
 def _emp(emp: Optional[dict], code: str) -> Optional[dict]:
@@ -483,6 +509,11 @@ def read(f: Dropped) -> dict:
         p["people"] = {"count": len(people), "matched": len(matched) if emp is not None else None, "unmatched": miss}
         if miss:
             p["flags"].append(f"ไม่พบรหัสในรายชื่อพนักงาน {len(miss)} คน: {', '.join(miss[:12])}" + (" ..." if len(miss) > 12 else ""))
+
+    # ---- a month and group the pay page exported: the app's figures are in the books, HQ's file is only kept and compared
+    if _app_booked(use_month, use_grp):
+        p.update(store_only=True, batches=[], note=_app_note(use_month, use_grp, s))
+        return p
 
     # ---- the batch
     batch = build_batch(use_month, use_grp, use_branch, s, ppl, emp, f.name)

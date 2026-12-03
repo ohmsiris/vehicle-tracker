@@ -1375,6 +1375,8 @@ def export(month, form, fingerprint, by: str, today: date, now: Optional[datetim
             issued = {"hq": True, "notes": len(st.get("notes") or [])}
             return workbook(answer, f, accounts(), issued), filename(answer, f, issued), st
         entry = payroll_close.record(month, f, answer, by, now)      # the same figures as recorded already: that record, unchanged
+    from app import acc_app_payroll
+    acc_app_payroll.after_export(month, f)                    # the exported figures into the books (never raises: the download goes ahead)
     issued = {"at": entry["at"], "by": entry["by"]}
     done = {**st, "exported": {"at": entry["at"], "at_th": pw.dmy_hm(entry["at"]), "by": entry["by"], "fingerprint": entry["fingerprint"]},
             "changed": False, "say": f"ส่งออกแล้ว {pw.dmy_hm(entry['at'])}" + (f" โดย {entry['by']}" if entry["by"] else "")}
