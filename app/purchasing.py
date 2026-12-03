@@ -624,14 +624,19 @@ def update_bill(bill_id: str, payload: dict) -> dict:
             supabase.delete("purchase_lines", {"id": f"in.({','.join(old)})"})
     except Exception:
         if not old_gone:                                  # nothing of the old version touched yet: back to it exactly
-            ledger.undo(done)
-            fresh = [l["id"] for l in supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "id.asc"}) if l["id"] not in set(old)]
-            if fresh:                                     # whatever the new version managed to write (lines, their moves)
-                supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(fresh)})"})
-                supabase.delete("purchase_lines", {"id": f"in.({','.join(fresh)})"})
+            def _fresh_out():                             # whatever the new version managed to write (lines, their moves)
+                fresh = [l["id"] for l in supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "id.asc"}) if l["id"] not in set(old)]
+                if fresh:
+                    supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(fresh)})"})
+                    supabase.delete("purchase_lines", {"id": f"in.({','.join(fresh)})"})
+            steps = [lambda: supabase.update("purchase_bills", {"id": f"eq.{bill_id}"}, prev), lambda: ledger.undo(done), _fresh_out]
             if has_v30():
-                supabase.delete("machine_events", {"purchase_bill_id": f"eq.{bill_id}", **({"id": f"not.in.({','.join(old_events)})"} if old_events else {})})
-            supabase.update("purchase_bills", {"id": f"eq.{bill_id}"}, prev)
+                steps.append(lambda: supabase.delete("machine_events", {"purchase_bill_id": f"eq.{bill_id}", **({"id": f"not.in.({','.join(old_events)})"} if old_events else {})}))
+            for step in steps:                            # each step on its own: one failing (the database down) does not skip the rest
+                try:
+                    step()
+                except Exception:
+                    pass
         else:                                             # the old receipt is already off the shelf and the counts match the new one: finish taking the old lines out
             supabase.delete("purchase_lines", {"id": f"in.({','.join(old)})"})
         raise
