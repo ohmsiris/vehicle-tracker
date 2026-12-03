@@ -161,6 +161,18 @@ function renderWaiting() {
 }
 
 async function buLinkLine(ln, val, sel) {
+  if (val === BU_NEW_ITEM && isStaff() && !staffMayOpen("stock")) {          // บิลซื้อของ without สต็อก: a new item by name, through the bill line
+    sel.value = "";
+    const name = (prompt("ชื่อรายการใหม่ (ตั้งหมวด/รุ่นได้ทีหลังที่หน้าสต็อก)", ln.description) || "").trim();
+    if (!name) return;
+    sel.disabled = true;
+    try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", { new_item: { name } })); await buLoadOptions(); }
+    catch (err) { sel.disabled = false; showErr("buError", err.message); return; }
+    fill($("buWaitNote"), `สร้างรายการใหม่และจับคู่แล้ว: “${ln.description}”`);
+    bu.stock = null;
+    renderWaiting();
+    return;
+  }
   if (val === BU_NEW_ITEM) { sel.value = ""; openStockAdd({ fromLine: ln }); return; }
   if (!val) return;
   sel.disabled = true;
@@ -846,6 +858,7 @@ async function openStockItem(item) {
     category: item.category || "", unit: item.unit || "", location: item.location || "", min_qty: item.min_qty ?? "", aliases: (item.aliases || []).join(", "),
     track_out: item.track_out !== false, price_only: !!item.price_only };
   const stockedNow = item.stocked !== false;
+  const adj = stockedNow ? skAdjustBox(item) : null;
   const catBox = skChoice(d, "category", "หมวด", skCategories(), "หมวดใหม่…"), unitBox = skChoice(d, "unit", "หน่วย", skUnits(), "หน่วยใหม่…");
   const check = (key, label, note) => el("label", { class: "mgcheck" }, (() => { const c = el("input", { type: "checkbox" }); c.checked = !!d[key]; c.addEventListener("change", () => { d[key] = c.checked; }); return c; })(),
     ` ${label} `, el("span", { class: "muted small", text: note }));
@@ -856,7 +869,7 @@ async function openStockItem(item) {
     stockedNow ? mfield(d, "min_qty", "ขั้นต่ำ (เว้นว่าง = สั่งเมื่อหมด · 0 = ไม่ต้องสั่ง)", { type: "number" }) : null);
   buOpenDialog(item.name, [
     head,
-    stockedNow ? skAdjustBox(item) : null,
+    adj,
     el("section", { class: "skitem-sec", id: "skPrices" }, el("p", { class: "muted small", text: "กำลังโหลดราคา…" })),
     el("section", { class: "skitem-sec", id: "skMoves" }),
     el("details", { class: "skitem-sec" }, el("summary", { text: "รายละเอียด (ชื่อ หมวด หน่วย คำในบิล)" }),
@@ -879,6 +892,8 @@ async function openStockItem(item) {
     body.aliases = String(d.aliases || "").split(",").map((w) => w.trim()).filter(Boolean);
     bu.stock = await api(`/api/stock/items/${item.id}`, jsonOpts("PATCH", body));
     bu.opts = null;                                    // the bill page's item list is stale now
+    const mv = adj && adj._pending();                  // a ปรับยอด typed but its own button not pressed: saved with the rest, not lost
+    if (mv) bu.stock = await api("/api/stock/moves", jsonOpts("POST", mv));
     renderStock();
   });
   for (const k of ["kind", "brand", "model", "spec"]) $(`mf_${k}`).addEventListener("input", () => skSyncName(d));
@@ -910,16 +925,18 @@ function skAdjustBox(item) {
   const box = el("details", { class: "skitem-sec skadjust" }, el("summary", { text: "ปรับยอด (นับได้จริง / รับเข้า / เบิกออก)" }), seg,
     el("div", { class: "mfields" }, qtyBox, mfield(d, "move_date", "วันที่", { type: "date", caption: true }), mfield(d, "notes", "หมายเหตุ", { wide: true, maxlength: 300 })),
     err, el("div", { class: "pl-set-actions" }, save));
+  box._pending = () => (String(d.qty ?? "").trim() !== "" ? { item_id: item.id, ...d } : null);
   paint();
   return box;
 }
 
 // what this item cost: the last and cheapest, shop by shop, brand by brand, and every purchase (what the เทียบราคา page showed)
 async function skLoadPrices(item) {
+  const box = $("skPrices");                                        // this panel's box: a late reply must not land in the next item's panel
+  if (!box) return;
   let r;
-  try { r = await api(`/api/stock/items/${item.id}/prices`); } catch (err) { const box = $("skPrices"); if (box) fill(box, el("p", { class: "error small", text: `โหลดราคาไม่สำเร็จ: ${err.message}` })); return; }
-  const box = $("skPrices");
-  if (!box) return;                                                 // the panel was closed meanwhile
+  try { r = await api(`/api/stock/items/${item.id}/prices`); } catch (err) { if (box.isConnected) fill(box, el("p", { class: "error small", text: `โหลดราคาไม่สำเร็จ: ${err.message}` })); return; }
+  if (!box.isConnected) return;                                     // the panel was closed (or another item opened) meanwhile
   const unit = item.unit ? `/${item.unit}` : "";
   const money = (v) => (v === null || v === undefined ? "–" : `${buMoney(v)} ฿${unit}`);
   if (!r.count) { fill(box, el("h4", { class: "section-title", text: "ราคา" }), el("p", { class: "muted small", text: "ยังไม่เคยซื้อ — ราคาจะขึ้นที่นี่เมื่อบันทึกบิลที่มีของชิ้นนี้" })); return; }
@@ -941,14 +958,15 @@ async function skLoadPrices(item) {
 }
 
 async function skLoadMoves(item) {
-  let history;
-  try { history = await api(`/api/stock/items/${item.id}/moves`); } catch (_) { history = []; }
   const box = $("skMoves");
   if (!box) return;
+  let history;
+  try { history = await api(`/api/stock/items/${item.id}/moves`); } catch (_) { history = []; }
+  if (!box.isConnected) return;
   if (!history.length) { fill(box); return; }
   fill(box, el("details", {}, el("summary", { class: "small", text: `ความเคลื่อนไหว (${history.length})` }),
     ...history.map((m) => el("div", { class: "prhist small" }, el("span", { text: buDmy(m.move_date) }), el("span", { text: SK_MOVE_NAME[m.kind] || m.kind }),
-      el("strong", { text: `${m.qty > 0 ? "+" : ""}${buQty(m.qty)}` }), el("span", { class: "muted", text: [m.machine_name, m.notes].filter(Boolean).join(" · ") }),
+      el("strong", { text: m.kind === "count" && Number(m.qty) === 0 ? "ตรงกับระบบ" : `${m.qty > 0 ? "+" : ""}${buQty(m.qty)}` }), el("span", { class: "muted", text: [m.machine_name, m.notes].filter(Boolean).join(" · ") }),
       m.purchase_line_id ? el("span", { class: "muted", text: "จากบิล" }) : m.sheet_id ? el("span", { class: "muted", text: "จากใบเบิก" })
         : el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: async () => {
           if (!confirm("ลบรายการเคลื่อนไหวนี้ใช่ไหม?")) return;
@@ -971,6 +989,7 @@ function skSyncName(d) {                       // while typing the parts, the na
 async function openStockAdd({ fromLine = null } = {}) {
   if (!bu.stock) { try { await buFetchStock(); } catch (err) { showErr(fromLine ? "buError" : "skError", err.message); return; } }
   const d = { category: "" }, rows = [], list = el("div", { class: "skm" });
+  let createdId = null;
   const catBox = skChoice(d, "category", "หมวด", skCategories(), "หมวดใหม่…");
   const addRow = () => {
     const f = (ph, cls, type = "text") => el("input", { type, placeholder: ph, autocomplete: "off", class: cls, "aria-label": ph, ...(type === "number" ? { min: "0", step: "any", inputmode: "decimal" } : {}) });
@@ -995,13 +1014,16 @@ async function openStockAdd({ fromLine = null } = {}) {
     list,
     fromLine ? null : el("button", { class: "btn small", type: "button", text: "+ เพิ่มแถว", onclick: () => { addRow(); rows[rows.length - 1].kind.focus(); } }),
   ], async () => {
-    const body = rows.map((r) => ({ kind: r.kind.value, brand: r.brand.value, model: r.model.value, spec: r.spec.value, unit: r.unit.value, qty: r.qty.value }));
-    const r = await api("/api/stock/items/batch", jsonOpts("POST", { category: d.category, rows: body }));
-    bu.stock = r;
-    bu.opts = null;                                    // the bill page's item list is stale now
-    if (fromLine && r.created_ids && r.created_ids[0]) {
-      bu.wait = await api(`/api/purchases/lines/${fromLine.id}`, jsonOpts("PATCH", { item_id: r.created_ids[0] }));
-      await buLoadOptions();
+    if (!createdId) {                                  // a retry after the link failed does not make the item twice
+      const body = rows.map((r) => ({ kind: r.kind.value, brand: r.brand.value, model: r.model.value, spec: r.spec.value, unit: r.unit.value, qty: r.qty.value }));
+      const r = await api("/api/stock/items/batch", jsonOpts("POST", { category: d.category, rows: body }));
+      bu.stock = r;
+      bu.opts = null;                                  // the bill page's item list is stale now
+      createdId = (r.created_ids && r.created_ids[0]) || "made";
+    }
+    if (fromLine && createdId !== "made") {
+      bu.wait = await api(`/api/purchases/lines/${fromLine.id}`, jsonOpts("PATCH", { item_id: createdId }));
+      try { await buLoadOptions(); } catch (_) { bu.opts = null; }          // the list reloads when next needed
       fill($("buWaitNote"), `สร้างรายการใหม่และจับคู่แล้ว: “${fromLine.description}”`);
       renderWaiting();
     }
@@ -1052,7 +1074,7 @@ function initBuy() {
   for (const b of document.querySelectorAll("#bnPurposes [data-purpose]")) b.addEventListener("click", () => buSetPurpose(b.dataset.purpose));
   buSetPurpose("stock");
   $("bnManual").addEventListener("click", async () => {
-    if (!bu.opts) { try { await buLoadOptions(); } catch (err) { showErr("bnError", err.message); return; } }     // pressed before the page finished loading
+    if (!bu.opts) { try { await buLoadOptions(); } catch (err) { showErr($("purchasesView").contains($("bnUpload")) ? "buError" : "bnError", err.message); return; } }     // pressed before the page finished loading
     const job = { id: bu.nextId++, files: [], status: "ready", error: "", t0: null, extraction: null, server: null, review: buMakeReview(null, bu.purpose), manual: true, purpose: bu.purpose };
     bu.jobs.push(job);
     buBadge();
@@ -1187,7 +1209,9 @@ const skKeyTyped = () => !!(bu.key && Object.values(bu.key.vals).some((v) => Str
 async function openStockKey() {
   showView("stockKey");
   showErr("kyError", "");
-  try { await buFetchStock(); } catch (err) { showErr("kyError", `โหลดสต็อกไม่สำเร็จ: ${err.message}`); return; }
+  $("kySave").disabled = true;
+  try { await buFetchStock(); } catch (err) { fill($("kyList")); fill($("kyHead")); fill($("kySum")); showErr("kyError", `โหลดสต็อกไม่สำเร็จ: ${err.message} — กดรีเฟรชหน้า`); return; }
+  $("kySave").disabled = false;
   if (!bu.key) {
     const today = bu.stock.today || todayISO(), last = (bu.stock.sheets || [])[0];
     let from = last ? addDaysISO(last.week_to, 1) : addDaysISO(today, -6);
@@ -1221,6 +1245,7 @@ function renderStockKey() {
 }
 
 function skKeySum() {
+  if (!bu.key) return;
   const n = Object.values(bu.key.vals).filter((v) => String(v).trim() !== "").length;
   fill($("kySum"), n ? `ใส่แล้ว ${n} แถว` : "ยังไม่ได้ใส่");
 }
@@ -1228,6 +1253,7 @@ function skKeySum() {
 async function skKeySave(replace) {
   const btn = $("kySave");
   if (btn.disabled) return;
+  if (!bu.key || !bu.stock) { showErr("kyError", "โหลดสต็อกไม่สำเร็จ — กดรีเฟรชหน้า"); return; }
   showErr("kyError", "");
   const k = bu.key, items = skSheetItems();
   const rows = items.filter((i) => String(k.vals[i.id] ?? "").trim() !== "")

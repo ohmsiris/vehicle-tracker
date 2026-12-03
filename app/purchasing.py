@@ -23,7 +23,7 @@ import uuid
 from datetime import date, timedelta
 from typing import Optional
 
-from app import shops, supabase
+from app import ledger, shops, supabase
 from app.files import UnsupportedFile, prepare_file
 
 logger = logging.getLogger("vehicle_tracker.purchasing")
@@ -522,6 +522,7 @@ def save_bill(payload: dict, files: list[tuple[str, bytes]], *, allow_duplicates
         bill.update(purpose=clean["purpose"], machine_id=clean["machine_id"], machine_model=clean["machine_model"])
     if clean["new_vendor"]:
         bill["vendor_id"] = _create_supplier(clean["new_vendor"])
+    bill["receive_stock"] = clean["receive_stock"]                    # kept, so a line matched later goes on the shelf only if the bill was received
     if payload.get("extraction") and isinstance(payload["extraction"], dict):
         bill["extraction"] = payload["extraction"]
         bill["extraction_model"] = extraction_model
@@ -535,16 +536,22 @@ def save_bill(payload: dict, files: list[tuple[str, bytes]], *, allow_duplicates
             uploaded.append(path)
             supabase.insert("purchase_attachments", [{"bill_id": bill_id, "storage_path": path, "mime_type": p["mime"], "byte_size": len(p["data"]),
                                                       "sha256": p["sha256"] if not allow_duplicates else f"{p['sha256']}:{bill_id}", "sort_order": p["sort_order"]}])
-        _write_lines(bill_id, bill, clean, items, suppliers)
+        saved, moves = _write_lines(bill_id, bill, clean, items, suppliers)
+        mine = {s["id"] for s in saved}
+        ledger.settle([m for m in ledger.moves_of(m["item_id"] for m in moves) if m.get("purchase_line_id") not in mine], moves)   # a bill dated before a count
     except Exception:
+        lines = supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "id.asc"})
+        if lines:                                                       # a line's move would outlive it (on delete set null)
+            supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(l['id'] for l in lines)})"})
         supabase.delete("purchase_bills", {"id": f"eq.{bill_id}"})          # the lines and attachments go with it
         supabase.storage_delete(uploaded)
         raise
     return {"bill_id": bill_id}
 
 
-def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppliers: list[dict]) -> list[dict]:
-    """The lines of a bill (new items made, words learned), what they put on the shelf and, for a repair bill, the machine's repair entry. Used by a new bill and an edit."""
+def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppliers: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The lines of a bill (new items made, words learned), what they put on the shelf and, for a repair bill, the machine's repair entry. Used by a new bill and an edit.
+    Returns (the saved lines, the stock moves written)."""
     by_name = {i["name"].lower(): i["id"] for i in items}
     taken = {a.lower() for i in items for a in i["aliases"]}
     rows = []
@@ -561,6 +568,7 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
                      "unit_cost_ex_vat": ln["unit_cost_ex_vat"], "machine_id": ln["machine_id"], "used_for": ln["used_for"],
                      "low_confidence_fields": ln["low_confidence_fields"], **({"brand": detect_brand(ln["description"])} if has_v31() else {})})
     saved = supabase.insert("purchase_lines", rows)
+    moves: list[dict] = []
     if clean["receive_stock"]:
         price_only = {i["id"] for i in items if i.get("price_only")}          # เทียบราคาเท่านั้น: its prices are kept, it never goes on the shelf
         moves = [{"item_id": s["item_id"], "move_date": bill["bill_date"], "kind": "in", "qty": s["quantity"], "purchase_line_id": s["id"],
@@ -574,7 +582,7 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
             "branch": bill.get("branch") or machine.get("branch") or BRANCHES[0], "machine_id": clean["machine_id"], "event_date": bill["bill_date"], "kind": "ซ่อม",
             "summary": f"ซ่อม / อะไหล่จาก {vendor} ({len(saved)} รายการ)"[:300], "vendor": vendor[:200], "cost": bill.get("total"),
             "notes": f"จากบิลซื้อของ{' เลขที่ ' + bill['bill_no'] if bill.get('bill_no') else ''}", "purchase_bill_id": bill_id}])
-    return saved
+    return saved, moves
 
 
 def update_bill(bill_id: str, payload: dict) -> dict:
@@ -596,13 +604,23 @@ def update_bill(bill_id: str, payload: dict) -> dict:
         bill.update(purpose=clean["purpose"], machine_id=clean["machine_id"], machine_model=clean["machine_model"])
     if clean["new_vendor"]:
         bill["vendor_id"] = _create_supplier(clean["new_vendor"])
+    bill["receive_stock"] = clean["receive_stock"]
     old = [l["id"] for l in supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "id.asc"})]
+    old_moves = supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,purchase_line_id", "purchase_line_id": f"in.({','.join(old)})",
+                                                    "order": "id.asc"}) if old else []
     old_events = [e["id"] for e in supabase.select_all("machine_events", {"select": "id", "purchase_bill_id": f"eq.{bill_id}", "order": "id.asc"})] if has_v30() else []
     supabase.update("purchase_bills", {"id": f"eq.{bill_id}"}, bill)
-    saved = _write_lines(bill_id, bill, clean, items, suppliers)
-    if old:
-        supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(old)})"})
-        supabase.delete("purchase_lines", {"id": f"in.({','.join(old)})"})
+    saved, moves = _write_lines(bill_id, bill, clean, items, suppliers)
+    mine = set(old) | {s["id"] for s in saved}
+    kept = [m for m in ledger.moves_of([m["item_id"] for m in moves] + [m["item_id"] for m in old_moves]) if m.get("purchase_line_id") not in mine]
+    done = ledger.settle(kept, [{**m, "qty": -float(m["qty"])} for m in old_moves] + moves)    # the bill's old receipt out, the new one in: later counts keep their numbers
+    try:
+        if old:
+            supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(old)})"})
+            supabase.delete("purchase_lines", {"id": f"in.({','.join(old)})"})
+    except Exception:
+        ledger.undo(done)
+        raise
     if old_events:
         supabase.delete("machine_events", {"id": f"in.({','.join(old_events)})"})            # the entry made by the old version of the bill
     return {"bill_id": bill_id, "lines": len(saved)}
@@ -639,7 +657,7 @@ def bill_detail(bill_id: str) -> dict:
     b.pop("extraction", None)
     got = supabase.select("stock_moves", {"select": "id", "purchase_line_id": f"in.({','.join(l['id'] for l in lines)})", "limit": "1"}) if lines else []
     return {**b, "vendor": _vendor_names().get(b.get("vendor_id")) or b.get("vendor_name"), "purpose": b.get("purpose") or "stock", "machine_name": machines.get(b.get("machine_id")),
-            "received_stock": bool(got),
+            "received_stock": b["receive_stock"] if b.get("receive_stock") is not None else bool(got),
             "lines": [{**ln, "item_name": items.get(ln.get("item_id")), "machine_name": machines.get(ln.get("machine_id"))} for ln in lines],
             "attachments": [{"id": a["id"], "mime_type": a["mime_type"], "url": supabase.public_url(a["storage_path"])} for a in atts]}
 
@@ -699,15 +717,25 @@ def delete_bill(bill_id: str) -> None:
     atts = supabase.select_all("purchase_attachments", {"select": "storage_path", "bill_id": f"eq.{bill_id}", "order": "sort_order.asc"})
     lines = supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "line_number.asc"})
     if lines:                                                       # what this bill put on the shelf comes off again
-        supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(l['id'] for l in lines)})"})
+        ids = {l["id"] for l in lines}
+        gone = supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,purchase_line_id", "purchase_line_id": f"in.({','.join(ids)})", "order": "id.asc"})
+        if gone:
+            kept = [m for m in ledger.moves_of(m["item_id"] for m in gone) if m.get("purchase_line_id") not in ids]
+            done = ledger.settle(kept, [{**m, "qty": -float(m["qty"])} for m in gone])       # later counts keep their numbers
+            try:
+                supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(ids)})"})
+            except Exception:
+                ledger.undo(done)
+                raise
     supabase.delete("purchase_bills", {"id": f"eq.{bill_id}"})
     supabase.storage_delete([a["storage_path"] for a in atts])
 
 
 def link_line(line_id: str, data: dict) -> dict:
     """บิลซื้อของ › รอจับคู่: say which item a line is (or make a new item from it; it teaches the item the text), or that it is not a shelf
-    part at all ({"not_stock": true}; false puts it back in the list). A line of a stock bill linked here goes on the shelf too, from the bill's
-    date -- unless the item was counted on or after that date (the count already holds it) or is price-only. Returns the lines still waiting."""
+    part at all ({"not_stock": true}; false puts it back in the list). A line of a stock bill saved with รับของเข้าสต็อก, linked here, goes on the
+    shelf too, from the bill's date (not a price-only or closed item); a count after that date keeps its number (app/ledger.py). Returns the
+    lines still waiting."""
     _require()
     _uuid_or_none(line_id, "บรรทัด")
     rows = supabase.select("purchase_lines", {"select": "id,bill_id,description,unit,quantity,item_id", "id": f"eq.{line_id}"})
@@ -738,26 +766,32 @@ def link_line(line_id: str, data: dict) -> dict:
 
 
 def late_receipt(line: dict, bill: dict, item: dict, moves: list[dict]) -> Optional[dict]:
-    """The 'in' move a stock bill's line gets when it is matched to an item after the bill was saved, or None: not a stock bill, no quantity,
-    a price-only / inactive item, the line already on the shelf, or the item counted on or after the bill's date (that count holds it). Pure."""
-    if (bill.get("purpose") or "stock") != "stock" or not line.get("quantity") or item.get("price_only") or item.get("active") is False:
+    """The 'in' move a stock bill's line gets when it is matched to an item after the bill was saved, or None: not a stock bill, a bill saved
+    without รับของเข้าสต็อก, no quantity, a price-only / inactive item, or the line already on the shelf. A count dated after the bill does
+    not stop it: the caller has that count take the difference (app/ledger.py), so the count still shows what was counted. Pure."""
+    if (bill.get("purpose") or "stock") != "stock" or bill.get("receive_stock") is False:
+        return None
+    if not line.get("quantity") or item.get("price_only") or item.get("active") is False:
         return None
     if any(m.get("purchase_line_id") == line["id"] for m in moves):
-        return None
-    if any(m.get("kind") == "count" and str(m.get("move_date")) >= str(bill["bill_date"]) for m in moves):
         return None
     return {"item_id": item["id"], "move_date": str(bill["bill_date"])[:10], "kind": "in", "qty": line["quantity"], "purchase_line_id": line["id"],
             "notes": f"จากบิล {bill.get('bill_no') or ''}".strip()}
 
 
 def _receive_late(line: dict, item: dict) -> None:
-    bills = supabase.select("purchase_bills", {"select": "bill_date,bill_no" + (",purpose" if has_v30() else ""), "id": f"eq.{line['bill_id']}"})
+    bills = supabase.select("purchase_bills", {"select": "bill_date,bill_no,receive_stock" + (",purpose" if has_v30() else ""), "id": f"eq.{line['bill_id']}"})
     if not bills:
         return
-    moves = supabase.select_all("stock_moves", {"select": "kind,move_date,purchase_line_id", "item_id": f"eq.{item['id']}", "order": "id.asc"})
+    moves = ledger.moves_of([item["id"]])
     move = late_receipt(line, bills[0], item, moves)
     if move:
-        supabase.insert("stock_moves", [move])
+        done = ledger.settle(moves, [move])                   # a count after the bill's date keeps its number
+        try:
+            supabase.insert("stock_moves", [move])
+        except Exception:
+            ledger.undo(done)
+            raise
 
 
 def waiting_lines() -> dict:

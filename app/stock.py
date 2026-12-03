@@ -21,7 +21,7 @@ import uuid
 from datetime import date, timedelta
 from typing import Optional
 
-from app import supabase
+from app import ledger, supabase
 from app.purchasing import NEEDS_V16, _machines, has_v16, items_with_aliases, price_stats, today_th
 
 MAX_QTY = 1_000_000
@@ -139,7 +139,7 @@ def clean_item(data: dict, *, existing: Optional[dict] = None, others: list[dict
     return out
 
 
-def clean_move(data: dict, *, today: date, items: set, machines: set, on_hand_now: float = 0) -> dict:
+def clean_move(data: dict, *, today: date, items: set, machines: set) -> dict:
     kind = data.get("kind")
     if kind not in MOVE_KINDS:
         raise InvalidStock("เลือกว่ารับเข้า เบิกออก หรือนับสต็อก")
@@ -159,7 +159,7 @@ def clean_move(data: dict, *, today: date, items: set, machines: set, on_hand_no
         counted = _qty(data.get("qty"), "จำนวนที่นับได้", allow_zero=True)
         if counted is None:
             raise InvalidStock("ใส่จำนวนที่นับได้")
-        qty = round(counted - on_hand_now, 4)
+        qty = None
     else:
         n = _qty(data.get("qty"), "จำนวน", allow_zero=False)
         if n is None:
@@ -168,8 +168,10 @@ def clean_move(data: dict, *, today: date, items: set, machines: set, on_hand_no
     machine_id = data.get("machine_id") or None
     if machine_id and machine_id not in machines:
         raise InvalidStock("ไม่พบเครื่องนี้")
-    return {"item_id": item_id, "move_date": d.isoformat(), "kind": kind, "qty": qty, "machine_id": machine_id,
-            "notes": _text(data.get("notes"), 300) or None}
+    row = {"item_id": item_id, "move_date": d.isoformat(), "kind": kind, "qty": qty, "machine_id": machine_id, "notes": _text(data.get("notes"), 300) or None}
+    if kind == "count":
+        row["counted"] = counted                              # the caller turns it into the change as of the count's date
+    return row
 
 
 def clean_batch(data: dict, *, today: date, items: set, machines: set) -> list[dict]:
@@ -299,7 +301,7 @@ def _require() -> None:
 
 
 def _moves() -> list[dict]:
-    return supabase.select_all("stock_moves", {"select": "item_id,qty,move_date,sheet_id", "order": "id.asc"})
+    return supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,sheet_id,purchase_line_id", "order": "id.asc"})
 
 
 def _sheets() -> list[dict]:
@@ -411,11 +413,16 @@ def add_move(data: dict) -> dict:
     item_id = str(data.get("item_id") or "")
     if any(i["id"] == item_id and i.get("price_only") for i in rows):
         raise InvalidStock("รายการนี้ตั้งเป็น “เทียบราคาเท่านั้น” — ไม่มียอดในสต็อก")
-    now = on_hand([m for m in _moves() if m["item_id"] == item_id]).get(item_id, 0)
-    row = clean_move(data, today=today_th(), items=items, machines={m["id"] for m in _machines()}, on_hand_now=now)
-    if row["kind"] == "count" and row["qty"] == 0:
-        return overview()                                     # counted what the system already had: nothing to write
-    supabase.insert("stock_moves", [row])
+    mine = ledger.moves_of([item_id]) if item_id in items else []
+    row = clean_move(data, today=today_th(), items=items, machines={m["id"] for m in _machines()})
+    if row["kind"] == "count":                                # the shelf as of the count's own date, not today's total
+        row["qty"] = round(row.pop("counted") - on_hand(mine, until=row["move_date"]).get(item_id, 0), 4)
+    done = ledger.settle(mine, [row])                         # a back-dated move: the next count after it keeps its number
+    try:
+        supabase.insert("stock_moves", [row])                 # a count that matched is kept too (qty 0): it shows the shelf was checked
+    except Exception:
+        ledger.undo(done)
+        raise
     return overview()
 
 
@@ -425,7 +432,12 @@ def add_moves_batch(data: dict) -> dict:
     _require()
     items = {i["id"]: i for i in items_with_aliases()}
     moves = clean_batch(data, today=today_th(), items=set(items), machines={m["id"] for m in _machines()})
-    supabase.insert("stock_moves", moves)
+    done = ledger.settle(_moves(), moves)                     # back-dated: the next count after each keeps its number
+    try:
+        supabase.insert("stock_moves", moves)
+    except Exception:
+        ledger.undo(done)
+        raise
     have = on_hand(_moves())
     out = overview()
     out["negative"] = sorted(items[i]["name"] for i in {m["item_id"] for m in moves} if have.get(i, 0) < 0)
@@ -435,9 +447,10 @@ def add_moves_batch(data: dict) -> dict:
 
 def key_sheet(data: dict) -> dict:
     """คีย์ใบเบิก: write one weekly paper form -- 'out' for the ticks, 'count' for the เหลือ boxes, all dated the week's end, in one go.
-    A count brings the shelf to the number written AS OF the week's end (moves dated later stay as they are). A week that shares a day with
-    a sheet keyed before is refused (409, the page asks first); with replace=true those sheets' moves are taken out and this one put in
-    instead -- the new sheet is written first and the old ones deleted after, so a failure never leaves the week empty."""
+    A count brings the shelf to the number written as of the week's end. A week keyed late (after a later week or a ปรับยอด was saved) or a
+    sheet replaced: the first count after the week takes the difference, so it still shows what was counted then (app/ledger.py). A week that
+    shares a day with a sheet keyed before is refused (409, the page asks first); with replace=true those sheets' moves are taken out and this
+    one put in instead -- the new sheet is written first and the old ones deleted after, so a failure never leaves the week empty."""
     _require()
     items = {i["id"]: i for i in items_with_aliases()}
     sheet, moves = clean_sheet(data, today=today_th(), items=items)
@@ -445,29 +458,39 @@ def key_sheet(data: dict) -> dict:
     if old and not data.get("replace"):
         raise SheetExists(old)
     old_ids = {s["id"] for s in old}
-    all_moves = [m for m in _moves() if m.get("sheet_id") not in old_ids]
+    every = _moves()
+    removed = [m for m in every if m.get("sheet_id") in old_ids]
+    kept = [m for m in every if m.get("sheet_id") not in old_ids]
+    adjust = ledger.reanchor(kept, [{**m, "qty": -float(m["qty"])} for m in removed])          # 1. the replaced sheet's moves come out
+    kept = ledger.applied(kept, adjust)
     outs: dict = {}
     for m in moves:
         if m["kind"] == "out":
             outs[m["item_id"]] = outs.get(m["item_id"], 0) + m["qty"]
-    have = on_hand(all_moves, until=sheet["week_to"])
+    have = on_hand(kept, until=sheet["week_to"])
     rows = []
     for m in moves:
-        if m["kind"] == "count":
-            qty = round(m.pop("counted") - (have.get(m["item_id"], 0) + outs.get(m["item_id"], 0)), 4)
-            if qty == 0:
-                continue                                          # the shelf already showed that many
-            m["qty"] = qty
+        if m["kind"] == "count":                              # a count that matched is kept (qty 0): the shelf was checked that day
+            m["qty"] = round(m.pop("counted") - (have.get(m["item_id"], 0) + outs.get(m["item_id"], 0)), 4)
         rows.append(m)
+    for move_id, qty in ledger.reanchor(kept, rows).items():                                  # 2. this sheet's moves go in
+        adjust[move_id] = qty
     new = supabase.insert("stock_sheets", [sheet])[0]
+    done: list = []
     try:
         if rows:
             supabase.insert("stock_moves", [{**m, "sheet_id": new["id"]} for m in rows])
+        done = ledger.write(every, adjust)
     except Exception:
-        supabase.delete("stock_sheets", {"id": f"eq.{new['id']}"})
+        supabase.delete("stock_sheets", {"id": f"eq.{new['id']}"})                            # its moves go with it
         raise
     if old_ids:
-        supabase.delete("stock_sheets", {"id": f"in.({','.join(old_ids)})"})          # their moves go with them (on delete cascade)
+        try:
+            supabase.delete("stock_sheets", {"id": f"in.({','.join(old_ids)})"})          # their moves go with them (on delete cascade)
+        except Exception:
+            ledger.undo(done)
+            supabase.delete("stock_sheets", {"id": f"eq.{new['id']}"})
+            raise
     have = on_hand(_moves())
     out = overview()
     out["written"] = len(rows)
@@ -492,4 +515,14 @@ def delete_move(move_id: str) -> None:
         uuid.UUID(move_id)
     except ValueError:
         raise NotFound()
-    supabase.delete("stock_moves", {"id": f"eq.{move_id}"})
+    rows = supabase.select("stock_moves", {"select": "id,item_id,kind,qty,move_date", "id": f"eq.{move_id}"})
+    if not rows:
+        raise NotFound()
+    gone = rows[0]
+    rest = [m for m in ledger.moves_of([gone["item_id"]]) if m["id"] != move_id]
+    done = ledger.settle(rest, [{**gone, "qty": -float(gone["qty"])}])          # the next count after it keeps its number
+    try:
+        supabase.delete("stock_moves", {"id": f"eq.{move_id}"})
+    except Exception:
+        ledger.undo(done)
+        raise

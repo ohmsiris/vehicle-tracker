@@ -1,11 +1,12 @@
 """The stock section redesign (owner, 3 Dec 2026; Ticketing/stock-redesign-spec.md): ต้องสั่ง, the usual shop, the one weekly paper form keyed
-in one go, the price-only flag, the "ไม่ใช่ของในสต็อก" mark on a bill line, and the เทียบราคา menu folded into บิลซื้อของ + สต็อก."""
+in one go, the price-only flag, the "ไม่ใช่ของในสต็อก" mark on a bill line, the เทียบราคา menu gone, and changing the past without moving a
+later count (app/ledger.py)."""
 import re
 from datetime import date
 
 import pytest
 
-from app import purchasing as pu, stock as sk, users
+from app import ledger, purchasing as pu, stock as sk, users
 
 E = "11111111-1111-1111-1111-111111111111"
 C = "22222222-2222-2222-2222-222222222222"
@@ -83,6 +84,8 @@ class FakeDb:
         self.moves, self.sheets, self.inserted, self.deleted = list(moves), list(sheets), [], []
 
     def install(self, monkeypatch):
+        self.updated = []
+        monkeypatch.setattr(sk.supabase, "update", lambda t, f, v: self.updated.append((t, f["id"][3:], v)) or self._patch(f["id"][3:], v))
         monkeypatch.setattr(sk, "has_v16", lambda: True)
         monkeypatch.setattr(sk, "today_th", lambda: TODAY)
         monkeypatch.setattr(sk, "items_with_aliases", lambda: list(ITEMS.values()))
@@ -91,6 +94,12 @@ class FakeDb:
         monkeypatch.setattr(sk, "overview", lambda: {"items": []})
         monkeypatch.setattr(sk.supabase, "insert", self.insert)
         monkeypatch.setattr(sk.supabase, "delete", lambda t, f: self.deleted.append((t, f)))
+
+    def _patch(self, move_id, values):
+        for m in self.moves:
+            if m.get("id") == move_id:
+                m.update(values)
+        return []
 
     def insert(self, table, rows):
         self.inserted.append((table, rows))
@@ -163,13 +172,15 @@ def test_the_not_stock_mark_survives_an_edit_only_while_the_line_has_no_item():
     assert pu.clean_line({**base, "not_stock": True, "item_id": E}, items={E}, machines=set())["not_stock"] is False
 
 
-def test_a_line_matched_later_goes_on_the_shelf_unless_a_count_already_holds_it():
+def test_a_line_matched_later_goes_on_the_shelf_only_from_a_received_bill():
     line = {"id": "l1", "quantity": 3}
     bill = {"bill_date": "2026-11-20", "bill_no": "A1", "purpose": "stock"}
     assert sk_move(pu.late_receipt(line, bill, ITEMS[E], [])) == ("in", 3, "2026-11-20")
-    assert pu.late_receipt(line, bill, ITEMS[E], [{"kind": "count", "move_date": "2026-12-02"}]) is None      # the 02/12 count holds it
-    assert pu.late_receipt(line, bill, ITEMS[E], [{"kind": "count", "move_date": "2026-11-19"}]) is not None
+    assert pu.late_receipt(line, {**bill, "receive_stock": True}, ITEMS[E], []) is not None
+    assert pu.late_receipt(line, {**bill, "receive_stock": False}, ITEMS[E], []) is None                       # saved without รับของเข้าสต็อก
+    assert pu.late_receipt(line, bill, ITEMS[E], [{"kind": "count", "move_date": "2026-12-02"}]) is not None    # the later count takes the difference
     assert pu.late_receipt(line, bill, ITEMS[P], []) is None                                                    # price-only
+    assert pu.late_receipt(line, bill, {**ITEMS[E], "active": False}, []) is None
     assert pu.late_receipt(line, {**bill, "purpose": "repair"}, ITEMS[E], []) is None
     assert pu.late_receipt(line, bill, ITEMS[E], [{"kind": "in", "purchase_line_id": "l1", "move_date": "2026-11-20"}]) is None
     assert pu.late_receipt({"id": "l1", "quantity": None}, bill, ITEMS[E], []) is None
@@ -211,12 +222,13 @@ def test_marking_a_line_not_stock(monkeypatch):
 
 
 # ------------------------------------------------------------------ menus and pages
-def test_the_old_prices_menu_counts_as_bills_and_stock():
+def test_the_old_prices_menu_is_gone_and_never_widens_into_bills_and_stock():
     assert "prices" not in users.MENUS
-    assert users.clean_menus(["prices"]) == ["purchases", "stock"]
-    menus = users.clean_menus(["prices"])
-    for path in ("/api/purchases/unlinked", "/api/purchases/lines/x", "/api/purchases/options", "/api/stock/sheets", "/api/prices"):
-        assert users.allowed(menus, path), path
+    assert users.clean_menus(["prices"]) == []                               # not quietly the full บิลซื้อของ + สต็อก rights
+    assert users.clean_menus(["prices", "stock"]) == ["stock"]
+    for path in ("/api/purchases/unlinked", "/api/purchases/lines/x", "/api/purchases/options", "/api/prices"):
+        assert users.allowed(["purchases"], path), path
+    assert users.allowed(["stock"], "/api/stock/sheets")
     assert {"#stock-key", "#prices", "#price="} <= set(users.MENUS["stock"]["also"])
 
 
@@ -240,3 +252,115 @@ def test_the_new_table_is_backed_up_and_has_row_level_security():
     assert "stock_sheets" in backup.TABLES if hasattr(backup, "TABLES") else "stock_sheets" in open("app/backup.py", encoding="utf-8").read()
     sql = open("schema_v109.sql", encoding="utf-8").read()
     assert "alter table stock_sheets enable row level security" in sql and "on delete cascade" in sql
+
+
+# ------------------------------------------------------------------ changing the past: a later count keeps the number it counted
+def shelf_at_counts(moves):
+    """{(item, date): on hand that day} for every count -- what each count must keep showing."""
+    return {(m["item_id"], m["move_date"]): sk.on_hand([x for x in moves if x["item_id"] == m["item_id"]], until=m["move_date"]).get(m["item_id"], 0)
+            for m in moves if m.get("kind") == "count"}
+
+
+def test_reanchor_moves_the_change_into_the_first_later_count_only():
+    led = [{"id": "c1", "item_id": C, "kind": "count", "qty": -5, "move_date": "2026-12-14"},
+           {"id": "c2", "item_id": C, "kind": "count", "qty": 1, "move_date": "2026-12-21"},
+           {"id": "c0", "item_id": C, "kind": "count", "qty": 2, "move_date": "2026-12-07"},           # the same day as the change: not touched
+           {"id": "e1", "item_id": E, "kind": "count", "qty": 0, "move_date": "2026-12-10"}]
+    assert ledger.reanchor(led, [{"item_id": C, "move_date": "2026-12-07", "qty": -3}]) == {"c1": -2}
+    assert ledger.reanchor(led, [{"item_id": C, "move_date": "2026-12-22", "qty": 4}]) == {}           # nothing counted after it
+    assert ledger.reanchor(led, [{"item_id": E, "move_date": "2026-12-09", "qty": -3}, {"item_id": E, "move_date": "2026-12-01", "qty": 2}]) == {"e1": 1}
+
+
+def test_a_week_keyed_late_leaves_the_later_weeks_count_as_counted(monkeypatch):
+    later = {"id": "B", "week_from": "2026-12-08", "week_to": "2026-12-14"}
+    db = FakeDb([{"id": "m0", "item_id": C, "kind": "in", "qty": 10, "move_date": "2026-11-20"},
+                 {"id": "m1", "item_id": C, "kind": "count", "qty": -5, "move_date": "2026-12-14", "sheet_id": "B"}], [later])   # B: เหลือ 5
+    db.install(monkeypatch)
+    monkeypatch.setattr(sk, "today_th", lambda: date(2026, 12, 15))
+    sk.key_sheet({"week_from": "2026-12-01", "week_to": "2026-12-07", "rows": [{"item_id": C, "left": "7"}]})                  # A, missed, keyed on 15/12
+    shelf = shelf_at_counts(db.moves)
+    assert shelf[(C, "2026-12-07")] == 7 and shelf[(C, "2026-12-14")] == 5 and sk.on_hand(db.moves)[C] == 5
+
+
+def test_an_earlier_weeks_ticks_do_not_come_off_a_later_hand_count(monkeypatch):
+    db = FakeDb([{"id": "m0", "item_id": E, "kind": "in", "qty": 13, "move_date": "2026-11-01"},
+                 {"id": "m1", "item_id": E, "kind": "count", "qty": -3, "move_date": "2026-12-10"}])                          # ปรับยอด นับได้ 10 on 10/12
+    db.install(monkeypatch)
+    monkeypatch.setattr(sk, "today_th", lambda: date(2026, 12, 11))
+    sk.key_sheet({"week_from": "2026-12-03", "week_to": "2026-12-09", "rows": [{"item_id": E, "out": "3"}]})
+    assert sk.on_hand(db.moves)[E] == 10 and shelf_at_counts(db.moves)[(E, "2026-12-10")] == 10
+
+
+def test_replacing_an_older_sheet_keeps_the_newer_sheets_counts(monkeypatch):
+    sheets = [{"id": "A", "week_from": "2026-12-01", "week_to": "2026-12-07"}, {"id": "B", "week_from": "2026-12-08", "week_to": "2026-12-14"}]
+    db = FakeDb([{"id": "m0", "item_id": C, "kind": "in", "qty": 10, "move_date": "2026-11-20"},
+                 {"id": "a1", "item_id": E, "kind": "out", "qty": -2, "move_date": "2026-12-07", "sheet_id": "A"},
+                 {"id": "e0", "item_id": E, "kind": "in", "qty": 9, "move_date": "2026-11-20"},
+                 {"id": "b1", "item_id": E, "kind": "count", "qty": -3, "move_date": "2026-12-14", "sheet_id": "B"}], sheets)     # B counted E: 4
+    db.install(monkeypatch)
+    monkeypatch.setattr(sk, "today_th", lambda: date(2026, 12, 15))
+    sk.key_sheet({"week_from": "2026-12-01", "week_to": "2026-12-07", "rows": [{"item_id": E, "out": "3"}], "replace": True})     # 2 was wrong: 3
+    db.moves = [m for m in db.moves if m.get("sheet_id") != "A"]                                                                # the cascade
+    assert shelf_at_counts(db.moves)[(E, "2026-12-14")] == 4 and sk.on_hand(db.moves)[E] == 4
+
+
+def test_a_count_that_matched_is_kept(monkeypatch):
+    db = FakeDb([{"id": "m0", "item_id": C, "kind": "in", "qty": 6, "move_date": "2026-11-20"}])
+    db.install(monkeypatch)
+    sk.key_sheet(sheet([{"item_id": C, "left": "6"}]))
+    assert [(m["kind"], m["qty"]) for m in dict(db.inserted)["stock_moves"]] == [("count", 0)]
+
+
+def test_a_hand_count_is_against_the_shelf_on_its_own_date_and_a_back_dated_move_keeps_later_counts(monkeypatch):
+    moves = [{"id": "m0", "item_id": E, "kind": "in", "qty": 5, "move_date": "2026-11-01"},
+             {"id": "m1", "item_id": E, "kind": "in", "qty": 4, "move_date": "2026-12-02"},
+             {"id": "c1", "item_id": E, "kind": "count", "qty": 1, "move_date": "2026-12-03"}]                                  # 10 on 03/12
+    db = FakeDb(moves)
+    db.install(monkeypatch)
+    monkeypatch.setattr(sk.supabase, "select_all", lambda t, p: [dict(m) for m in db.moves])
+    monkeypatch.setattr(sk.supabase, "select", lambda t, p: [{"id": E, "price_only": False}])
+    monkeypatch.setattr(sk.supabase, "select_all", lambda t, p: [{"id": E, "price_only": False}] if t == "stock_items" else [dict(m) for m in db.moves])
+    monkeypatch.setattr(sk, "_machines", lambda: [])
+    sk.add_move({"kind": "count", "item_id": E, "qty": 3, "move_date": "2026-11-15"})                                       # 3 on 15/11 (5 then)
+    assert db.moves[-1]["qty"] == -2
+    assert shelf_at_counts(db.moves)[(E, "2026-12-03")] == 10 and sk.on_hand(db.moves)[E] == 10
+    sk.add_move({"kind": "out", "item_id": E, "qty": 1, "move_date": "2026-11-20"})
+    assert shelf_at_counts(db.moves)[(E, "2026-12-03")] == 10
+
+
+def test_deleting_a_move_keeps_the_next_count(monkeypatch):
+    moves = [{"id": "m0", "item_id": E, "kind": "in", "qty": 5, "move_date": "2026-11-01"},
+             {"id": "m1", "item_id": E, "kind": "out", "qty": -2, "move_date": "2026-11-10"},
+             {"id": "c1", "item_id": E, "kind": "count", "qty": 1, "move_date": "2026-12-03"}]                                  # 4 on 03/12
+    db = FakeDb(moves)
+    db.install(monkeypatch)
+    mid = "55555555-5555-5555-5555-555555555555"
+    db.moves[1]["id"] = mid
+    monkeypatch.setattr(sk.supabase, "select", lambda t, p: [dict(m) for m in db.moves if m["id"] == p["id"][3:]])
+    monkeypatch.setattr(sk.supabase, "select_all", lambda t, p: [dict(m) for m in db.moves])
+    monkeypatch.setattr(sk.supabase, "delete", lambda t, f: db.moves.remove(next(m for m in db.moves if m["id"] == f["id"][3:])))
+    sk.delete_move(mid)
+    assert sk.on_hand(db.moves)[E] == 4 and shelf_at_counts(db.moves)[(E, "2026-12-03")] == 4
+
+
+def test_a_late_match_before_a_count_keeps_that_count(monkeypatch):
+    moves = [{"id": "c1", "item_id": E, "kind": "count", "qty": 3, "move_date": "2026-11-27"}]                                  # 3 counted 27/11
+    store = {"moves": [dict(m) for m in moves]}
+    monkeypatch.setattr(pu, "has_v30", lambda: True)
+    monkeypatch.setattr(pu.supabase, "select", lambda t, p: [{"bill_date": "2026-11-20", "bill_no": "A1", "purpose": "stock", "receive_stock": True}])
+    monkeypatch.setattr(pu.supabase, "select_all", lambda t, p: [dict(m) for m in store["moves"]])
+    monkeypatch.setattr(pu.supabase, "update", lambda t, f, v: [m.update(v) for m in store["moves"] if m["id"] == f["id"][3:]])
+    monkeypatch.setattr(pu.supabase, "insert", lambda t, rows: store["moves"].extend(rows) or rows)
+    pu._receive_late({"id": "l1", "bill_id": "b1", "quantity": 2}, ITEMS[E])
+    assert sk.on_hand(store["moves"])[E] == 3 and shelf_at_counts(store["moves"])[(E, "2026-11-27")] == 3
+    assert [m["kind"] for m in store["moves"]] == ["count", "in"]                                                           # the receipt is still on record
+
+
+def test_bill_detail_reports_the_saved_receive_choice(monkeypatch):
+    monkeypatch.setattr(pu, "has_v16", lambda: True)
+    monkeypatch.setattr(pu, "_machines", lambda: [])
+    monkeypatch.setattr(pu, "_vendor_names", lambda: {})
+    for saved, moves, want in ((False, [{"id": "x"}], False), (True, [], True), (None, [], False), (None, [{"id": "x"}], True)):
+        monkeypatch.setattr(pu.supabase, "select", lambda t, p, s=saved, m=moves: [{"id": "b", "receive_stock": s}] if t == "purchase_bills" else m)
+        monkeypatch.setattr(pu.supabase, "select_all", lambda t, p: [{"id": "l1", "item_id": None}] if t == "purchase_lines" else [])
+        assert pu.bill_detail("66666666-6666-6666-6666-666666666666")["received_stock"] is want

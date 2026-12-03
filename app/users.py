@@ -89,13 +89,13 @@ MENUS = {
     "machine_log": {"label": "บันทึกซ่อมบำรุงเครื่องจักร", "group": "เครื่องจักร", "pos": 4, "nav": ["navMachLog"], "hash": "#machine-log",
                     "api": ["/api/machinery/options", "/api/machines", "/api/machine-mechanics", "/api/machine-events"]},
     # บิลซื้อของ also holds the bill lines waiting to be matched (รอจับคู่); เทียบราคา is gone as a menu (owner, 3 Dec 2026: prices live in
-    # each stock item) -- an old saved tick "prices" counts as these two menus (LEGACY_MENUS), and its old pages open สต็อก
+    # each stock item) -- an old saved tick "prices" is simply dropped (no staff had it on 3 Dec 2026; it must not quietly become the full
+    # บิลซื้อของ + สต็อก rights), and its old pages open สต็อก
     "purchases": {"label": "บิลซื้อของ", "group": "เครื่องจักร", "pos": 5, "nav": ["navPurchases"], "hash": "#purchases", "also": ["#purchase-new"],
                   "api": ["/api/purchases", "/api/prices"]},
     "stock": {"label": "สต็อก", "group": "เครื่องจักร", "pos": 7, "nav": ["navStock"], "hash": "#stock", "also": ["#stock-sheet", "#stock-key", "#prices", "#price="],
               "api": ["/api/stock"]},
 }
-LEGACY_MENUS = {"prices": ("purchases", "stock")}       # a menu that was merged into others: a person who had it keeps what it gave
 ALWAYS = ("/api/meta", "/api/auth/")          # every signed-in person
 
 
@@ -130,9 +130,6 @@ def valid_password(pw: str) -> Optional[str]:
 
 def clean_menus(menus) -> list[str]:
     given = set(menus or [])
-    for old, new in LEGACY_MENUS.items():
-        if old in given:
-            given.update(new)
     return [m for m in MENUS if m in given]
 
 

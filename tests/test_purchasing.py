@@ -116,8 +116,8 @@ def test_on_hand_is_the_sum_of_the_moves():
 
 
 def test_a_stock_take_writes_the_difference():
-    m = sk.clean_move({"kind": "count", "item_id": ITEM, "qty": 7}, today=TODAY, items={ITEM}, machines=set(), on_hand_now=10)
-    assert m["qty"] == -3 and m["kind"] == "count"
+    m = sk.clean_move({"kind": "count", "item_id": ITEM, "qty": 7}, today=TODAY, items={ITEM}, machines=set())
+    assert m["counted"] == 7 and m["kind"] == "count"          # add_move turns it into the change as of the count's own date
 
 
 def test_taking_out_is_negative_and_needs_a_quantity():
