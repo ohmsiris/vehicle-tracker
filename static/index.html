@@ -23,7 +23,7 @@
   <button id="menuBtn" class="menubtn" type="button" aria-label="เปิด/ปิดเมนู" aria-controls="sidebar" aria-expanded="true">
     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
   </button>
-  <h1>IceBox</h1>
+  <h1 class="brand" aria-label="IceBox"><img class="brand-logo" src="/static/icons/icon-192.png" alt="" width="34" height="34"><span class="brand-name"><span class="brand-ice">Ice</span>Box</span></h1>
   <span id="meBox" class="mebox" hidden><span id="meName" class="mename"></span><button id="logoutBtn" class="btn small" type="button" hidden>ออกจากระบบ</button></span>
   <button id="themeBtn" class="themebtn" type="button" aria-label="สลับธีมสว่าง/มืด" title="สลับธีมสว่าง/มืด">☾</button>
 </header>
@@ -138,7 +138,7 @@
 <main>
   <div id="pwBack" class="pw-back" role="navigation" aria-label="กลับไปหน้าคำนวณเงินเดือน" hidden></div>
   <div id="tokenBox" class="card login-card" hidden>
-    <div class="login-brand"><span class="login-dot"></span>IceBox</div>
+    <div class="login-brand"><img class="brand-logo" src="/static/icons/icon-192.png" alt="" width="40" height="40"><span class="brand-name"><span class="brand-ice">Ice</span>Box</span></div>
     <form id="loginForm" class="loginform" action="javascript:void 0" onsubmit="return false">
       <h3>เข้าสู่ระบบ</h3>
       <label for="loginUser">ชื่อเข้าระบบ (หรือชื่อที่แสดงในแอป)</label>

@@ -73,7 +73,10 @@ body {
   box-shadow: var(--shadow-sm); position: sticky; top: 0; z-index: 5;
 }
 .topbar h1 { font-size: 17px; font-weight: 650; margin: 0; letter-spacing: -.01em; display: flex; align-items: center; gap: 9px; }
-.topbar h1::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+/* the brand: the app icon (snowflake box) and the name, "Ice" in the logo's blue (owner, 3 Dec 2026: แบบ C) */
+.topbar h1.brand { font-size: 19px; gap: 10px; }
+.brand-logo { border-radius: 9px; display: block; flex: none; }
+.brand-ice { color: #3a86e2; }
   font: inherit; font-size: 14px; padding: 6px 16px; border-radius: 999px; border: 0;
   background: transparent; color: var(--text-2); cursor: pointer; transition: background .15s, color .15s;
 }
@@ -2203,7 +2206,7 @@ body.signed-out .shell { display: block; }
 .login-card .loginform input { width: 100%; }
 .login-card .loginform .btn.primary { margin-top: 6px; padding: 10px; font-size: 15px; }
 .login-brand { display: flex; align-items: center; gap: 9px; font-size: 22px; font-weight: 700; margin-bottom: 14px; }
-.login-dot { width: 12px; height: 12px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.login-brand .brand-logo { border-radius: 10px; }
 .login-code { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
 .login-code summary { cursor: pointer; }
 .login-code .row { margin-top: 8px; }
