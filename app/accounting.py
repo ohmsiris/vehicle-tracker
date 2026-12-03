@@ -14,6 +14,7 @@ The owner's rules (Nov 2026):
 
 Pure functions (period_of, period_bounds, truck_entry, purchase_entry, manual_entry, pnl_tree, feed_status) are unit-tested.
 """
+import logging
 import re
 import threading
 import time
@@ -22,6 +23,8 @@ from datetime import date, timedelta
 from typing import Optional
 
 from app import supabase
+
+logger = logging.getLogger("vehicle_tracker.accounting")
 
 NEEDS_V41 = "ต้องรัน schema_v41.sql ใน Supabase ก่อน จึงจะใช้บัญชีได้"
 PROGRAM_SOURCES = ("truck_bill", "purchase")
@@ -320,6 +323,43 @@ def _insert_entries(entries: list[dict]) -> list[str]:
     for i in range(0, len(lines), 400):
         supabase.insert("acc_lines", lines[i:i + 400])
     return [h["id"] for h in heads]
+
+
+SWAP = "~new"                    # suffix of the temporary key a replacing entry is written under (replace_entries)
+
+
+def replace_entries(old_ids: list[str], entries: list[dict]) -> list[str]:
+    """Replace entries by new ones that carry the SAME (source, source_id) keys -- keys acc_entries holds once each (UNIQUE index
+    acc_entries_source_source_id_key), so the new one cannot simply go in beside the old one (review, 3 Dec 2026: every re-book of a
+    month failed with 23505). The new entries go in under "<key>~new" first; then the old ones are deleted by id; then the new ones
+    take their real keys. A failure before the old ones are gone takes the new ones back out (the old figures stay, never none,
+    never both). A failure after that leaves the new figures under the "~new" key (the P&L reads accounts, not keys); the next
+    replace clears such leftovers first. -> the ids written."""
+    if not entries:
+        if old_ids:
+            _drop_entries(old_ids)
+        return []
+    fresh = [{**e, "id": str(uuid.uuid4()), "source_id": f"{e['source_id']}{SWAP}"} for e in entries]
+    for e in fresh:                                      # a half-done earlier swap
+        supabase.delete("acc_entries", {"source": f"eq.{e['source']}", "source_id": f"eq.{e['source_id']}"})
+    new = [e["id"] for e in fresh]
+    try:
+        _insert_entries(fresh)
+        _drop_entries([i for i in old_ids if i not in set(new)])
+    except Exception:
+        try:
+            _drop_entries(new)
+        except Exception:
+            logger.exception("replace_entries: could not take back the new entries")
+        raise
+    for e in fresh:
+        supabase.update("acc_entries", {"id": f"eq.{e['id']}"}, {"source_id": e["source_id"][:-len(SWAP)]})
+    return new
+
+
+def _drop_entries(ids: list[str]) -> None:
+    for i in range(0, len(ids), 100):
+        supabase.delete("acc_entries", {"id": f"in.({','.join(ids[i:i + 100])})"})       # the lines go with their entry
 
 
 SYNC_FRESH_SECONDS = 20.0

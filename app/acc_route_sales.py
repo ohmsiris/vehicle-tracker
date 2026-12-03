@@ -55,12 +55,11 @@ import logging
 import re
 import threading
 import time
-import uuid
 from datetime import date, timedelta
 from typing import Optional
 
 from app import supabase
-from app.accounting import InvalidEntry, _add_month, _insert_entries, _require, period_bounds, period_of
+from app.accounting import InvalidEntry, _add_month, _require, period_bounds, period_of, replace_entries
 
 logger = logging.getLogger("vehicle_tracker.acc_route_sales")
 
@@ -427,26 +426,11 @@ def book_month(branch: str, month: str, *, dry_run: bool = False, force: bool = 
         return _view(month, s, written=True, dry_run=False)
 
 
-def _drop(ids: list[str]) -> None:
-    for i in range(0, len(ids), 100):
-        supabase.delete("acc_entries", {"id": f"in.({','.join(ids[i:i + 100])})"})       # the lines go with their entry
-
-
 def _write(month: str, es: list[dict]) -> None:
-    """Replace the month's dsales entries: insert the new ones first, then delete the old ones by id. If the insert fails (half done),
-    or the delete does, the new ones are taken back out -- the month keeps its old entries, never none, never both."""
-    old = [e["id"] for e in _existing(month)]
-    fresh = [{**e, "id": str(uuid.uuid4())} for e in es]
-    new = [e["id"] for e in fresh]
-    try:
-        _insert_entries(fresh)
-        _drop(old)
-    except Exception:
-        try:
-            _drop(new)
-        except Exception:
-            logger.exception("route sales %s: could not take back the new entries", month)
-        raise
+    """Replace the month's dsales entries (accounting.replace_entries: the keys are unique, so the new ones go in under a temporary
+    key, the old ones are deleted, then the new ones take the real keys; a failure before the old ones go takes the new ones back
+    out -- the month keeps its old entries, never none, never both)."""
+    replace_entries([e["id"] for e in _existing(month)], es)
 
 
 def checklist(month: str, today: Optional[date] = None) -> Optional[dict]:

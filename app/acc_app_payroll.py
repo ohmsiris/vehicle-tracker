@@ -27,22 +27,25 @@ entry balances to the satang; build() checks it and refuses one that does not.
 
 WHEN: payroll_export calls book_form() right after a form is exported (a failure there never stops the download), and the background
 job (mgr_jobs.tick -> auto_book, at most once an hour) books any exported form of a month from FIRST_MONTH on whose entry is missing
-or carries other figures (a re-export: the fingerprint changed). Replace, never add: the new entry goes in first, then the old one is
-deleted by id; a failure takes the new one back out.
+or carries other figures. "Other figures" is judged by the entry itself, not the export: the tag in the description is a digest of
+the built entry's lines, so a person moved to another form (re-exported there, which moves their pay_closing_lines row) also rebooks
+the form they left, though that form's export did not change. after_export books every exported form of the month for the same
+reason. Replace, never add (accounting.replace_entries: the source_id is unique, so the new entry goes in under a temporary key, the
+old one is deleted, then the new one takes the key; a failure before the old one goes takes the new one back out).
 A key booked from HQ's PDF (no MARK in it) is left alone by the job; book_form(force=True) replaces it. The other way round, a PDF of a
 month and group booked here is only stored by the drop box, with the difference shown (inbox_r_payroll.app_booked).
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
-import uuid
 from datetime import date
 from typing import Optional
 
 from app import supabase
-from app.accounting import InvalidEntry, _insert_entries, _require
+from app.accounting import InvalidEntry, _require, replace_entries
 from app.acc_payroll import GROUPS
 from app.wage_account import account_of_position
 
@@ -73,12 +76,18 @@ def source_id(month: str, form: str) -> str:
     return f"payroll:{month}:{FORM_GROUP[form]}"
 
 
-def tag(fingerprint: Optional[str]) -> str:
-    """The short fingerprint written into the description: tells which export an entry was booked from."""
-    return f"[{str(fingerprint or '')[:12]}]"
+def digest(source: str, rows: list, people: int) -> str:
+    """What the entry books: its key, people and (account, debit, credit) lines -- the same figures give the same digest."""
+    body = source + f"|{people}|" + "|".join(f"{a}:{d:.2f}:{c:.2f}" for a, d, c in sorted((r[0], r[1], r[2]) for r in rows))
+    return hashlib.sha1(body.encode("utf-8")).hexdigest()
 
 
-def build(month: str, form: str, lines: list[dict], positions: dict, fingerprint: Optional[str] = None, at: str = "") -> dict:
+def tag(dig: str) -> str:
+    """The short digest written at the end of the description."""
+    return f"[{dig[:12]}]"
+
+
+def build(month: str, form: str, lines: list[dict], positions: dict, at: str = "") -> dict:
     """The entry of one exported form. lines: its pay_closing_lines; positions: {employee id: position}. Raises InvalidEntry when the
     lines do not add up (income - deductions != net) or there is nothing to book."""
     branch, _, label = GROUPS[FORM_GROUP[form]]
@@ -112,11 +121,12 @@ def build(month: str, form: str, lines: list[dict], positions: dict, fingerprint
     if abs(dr - cr) > 0.01:
         raise InvalidEntry(f"{label}: รายการไม่สมดุล (เดบิต {dr:,.2f} เครดิต {cr:,.2f})")
     wage_total = round(sum(wages.values()), 2)
-    return {"entry_date": date(y, m, 25).isoformat(), "branch": branch, "source": SOURCE, "source_id": source_id(month, form),
+    dig = digest(source_id(month, form), rows, len(paid))
+    return {"digest": dig, "entry_date": date(y, m, 25).isoformat(), "branch": branch, "source": SOURCE, "source_id": source_id(month, form),
             "party": f"เงินเดือน {label}", "doc_type": "payroll", "doc_no": None,
             "description": (f"เงินเดือน {label} {m:02d}/{y + 543} · ค่าจ้าง {wage_total:,.0f} · หัก {s['deductions']:,.0f} · สุทธิ {s['net']:,.0f}"
                             + (f" · คืนสะสม {s['refund']:,.0f}" if s["refund"] else "") + f" · {len(paid)} คน · {MARK}"
-                            + (f" (ส่งออก {at})" if at else "") + f" {tag(fingerprint)}"),
+                            + (f" (ส่งออก {at})" if at else "") + f" {tag(dig)}"),
             "lines": [{"account": a, "debit": d, "credit": c, "branch": branch, "vehicle_id": None, "machine_id": None, "memo": memo}
                       for a, d, c, memo in rows]}
 
@@ -126,9 +136,10 @@ def is_hq(existing: list[dict]) -> bool:
     return any(MARK not in str(e.get("description") or "") for e in existing)
 
 
-def same(existing: list[dict], fingerprint: Optional[str]) -> bool:
-    """Booked already, once, from this very export."""
-    return len(existing) == 1 and MARK in str(existing[0].get("description") or "") and tag(fingerprint) in str(existing[0].get("description") or "")
+def same(existing: list[dict], e: dict) -> bool:
+    """Booked already, once, with these very figures (the digest of the entry just built)."""
+    d = str(existing[0].get("description") or "") if len(existing) == 1 else ""
+    return MARK in d and d.endswith(tag(e["digest"]))
 
 
 # ------------------------------------------------------------------ database
@@ -153,33 +164,22 @@ def _positions() -> dict:
     return {str(e["id"]): e.get("position") for e in supabase.select_all("employees", {"select": "id,position", "order": "id.asc"})}
 
 
-def _drop(ids: list[str]) -> None:
-    for i in range(0, len(ids), 100):
-        supabase.delete("acc_entries", {"id": f"in.({','.join(ids[i:i + 100])})"})       # the lines go with their entry
-
-
 def _write(old: list[dict], e: dict) -> None:
-    """Insert the new entry first, then delete the old ones by id; a failure takes the new one back out (never none, never two)."""
-    fresh = {**e, "id": str(uuid.uuid4())}
-    try:
-        _insert_entries([fresh])
-        _drop([x["id"] for x in old])
-    except Exception:
-        try:
-            _drop([fresh["id"]])
-        except Exception:
-            logger.exception("payroll %s: could not take back the new entry", e["source_id"])
-        raise
+    """Replace the key's entries with e (never none, never two)."""
+    replace_entries([x["id"] for x in old], [{k: v for k, v in e.items() if k != "digest"}])
 
 
-def app_booked(month: str, group: str) -> bool:
+def app_booked(month: str, group: str, *, strict: bool = False) -> bool:
     """This month and group (FAC / DRV / KK) is the app's: from FIRST_MONTH on and the form exported on the pay page. The drop box
-    then only stores HQ's PDF of it. False when the database cannot say."""
+    then only stores HQ's PDF of it. When the database cannot say: False (reading a file), or -- strict, at booking -- the error is
+    raised, so a file is never booked over the app's entry on a guess."""
     if month < FIRST_MONTH or group not in GROUP_FORM:
         return False
     try:
         return GROUP_FORM[group] in _exports(month)
     except Exception:
+        if strict:
+            raise
         return False
 
 
@@ -208,13 +208,13 @@ def book_form(month: str, form: str, *, force: bool = False, dry_run: bool = Fal
         if not ex:
             raise InvalidEntry("แบบฟอร์มนี้ยังไม่ได้ส่งออกจากหน้าคำนวณเงินเดือน")
         from app import payroll as pw
-        e = build(month, form, _lines(month, form), _positions(), ex.get("fingerprint"), pw.dmy_hm(ex["at"]) if ex.get("at") else "")
+        e = build(month, form, _lines(month, form), _positions(), pw.dmy_hm(ex["at"]) if ex.get("at") else "")
         old = _existing(month, form)
         if dry_run:
             return {"written": False, "skipped": None, "entry": e, "replaces": len(old)}
         if old and is_hq(old) and not force:
             raise HqMonth(f"เงินเดือน {GROUPS[FORM_GROUP[form]][2]} เดือนนี้ลงจากใบสรุปของ HQ แล้ว — แทนด้วยยอดจากหน้าคำนวณเงินเดือนหรือไม่?")
-        if same(old, ex.get("fingerprint")):
+        if same(old, e):
             return {"written": False, "skipped": "same", "entry": e, "replaces": 0}
         _write(old, e)
         logger.info("payroll %s booked from the pay page (%d lines)", e["source_id"], len(e["lines"]))
@@ -222,14 +222,23 @@ def book_form(month: str, form: str, *, force: bool = False, dry_run: bool = Fal
 
 
 def after_export(month: str, form: str) -> None:
-    """payroll_export, right after the form is recorded: book it. Never raises (the download goes ahead)."""
+    """payroll_export, right after a form is recorded: book every exported form of the month -- an export can move a person from
+    another form, whose entry must then lose them. A form whose figures did not change is skipped. Never raises (the download goes
+    ahead)."""
+    if month < FIRST_MONTH:
+        return
     try:
-        if month >= FIRST_MONTH:
-            book_form(month, form)
-    except HqMonth:
-        logger.info("payroll %s %s: booked from HQ's PDF, left alone", month, form)
+        forms = [f for f in _exports(month) if f in FORM_GROUP]
     except Exception:
-        logger.exception("payroll %s %s: booking after the export failed", month, form)
+        logger.exception("payroll %s: could not read the exports after exporting %s", month, form)
+        forms = [form]
+    for f in sorted(set(forms) | {form}):
+        try:
+            book_form(month, f)
+        except HqMonth:
+            logger.info("payroll %s %s: booked from HQ's PDF, left alone", month, f)
+        except Exception:
+            logger.exception("payroll %s %s: booking after the export failed", month, f)
 
 
 _auto = {"at": 0.0}

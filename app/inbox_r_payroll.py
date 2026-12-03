@@ -693,8 +693,13 @@ def _unbook_pay(preview: dict) -> None:
 def book(preview: dict, file_id: str) -> dict:
     """Replace, never add: the ledger entry of the key and employee_pay_months of exactly (month, group) go first, then the new ones."""
     from app import supabase
-    from app.accounting import _insert_entries, _require
+    from app import acc_app_payroll
+    from app.accounting import InvalidEntry, _insert_entries, _require
     _require()
+    for b in preview.get("batches") or []:                  # never over the pay page's own entry (read() normally stops it first)
+        _, month, grp = (str(b.get("key") or "").split(":") + ["", "", ""])[:3]
+        if acc_app_payroll.app_booked(month, grp, strict=True):
+            raise InvalidEntry(f"เงินเดือน {GROUP_TH.get(grp, grp)} {month_label(month)} ลงบัญชีจากหน้าคำนวณเงินเดือนแล้ว — ไฟล์นี้เก็บไว้เทียบ ไม่ลงบัญชี")
     unbook(preview)
     total = 0.0
     for b in preview.get("batches") or []:

@@ -125,18 +125,31 @@ class FakeDb:
         return [r for r in self.dsm if r["month"] == params["month"][3:]]
 
     def delete(self, table, match):
-        assert table == "acc_entries" and set(match) == {"id"} and match["id"].startswith("in.(")
+        assert table == "acc_entries"
+        if set(match) == {"source", "source_id"}:                               # replace_entries clearing a half-done swap
+            self.store = [e for e in self.store if e["source_id"] != match["source_id"][3:]]
+            return
+        assert set(match) == {"id"} and match["id"].startswith("in.(")
         ids = set(match["id"][4:-1].split(","))
         if self.fail_delete:
             self.fail_delete -= 1
             raise RuntimeError("502 on delete")
         self.store = [e for e in self.store if e["id"] not in ids]
 
+    def update(self, table, match, values):
+        assert table == "acc_entries" and set(values) == {"source_id"}
+        for e in self.store:
+            if e["id"] == match["id"][3:]:
+                assert not any(x is not e and x["source_id"] == values["source_id"] for x in self.store), "23505"
+                e["source_id"] = values["source_id"]
+
     def insert_entries(self, es):
         self.writes += 1
         for i, e in enumerate(es):
             if self.fail_insert and i == 1:                                     # half written, then the network fails
                 raise RuntimeError("502 on insert")
+            if any(x["source_id"] == e["source_id"] for x in self.store):       # the live UNIQUE (source, source_id)
+                raise RuntimeError("23505 duplicate key value violates unique constraint")
             self.store.append({"id": e.get("id") or f"x{len(self.store)}", "source_id": e["source_id"], "description": e["description"],
                                "acc_lines": [{k: ln[k] for k in ("account", "debit", "credit", "vehicle_id")} for ln in e["lines"]]})
         return [e.get("id") for e in es]
@@ -145,9 +158,9 @@ class FakeDb:
 @pytest.fixture
 def db(monkeypatch):
     fake = FakeDb(month_rows())
-    for name in ("select_all", "select", "delete"):
+    for name in ("select_all", "select", "delete", "update"):
         monkeypatch.setattr(rs.supabase, name, getattr(fake, name))
-    monkeypatch.setattr(rs, "_insert_entries", fake.insert_entries)
+    monkeypatch.setattr(ac, "_insert_entries", fake.insert_entries)
     monkeypatch.setattr(rs, "_require", lambda: None)
     monkeypatch.setattr(ac, "has_v41", lambda: True)
     monkeypatch.setitem(rs._auto, "at", 0.0)
