@@ -333,8 +333,8 @@ def replace_entries(old_ids: list[str], entries: list[dict]) -> list[str]:
     acc_entries_source_source_id_key), so the new one cannot simply go in beside the old one (review, 3 Dec 2026: every re-book of a
     month failed with 23505). The new entries go in under "<key>~new" first; then the old ones are deleted by id; then the new ones
     take their real keys. A failure before the old ones are gone takes the new ones back out (the old figures stay, never none,
-    never both). A failure after that leaves the new figures under the "~new" key (the P&L reads accounts, not keys); the next
-    replace clears such leftovers first. -> the ids written."""
+    never both). A failure while renaming takes the entries not yet renamed back out (the caller's next run books them again);
+    should even that fail, the next replace clears such "~new" leftovers first. -> the ids written."""
     if not entries:
         if old_ids:
             _drop_entries(old_ids)
@@ -352,8 +352,18 @@ def replace_entries(old_ids: list[str], entries: list[dict]) -> list[str]:
         except Exception:
             logger.exception("replace_entries: could not take back the new entries")
         raise
-    for e in fresh:
-        supabase.update("acc_entries", {"id": f"eq.{e['id']}"}, {"source_id": e["source_id"][:-len(SWAP)]})
+    for i, e in enumerate(fresh):
+        try:
+            supabase.update("acc_entries", {"id": f"eq.{e['id']}"}, {"source_id": e["source_id"][:-len(SWAP)]})
+        except Exception:
+            # the key was taken meanwhile (another writer booked it: review, 3 Dec 2026) or the network failed. The old entries are
+            # gone, so keeping both this one and the other writer's would double the figures: take the ones not yet renamed back
+            # out -- the caller's next run books them again.
+            try:
+                _drop_entries([x["id"] for x in fresh[i:]])
+            except Exception:
+                logger.exception("replace_entries: could not take back the entries left under %s", SWAP)
+            raise
     return new
 
 

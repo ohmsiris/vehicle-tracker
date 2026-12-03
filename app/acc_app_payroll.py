@@ -65,6 +65,10 @@ class HqMonth(InvalidEntry):
     """The key was booked from HQ's payroll PDF: replacing it needs the owner's confirm (force)."""
 
 
+class NothingToBook(InvalidEntry):
+    """The form has no paid lines (everyone moved to another form or held): its entry, if any, must go."""
+
+
 def _f(v) -> float:
     try:
         return float(v or 0)
@@ -93,7 +97,7 @@ def build(month: str, form: str, lines: list[dict], positions: dict, at: str = "
     branch, _, label = GROUPS[FORM_GROUP[form]]
     paid = [ln for ln in lines if ln.get("form") == form and not ln.get("held")]
     if not paid:
-        raise InvalidEntry(f"{label}: ไม่มีรายการเงินเดือนที่ส่งออก")
+        raise NothingToBook(f"{label}: ไม่มีรายการเงินเดือนที่ส่งออก")
     s = {k: 0.0 for k in ("refund", "income", "savings", "advance", "loan", "loan_card", "common", "penalty", "other", "sso", "deductions", "net")}
     wages: dict = {}
     for ln in paid:
@@ -208,8 +212,19 @@ def book_form(month: str, form: str, *, force: bool = False, dry_run: bool = Fal
         if not ex:
             raise InvalidEntry("แบบฟอร์มนี้ยังไม่ได้ส่งออกจากหน้าคำนวณเงินเดือน")
         from app import payroll as pw
-        e = build(month, form, _lines(month, form), _positions(), pw.dmy_hm(ex["at"]) if ex.get("at") else "")
         old = _existing(month, form)
+        try:
+            e = build(month, form, _lines(month, form), _positions(), pw.dmy_hm(ex["at"]) if ex.get("at") else "")
+        except NothingToBook:
+            # everyone on the form moved to another form or is held: the form books nothing, so its old entry must go too
+            # (review, 3 Dec 2026: left in place it double-counts the pay now booked on the other form)
+            if dry_run or not old:
+                return {"written": False, "skipped": "empty", "entry": None, "replaces": len(old)}
+            if is_hq(old) and not force:
+                raise HqMonth(f"เงินเดือน {GROUPS[FORM_GROUP[form]][2]} เดือนนี้ลงจากใบสรุปของ HQ แล้ว — ลบออกหรือไม่?")
+            replace_entries([x["id"] for x in old], [])
+            logger.info("payroll %s: nothing left on the form, its entry removed", source_id(month, form))
+            return {"written": True, "skipped": None, "entry": None, "replaces": len(old)}
         if dry_run:
             return {"written": False, "skipped": None, "entry": e, "replaces": len(old)}
         if old and is_hq(old) and not force:

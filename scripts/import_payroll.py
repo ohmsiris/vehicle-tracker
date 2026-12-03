@@ -39,7 +39,7 @@ def main() -> None:
         back = sum(s["reimburse"])
         print(f"{month} {g:<3} wages {s['gross'] - back:>11,.0f}  (petty cash back {back:>9,.0f})  ded {s['deductions']:>9,.0f}  {'ok' if s['parts'] else 'NO BREAKDOWN'}")
     from app import acc_app_payroll
-    mine = [e for e in entries if acc_app_payroll.app_booked(e["source_id"].split(":")[1], e["source_id"].split(":")[2])]
+    mine = [e for e in entries if acc_app_payroll.app_booked(e["source_id"].split(":")[1], e["source_id"].split(":")[2], strict=True)]   # cannot tell: stop
     if mine and "--force" not in sys.argv:          # from 2026-11 the pay page's exported figures are booked (app/acc_app_payroll.py)
         print("left alone (booked from the pay page; --force to replace):", ", ".join(e["source_id"] for e in mine))
         entries = [e for e in entries if e not in mine]

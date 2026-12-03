@@ -144,6 +144,33 @@ def test_a_person_moved_to_another_form_leaves_the_old_forms_entry(monkeypatch):
     assert "2 คน" in fac and "2 คน" in drv and fake.keys() == ["payroll:2026-11:DRV", "payroll:2026-11:FAC"]
 
 
+def test_a_form_everyone_left_loses_its_entry(monkeypatch):
+    fake = Fake(exports={"kk": {"fingerprint": "k"}, "drv": {"fingerprint": "d"}}, lines=[line(KID, form="kk", income=9000, sso=450)]).install(monkeypatch)
+    ap.book_form("2026-11", "kk")
+    assert fake.keys() == ["payroll:2026-11:KK"]
+    fake.lines = [dict(fake.lines[0], form="drv")]                              # the only person moved to the drivers' form
+    ap.after_export("2026-11", "drv")
+    assert fake.keys() == ["payroll:2026-11:DRV"]                               # KK's old entry is gone, not double-counted
+    assert ap.book_form("2026-11", "kk") == {"written": False, "skipped": "empty", "entry": None, "replaces": 0}
+    hq = Fake([{"id": "hq", "source_id": "payroll:2026-11:KK", "description": "จาก HQ"}], exports={"kk": {"fingerprint": "k"}}, lines=[]).install(monkeypatch)
+    with pytest.raises(ap.HqMonth):
+        ap.book_form("2026-11", "kk")
+    assert hq.keys() == ["payroll:2026-11:KK"]
+
+
+def test_a_key_taken_while_renaming_takes_the_new_entry_back_out(monkeypatch):
+    fake = Fake([OLD]).install(monkeypatch)
+    real = fake.update
+
+    def race(table, match, values):                                             # HQ's file booked the key meanwhile
+        fake.entries.append({"id": "hq", "source": "payroll", "source_id": values["source_id"], "description": "จาก HQ"})
+        real(table, match, values)
+    monkeypatch.setattr(ac.supabase, "update", race)
+    with pytest.raises(RuntimeError, match="23505"):
+        ap.book_form("2026-11", "fac")
+    assert [e["id"] for e in fake.entries] == ["hq"]                            # one entry under the key, no ~new left over
+
+
 def test_a_month_booked_from_hqs_pdf_needs_force(monkeypatch):
     fake = Fake([{"id": "hq", "source_id": "payroll:2026-11:FAC", "description": "เงินเดือน ... 11/2569 · ค่าจ้าง 1 · หัก 0 · สุทธิ 1"}]).install(monkeypatch)
     with pytest.raises(ap.HqMonth):
