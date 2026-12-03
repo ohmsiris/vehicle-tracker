@@ -60,7 +60,8 @@ SHEETS = [
 INSTALMENT = 431108
 BANK_LOAN = 1050000          # owner, 9 Nov 2026: the bank takes 1,050,000 a month; ends Mar 2027
 BANK_INTEREST = 50000        # of which interest (a cost); the 1,000,000 pays the loan down (2500, not a cost)
-INSTALMENT_MONTHS = [f"2026-{m:02d}" for m in range(1, 11)]     # bank loan months
+# bank loan months: Jan 2026 to Mar 2027 (the last), each once its 25th has passed (owner, 3 Dec 2026: "keep same as last month")
+INSTALMENT_MONTHS = [m for m in (f"{2026 + (i // 12)}-{i % 12 + 1:02d}" for i in range(15)) if date.fromisoformat(f"{m}-25") <= date.today()]
 TRUCK_MONTHS = ["2026-01"]                                       # the truck hire purchase ended with the January instalment
 TRUCK_INTEREST = round(INSTALMENT * 0.07)                        # owner: assume 7% interest -- approximate (no leasing schedule)
 ACC_INSTALMENT = ("6400", "ดอกเบี้ยเช่าซื้อรถ (ประมาณ 7%)")
