@@ -887,13 +887,15 @@ async function openStockItem(item) {
         renderStock();
       } }))),
   ], async () => {
+    const mv = adj && adj._pending();                  // a ปรับยอด typed but its own button not pressed: saved with the rest, not lost (taken now, so it cannot go twice)
     const body = { ...Object.fromEntries(SK_FIELDS.map(([k]) => [k, d[k]])), min_qty: d.min_qty, track_out: !!d.track_out, price_only: !!d.price_only };
     if (d.kind) delete body.name;                                  // the server builds the standard name from the parts
     body.aliases = String(d.aliases || "").split(",").map((w) => w.trim()).filter(Boolean);
-    bu.stock = await api(`/api/stock/items/${item.id}`, jsonOpts("PATCH", body));
-    bu.opts = null;                                    // the bill page's item list is stale now
-    const mv = adj && adj._pending();                  // a ปรับยอด typed but its own button not pressed: saved with the rest, not lost
-    if (mv) bu.stock = await api("/api/stock/moves", jsonOpts("POST", mv));
+    try {
+      bu.stock = await api(`/api/stock/items/${item.id}`, jsonOpts("PATCH", body));
+      bu.opts = null;                                  // the bill page's item list is stale now
+      if (mv) bu.stock = await api("/api/stock/moves", jsonOpts("POST", mv));
+    } catch (e) { if (mv) adj._release(); throw e; }
     renderStock();
   });
   for (const k of ["kind", "brand", "model", "spec"]) $(`mf_${k}`).addEventListener("input", () => skSyncName(d));
@@ -913,11 +915,14 @@ function skAdjustBox(item) {
   };
   seg.append(...SK_MOVE.map(([k, t]) => el("button", { class: "modebtn", type: "button", role: "tab", "data-k": k, text: t, onclick: () => { d.kind = k; paint(); } })));
   const err = el("p", { class: "error", hidden: true });
+  let taken = false;                                   // the typed move goes out once: by this button or by the panel's บันทึก, not both
   const save = el("button", { class: "btn small primary", type: "button", text: "บันทึกยอด", onclick: async () => {
+    if (taken) return;
+    taken = true;
     err.hidden = true;
     save.disabled = true;
     try { bu.stock = await api("/api/stock/moves", jsonOpts("POST", { item_id: item.id, ...d })); }
-    catch (e) { err.textContent = e.message; err.hidden = false; save.disabled = false; return; }
+    catch (e) { taken = false; err.textContent = e.message; err.hidden = false; save.disabled = false; return; }
     renderStock();
     const fresh = bu.stock.items.find((i) => i.id === item.id);
     if (fresh) openStockItem(fresh);
@@ -925,7 +930,13 @@ function skAdjustBox(item) {
   const box = el("details", { class: "skitem-sec skadjust" }, el("summary", { text: "ปรับยอด (นับได้จริง / รับเข้า / เบิกออก)" }), seg,
     el("div", { class: "mfields" }, qtyBox, mfield(d, "move_date", "วันที่", { type: "date", caption: true }), mfield(d, "notes", "หมายเหตุ", { wide: true, maxlength: 300 })),
     err, el("div", { class: "pl-set-actions" }, save));
-  box._pending = () => (String(d.qty ?? "").trim() !== "" ? { item_id: item.id, ...d } : null);
+  box._pending = () => {
+    if (taken || String(d.qty ?? "").trim() === "") return null;
+    taken = true;
+    save.disabled = true;
+    return { item_id: item.id, ...d };
+  };
+  box._release = () => { taken = false; save.disabled = false; };
   paint();
   return box;
 }

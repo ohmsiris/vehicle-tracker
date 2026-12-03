@@ -606,20 +606,30 @@ def update_bill(bill_id: str, payload: dict) -> dict:
         bill["vendor_id"] = _create_supplier(clean["new_vendor"])
     bill["receive_stock"] = clean["receive_stock"]
     old = [l["id"] for l in supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "id.asc"})]
-    old_moves = supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,purchase_line_id", "purchase_line_id": f"in.({','.join(old)})",
+    old_moves = supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,purchase_line_id,created_at", "purchase_line_id": f"in.({','.join(old)})",
                                                     "order": "id.asc"}) if old else []
     old_events = [e["id"] for e in supabase.select_all("machine_events", {"select": "id", "purchase_bill_id": f"eq.{bill_id}", "order": "id.asc"})] if has_v30() else []
     supabase.update("purchase_bills", {"id": f"eq.{bill_id}"}, bill)
     saved, moves = _write_lines(bill_id, bill, clean, items, suppliers)
-    mine = set(old) | {s["id"] for s in saved}
-    kept = [m for m in ledger.moves_of([m["item_id"] for m in moves] + [m["item_id"] for m in old_moves]) if m.get("purchase_line_id") not in mine]
-    done = ledger.settle(kept, [{**m, "qty": -float(m["qty"])} for m in old_moves] + moves)    # the bill's old receipt out, the new one in: later counts keep their numbers
+    new_ids = [s["id"] for s in saved]
+    done: list = []
+    old_gone = False
     try:
+        mine = set(old) | set(new_ids)
+        kept = [m for m in ledger.moves_of([m["item_id"] for m in moves] + [m["item_id"] for m in old_moves]) if m.get("purchase_line_id") not in mine]
+        done = ledger.settle(kept, [{**m, "qty": -float(m["qty"])} for m in old_moves] + moves)    # old receipt out, new one in: later counts keep their numbers
         if old:
             supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(old)})"})
+            old_gone = True
             supabase.delete("purchase_lines", {"id": f"in.({','.join(old)})"})
     except Exception:
-        ledger.undo(done)
+        if not old_gone:                                  # nothing of the old version touched yet: back to it exactly
+            ledger.undo(done)
+            if new_ids:
+                supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(new_ids)})"})
+                supabase.delete("purchase_lines", {"id": f"in.({','.join(new_ids)})"})
+        else:                                             # the old receipt is already off the shelf and the counts match the new one: finish taking the old lines out
+            supabase.delete("purchase_lines", {"id": f"in.({','.join(old)})"})
         raise
     if old_events:
         supabase.delete("machine_events", {"id": f"in.({','.join(old_events)})"})            # the entry made by the old version of the bill
@@ -657,7 +667,7 @@ def bill_detail(bill_id: str) -> dict:
     b.pop("extraction", None)
     got = supabase.select("stock_moves", {"select": "id", "purchase_line_id": f"in.({','.join(l['id'] for l in lines)})", "limit": "1"}) if lines else []
     return {**b, "vendor": _vendor_names().get(b.get("vendor_id")) or b.get("vendor_name"), "purpose": b.get("purpose") or "stock", "machine_name": machines.get(b.get("machine_id")),
-            "received_stock": b["receive_stock"] if b.get("receive_stock") is not None else bool(got),
+            "received_stock": (b["receive_stock"] is not False) if "receive_stock" in b else bool(got),       # null (a bill from before): received when matched
             "lines": [{**ln, "item_name": items.get(ln.get("item_id")), "machine_name": machines.get(ln.get("machine_id"))} for ln in lines],
             "attachments": [{"id": a["id"], "mime_type": a["mime_type"], "url": supabase.public_url(a["storage_path"])} for a in atts]}
 
@@ -718,7 +728,7 @@ def delete_bill(bill_id: str) -> None:
     lines = supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "line_number.asc"})
     if lines:                                                       # what this bill put on the shelf comes off again
         ids = {l["id"] for l in lines}
-        gone = supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,purchase_line_id", "purchase_line_id": f"in.({','.join(ids)})", "order": "id.asc"})
+        gone = supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,purchase_line_id,created_at", "purchase_line_id": f"in.({','.join(ids)})", "order": "id.asc"})
         if gone:
             kept = [m for m in ledger.moves_of(m["item_id"] for m in gone) if m.get("purchase_line_id") not in ids]
             done = ledger.settle(kept, [{**m, "qty": -float(m["qty"])} for m in gone])       # later counts keep their numbers

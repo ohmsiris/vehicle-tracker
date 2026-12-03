@@ -261,12 +261,13 @@ def shelf_at_counts(moves):
             for m in moves if m.get("kind") == "count"}
 
 
-def test_reanchor_moves_the_change_into_the_first_later_count_only():
+def test_reanchor_moves_the_change_into_the_first_count_on_or_after_it_only():
     led = [{"id": "c1", "item_id": C, "kind": "count", "qty": -5, "move_date": "2026-12-14"},
            {"id": "c2", "item_id": C, "kind": "count", "qty": 1, "move_date": "2026-12-21"},
-           {"id": "c0", "item_id": C, "kind": "count", "qty": 2, "move_date": "2026-12-07"},           # the same day as the change: not touched
+           {"id": "c0", "item_id": C, "kind": "count", "qty": 2, "move_date": "2026-12-07"},           # the same day: a count is the last word on its day
            {"id": "e1", "item_id": E, "kind": "count", "qty": 0, "move_date": "2026-12-10"}]
-    assert ledger.reanchor(led, [{"item_id": C, "move_date": "2026-12-07", "qty": -3}]) == {"c1": -2}
+    assert ledger.reanchor(led, [{"item_id": C, "move_date": "2026-12-07", "qty": -3}]) == {"c0": 5}
+    assert ledger.reanchor(led, [{"item_id": C, "move_date": "2026-12-08", "qty": -3}]) == {"c1": -2}
     assert ledger.reanchor(led, [{"item_id": C, "move_date": "2026-12-22", "qty": 4}]) == {}           # nothing counted after it
     assert ledger.reanchor(led, [{"item_id": E, "move_date": "2026-12-09", "qty": -3}, {"item_id": E, "move_date": "2026-12-01", "qty": 2}]) == {"e1": 1}
 
@@ -360,7 +361,67 @@ def test_bill_detail_reports_the_saved_receive_choice(monkeypatch):
     monkeypatch.setattr(pu, "has_v16", lambda: True)
     monkeypatch.setattr(pu, "_machines", lambda: [])
     monkeypatch.setattr(pu, "_vendor_names", lambda: {})
-    for saved, moves, want in ((False, [{"id": "x"}], False), (True, [], True), (None, [], False), (None, [{"id": "x"}], True)):
+    for saved, moves, want in ((False, [{"id": "x"}], False), (True, [], True), (None, [], True), (None, [{"id": "x"}], True)):     # null = received when matched
         monkeypatch.setattr(pu.supabase, "select", lambda t, p, s=saved, m=moves: [{"id": "b", "receive_stock": s}] if t == "purchase_bills" else m)
         monkeypatch.setattr(pu.supabase, "select_all", lambda t, p: [{"id": "l1", "item_id": None}] if t == "purchase_lines" else [])
         assert pu.bill_detail("66666666-6666-6666-6666-666666666666")["received_stock"] is want
+
+
+def test_a_same_day_change_is_taken_by_that_days_count():
+    # deleting a delivery dated the day of the count: in 10 (01/11), in 5 (07/12), sheet counted 12 on 07/12 -> stored -3
+    led = [{"id": "m0", "item_id": E, "kind": "in", "qty": 10, "move_date": "2026-11-01"},
+           {"id": "c1", "item_id": E, "kind": "count", "qty": -3, "move_date": "2026-12-07", "created_at": "2026-12-08T10:00"}]
+    after = ledger.applied(led, ledger.reanchor(led, [{"item_id": E, "kind": "in", "move_date": "2026-12-07", "qty": -5}]))
+    assert sk.on_hand(after)[E] == 12
+    # a bill moved from 29/11 onto the count's day 30/11 (count saw 50 with the bill in): -10 and +10 both land on that count
+    led = [{"id": "m0", "item_id": E, "kind": "in", "qty": 35, "move_date": "2026-11-01"}, {"id": "b", "item_id": E, "kind": "in", "qty": 10, "move_date": "2026-11-29"},
+           {"id": "c1", "item_id": E, "kind": "count", "qty": 5, "move_date": "2026-11-30"}]
+    rest = [m for m in led if m["id"] != "b"]
+    after = ledger.applied(rest, ledger.reanchor(rest, [{**led[1], "qty": -10}, {"item_id": E, "kind": "in", "move_date": "2026-11-30", "qty": 10}]))
+    assert sk.on_hand(after + [{"item_id": E, "qty": 10, "move_date": "2026-11-30"}], until="2026-11-30")[E] == 50
+
+
+def test_a_same_day_recount_is_the_latest_word():
+    led = [{"id": "m0", "item_id": E, "kind": "in", "qty": 10, "move_date": "2026-11-01"},
+           {"id": "c1", "item_id": E, "kind": "count", "qty": -2, "move_date": "2026-12-03", "created_at": "2026-12-03T09:00"}]       # 8 in the morning
+    assert ledger.reanchor(led, [{"item_id": E, "kind": "count", "move_date": "2026-12-03", "qty": 1}]) == {}                    # 9 later: stands
+    # the morning count taken out: the afternoon one (saved after it) takes it
+    led2 = led + [{"id": "c2", "item_id": E, "kind": "count", "qty": 1, "move_date": "2026-12-03", "created_at": "2026-12-03T15:00"}]
+    assert ledger.reanchor([m for m in led2 if m["id"] != "c1"], [{**led[1], "qty": 2}]) == {"c2": -1}
+
+
+def test_a_line_matched_the_day_it_was_counted_is_not_counted_twice(monkeypatch):
+    store = {"moves": [{"id": "c1", "item_id": E, "kind": "count", "qty": 4, "move_date": "2026-12-03", "created_at": "t"}]}     # มีตอนนี้ 4 (the delivery)
+    monkeypatch.setattr(pu, "has_v30", lambda: True)
+    monkeypatch.setattr(pu.supabase, "select", lambda t, p: [{"bill_date": "2026-12-03", "bill_no": "A1", "purpose": "stock", "receive_stock": True}])
+    monkeypatch.setattr(pu.supabase, "select_all", lambda t, p: [dict(m) for m in store["moves"]])
+    monkeypatch.setattr(pu.supabase, "update", lambda t, f, v: [m.update(v) for m in store["moves"] if m["id"] == f["id"][3:]])
+    monkeypatch.setattr(pu.supabase, "insert", lambda t, rows: store["moves"].extend(rows) or rows)
+    pu._receive_late({"id": "l1", "bill_id": "b1", "quantity": 4}, ITEMS[E])
+    assert sk.on_hand(store["moves"])[E] == 4
+
+
+def test_adding_items_is_all_or_nothing(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(sk, "has_v16", lambda: True)
+    monkeypatch.setattr(sk, "today_th", lambda: TODAY)
+    monkeypatch.setattr(sk, "items_with_aliases", lambda: [])
+
+    def insert(table, rows):
+        if table == "stock_moves":
+            raise sk.supabase.SupabaseError("down")
+        return [{**rows[0], "id": "new1"}]
+    monkeypatch.setattr(sk.supabase, "insert", insert)
+    monkeypatch.setattr(sk.supabase, "delete", lambda t, f: deleted.append((t, f)))
+    with pytest.raises(sk.supabase.SupabaseError):
+        sk.create_items_batch({"category": "สายพาน", "rows": [{"kind": "สายพาน", "model": "B-50", "qty": "2"}]})
+    assert deleted == [("stock_items", {"id": "in.(new1)"})]                 # a retry starts clean
+
+
+def test_a_hand_adjustment_reads_the_item_whatever_way_its_id_is_written(monkeypatch):
+    db = FakeDb([{"id": "m0", "item_id": E, "kind": "in", "qty": 10, "move_date": "2026-11-01"}])
+    db.install(monkeypatch)
+    monkeypatch.setattr(sk.supabase, "select_all", lambda t, p: [{"id": E, "price_only": False}] if t == "stock_items" else [dict(m) for m in db.moves])
+    monkeypatch.setattr(sk, "_machines", lambda: [])
+    sk.add_move({"kind": "count", "item_id": E.upper(), "qty": 8, "move_date": "2026-12-01"})
+    assert db.moves[-1]["qty"] == -2 and sk.on_hand(db.moves)[E] == 8

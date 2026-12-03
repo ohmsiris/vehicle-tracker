@@ -6,8 +6,12 @@ paper keyed late, a sheet replaced, a bill edited or matched late, a back-dated 
 that change the other way, or the shelf would no longer show what was counted that day. `reanchor` works out those corrections (pure);
 `settle` writes them and gives back what to put back if the rest of the save fails.
 
-A count on the SAME date as the change is not touched: the order inside one day is not known, and the weekly sheet dates everything to the
-week's last day.
+A count is the last word on its day: it is worked out from everything dated on or before its date (on_hand until= is inclusive), so a change
+dated the SAME day as a count is taken by that count too -- a delivery matched later on the day it was counted, a bill whose date is moved
+onto or off the count's day, a same-day move deleted. (The weekly paper's เหลือ is written at the end of the week, and every sheet move is
+dated the week's last day.) Of several counts on one day the first one saved takes it; the later ones already stand on it. Counts among
+themselves go by when they were saved: a new count is the latest word on its day (a same-day recount is not swallowed by the morning's
+count), and a count taken out is taken by the next count saved after it.
 """
 from __future__ import annotations
 
@@ -25,15 +29,19 @@ def _day(value) -> str:
 def reanchor(ledger: list[dict], changes: list[dict]) -> dict:
     """ledger: the saved moves that stay (need id, item_id, kind, qty, move_date). changes: [{item_id, move_date, qty}] -- a move added (its
     qty) or taken out (minus its qty). Returns {count move id: its new qty} for the counts that absorb a change: for each change, the earliest
-    count of that item dated after it. Counts later than that one are unaffected (it already holds the shelf at its number)."""
-    counts = sorted((m for m in ledger if m.get("kind") == "count" and m.get("id")), key=lambda m: _day(m.get("move_date")))
+    count of that item dated on or after it. Counts later than that one are unaffected (it already holds the shelf at its number)."""
+    counts = sorted((m for m in ledger if m.get("kind") == "count" and m.get("id")), key=lambda m: (_day(m.get("move_date")), str(m.get("created_at") or "")))
     out: dict = {}
     for ch in changes:
         qty = float(ch.get("qty") or 0)
         if not qty:
             continue
         d = _day(ch.get("move_date"))
-        hit = next((c for c in counts if c["item_id"] == ch["item_id"] and _day(c.get("move_date")) > d), None)
+        if ch.get("kind") == "count":                         # a count: only a count saved after it takes it (a new one has no created_at = the latest)
+            at = (d, str(ch.get("created_at") or "\uffff"))
+            hit = next((c for c in counts if c["item_id"] == ch["item_id"] and (_day(c.get("move_date")), str(c.get("created_at") or "")) > at), None)
+        else:
+            hit = next((c for c in counts if c["item_id"] == ch["item_id"] and _day(c.get("move_date")) >= d), None)
         if hit is None:
             continue
         out[hit["id"]] = round(out.get(hit["id"], float(hit["qty"])) - qty, 4)
@@ -79,5 +87,5 @@ def moves_of(item_ids) -> list[dict]:
     ids = sorted({i for i in item_ids if i})
     if not ids:
         return []
-    return supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,sheet_id,purchase_line_id",
+    return supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,sheet_id,purchase_line_id,created_at",
                                                "item_id": f"in.({','.join(ids)})", "order": "id.asc"})

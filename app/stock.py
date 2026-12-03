@@ -301,7 +301,7 @@ def _require() -> None:
 
 
 def _moves() -> list[dict]:
-    return supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,sheet_id,purchase_line_id", "order": "id.asc"})
+    return supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,sheet_id,purchase_line_id,created_at", "order": "id.asc"})
 
 
 def _sheets() -> list[dict]:
@@ -375,13 +375,18 @@ def create_items_batch(data: dict) -> dict:
         raise InvalidStock("ไม่มีรายการให้บันทึก")
     today = today_th().isoformat()
     created_ids = []
-    for v, aliases, qty in cleaned:
-        row = supabase.insert("stock_items", [v])[0]
-        created_ids.append(row["id"])
-        if aliases:
-            supabase.insert("stock_item_aliases", [{"item_id": row["id"], "alias": a} for a in aliases])
-        if qty and not v.get("price_only"):
-            supabase.insert("stock_moves", [{"item_id": row["id"], "move_date": today, "kind": "count", "qty": qty, "notes": "ยอดเริ่มต้น"}])
+    try:
+        for v, aliases, qty in cleaned:
+            row = supabase.insert("stock_items", [v])[0]
+            created_ids.append(row["id"])
+            if aliases:
+                supabase.insert("stock_item_aliases", [{"item_id": row["id"], "alias": a} for a in aliases])
+            if qty and not v.get("price_only"):
+                supabase.insert("stock_moves", [{"item_id": row["id"], "move_date": today, "kind": "count", "qty": qty, "notes": "ยอดเริ่มต้น"}])
+    except Exception:                                         # all or nothing: a retry starts clean (aliases and the opening count go with the item)
+        if created_ids:
+            supabase.delete("stock_items", {"id": f"in.({','.join(created_ids)})"})
+        raise
     out = overview()
     out["created"] = len(cleaned)
     out["created_ids"] = created_ids
@@ -410,7 +415,11 @@ def add_move(data: dict) -> dict:
     _require()
     rows = supabase.select_all("stock_items", {"select": "id,price_only", "order": "id.asc"})
     items = {i["id"] for i in rows}
-    item_id = str(data.get("item_id") or "")
+    try:                                                      # one spelling of the id for every lookup below (clean_move normalises it too)
+        item_id = str(uuid.UUID(str(data.get("item_id"))))
+    except ValueError:
+        raise InvalidStock("ไม่พบรายการนี้")
+    data = {**data, "item_id": item_id}
     if any(i["id"] == item_id and i.get("price_only") for i in rows):
         raise InvalidStock("รายการนี้ตั้งเป็น “เทียบราคาเท่านั้น” — ไม่มียอดในสต็อก")
     mine = ledger.moves_of([item_id]) if item_id in items else []
@@ -515,7 +524,7 @@ def delete_move(move_id: str) -> None:
         uuid.UUID(move_id)
     except ValueError:
         raise NotFound()
-    rows = supabase.select("stock_moves", {"select": "id,item_id,kind,qty,move_date", "id": f"eq.{move_id}"})
+    rows = supabase.select("stock_moves", {"select": "id,item_id,kind,qty,move_date,created_at", "id": f"eq.{move_id}"})
     if not rows:
         raise NotFound()
     gone = rows[0]
