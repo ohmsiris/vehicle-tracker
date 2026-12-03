@@ -678,8 +678,9 @@ function renderStock() {
   const catBtn = (k, label, n) => el("button", { class: `skcat${bu.skCat === k ? " on" : ""}${k === SK_ORDER ? " order" : ""}${n ? "" : " zero"}`, type: "button",
     "aria-pressed": String(bu.skCat === k), onclick: () => { bu.skCat = bu.skCat === k && k ? "" : k; renderStock(); } }, label, el("span", { class: "n", text: String(n) }));
   fill($("skCats"), catBtn("", "ทั้งหมด", found.length), ...cats.map((k) => catBtn(k, skCatLabel(k), count(k))), order.length ? catBtn(SK_ORDER, "ต้องสั่ง", count(SK_ORDER)) : null);
-  skRenderOrder(order);
+  skRenderOrder(tokens.length ? [] : order);                         // while searching, the results come right under the box
   skRenderWeek();
+  $("skWeek").hidden = tokens.length > 0;
   const shown = skSortItems(bu.skCat === SK_ORDER ? found.filter((i) => i.low) : bu.skCat ? found.filter((i) => skCatKey(i) === bu.skCat) : found, cats);
   fill($("skCount"), `${shown.length} รายการ${tokens.length ? ` ที่ตรงกับ “${$("skQ").value.trim()}”` : ""}`);
   if (!shown.length) {
@@ -709,11 +710,14 @@ function skRenderOrder(order) {
   const card = $("skOrder");
   card.hidden = !order.length;
   if (!order.length) return;
-  const cats = skCatOrder(order);
+  const cats = skCatOrder(order), SHOW = 10, sorted = skSortItems(order, cats);
   fill(card, el("div", { class: "skorder-head" }, el("h3", { class: "section-title", text: `ต้องสั่ง (${order.length})` }),
     el("button", { class: "btn small", type: "button", text: "คัดลอกข้อความ LINE", onclick: (e) => skCopyOrder(order, e.currentTarget) })),
-    el("div", { class: "skorder-list" }, ...skSortItems(order, cats).map((i) => el("button", { class: "skorder-item", type: "button", onclick: () => openStockItem(i) },
-      el("span", { text: i.name }), el("span", { class: "muted", text: ` เหลือ ${skQtyUnit(i)}` })))));
+    el("div", { class: "skorder-list" }, ...sorted.slice(0, SHOW).map((i) => el("button", { class: "skorder-item", type: "button", onclick: () => openStockItem(i) },
+      el("span", { text: i.name }), el("span", { class: "muted", text: ` เหลือ ${skQtyUnit(i)}` }))),
+      order.length > SHOW ? el("button", { class: "linkbtn small", type: "button", text: `ดูทั้งหมด ${order.length} รายการ`, onclick: () => { bu.skCat = SK_ORDER; renderStock(); $("skCats").scrollIntoView({ block: "start" }); } }) : null),
+    order.some((i) => i.min_qty === null || i.min_qty === undefined)
+      ? el("p", { class: "muted small", text: "รายการที่ยังไม่ได้ตั้งขั้นต่ำ ขึ้นที่นี่เมื่อหมด — ตั้งขั้นต่ำได้ในหน้ารายการ (0 = ไม่ต้องสั่ง)" }) : null);
 }
 
 function skOrderText(order, today) {
@@ -1154,8 +1158,8 @@ function renderStockSheet() {
     el("div", { class: "sp-head small" }, el("div", { class: "ss-meta" }, el("strong", { text: "ใบเบิกอะไหล่ประจำสัปดาห์ (ต่อ)" }), "   สัปดาห์ที่ ", blank("26mm"), " ถึง ", blank("26mm"), "   หน้า 2/2")),
     cols(pages[1]),
     el("div", { class: "sp-foot" },
-      el("table", { class: "ss-table ss-extra" }, el("thead", {}, el("tr", {}, el("th", { text: "ของที่ไม่มีในรายการ (เขียนชื่อ/รุ่น)" }), el("th", { text: "จำนวน" }), el("th", { text: "ใช้กับ" }))),
-        el("tbody", {}, ...Array.from({ length: 3 }, () => el("tr", { class: "ss-line" }, el("td"), el("td"), el("td"))))),
+      el("table", { class: "sp-xtable" }, el("thead", {}, el("tr", {}, el("th", { text: "ของที่ไม่มีในรายการ (เขียนชื่อ/รุ่น)" }), el("th", { text: "จำนวน" }), el("th", { text: "ใช้กับ" }))),
+        el("tbody", {}, ...Array.from({ length: 3 }, () => el("tr", { class: "sp-xrow" }, el("td"), el("td"), el("td"))))),
       el("div", { class: "ss-foot" }, el("span", {}, "ลายเซ็นช่าง ", blank("45mm")), el("span", {}, "คีย์ลงระบบแล้ว ", box(), "  วันที่ ", blank("24mm"), "  ผู้คีย์ ", blank("30mm")),
         el("span", { class: "ss-stamp", text: `พิมพ์ ${today} · “มี” = จำนวนในระบบตอนพิมพ์` }))));
   const paper = el("div", { class: "stocksheet sp", style: `--sp-row:${row.toFixed(2)}mm` }, page1, page2);
