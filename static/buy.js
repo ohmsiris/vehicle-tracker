@@ -21,7 +21,7 @@ const bu = {
   jobs: [],                // the queue: { id, files, status: queued|reading|ready|error, error, t0, extraction, server, review, manual }
   cur: null,               // the job being checked
   nextId: 1, running: 0, timer: null, notice: "",
-  bills: [], wait: null, stock: null,
+  bills: [], wait: null, waitAll: false, stock: null,
   skCat: "",               // the category button chosen on สต็อก ("" = ทั้งหมด, SK_ORDER = ต้องสั่ง)
   key: null,               // คีย์ใบเบิก being typed: { week_from, week_to, mechanic, vals: { item id: "3" } } (kept while you go and look at something)
   dlgSave: null,
@@ -145,7 +145,8 @@ function renderWaiting() {
   $("buWaitBox").hidden = !lines.length || !bu.opts;
   if ($("buWaitBox").hidden) return;
   fill($("buWaitTitle"), `รอจับคู่ (${lines.length})`);
-  fill($("buWait"), ...lines.map((ln) => {
+  const WAIT_SHOW = 6, shown = bu.waitAll ? lines : lines.slice(0, WAIT_SHOW);
+  fill($("buWait"), ...shown.map((ln) => {
     const sel = buItemSelect({ item_id: "" }, (val) => buLinkLine(ln, val, sel));
     return el("div", { class: "buwait-row" },
       el("span", { class: "small nowrap", text: buDmy(ln.bill_date) }),
@@ -153,7 +154,10 @@ function renderWaiting() {
       el("span", { class: "muted small", text: [ln.vendor || "ไม่ระบุร้าน", ln.unit_cost === null || ln.unit_cost === undefined ? null : `${buMoney(ln.unit_cost)} ฿/${ln.unit || "หน่วย"}`].filter(Boolean).join(" · ") }),
       sel,
       el("button", { class: "btn small", type: "button", text: "ไม่ใช่ของในสต็อก", onclick: (e) => buNotStock(ln, e.currentTarget) }));
-  }));
+  }), lines.length > WAIT_SHOW
+    ? el("button", { class: "linkbtn small buwait-more", type: "button", text: bu.waitAll ? "ย่อรายการ" : `ดูทั้งหมด ${lines.length} รายการ`,
+        onclick: () => { bu.waitAll = !bu.waitAll; renderWaiting(); } })
+    : "");
 }
 
 async function buLinkLine(ln, val, sel) {
