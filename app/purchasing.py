@@ -151,6 +151,8 @@ def clean_line(ln: dict, *, items: set, machines: set) -> dict:
         "unit_price": unit_price, "line_total": total,
         "item_id": None if new_item else _uuid_or_none(ln.get("item_id"), "รายการของ", items),
         "new_item": new_item, "learn": bool(ln.get("learn")), "unlinked_by_hand": bool(ln.get("unlinked_by_hand")),
+        # "ไม่ใช่ของในสต็อก" (บิลซื้อของ › รอจับคู่): kept through an edit of the bill while the line still has no item
+        "not_stock": bool(ln.get("not_stock")) and not new_item and not ln.get("item_id"),
         "machine_id": _uuid_or_none(ln.get("machine_id"), "เครื่อง", machines),
         "used_for": _text(ln.get("used_for"), 120) or None,
         "low_confidence_fields": [f for f in (ln.get("low_confidence_fields") or []) if isinstance(f, str)][:10],
@@ -554,13 +556,15 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
         if item_id and (ln["learn"] or ln["new_item"]):
             _learn(item_id, ln["description"], taken)
         rows.append({"bill_id": bill_id, "line_number": n + 1, "description": ln["description"], "item_id": item_id, "quantity": ln["quantity"],
+                     "not_stock": bool(ln.get("not_stock")) and not item_id,
                      "unit": ln["unit"], "unit_price": ln["unit_price"], "line_total": ln["line_total"], "unit_cost": ln["unit_cost"],
                      "unit_cost_ex_vat": ln["unit_cost_ex_vat"], "machine_id": ln["machine_id"], "used_for": ln["used_for"],
                      "low_confidence_fields": ln["low_confidence_fields"], **({"brand": detect_brand(ln["description"])} if has_v31() else {})})
     saved = supabase.insert("purchase_lines", rows)
     if clean["receive_stock"]:
+        price_only = {i["id"] for i in items if i.get("price_only")}          # เทียบราคาเท่านั้น: its prices are kept, it never goes on the shelf
         moves = [{"item_id": s["item_id"], "move_date": bill["bill_date"], "kind": "in", "qty": s["quantity"], "purchase_line_id": s["id"],
-                  "notes": f"จากบิล {bill.get('bill_no') or ''}".strip()} for s in saved if s.get("item_id") and s.get("quantity")]
+                  "notes": f"จากบิล {bill.get('bill_no') or ''}".strip()} for s in saved if s.get("item_id") and s.get("quantity") and s["item_id"] not in price_only]
         if moves:
             supabase.insert("stock_moves", moves)
     if clean["purpose"] == "repair":                          # the machine's history gets the repair (deleted with the bill)
@@ -701,13 +705,21 @@ def delete_bill(bill_id: str) -> None:
 
 
 def link_line(line_id: str, data: dict) -> dict:
-    """The price page: say which item an unlinked line is (or make a new item from it); it teaches the item the text."""
+    """บิลซื้อของ › รอจับคู่: say which item a line is (or make a new item from it; it teaches the item the text), or that it is not a shelf
+    part at all ({"not_stock": true}; false puts it back in the list). A line of a stock bill linked here goes on the shelf too, from the bill's
+    date -- unless the item was counted on or after that date (the count already holds it) or is price-only. Returns the lines still waiting."""
     _require()
     _uuid_or_none(line_id, "บรรทัด")
-    rows = supabase.select("purchase_lines", {"select": "id,description,unit", "id": f"eq.{line_id}"})
+    rows = supabase.select("purchase_lines", {"select": "id,bill_id,description,unit,quantity,item_id", "id": f"eq.{line_id}"})
     if not rows:
         raise NotFound()
     ln = rows[0]
+    if "not_stock" in data and "item_id" not in data and "new_item" not in data:
+        flag = bool(data["not_stock"])
+        if flag and ln.get("item_id"):
+            raise InvalidPurchase("บรรทัดนี้จับคู่กับรายการในสต็อกแล้ว — แก้ที่บิลก่อน")
+        supabase.update("purchase_lines", {"id": f"eq.{line_id}"}, {"not_stock": flag})
+        return waiting_lines()
     items = items_with_aliases()
     if isinstance(data.get("new_item"), dict):
         name = _text(data["new_item"].get("name"), 120)
@@ -717,17 +729,61 @@ def link_line(line_id: str, data: dict) -> dict:
                                {i["name"].lower(): i["id"] for i in items})
     else:
         item_id = _uuid_or_none(data.get("item_id"), "รายการของ", {i["id"] for i in items})
-    supabase.update("purchase_lines", {"id": f"eq.{line_id}"}, {"item_id": item_id})
+    supabase.update("purchase_lines", {"id": f"eq.{line_id}"}, {"item_id": item_id, "not_stock": False})
     if item_id:
         _learn(item_id, ln["description"], {a.lower() for i in items for a in i["aliases"]})
-    return prices()
+        if not ln.get("item_id"):
+            _receive_late(ln, next((i for i in items if i["id"] == item_id), {"id": item_id}))
+    return waiting_lines()
+
+
+def late_receipt(line: dict, bill: dict, item: dict, moves: list[dict]) -> Optional[dict]:
+    """The 'in' move a stock bill's line gets when it is matched to an item after the bill was saved, or None: not a stock bill, no quantity,
+    a price-only / inactive item, the line already on the shelf, or the item counted on or after the bill's date (that count holds it). Pure."""
+    if (bill.get("purpose") or "stock") != "stock" or not line.get("quantity") or item.get("price_only") or item.get("active") is False:
+        return None
+    if any(m.get("purchase_line_id") == line["id"] for m in moves):
+        return None
+    if any(m.get("kind") == "count" and str(m.get("move_date")) >= str(bill["bill_date"]) for m in moves):
+        return None
+    return {"item_id": item["id"], "move_date": str(bill["bill_date"])[:10], "kind": "in", "qty": line["quantity"], "purchase_line_id": line["id"],
+            "notes": f"จากบิล {bill.get('bill_no') or ''}".strip()}
+
+
+def _receive_late(line: dict, item: dict) -> None:
+    bills = supabase.select("purchase_bills", {"select": "bill_date,bill_no" + (",purpose" if has_v30() else ""), "id": f"eq.{line['bill_id']}"})
+    if not bills:
+        return
+    moves = supabase.select_all("stock_moves", {"select": "kind,move_date,purchase_line_id", "item_id": f"eq.{item['id']}", "order": "id.asc"})
+    move = late_receipt(line, bills[0], item, moves)
+    if move:
+        supabase.insert("stock_moves", [move])
+
+
+def waiting_lines() -> dict:
+    """รอจับคู่: the lines of stock bills not matched to a stock item and not marked "ไม่ใช่ของในสต็อก", newest first. A repair bill's and a
+    reference list's lines never wait (owner, 2 Dec 2026)."""
+    if not (supabase.configured() and has_v16()):
+        return {"ready": False, "lines": []}
+    rows = supabase.select_all("purchase_lines", {"select": "id,bill_id,description,quantity,unit,unit_cost,unit_cost_ex_vat,line_total,created_at,"
+                                                  + "purchase_bills(bill_date,vendor_id,vendor_name,bill_no" + (",purpose" if has_v30() else "") + ")",
+                                                  "item_id": "is.null", "not_stock": "is.false", "order": "created_at.desc"})
+    names = _vendor_names()
+    out = []
+    for ln in rows:
+        b = ln.pop("purchase_bills", None) or {}
+        if (b.get("purpose") or "stock") != "stock":
+            continue
+        out.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name")})
+    out.sort(key=lambda r: (str(r["bill_date"]), r.get("created_at") or ""), reverse=True)
+    return {"ready": True, "lines": out}
 
 
 def prices(q: str = "") -> dict:
     """Every item with what it cost where, and the lines not linked to an item yet."""
     if not (supabase.configured() and has_v16()):
         return {"ready": False, "items": [], "unlinked": []}
-    lines = supabase.select_all("purchase_lines", {"select": "id,bill_id,description,item_id,quantity,unit,unit_cost,unit_cost_ex_vat,created_at," + ("brand," if has_v31() else "")
+    lines = supabase.select_all("purchase_lines", {"select": "id,bill_id,description,item_id,not_stock,quantity,unit,unit_cost,unit_cost_ex_vat,created_at," + ("brand," if has_v31() else "")
                                                              + "purchase_bills(bill_date,vendor_id,vendor_name,bill_no" + (",purpose" if has_v30() else "") + ")",
                                                    "order": "created_at.desc"})
     names = _vendor_names()
@@ -746,5 +802,5 @@ def prices(q: str = "") -> dict:
         out.append({**it, **price_stats(rows), "history": rows[:30]})
     # only a stock purchase's lines wait to be matched to a shelf item: a machine repair's (a motor rewound, a bearing changed by the
     # shop -- services) and a reference parts list's never go on the shelf (owner, 2 Dec 2026)
-    unlinked = [r for r in flat if not r["item_id"] and r["purpose"] == "stock" and (not needle or needle in f"{r['description']} {r['vendor'] or ''}".lower())]
+    unlinked = [r for r in flat if not r["item_id"] and not r.get("not_stock") and r["purpose"] == "stock" and (not needle or needle in f"{r['description']} {r['vendor'] or ''}".lower())]
     return {"ready": True, "items": out, "unlinked": unlinked[:200]}

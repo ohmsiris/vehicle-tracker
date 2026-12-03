@@ -1,13 +1,16 @@
 "use strict";
 
-// Buying for the factory (เครื่องจักร group):
-//   #purchases     the purchase bills from suppliers -- list with filters, one bill's page, delete
-//   #purchase-new  pick bill files (one bill per file, or pages of one bill) -> they are READ IN THE BACKGROUND (a queue:
-//                  go to another page and come back) -> check each one against the original -> save
-//   #prices        what every thing cost where: the last price, the cheapest supplier, and the lines not identified yet
-//   #stock         the mechanics' stock room: what is on the shelf; IN is recorded by the owner (bills go in first), OUT is typed once a week from the mechanic's paper
+// Buying for the factory (เครื่องจักร group), as redesigned with the owner (3 Dec 2026, Ticketing/stock-redesign-spec.md). Three doors:
+// IN = a saved purchase bill, OUT = the one weekly paper form, a correction = a count by the owner.
+//   #purchases     บิลซื้อของ: add a bill first (pick bill files -> they are READ IN THE BACKGROUND, a queue that keeps going while another
+//                  page is open), then รอจับคู่ (a stock bill's lines not matched to a stock item: pick one, or "ไม่ใช่ของในสต็อก"), then the bills
+//   #purchase-new  the check screen of one bill (its photos beside it) -> save. Opened alone (from เจ้าหนี้ร้านค้า) it has the add-a-bill box too
+//   #stock         สต็อก: one search box, category buttons, ต้องสั่ง (+ the order as LINE text), this week's paper form, the list; a row opens the
+//                  item (its prices, movement history, ปรับยอด, เทียบราคาเท่านั้น). One "+ เพิ่มรายการ" form.
+//   #stock-sheet   the one weekly paper form ใบเบิกอะไหล่ประจำสัปดาห์ (A4 landscape, two pages) · #stock-key  keying it in, on one screen
+//   #prices, #price=<id>   the old เทียบราคา menu (removed): they open สต็อก
 // The suppliers are kept on the settings page (ตั้งค่า), with the words that find them on a bill.
-// Data: /api/purchases*, /api/prices, /api/stock* (app/purchasing.py, app/stock.py). Loaded BEFORE app.js.
+// Data: /api/purchases*, /api/stock* (app/purchasing.py, app/stock.py). Loaded BEFORE app.js.
 // The queue lives in this page's memory only: refreshing the browser loses bills that were read but not saved.
 
 const bu = {
@@ -18,7 +21,9 @@ const bu = {
   jobs: [],                // the queue: { id, files, status: queued|reading|ready|error, error, t0, extraction, server, review, manual }
   cur: null,               // the job being checked
   nextId: 1, running: 0, timer: null, notice: "",
-  bills: [], prices: null, stock: null, vat: "inc", skSort: { key: "category", dir: 1 }, prSort: { key: "name", dir: 1 },
+  bills: [], wait: null, stock: null,
+  skCat: "",               // the category button chosen on สต็อก ("" = ทั้งหมด, SK_ORDER = ต้องสั่ง)
+  key: null,               // คีย์ใบเบิก being typed: { week_from, week_to, mechanic, vals: { item id: "3" } } (kept while you go and look at something)
   dlgSave: null,
 };
 
@@ -43,17 +48,23 @@ function buFillSelect(sel, blank, values) {
   sel.value = values.includes(keep) ? keep : "";
 }
 
-// ================================================================== the bills (#purchases)
+const buDmy = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${+m[1] + 543}` : ""; };     // 26/11/2569
+
+// ================================================================== บิลซื้อของ (#purchases): add a bill · รอจับคู่ · the bills
 async function openPurchases() {
   showView("purchases");
   showErr("buError", "");
+  $("buUploadSlot").append($("bnUpload"));             // the add-a-bill box is the top of this page
+  if (bu.presetMachine && !bu.cur) buSetPurpose("repair");            // sent by a machine's "บันทึกบิลซ่อม": the bills picked next are that machine's repair
+  buShowHome();
   let r;
-  try { r = await api("/api/purchases?limit=500"); } catch (err) { showErr("buError", `โหลดบิลไม่สำเร็จ: ${err.message}`); return; }
+  try { [r] = await Promise.all([api("/api/purchases?limit=500"), buLoadOptions()]); } catch (err) { showErr("buError", `โหลดบิลไม่สำเร็จ: ${err.message}`); return; }
   buNeedsV16("buNeedsV16", r.ready);
   bu.bills = r.bills;
   buFillSelect($("buVendor"), "ทุกร้าน", [...new Set(bu.bills.map((b) => b.vendor).filter(Boolean))].sort());
   buFillSelect($("buBranch"), "ทุกสาขา", [...new Set(bu.bills.map((b) => b.branch).filter(Boolean))].sort());
   renderPurchases();
+  await buLoadWaiting();
 }
 
 function buPeriodStart(kind) {
@@ -63,6 +74,7 @@ function buPeriodStart(kind) {
   return kind ? addDaysISO(t, -Number(kind)) : "";
 }
 
+// the bills, one compact line each: date, shop, bill no., lines, branch, amount; the whole line opens the bill
 function renderPurchases() {
   const q = $("buQ").value.trim().toLowerCase(), vendor = $("buVendor").value, branch = $("buBranch").value, from = buPeriodStart($("buPeriod").value);
   const rows = bu.bills.filter((b) => (!q || [b.vendor, b.vendor_name, b.bill_no].filter(Boolean).join(" ").toLowerCase().includes(q))
@@ -70,30 +82,45 @@ function renderPurchases() {
   const refs = rows.filter((b) => b.purpose === "reference").length;
   const total = rows.reduce((s, b) => s + (b.purpose === "reference" ? 0 : Number(b.total || 0)), 0);       // a reference parts list is not money spent
   fill($("buCount"), `${rows.length} บิล · รวม ${buMoney(total)} บาท${refs ? ` (ไม่นับบิลอ้างอิง ${refs} ใบ)` : ""}`);
-  fill($("buList"), ...(rows.length ? rows.map((b) => el("button", { class: "card bubill", type: "button", onclick: () => openPurchaseBill(b.id) },
-    el("span", { class: "bubill-date", text: beDate(b.bill_date) }),
-    el("strong", { text: b.vendor || "ไม่ระบุร้าน" }),
-    el("span", { class: "muted small", text: [buPurposeText(b), b.bill_no ? `เลขที่ ${b.bill_no}` : null, `${b.lines} รายการ`, b.branch, b.source === "manual" ? "กรอกเอง" : null].filter(Boolean).join(" · ") }),
-    el("span", { class: `bubill-total${b.purpose === "reference" ? " muted" : ""}`, text: b.purpose === "reference" ? `(${buMoney(b.total)} ฿ ไม่นับ)` : `${buMoney(b.total)} ฿` })))
-    : [el("p", { class: "muted empty", text: bu.bills.length ? "ไม่พบบิลที่ตรงกับตัวกรอง" : "ยังไม่มีบิลซื้อของ — กด “+ บิลซื้อของใหม่”" })]));
+  if (!rows.length) { fill($("buList"), el("p", { class: "muted empty", text: bu.bills.length ? "ไม่พบบิลที่ตรงกับตัวกรอง" : "ยังไม่มีบิลซื้อของ — เลือกไฟล์บิลด้านบน" })); return; }
+  const open = (b) => () => openPurchaseBill(b.id);
+  fill($("buList"), el("div", { class: "bu-scroll" }, el("table", { class: "lines bubills" },
+    el("thead", {}, el("tr", {}, ...[["วันที่"], ["ร้าน"], ["เลขที่บิล", "bb-no"], ["รายการ", "r bb-n"], ["สาขา", "bb-br"], ["ยอด", "r"]].map(([t, c]) => el("th", { class: c || "", text: t })))),
+    el("tbody", {}, ...rows.map((b) => el("tr", { class: "bubill-row", tabindex: "0", role: "button", onclick: open(b), onkeydown: (e) => { if (e.key === "Enter") open(b)(); } },
+      el("td", { class: "nowrap", text: buDmy(b.bill_date) }),
+      el("td", {}, el("strong", { text: b.vendor || "ไม่ระบุร้าน" }), buPurposeText(b) || b.source === "manual" ? el("span", { class: "muted small", text: ` · ${[buPurposeText(b), b.source === "manual" ? "กรอกเอง" : null].filter(Boolean).join(" · ")}` }) : null),
+      el("td", { class: "small bb-no", text: b.bill_no || "" }),
+      el("td", { class: "r bb-n", text: String(b.lines) }),
+      el("td", { class: "small bb-br", text: b.branch || "" }),
+      el("td", { class: `r nowrap bubill-total${b.purpose === "reference" ? " muted" : ""}`, text: b.purpose === "reference" ? `(${buMoney(b.total)} ไม่นับ)` : buMoney(b.total) })))))));
 }
 
 async function openPurchaseBill(id, errId = "buError") {
   let b;
   try { b = await api(`/api/purchases/${id}`); } catch (err) { showErr(errId, err.message); return; }
-  const files = b.attachments.map((a, i) => el("button", { class: "btn small", type: "button", onclick: () => buView(a.url, a.mime_type, `${b.vendor || "บิล"} · ${a.mime_type === "application/pdf" ? "ไฟล์" : "รูป"} ${i + 1}`), text: a.mime_type === "application/pdf" ? `📄 ไฟล์ ${i + 1}` : `🧾 รูป ${i + 1}` }));
+  const files = b.attachments.map((a, i) => el("button", { class: "btn small", type: "button", onclick: () => buView(a.url, a.mime_type, `${b.vendor || "บิล"} · ${a.mime_type === "application/pdf" ? "ไฟล์" : "รูป"} ${i + 1}`), text: a.mime_type === "application/pdf" ? `ไฟล์ ${i + 1}` : `รูป ${i + 1}` }));
   const vat = (BU_VAT.find(([k]) => k === b.vat_mode) || [, ""])[1];
-  buOpenDialog(`${b.vendor || "ไม่ระบุร้าน"} · ${beDate(b.bill_date)}`, [
+  const itemCell = (ln) => {
+    if (ln.item_name) return el("td", { text: ln.item_name });
+    if (ln.not_stock) return el("td", {}, el("span", { class: "muted", text: "ไม่ใช่ของในสต็อก " }),          // undo: back to รอจับคู่
+      el("button", { class: "btn small", type: "button", text: "เอากลับไปรอจับคู่", onclick: async () => {
+        try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", { not_stock: false })); } catch (err) { showErr("buDlgError", err.message); return; }
+        renderWaiting();
+        openPurchaseBill(b.id, errId);
+      } }));
+    return el("td", { class: "muted", text: (b.purpose || "stock") === "stock" ? "ยังไม่ระบุ (รอจับคู่)" : "–" });
+  };
+  buOpenDialog(`${b.vendor || "ไม่ระบุร้าน"} · ${buDmy(b.bill_date)}`, [
     el("p", { class: "muted small", text: [buPurposeText(b), b.bill_no ? `เลขที่ ${b.bill_no}` : null, b.branch, vat, b.source === "manual" ? "กรอกเอง ไม่มีบิล" : null].filter(Boolean).join(" · ") }),
     files.length ? el("div", { class: "chips" }, ...files) : null,
     el("div", { class: "bu-scroll" }, el("table", { class: "lines bu-lines-view" },
       el("thead", {}, el("tr", {}, ...["รายการในบิล", "เป็นของ", "จำนวน", "รวม", "ต่อหน่วยจริง"].map((t) => el("th", { text: t })))),
       el("tbody", {}, ...b.lines.map((ln) => el("tr", {},
         el("td", {}, ln.description, ln.machine_name || ln.used_for ? el("div", { class: "muted small", text: [ln.machine_name, ln.used_for].filter(Boolean).join(" · ") }) : null),
-        el("td", { class: ln.item_name ? "" : "muted", text: ln.item_name || "ยังไม่ระบุ" }),
-        el("td", { text: `${buQty(ln.quantity)} ${ln.unit || ""}`.trim() }),
-        el("td", { text: buMoney(ln.line_total) }),
-        el("td", { text: ln.unit_cost === null ? "–" : `${buMoney(ln.unit_cost)} ฿` })))))),
+        itemCell(ln),
+        el("td", { class: "nowrap", text: `${buQty(ln.quantity)} ${ln.unit || ""}`.trim() }),
+        el("td", { class: "nowrap", text: buMoney(ln.line_total) }),
+        el("td", { class: "nowrap", text: ln.unit_cost === null ? "–" : `${buMoney(ln.unit_cost)} ฿` })))))),
     el("p", { class: "bu-sum", text: `ยอดบิล ${buMoney(b.total)} บาท` }),
     b.notes ? el("p", { class: "muted small", text: b.notes }) : null,
     el("div", { class: "pl-set-actions" }, el("button", { class: "btn small primary", type: "button", text: "แก้ไขบิลนี้", onclick: () => { $("buDialog").close(); buEditBill(b); } }),
@@ -106,24 +133,77 @@ async function openPurchaseBill(id, errId = "buError") {
   ], null);
 }
 
-// ================================================================== a new bill (#purchase-new): pick -> queue -> check
+// ---- รอจับคู่: a stock bill's lines that are not a stock item yet -- pick the item (the text is remembered for the next bill), make a new one,
+// or say it is not a shelf part at all (pipe fittings, valves, tools ...: it leaves this list; the bill itself can put it back)
+async function buLoadWaiting() {
+  try { bu.wait = await api("/api/purchases/unlinked"); } catch (err) { bu.wait = null; showErr("buError", `โหลดรายการรอจับคู่ไม่สำเร็จ: ${err.message}`); }
+  renderWaiting();
+}
+
+function renderWaiting() {
+  const lines = (bu.wait && bu.wait.lines) || [];
+  $("buWaitBox").hidden = !lines.length || !bu.opts;
+  if ($("buWaitBox").hidden) return;
+  fill($("buWaitTitle"), `รอจับคู่ (${lines.length})`);
+  fill($("buWait"), ...lines.map((ln) => {
+    const sel = buItemSelect({ item_id: "" }, (val) => buLinkLine(ln, val, sel));
+    return el("div", { class: "buwait-row" },
+      el("span", { class: "small nowrap", text: buDmy(ln.bill_date) }),
+      el("span", { class: "buwait-desc", text: ln.description }),
+      el("span", { class: "muted small", text: [ln.vendor || "ไม่ระบุร้าน", ln.unit_cost === null || ln.unit_cost === undefined ? null : `${buMoney(ln.unit_cost)} ฿/${ln.unit || "หน่วย"}`].filter(Boolean).join(" · ") }),
+      sel,
+      el("button", { class: "btn small", type: "button", text: "ไม่ใช่ของในสต็อก", onclick: (e) => buNotStock(ln, e.currentTarget) }));
+  }));
+}
+
+async function buLinkLine(ln, val, sel) {
+  if (val === BU_NEW_ITEM) { sel.value = ""; openStockAdd({ fromLine: ln }); return; }
+  if (!val) return;
+  sel.disabled = true;
+  try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", { item_id: val })); await buLoadOptions(); }       // the item learned the text
+  catch (err) { sel.disabled = false; showErr("buError", err.message); return; }
+  fill($("buWaitNote"), `จับคู่แล้ว: “${ln.description}”`);
+  bu.stock = null;
+  renderWaiting();
+}
+
+async function buNotStock(ln, btn) {
+  btn.disabled = true;
+  try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", { not_stock: true })); } catch (err) { btn.disabled = false; showErr("buError", err.message); return; }
+  fill($("buWaitNote"), `ย้ายออกแล้ว: “${ln.description}” (ไม่ใช่ของในสต็อก — เอากลับได้ที่บิลใบนั้น)`);
+  renderWaiting();
+}
+
+// ================================================================== the check screen of one bill (#purchase-new)
 async function openPurchaseNew() {
   showView("purchaseNew");
   showErr("bnError", "");
   try { await buLoadOptions(); } catch (err) { showErr("bnError", `โหลดข้อมูลไม่สำเร็จ: ${err.message}`); return; }
   buNeedsV16("bnNeedsV16", bu.opts.ready);
-  if (bu.presetMachine && !bu.cur) buSetPurpose("repair");              // sent here by a machine's "บันทึกบิลซ่อม": the bills picked next are that machine's repair
-  if (bu.cur) buShowReview(); else buShowHome();
+  if (bu.cur) { buShowReview(); return; }
+  if (staffMayOpen("purchases")) { history.replaceState(null, "", "#purchases"); openPurchases(); return; }     // the add-a-bill box is on บิลซื้อของ now
+  if (bu.presetMachine) buSetPurpose("repair");
+  $("bnUploadSlot").append($("bnUpload"));             // opened from a page that may not open บิลซื้อของ (เจ้าหนี้ร้านค้า): the box here
+  buShowHome();
 }
 
+// the add-a-bill box: the files picked, the queue of bills being read, the note of the last save
 function buShowHome() {
-  bu.cur = null;
   $("bnUpload").hidden = false;
   $("bnReview").hidden = true;
   $("bnNotice").hidden = !bu.notice;
   $("bnNotice").textContent = bu.notice;                 // stays until the next bill is started or opened (the page can be routed twice)
   buRenderPick();
   buRenderQueue();
+}
+
+// back from the check screen: to บิลซื้อของ (or the box on this page, for someone who may not open บิลซื้อของ)
+function buLeaveReview() {
+  bu.cur = null;
+  if (staffMayOpen("purchases")) { goHash("#purchases"); return; }
+  $("bnUploadSlot").append($("bnUpload"));
+  buShowHome();
+  window.scrollTo(0, 0);
 }
 
 function buShowReview() {
@@ -136,7 +216,7 @@ function buShowReview() {
 
 function buRenderPick() {
   fill($("bnFiles"), ...bu.pick.map((f, i) => el("li", {},
-    el("span", { class: "name", text: (f.type === "application/pdf" ? "📄 " : "🧾 ") + f.name }),
+    el("span", { class: "name", text: f.name }),
     el("span", { class: "muted small", text: `${Math.max(1, Math.round(f.blob.size / 1024))} KB` }),
     el("button", { class: "btn small", type: "button", text: "ลบ", onclick: () => { bu.pick.splice(i, 1); buRenderPick(); } }))));
   $("bnModes").hidden = bu.pick.length < 2;
@@ -258,7 +338,8 @@ function buRemoveJob(job, ask) {
 async function buEditBill(b) {
   if (!bu.opts) { try { await buLoadOptions(); } catch (err) { showErr("buError", err.message); return; } }
   const lines = b.lines.map((ln) => ({ ...buBlankLine(), description: ln.description, quantity: ln.quantity ?? "", unit: ln.unit || "", unit_price: ln.unit_price ?? "", line_total: ln.line_total ?? "",
-    item_id: ln.item_id || "", auto_item: ln.item_id || "", used_for: ln.used_for || "", unlinked_by_hand: !ln.item_id, low_confidence_fields: ln.low_confidence_fields || [] }));
+    item_id: ln.item_id || "", auto_item: ln.item_id || "", used_for: ln.used_for || "", unlinked_by_hand: !ln.item_id, low_confidence_fields: ln.low_confidence_fields || [],
+    not_stock: !!ln.not_stock }));
   const review = { source: b.source, purpose: b.purpose || "stock", machine_id: b.machine_id || "", machine_model: b.machine_model || "",
     vendor_id: b.vendor_id || "", vendor_name: b.vendor_name || "", new_vendor: b.vendor_id ? "" : (b.vendor_name || ""), bill_date: String(b.bill_date).slice(0, 10), bill_no: b.bill_no || "",
     branch: b.branch || "", vat_mode: b.vat_mode || "none", subtotal: b.subtotal ?? "", vat_amount: b.vat_amount ?? "", discount: b.discount ?? "", total: b.total ?? "", notes: b.notes || "",
@@ -274,7 +355,8 @@ function buOpenJob(job) {
   bu.cur = job;
   bu.notice = "";
   if (!job.review) job.review = buMakeReview(job.server, job.purpose);
-  buShowReview();
+  if ($("purchaseNewView").hidden) goHash("#purchase-new");          // the check screen is its own page (from บิลซื้อของ's queue)
+  else buShowReview();
 }
 
 // draft = what the server read (null to type a bill in by hand)
@@ -310,7 +392,7 @@ function buRenderOrigin() {
 // One bill file as a small preview that can be turned (↻) and opened large in the pop-up below. Used by the purchase bills, the repair-bill
 // review and the repair record: `f` is {url, type, name} (a turn made here is kept in f.turns).
 function buThumb(f) {
-  if (f.type === "application/pdf") return el("div", { class: "bu-thumb" }, el("button", { class: "btn small", type: "button", text: `📄 ${f.name || "ไฟล์"}`, onclick: () => buView(f.url, f.type, f.name) }));
+  if (f.type === "application/pdf") return el("div", { class: "bu-thumb" }, el("button", { class: "btn small", type: "button", text: `เปิดไฟล์ ${f.name || "PDF"}`, onclick: () => buView(f.url, f.type, f.name) }));
   let turns = f.turns || 0;
   const img = el("img", { src: f.url, alt: f.name || "บิล", title: "กดเพื่อดูภาพใหญ่", loading: "lazy" });
   const apply = () => {
@@ -508,7 +590,7 @@ async function buSave(allowDuplicates = false) {
     extraction: job.extraction,
     lines: lines.map((ln) => ({ description: ln.description, quantity: ln.quantity, unit: ln.unit, unit_price: ln.unit_price, line_total: ln.line_total,
       item_id: ln.item_id || null, new_item: ln.new_item, learn: ln.learn, unlinked_by_hand: !!ln.unlinked_by_hand, used_for: ln.used_for || null,
-      low_confidence_fields: ln.low_confidence_fields || [] })),
+      low_confidence_fields: ln.low_confidence_fields || [], not_stock: !!ln.not_stock && !ln.item_id && !ln.new_item })),
   };
   const fd = new FormData();
   fd.append("payload", JSON.stringify(payload));
@@ -526,231 +608,166 @@ async function buSave(allowDuplicates = false) {
   }
   btn.disabled = false;
   bu.opts = null;                                        // a new supplier / item may have been made
-  if (editing) { bu.cur = null; goHash("#purchases"); return; }
+  if (editing) { buLeaveReview(); return; }
   buRemoveJob(job, false);
-  bu.notice = `บันทึกบิลแล้ว: ${d.new_vendor || d.vendor_name || "ไม่ระบุร้าน"} · ${beDate(d.bill_date)}`;
-  if (bu.jobs.length) goHash("#purchase-new"); else goHash("#purchases");
+  bu.notice = `บันทึกบิลแล้ว: ${d.new_vendor || d.vendor_name || "ไม่ระบุร้าน"} · ${buDmy(d.bill_date)}`;
+  buLeaveReview();
 }
 
-// ================================================================== prices (#prices)
-async function openPrices() {
-  showView("prices");
-  showErr("prError", "");
-  await loadPrices();
-}
+// ================================================================== สต็อก (#stock)
+const SK_ORDER = "__order";                     // the ต้องสั่ง button
+const SK_NONE = "__none__";                     // the items with no category
 
-async function loadPrices() {
-  try {
-    [bu.prices] = await Promise.all([api(`/api/prices?q=${encodeURIComponent($("prQ").value.trim())}`), bu.opts ? null : buLoadOptions()]);
-  } catch (err) { showErr("prError", `โหลดราคาไม่สำเร็จ: ${err.message}`); return; }
-  buNeedsV16("prNeedsV16", bu.prices.ready);
-  const bought = bu.prices.items.filter((it) => it.count > 0);
-  buFillSelect($("prCat"), "ทุกหมวด", [...new Set(bought.map((it) => it.category).filter(Boolean))].sort());
-  const vendors = [...new Set([...bought.flatMap((it) => it.by_vendor.map((v) => v.vendor)), ...bu.prices.unlinked.map((u) => u.vendor)].filter(Boolean))].sort();
-  buFillSelect($("prVendor"), "ทุกร้าน", vendors);
-  buFillSelect($("prUv"), "ทุกร้าน", [...new Set(bu.prices.unlinked.map((u) => u.vendor).filter(Boolean))].sort());
-  renderPrices();
-}
-
-const buCost = (x) => (bu.vat === "ex" ? x.unit_cost_ex_vat : x.unit_cost);
-
-const PR_COLS = [["name", "ของ"], ["category", "หมวด"], ["last", "ราคาล่าสุด"], ["vendor", "ร้านล่าสุด"], ["date", "วันที่"], ["lowest", "ถูกสุดที่เคยซื้อ"], ["count", "ซื้อ (ครั้ง)"]];
-const prSortValue = (it, key) => (key === "last" ? (it.last ? Number(buCost(it.last)) : null) : key === "lowest" ? (it.lowest ? Number(buCost(it.lowest)) : null)
-  : key === "vendor" ? (it.last ? it.last.vendor || "" : "") : key === "date" ? (it.last ? it.last.bill_date || "" : "") : key === "count" ? it.count : (it[key] || ""));
-
-// one row per thing, the name opens its own page (shops, brands, every purchase); the cheaper-than-last price is the only thing marked
-function renderPrices() {
-  const p = bu.prices;
-  if (!p) return;
-  const cat = $("prCat").value, vendor = $("prVendor").value;
-  const shown = p.items.filter((it) => it.count > 0 && (!cat || it.category === cat) && (!vendor || it.by_vendor.some((v) => v.vendor === vendor)));
-  const { key, dir } = bu.prSort;
-  shown.sort((a, b) => {
-    const x = prSortValue(a, key), y = prSortValue(b, key);
-    if ((x === null || x === "") !== (y === null || y === "")) return x === null || x === "" ? 1 : -1;
-    return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), "th", { numeric: true })) * dir || String(a.name).localeCompare(String(b.name), "th", { numeric: true });
-  });
-  const money = (x, unit) => `${buMoney(buCost(x))} ฿${unit ? `/${unit}` : ""}`;
-  const head = el("tr", {}, ...PR_COLS.map(([k, label]) => el("th", { class: ["last", "lowest", "count"].includes(k) ? "r" : "", "aria-sort": key === k ? (dir > 0 ? "ascending" : "descending") : "none" },
-    el("button", { class: "skth", type: "button", title: "เรียงตามคอลัมน์นี้", text: label + (key === k ? (dir > 0 ? " ▲" : " ▼") : ""),
-      onclick: () => { bu.prSort = { key: k, dir: bu.prSort.key === k ? -bu.prSort.dir : 1 }; renderPrices(); } }))));
-  const rows = shown.map((it) => {
-    const cheaper = it.last && it.lowest && Number(buCost(it.lowest)) < Number(buCost(it.last));
-    return el("tr", {},
-      el("td", {}, el("button", { class: "linkbtn", type: "button", text: it.name, onclick: () => goHash(`#price=${it.id}`) }),
-        it.by_brand && it.by_brand.length > 1 ? el("span", { class: "badge shop", text: `${it.by_brand.length} ยี่ห้อ` }) : null),
-      el("td", { class: "small", text: it.category || "" }),
-      el("td", { class: "r nowrap" }, it.last ? el("strong", { text: money(it.last, it.unit || it.last.unit) }) : "–"),
-      el("td", { text: it.last ? it.last.vendor || "ไม่ระบุร้าน" : "" }),
-      el("td", { class: "small nowrap", text: it.last ? beDate(it.last.bill_date) : "" }),
-      el("td", { class: "r nowrap" }, cheaper ? el("span", { class: "prlow" }, el("strong", { text: money(it.lowest, it.unit || it.lowest.unit) }), el("div", { class: "small", text: `${it.lowest.vendor || "ไม่ระบุร้าน"} · ${beDate(it.lowest.bill_date)}` }))
-        : el("span", { class: "muted small", text: it.last ? "ล่าสุดคือถูกสุด" : "" })),
-      el("td", { class: "r", text: String(it.count) }));
-  });
-  fill($("prList"), ...(rows.length ? [el("div", { class: "bu-scroll" }, el("table", { class: "lines prtable" }, el("thead", {}, head), el("tbody", {}, ...rows)))]
-    : [el("p", { class: "muted empty", text: p.items.some((it) => it.count > 0) ? "ไม่พบของที่ตรงกับตัวกรอง" : "ยังไม่มีราคาของ — บันทึกบิลซื้อของแล้วเลือกว่าแต่ละบรรทัดเป็นของอะไร ราคาจะขึ้นที่นี่" })]));
-  renderUnlinked();
-}
-
-// ---- one item's page: the price in each shop, brand by brand (only when more than one brand was bought), and every purchase
-async function openPriceItem(id) {
-  showView("priceItem");
-  showErr("piError", "");
-  if (!bu.prices) {
-    try { [bu.prices] = await Promise.all([api("/api/prices"), bu.opts ? null : buLoadOptions()]); } catch (err) { showErr("piError", `โหลดราคาไม่สำเร็จ: ${err.message}`); return; }
-  }
-  renderPriceItem(id);
-}
-
-function renderPriceItem(id) {
-  const it = (bu.prices.items || []).find((x) => x.id === id);
-  if (!it) { fill($("piTitle"), "ไม่พบรายการนี้"); fill($("piSub"), ""); fill($("piBody"), ""); return; }
-  const unit = it.unit ? `/${it.unit}` : "";
-  const money = (v) => (v === null || v === undefined ? "–" : `${buMoney(v)} ฿${unit}`);
-  const vat = (inc, ex) => (bu.vat === "ex" ? ex : inc);
-  fill($("piTitle"), it.name);
-  fill($("piSub"), [it.category, it.remark, `ซื้อ ${it.count} ครั้ง`].filter(Boolean).join(" · "));
-  const tbl = (cols, rows) => el("div", { class: "bu-scroll" }, el("table", { class: "lines prtable" }, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", { text: c })))), el("tbody", {}, ...rows)));
-  const sections = [];
-  sections.push(el("div", { class: "card pisum" },
-    it.last ? el("div", {}, el("div", { class: "muted small", text: "ล่าสุด" }), el("strong", { class: "pibig", text: money(buCost(it.last)) }), el("div", { class: "small", text: `${it.last.vendor || "ไม่ระบุร้าน"} · ${beDate(it.last.bill_date)}` })) : null,
-    it.lowest ? el("div", {}, el("div", { class: "muted small", text: "ถูกสุดที่เคยซื้อ" }), el("strong", { class: "pibig prlow", text: money(buCost(it.lowest)) }), el("div", { class: "small", text: `${it.lowest.vendor || "ไม่ระบุร้าน"} · ${beDate(it.lowest.bill_date)}` })) : null));
-  sections.push(el("section", { class: "card" }, el("h3", { class: "section-title", text: "ราคาแต่ละร้าน" }),
-    tbl(["ร้าน", "ราคาล่าสุด", "วันที่", "ซื้อ (ครั้ง)"], it.by_vendor.map((v, i) => el("tr", { class: i === 0 && it.by_vendor.length > 1 ? "cheapest" : "" },
-      el("td", {}, el("strong", { text: v.vendor || "ไม่ระบุร้าน" }), i === 0 && it.by_vendor.length > 1 ? el("span", { class: "badge ok", text: "ถูกสุดตอนนี้" }) : null),
-      el("td", { class: "nowrap", text: money(vat(v.last_cost, v.last_cost_ex_vat)) }), el("td", { class: "small nowrap", text: beDate(v.last_date) }), el("td", { text: String(v.times) }))))));
-  if (it.by_brand && it.by_brand.length > 1) {
-    sections.push(el("section", { class: "card" }, el("h3", { class: "section-title", text: "ราคาแต่ละยี่ห้อ" }),
-      tbl(["ยี่ห้อ", "ราคาล่าสุด", "ร้าน", "วันที่", "ซื้อ (ครั้ง)"], it.by_brand.map((b, i) => el("tr", { class: i === 0 ? "cheapest" : "" },
-        el("td", {}, el("strong", { text: b.brand }), i === 0 ? el("span", { class: "badge ok", text: "ถูกสุดตอนนี้" }) : null),
-        el("td", { class: "nowrap", text: money(vat(b.last_cost, b.last_cost_ex_vat)) }), el("td", { text: b.last_vendor || "ไม่ระบุร้าน" }),
-        el("td", { class: "small nowrap", text: beDate(b.last_date) }), el("td", { text: String(b.times) }))))));
-  }
-  sections.push(el("section", { class: "card" }, el("h3", { class: "section-title", text: `ประวัติการซื้อ (${it.history.length}${it.count > it.history.length ? ` จาก ${it.count}` : ""})` }),
-    tbl(["วันที่", "ร้าน", "ยี่ห้อ", "ชื่อในบิล", "จำนวน", "ราคาต่อหน่วย"], it.history.map((h) => el("tr", {},
-      el("td", { class: "small nowrap", text: beDate(h.bill_date) }), el("td", { text: h.vendor || "–" }), el("td", { text: h.brand || "" }),
-      el("td", { class: "muted small", text: h.description }), el("td", { class: "nowrap", text: `${buQty(h.quantity)} ${h.unit || ""}` }),
-      el("td", { class: "r nowrap" }, el("strong", { text: buCost(h) === null ? "–" : `${buMoney(buCost(h))} ฿` })))))));
-  fill($("piBody"), ...sections);
-}
-
-function renderUnlinked() {
-  const p = bu.prices;
-  const q = $("prUq").value.trim().toLowerCase(), v = $("prUv").value;
-  const rows = p.unlinked.filter((ln) => (!q || `${ln.description} ${ln.vendor || ""}`.toLowerCase().includes(q)) && (!v || ln.vendor === v));
-  $("prUnlinkedBox").hidden = p.unlinked.length === 0;
-  fill($("prUnlinkedTitle"), `บรรทัดที่ยังไม่ได้ระบุว่าเป็นของอะไร (${rows.length}${rows.length !== p.unlinked.length ? ` จาก ${p.unlinked.length}` : ""})`);
-  fill($("prUnlinked"), ...rows.map((ln) => {
-    const sel = buItemSelect({ item_id: "" }, async (val) => {
-      const body = val === BU_NEW_ITEM ? { new_item: { name: prompt("ชื่อรายการใหม่", ln.description) || "" } } : { item_id: val || null };
-      if (body.new_item && !body.new_item.name) { sel.value = ""; return; }
-      try { await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", body)); } catch (err) { showErr("prError", err.message); return; }
-      await buLoadOptions();
-      await loadPrices();
-    });
-    return el("div", { class: "prunlinked" }, el("span", { class: "small", text: beDate(ln.bill_date) }), el("span", { text: ln.description }),
-      el("span", { class: "muted small", text: `${ln.vendor || "–"} · ${buCost(ln) === null ? "–" : `${buMoney(buCost(ln))} ฿/${ln.unit || "หน่วย"}`}` }), sel);
-  }));
-}
-
-// ================================================================== stock (#stock)
 async function openStock() {
   showView("stock");
   showErr("skError", "");
+  if (bu.stock) renderStock();                   // what was there, at once; then the fresh numbers
   await loadStock();
+  if (!isNarrow()) $("skQ").focus({ preventScroll: true });          // type at once, like the vehicle search (not on a phone: the keyboard would cover the page)
+}
+
+async function buFetchStock() {
+  bu.stock = await api("/api/stock");
+  return bu.stock;
 }
 
 async function loadStock() {
-  try { bu.stock = await api("/api/stock"); } catch (err) { showErr("skError", `โหลดสต็อกไม่สำเร็จ: ${err.message}`); return; }
+  try { await buFetchStock(); } catch (err) { showErr("skError", `โหลดสต็อกไม่สำเร็จ: ${err.message}`); return; }
   buNeedsV16("skNeedsV16", bu.stock.ready);
   renderStock();
 }
 
-// The filters work one level at a time, each narrowing the next: หมวด › ชนิด › แรงดัน (V, read from the spec) › ยี่ห้อ. Every list shows only what is left
-// after the choices before it, with how many items each has -- e.g. ไฟฟ้า › แมกเนติก › 220V › Fuji.
-const SK_NONE = "__none__";
-const SK_VOLT_RE = /(\d+(?:\.\d+)?)\s*V\s*(DC|AC)?/i;
-const skVolt = (i) => { const m = SK_VOLT_RE.exec(i.spec || ""); return m ? `${m[1]}V${m[2] ? m[2].toUpperCase() : ""}` : ""; };
-const SK_LEVELS = [["skCat", (i) => i.category || "", "ทุกหมวด"], ["skKind", (i) => i.kind || "", "ทุกชนิด"], ["skVolt", skVolt, "ทุกแรงดัน"], ["skBrand", (i) => i.brand || "", "ทุกยี่ห้อ"]];
-const SK_COLS = [["code", "รหัส"], ["category", "หมวด"], ["kind", "ชนิด"], ["brand", "ยี่ห้อ"], ["model", "รุ่น"], ["spec", "สเปค"], ["on_hand", "คงเหลือ"], ["min_qty", "ขั้นต่ำ"], ["location", "ที่เก็บ"], ["last", "ราคาล่าสุด"]];
-const skSortValue = (i, key) => (key === "last" ? (i.last ? Number(i.last.unit_cost) : null) : key === "on_hand" || key === "min_qty" ? (i[key] === null || i[key] === undefined ? null : Number(i[key])) : (i[key] || "").toString());
-const skOptionText = (v, n) => `${v === SK_NONE ? "(ไม่ระบุ)" : v} (${n})`;
+// The search: every word typed must be somewhere in the item (code, name, kind, brand, model, spec, remark, category, the bill words), in any
+// order; spaces, dashes, dots and capitals do not matter -- "sc n1" = SC-N1, "6208 c3", "fuji 40a".
+const skNorm = (t) => String(t || "").toLowerCase().replace(/[\s\-_.\/,()"'+*]/g, "");
+const skHay = (i) => skNorm([i.code, i.name, i.kind, i.brand, i.model, i.spec, i.remark, i.category, i.location, ...(i.aliases || [])].filter(Boolean).join("|"));
+const skCatKey = (i) => i.category || SK_NONE;
+const skCatLabel = (k) => (k === SK_NONE ? "ไม่มีหมวด" : k);
 
-function skSorted(items) {
-  const { key, dir } = bu.skSort;
+// the categories, biggest first (the same order on the page, the paper form and the keying screen); the items in each by kind, brand, model, spec
+function skCatOrder(items) {
+  const n = new Map();
+  for (const i of items) n.set(skCatKey(i), (n.get(skCatKey(i)) || 0) + 1);
+  return [...n.keys()].sort((a, b) => (a === SK_NONE) - (b === SK_NONE) || n.get(b) - n.get(a) || a.localeCompare(b, "th"));
+}
+
+function skSortItems(items, cats) {
+  const pos = new Map(cats.map((c, k) => [c, k]));
+  const keys = ["kind", "brand", "model", "spec", "name"];
   return [...items].sort((a, b) => {
-    const x = skSortValue(a, key), y = skSortValue(b, key);
-    if ((x === null || x === "") !== (y === null || y === "")) return x === null || x === "" ? 1 : -1;          // blanks last, whichever way it is sorted
-    const c = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "th", { numeric: true });
-    return (c || String(a.name).localeCompare(String(b.name), "th", { numeric: true })) * dir;
+    const c = (pos.get(skCatKey(a)) ?? 999) - (pos.get(skCatKey(b)) ?? 999);
+    if (c) return c;
+    for (const k of keys) { const x = String(a[k] || "").localeCompare(String(b[k] || ""), "th", { numeric: true }); if (x) return x; }
+    return 0;
   });
 }
 
+const skQtyUnit = (i) => `${buQty(i.on_hand)} ${i.unit || ""}`.trim();
+
 function renderStock() {
   const s = bu.stock;
+  if (!s) return;
   const all = s.items.filter((i) => i.active !== false);
-  let pool = all;
-  const picked = [];
-  for (const [id, get, blank] of SK_LEVELS) {
-    const sel = $(id), cur = sel.value, counts = new Map();
-    for (const i of pool) { const v = get(i) || SK_NONE; counts.set(v, (counts.get(v) || 0) + 1); }
-    const values = [...counts.keys()].sort((a, b) => (a === SK_NONE ? 1 : b === SK_NONE ? -1 : a.localeCompare(b, "th", { numeric: true })));
-    sel.replaceChildren(el("option", { value: "", text: blank }), ...values.map((v) => el("option", { value: v, text: skOptionText(v, counts.get(v)) })));
-    sel.value = counts.has(cur) ? cur : "";
-    if (sel.value) { pool = pool.filter((i) => (get(i) || SK_NONE) === sel.value); picked.push(sel.value === SK_NONE ? "(ไม่ระบุ)" : sel.value); }
+  const cats = skCatOrder(all);
+  const tokens = $("skQ").value.trim().split(/\s+/).map(skNorm).filter(Boolean);
+  const found = tokens.length ? all.filter((i) => { const h = skHay(i); return tokens.every((t) => h.includes(t)); }) : all;
+  const order = all.filter((i) => i.low);
+  if (bu.skCat && bu.skCat !== SK_ORDER && !cats.includes(bu.skCat)) bu.skCat = "";
+  if (bu.skCat === SK_ORDER && !order.length) bu.skCat = "";
+  const count = (k) => found.filter((i) => (k === SK_ORDER ? i.low : skCatKey(i) === k)).length;
+  const catBtn = (k, label, n) => el("button", { class: `skcat${bu.skCat === k ? " on" : ""}${k === SK_ORDER ? " order" : ""}${n ? "" : " zero"}`, type: "button",
+    "aria-pressed": String(bu.skCat === k), onclick: () => { bu.skCat = bu.skCat === k && k ? "" : k; renderStock(); } }, label, el("span", { class: "n", text: String(n) }));
+  fill($("skCats"), catBtn("", "ทั้งหมด", found.length), ...cats.map((k) => catBtn(k, skCatLabel(k), count(k))), order.length ? catBtn(SK_ORDER, "ต้องสั่ง", count(SK_ORDER)) : null);
+  skRenderOrder(order);
+  skRenderWeek();
+  const shown = skSortItems(bu.skCat === SK_ORDER ? found.filter((i) => i.low) : bu.skCat ? found.filter((i) => skCatKey(i) === bu.skCat) : found, cats);
+  fill($("skCount"), `${shown.length} รายการ${tokens.length ? ` ที่ตรงกับ “${$("skQ").value.trim()}”` : ""}`);
+  if (!shown.length) {
+    fill($("skList"), el("p", { class: "muted empty", text: s.items.length ? "ไม่พบรายการที่ตรงกับคำค้น — ลองพิมพ์รุ่นหรือสเปคสั้นๆ เช่น sc n1" : "ยังไม่มีรายการ — กด “+ เพิ่มรายการ” หรือบันทึกบิลซื้อของ" }));
+    return;
   }
-  const locSel = $("skLoc"), curLoc = locSel.value, locs = [...new Set(pool.map((i) => i.location).filter(Boolean))].sort();
-  locSel.replaceChildren(el("option", { value: "", text: "ทุกที่เก็บ" }), ...locs.map((l) => el("option", { value: l, text: l })));
-  locSel.value = locs.includes(curLoc) ? curLoc : "";
-  const q = $("skQ").value.trim().toLowerCase(), loc = locSel.value, onlyLow = $("skLow").checked;
-  const items = skSorted(pool.filter((i) => (!q || [i.name, i.category, i.kind, i.brand, i.model, i.spec, i.location, ...(i.aliases || [])].filter(Boolean).join(" ").toLowerCase().includes(q))
-    && (!loc || i.location === loc) && (!onlyLow || i.low)));
-  const low = items.filter((i) => i.low).length;
-  $("skClear").hidden = !(picked.length || q || loc || onlyLow);
-  fill($("skCount"), `${picked.length ? `${picked.join(" › ")} — ` : ""}${items.length} รายการ${low ? ` · ควรสั่งเพิ่ม ${low}` : ""}`);
-  const arrow = (k) => (bu.skSort.key === k ? (bu.skSort.dir > 0 ? " ▲" : " ▼") : "");
-  const head = el("tr", {}, ...SK_COLS.map(([k, label]) => el("th", { class: ["on_hand", "min_qty", "last"].includes(k) ? "r" : "", "aria-sort": bu.skSort.key === k ? (bu.skSort.dir > 0 ? "ascending" : "descending") : "none" },
-    el("button", { class: "skth", type: "button", title: "เรียงตามคอลัมน์นี้", text: label + arrow(k), onclick: () => { bu.skSort = { key: k, dir: bu.skSort.key === k ? -bu.skSort.dir : 1 }; renderStock(); } })))
-    , el("th", {}));
-  fill($("skList"), ...(items.length ? [el("div", { class: "bu-scroll" }, el("table", { class: "lines sktable" }, el("thead", {}, head),
-    el("tbody", {}, ...items.map((i) => el("tr", { class: i.low ? "low" : "", title: i.name },
-      el("td", { class: "small nowrap", text: i.code || "" }),
-      el("td", { text: i.category || "" }),
-      el("td", {}, el("button", { class: "linkbtn", type: "button", text: i.kind || i.name, onclick: () => openStockItem(i) }), i.kind ? null : el("div", { class: "muted small", text: "ยังไม่ได้จัดชนิด" })),
-      el("td", { text: i.brand || "" }),
-      el("td", {}, el("button", { class: "linkbtn", type: "button", text: i.model || "", onclick: () => openStockItem(i) }), i.remark ? el("div", { class: "muted small sk-remark", text: i.remark }) : null),
-      el("td", { text: i.spec || "" }),
-      el("td", { class: "r nowrap" }, el("strong", { text: `${buQty(i.on_hand)} ${i.unit || ""}`.trim() }), i.low ? el("div", { class: "badge urgent", text: "ควรสั่งเพิ่ม" }) : null),
-      el("td", { class: "r", text: i.min_qty === null || i.min_qty === undefined ? "" : buQty(i.min_qty) }),
-      el("td", { text: i.location || "" }),
-      el("td", { class: "small r nowrap", text: i.last ? `${buMoney(i.last.unit_cost)} ฿` : "–", title: i.last ? i.last.vendor || "" : "" }),
-      el("td", { class: "sk-actions" },
-        el("button", { class: "btn small", type: "button", text: "+ รับเข้า", onclick: () => openStockMove(i, "in") }),
-        el("button", { class: "btn small", type: "button", text: "− เบิก", onclick: () => openStockMove(i, "out") }),
-        el("button", { class: "btn small", type: "button", text: "นับ", onclick: () => openStockMove(i, "count") })))))))]
-    : [el("p", { class: "muted empty", text: s.items.length ? "ไม่พบรายการที่ตรงกับตัวกรอง" : "ยังไม่มีรายการ — กด “+ เพิ่มรายการ” หรือบันทึกบิลซื้อของแล้วสร้างรายการจากบรรทัดในบิล" })]));
+  const rows = [];
+  let band = null;
+  const bands = !bu.skCat || bu.skCat === SK_ORDER;
+  for (const i of shown) {
+    if (bands && skCatKey(i) !== band) { band = skCatKey(i); rows.push(el("tr", { class: "skband" }, el("td", { colspan: "5", text: skCatLabel(band) }))); }
+    const open = () => openStockItem(i);
+    rows.push(el("tr", { class: `skrow${i.low ? " low" : ""}${i.stocked === false ? " priceonly" : ""}`, tabindex: "0", role: "button", onclick: open, onkeydown: (e) => { if (e.key === "Enter") open(); } },
+      el("td", { class: "small nowrap sk-code", text: i.code || "" }),
+      el("td", { class: "sk-name" }, el("span", { text: i.name }), i.remark ? el("div", { class: "muted small", text: i.remark }) : null),
+      el("td", { class: "r nowrap" }, i.stocked === false ? el("span", { class: "muted small", text: "เทียบราคา" }) : el("strong", { text: skQtyUnit(i) })),
+      el("td", { class: "r nowrap sk-min", text: i.stocked === false || i.min_qty === null || i.min_qty === undefined ? "" : buQty(i.min_qty) }),
+      el("td", { class: "r nowrap small sk-price", text: i.last ? `${buMoney(i.last.unit_cost)} ฿` : "–", title: i.last ? `${i.last.vendor || ""} ${buDmy(i.last.bill_date)}` : "" })));
+  }
+  fill($("skList"), el("table", { class: "lines sktable" },
+    el("thead", {}, el("tr", {}, ...[["รหัส", "sk-code"], ["รายการ"], ["คงเหลือ", "r"], ["ขั้นต่ำ", "r sk-min"], ["ราคาล่าสุด", "r sk-price"]].map(([t, c]) => el("th", { class: c || "", text: t })))),
+    el("tbody", {}, ...rows)));
 }
 
-function skClearFilters() {
-  for (const id of ["skCat", "skKind", "skBrand", "skVolt", "skLoc"]) $(id).value = "";
-  $("skQ").value = "";
-  $("skLow").checked = false;
-  renderStock();
+// ---- ต้องสั่ง: at or below the minimum (no minimum: run out); the order as plain text for LINE, grouped by the shop it is usually bought at
+function skRenderOrder(order) {
+  const card = $("skOrder");
+  card.hidden = !order.length;
+  if (!order.length) return;
+  const cats = skCatOrder(order);
+  fill(card, el("div", { class: "skorder-head" }, el("h3", { class: "section-title", text: `ต้องสั่ง (${order.length})` }),
+    el("button", { class: "btn small", type: "button", text: "คัดลอกข้อความ LINE", onclick: (e) => skCopyOrder(order, e.currentTarget) })),
+    el("div", { class: "skorder-list" }, ...skSortItems(order, cats).map((i) => el("button", { class: "skorder-item", type: "button", onclick: () => openStockItem(i) },
+      el("span", { text: i.name }), el("span", { class: "muted", text: ` เหลือ ${skQtyUnit(i)}` })))));
+}
+
+function skOrderText(order, today) {
+  const groups = new Map();
+  for (const i of skSortItems(order, skCatOrder(order))) {
+    const shop = i.usual_vendor || "";
+    if (!groups.has(shop)) groups.set(shop, []);
+    groups.get(shop).push(i);
+  }
+  const shops = [...groups.keys()].sort((a, b) => (!a) - (!b) || a.localeCompare(b, "th"));
+  const lines = [`ของต้องสั่ง ห้องอะไหล่ช่าง สระบุรี (${buDmy(today)})`];
+  for (const shop of shops) {
+    lines.push(shop || "ร้านอื่น / ยังไม่เคยซื้อ");
+    for (const i of groups.get(shop)) lines.push(`- ${i.name} เหลือ ${skQtyUnit(i)}${i.last && i.last.unit_cost !== null && i.last.unit_cost !== undefined ? ` (ล่าสุด ${buMoney(i.last.unit_cost)} บาท)` : ""}`);
+  }
+  return lines.join("\n");
+}
+
+async function skCopyOrder(order, btn) {
+  const text = skOrderText(order, bu.stock.today || todayISO());
+  try { await navigator.clipboard.writeText(text); }
+  catch (_) {                                                         // no clipboard (an old phone browser): show the text to copy by hand
+    buOpenDialog("ข้อความสั่งของ", [el("p", { class: "muted small", text: "กดค้างที่ข้อความ แล้วเลือก คัดลอก" }), el("textarea", { class: "skcopy", rows: "14", readonly: "readonly", text })], null);
+    return;
+  }
+  const was = btn.textContent;
+  btn.textContent = "คัดลอกแล้ว";
+  setTimeout(() => { btn.textContent = was; }, 1800);
+}
+
+// ---- this week's paper form: keyed or not, and the two buttons
+function skRenderWeek() {
+  const s = bu.stock, last = (s.sheets || [])[0], today = s.today || todayISO();
+  const done = last && last.week_to >= addDaysISO(today, -6);
+  fill($("skWeek"),
+    el("span", { class: done ? "skweek-ok" : "skweek-due", text: done ? `ใบเบิกสัปดาห์นี้: คีย์แล้ว (${buDmy(last.week_from)} – ${buDmy(last.week_to)})`
+      : `ใบเบิกสัปดาห์นี้: ยังไม่ได้คีย์${last ? ` (ล่าสุดคีย์ถึง ${buDmy(last.week_to)})` : ""}` }),
+    el("span", { class: "grow" }),
+    el("button", { class: "btn primary small", type: "button", text: "คีย์ใบเบิก", onclick: () => goHash("#stock-key") }),
+    el("button", { class: "btn small", type: "button", text: "พิมพ์ใบ", onclick: () => goHash("#stock-sheet") }));
 }
 
 // one standard name per item: ชนิด + ยี่ห้อ + รุ่น + สเปค (the server builds it too; an item without a ชนิด keeps the name it was typed with)
-const SK_FIELDS = [["code", "รหัส (เว้นว่าง = ตั้งให้เอง)", { maxlength: 12 }], ["kind", "ชนิด (เช่น แมกเนติก โอเวอร์โหลด เบรกเกอร์)", { maxlength: 60 }], ["brand", "ยี่ห้อ", { maxlength: 40 }], ["model", "รุ่น / เบอร์", { maxlength: 60 }],
+const SK_FIELDS = [["kind", "ชนิด (เช่น แมกเนติก โอเวอร์โหลด เบรกเกอร์)", { maxlength: 60 }], ["brand", "ยี่ห้อ", { maxlength: 40 }], ["model", "รุ่น / เบอร์", { maxlength: 60 }],
   ["spec", "สเปค (เช่น 220V 40A)", { maxlength: 200 }], ["name", "ชื่อรายการ (ตั้งให้เองจาก ชนิด + ยี่ห้อ + รุ่น + สเปค · สายพานและลูกปืน: ชนิด + รุ่น ไม่ใส่ยี่ห้อ)", { wide: true, maxlength: 120 }],
   ["remark", "คำอธิบายสั้น (โชว์ใต้ชื่อ: รูมิล/รูหุน ชื่ออื่นของของชิ้นนี้)", { wide: true, maxlength: 200 }],
-  ["category", "หมวด (เช่น ไฟฟ้า โซ่ เชื่อม-ตัด)", { maxlength: 40 }], ["unit", "หน่วย", { maxlength: 20 }],
-  ["min_qty", "ขั้นต่ำ (ต่ำกว่านี้ขึ้นว่าควรสั่งเพิ่ม)", { type: "number" }], ["location", "ที่เก็บ / ชั้น", { maxlength: 60 }]];
+  ["category", "หมวด", { maxlength: 40 }], ["unit", "หน่วย", { maxlength: 20 }], ["code", "รหัส", { maxlength: 12 }], ["location", "ที่เก็บ / ชั้น", { maxlength: 60 }]];
 const SK_BRAND_FREE = ["สายพาน", "ลูกปืน", "ตลับลูกปืน"];            // parts that interchange by size: named by kind + size only; the brand is a field (and a price column)
 const skStandardName = (d) => (SK_BRAND_FREE.some((k) => String(d.kind || "").trim().startsWith(k)) ? [d.kind, d.model] : [d.kind, d.brand, d.model, d.spec])
   .map((x) => String(x || "").trim()).filter(Boolean).join(" ");
 const SK_SHORTHAND = "รูมิล = รูวัดเป็นมิลลิเมตร · รูหุน = รูวัดเป็นหุน (1 หุน = 1/8 นิ้ว = 3.2 มม. · 1 นิ้ว = 8 หุน)";
 
-// หมวด and หน่วย are picked from a list (the ones already used + the usual ones; "+ เพิ่มใหม่…" types a new one). The หมวด is guessed as the parts are typed:
-// first from the items of the same ชนิด already in the list (แมกเนติก -> ไฟฟ้า), then from words in the name (SK_CATEGORY_WORDS). No AI: instant and predictable.
+// หมวด and หน่วย are picked from a list (the ones already used + the usual ones; the last choice types a new one). The หมวด is guessed as the parts are
+// typed: first from the items of the same ชนิด already in the list (แมกเนติก -> ไฟฟ้า), then from words in the name (SK_CATEGORY_WORDS). No AI: instant.
 const SK_UNITS = ["ตัว", "ชิ้น", "อัน", "ชุด", "คู่", "ลูก", "ม้วน", "เส้น", "เมตร", "ขวด", "หลอด", "กระป๋อง", "กล่อง", "แพ็ก", "ถุง", "ลิตร", "กก."];
 const SK_CATEGORY_WORDS = [
   ["ท่อ-ประปา", /ท่อ|ข้อต่อ|วาล์ว|ก๊อก|เทปพันเกลียว|กาวประสานท่อ|พีวีซี|pvc/i],
@@ -786,10 +803,10 @@ function skGuess(d) {
 const skCategories = () => [...new Set([...(bu.stock?.items || []).map((i) => i.category).filter(Boolean), ...SK_CATEGORY_WORDS.map(([c]) => c)])].sort((a, b) => a.localeCompare(b, "th"));
 const skUnits = () => [...new Set([...SK_UNITS, ...(bu.stock?.items || []).map((i) => i.unit).filter(Boolean)])];
 
-// a pick-list with "+ เพิ่มใหม่…" (a text box for a new value); box._set(value) chooses one from code, box._touched says the person chose
-function skChoice(d, key, label, values) {
+// a pick-list whose last choice types a new value ("หมวดใหม่…"); box._set(value) chooses one from code, box._touched says the person chose
+function skChoice(d, key, label, values, newLabel) {
   const id = `mf_${key}`, opts = [...values];
-  const sel = el("select", { id }, el("option", { value: "", text: "— เลือก —" }), ...opts.map((v) => el("option", { value: v, text: v })), el("option", { value: "__new", text: "+ เพิ่มใหม่…" }));
+  const sel = el("select", { id }, el("option", { value: "", text: "— เลือก —" }), ...opts.map((v) => el("option", { value: v, text: v })), el("option", { value: "__new", text: newLabel }));
   const other = el("input", { type: "text", maxlength: key === "unit" ? "20" : "40", placeholder: "พิมพ์ชื่อใหม่", "aria-label": `${label} (ใหม่)`, hidden: true });
   const hint = el("div", { class: "datecap" });
   const box = el("div", { class: "mfield" }, el("label", { for: id, text: label }), sel, other, hint);
@@ -812,84 +829,126 @@ function skChoice(d, key, label, values) {
   return box;
 }
 
-// − / + beside every number box of the stock forms (steps of 1, never below 0)
-function skSteppers(root) {
-  for (const input of root.querySelectorAll("input[type=number]")) {
-    if (input.closest(".stepper")) continue;
-    const bump = (n) => {
-      const v = Math.max(0, (parseFloat(String(input.value).replace(/,/g, "")) || 0) + n);
-      input.value = String(Math.round(v * 1000) / 1000);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    const wrap = el("div", { class: "stepper" });
-    input.replaceWith(wrap);
-    wrap.append(el("button", { type: "button", class: "btn small stepbtn", "aria-label": "ลดลง 1", text: "−", onclick: () => bump(-1) }), input,
-      el("button", { type: "button", class: "btn small stepbtn", "aria-label": "เพิ่มขึ้น 1", text: "+", onclick: () => bump(1) }));
-  }
-}
+const SK_MOVE = [["count", "นับได้จริง"], ["in", "รับเข้า"], ["out", "เบิกออก"]];
+const SK_MOVE_NAME = { in: "รับเข้า", out: "เบิกออก", count: "นับ" };
 
+// ---- the item: everything about one part in one panel -- on hand + minimum, ปรับยอด, prices, movement history, its details, the switches
 async function openStockItem(item) {
-  const d = item ? { ...item, code: item.code || "", remark: item.remark || "", track_out: item.track_out !== false, kind: item.kind || "", brand: item.brand || "", model: item.model || "", min_qty: item.min_qty ?? "", aliases: (item.aliases || []).join(", ") }
-    : { code: "", remark: "", track_out: true, kind: "", brand: "", model: "", name: "", category: "", unit: "", spec: "", min_qty: "", location: "", aliases: "" };
-  let history = null;
-  if (item) {
-    try { history = await api(`/api/stock/items/${item.id}/moves`); } catch (_) { history = []; }
-  }
-  const KIND = { in: "รับเข้า", out: "เบิก", count: "นับสต็อก" };
-  const catBox = skChoice(d, "category", "หมวด", skCategories()), unitBox = skChoice(d, "unit", "หน่วย", skUnits());
-  buOpenDialog(item ? item.name : "เพิ่มรายการ", [
-    el("div", { class: "mfields" }, ...SK_FIELDS.map(([k, l, o]) => (k === "category" ? catBox : k === "unit" ? unitBox : mfield(d, k, l, o))),
-      el("p", { class: "muted small wide", text: SK_SHORTHAND }),
-      mfield(d, "aliases", "คำที่เจอในบิลแล้วนับเป็นรายการนี้ (คั่นด้วย , — ใส่รุ่นไว้ได้เลย เช่น SC-N8; รุ่นเดียวกันหลายสเปคใช้คู่ เช่น TR-N2/3+12-18A)", { wide: true, maxlength: 2000 })),
-    el("label", { class: "mgcheck" }, (() => { const c = el("input", { type: "checkbox" }); c.checked = !!d.track_out; c.addEventListener("change", () => { d.track_out = c.checked; }); return c; })(),
-      " เบิกด้วยใบติ๊กประจำสัปดาห์ ", el("span", { class: "muted small", text: "(ไม่ติ๊ก = ของสิ้นเปลือง นับที่ชั้นแทน ไม่ต้องติ๊กทุกชิ้น)" })),
-    item ? el("div", { id: "skPrices", class: "skprices" }) : null,
-    history && history.length ? el("details", { open: true }, el("summary", { text: `ความเคลื่อนไหว (${history.length})` }),
-      ...history.map((m) => el("div", { class: "prhist small" }, el("span", { text: beDate(m.move_date) }), el("span", { text: KIND[m.kind] || m.kind }),
-        el("strong", { text: `${m.qty > 0 ? "+" : ""}${buQty(m.qty)}` }), el("span", { class: "muted", text: [m.machine_name, m.notes].filter(Boolean).join(" · ") }),
-        m.purchase_line_id ? el("span", { class: "muted", text: "จากบิล" }) : el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: async () => {
-          if (!confirm("ลบรายการเคลื่อนไหวนี้ใช่ไหม?")) return;
-          try { await api(`/api/stock/moves/${m.id}`, { method: "DELETE" }); } catch (err) { showErr("buDlgError", err.message); return; }
-          $("buDialog").close(); await loadStock();
-        } })))) : null,
+  const d = { ...item, code: item.code || "", remark: item.remark || "", kind: item.kind || "", brand: item.brand || "", model: item.model || "", spec: item.spec || "",
+    category: item.category || "", unit: item.unit || "", location: item.location || "", min_qty: item.min_qty ?? "", aliases: (item.aliases || []).join(", "),
+    track_out: item.track_out !== false, price_only: !!item.price_only };
+  const stockedNow = item.stocked !== false;
+  const catBox = skChoice(d, "category", "หมวด", skCategories(), "หมวดใหม่…"), unitBox = skChoice(d, "unit", "หน่วย", skUnits(), "หน่วยใหม่…");
+  const check = (key, label, note) => el("label", { class: "mgcheck" }, (() => { const c = el("input", { type: "checkbox" }); c.checked = !!d[key]; c.addEventListener("change", () => { d[key] = c.checked; }); return c; })(),
+    ` ${label} `, el("span", { class: "muted small", text: note }));
+  const head = el("div", { class: "skitem-head" },
+    el("div", {}, el("div", { class: "muted small", text: [item.code, item.category, item.usual_vendor ? `ซื้อประจำ: ${item.usual_vendor}` : null].filter(Boolean).join(" · ") }),
+      stockedNow ? el("div", { class: "skitem-have" }, el("strong", { text: `มี ${skQtyUnit(item)}` }), item.low ? el("span", { class: "badge urgent", text: "ต้องสั่ง" }) : null)
+        : el("div", { class: "skitem-have muted", text: "เทียบราคาเท่านั้น — ไม่เก็บสต็อก" })),
+    stockedNow ? mfield(d, "min_qty", "ขั้นต่ำ (เว้นว่าง = สั่งเมื่อหมด · 0 = ไม่ต้องสั่ง)", { type: "number" }) : null);
+  buOpenDialog(item.name, [
+    head,
+    stockedNow ? skAdjustBox(item) : null,
+    el("section", { class: "skitem-sec", id: "skPrices" }, el("p", { class: "muted small", text: "กำลังโหลดราคา…" })),
+    el("section", { class: "skitem-sec", id: "skMoves" }),
+    el("details", { class: "skitem-sec" }, el("summary", { text: "รายละเอียด (ชื่อ หมวด หน่วย คำในบิล)" }),
+      el("div", { class: "mfields" }, ...SK_FIELDS.map(([k, l, o]) => (k === "category" ? catBox : k === "unit" ? unitBox : mfield(d, k, l, o))),
+        el("p", { class: "muted small wide", text: SK_SHORTHAND }),
+        mfield(d, "aliases", "คำที่เจอในบิลแล้วนับเป็นรายการนี้ (คั่นด้วย , — เช่น SC-N8; รุ่นเดียวกันหลายสเปคใช้คู่ เช่น TR-N2/3+12-18A)", { wide: true, maxlength: 2000 }))),
+    el("div", { class: "skitem-sec" },
+      check("track_out", "เบิกด้วยการติ๊ก", "(ไม่ติ๊ก = ของสิ้นเปลือง: ในใบเบิกเป็นช่อง “เหลือ” แทนช่องติ๊ก)"),
+      check("price_only", "เทียบราคาเท่านั้น (ไม่เก็บสต็อก)", "(เก็บราคาไว้เทียบ แต่ไม่มียอด ไม่อยู่ในใบเบิก ไม่ขึ้นต้องสั่ง และบิลไม่รับเข้าสต็อก)"),
+      el("div", { class: "pl-set-actions" }, el("button", { class: "btn small danger", type: "button", text: "ปิดใช้รายการนี้", onclick: async () => {
+        if (!confirm(`ปิดใช้ “${item.name}” ใช่ไหม? (ไม่ขึ้นในสต็อกและใบเบิกอีก ประวัติและราคายังอยู่)`)) return;
+        try { bu.stock = await api(`/api/stock/items/${item.id}`, jsonOpts("PATCH", { active: false })); } catch (err) { showErr("buDlgError", err.message); return; }
+        bu.opts = null;
+        $("buDialog").close();
+        renderStock();
+      } }))),
   ], async () => {
-    const body = { ...Object.fromEntries(SK_FIELDS.map(([k]) => [k, d[k]])), track_out: !!d.track_out };
+    const body = { ...Object.fromEntries(SK_FIELDS.map(([k]) => [k, d[k]])), min_qty: d.min_qty, track_out: !!d.track_out, price_only: !!d.price_only };
     if (d.kind) delete body.name;                                  // the server builds the standard name from the parts
-    if (item || d.aliases) body.aliases = String(d.aliases || "").split(",").map((w) => w.trim()).filter(Boolean);
-    bu.stock = await api(item ? `/api/stock/items/${item.id}` : "/api/stock/items", jsonOpts(item ? "PATCH" : "POST", body));
+    body.aliases = String(d.aliases || "").split(",").map((w) => w.trim()).filter(Boolean);
+    bu.stock = await api(`/api/stock/items/${item.id}`, jsonOpts("PATCH", body));
     bu.opts = null;                                    // the bill page's item list is stale now
-    await loadStock();
+    renderStock();
   });
-  const guess = () => {                               // fill หมวด / หน่วย from what is typed, until the person picks one themselves
-    const g = skGuess(d);
-    if (!catBox._touched && !(item && item.category) && g.category) { catBox._set(g.category); catBox._hint(`เดาให้: ${g.category} (${g.why}) — เปลี่ยนได้`); }
-    if (!unitBox._touched && !(item && item.unit) && g.unit) { unitBox._set(g.unit); unitBox._hint(`เดาให้จากชนิดเดียวกัน — เปลี่ยนได้`); }
-  };
-  for (const k of ["kind", "brand", "model", "spec", "name"]) $(`mf_${k}`).addEventListener("input", () => { skSyncName(d); guess(); });
+  for (const k of ["kind", "brand", "model", "spec"]) $(`mf_${k}`).addEventListener("input", () => skSyncName(d));
   skSyncName(d);
-  skSteppers($("buDlgBody"));
-  if (item) skLoadPrices(item);
+  skLoadPrices(item);
+  skLoadMoves(item);
 }
 
-// the prices this item was bought at, brand by brand and shop by shop (a B-29 belt is one item whoever made it: which make is cheapest, and where)
+// ปรับยอด: one action, three choices -- นับได้จริง (a count) / รับเข้า / เบิกออก -- with its date and note; saved at once, the panel opens again
+function skAdjustBox(item) {
+  const d = { kind: "count", qty: "", move_date: todayISO(), notes: "" };
+  const seg = el("div", { class: "modeswitch small", role: "tablist", "aria-label": "ปรับยอดแบบไหน" });
+  const qtyBox = mfield(d, "qty", "นับได้จริง", { type: "number" });
+  const paint = () => {
+    for (const b of seg.children) b.classList.toggle("active", b.dataset.k === d.kind);
+    qtyBox.querySelector("label").textContent = d.kind === "count" ? `นับได้จริง (${item.unit || "หน่วย"})` : `จำนวน (${item.unit || "หน่วย"})`;
+  };
+  seg.append(...SK_MOVE.map(([k, t]) => el("button", { class: "modebtn", type: "button", role: "tab", "data-k": k, text: t, onclick: () => { d.kind = k; paint(); } })));
+  const err = el("p", { class: "error", hidden: true });
+  const save = el("button", { class: "btn small primary", type: "button", text: "บันทึกยอด", onclick: async () => {
+    err.hidden = true;
+    save.disabled = true;
+    try { bu.stock = await api("/api/stock/moves", jsonOpts("POST", { item_id: item.id, ...d })); }
+    catch (e) { err.textContent = e.message; err.hidden = false; save.disabled = false; return; }
+    renderStock();
+    const fresh = bu.stock.items.find((i) => i.id === item.id);
+    if (fresh) openStockItem(fresh);
+  } });
+  const box = el("details", { class: "skitem-sec skadjust" }, el("summary", { text: "ปรับยอด (นับได้จริง / รับเข้า / เบิกออก)" }), seg,
+    el("div", { class: "mfields" }, qtyBox, mfield(d, "move_date", "วันที่", { type: "date", caption: true }), mfield(d, "notes", "หมายเหตุ", { wide: true, maxlength: 300 })),
+    err, el("div", { class: "pl-set-actions" }, save));
+  paint();
+  return box;
+}
+
+// what this item cost: the last and cheapest, shop by shop, brand by brand, and every purchase (what the เทียบราคา page showed)
 async function skLoadPrices(item) {
-  const box = $("skPrices");
-  if (!box) return;
   let r;
-  try { r = await api(`/api/stock/items/${item.id}/prices`); } catch (_) { return; }
-  if (!$("skPrices")) return;                                    // the dialog was closed meanwhile
+  try { r = await api(`/api/stock/items/${item.id}/prices`); } catch (err) { const box = $("skPrices"); if (box) fill(box, el("p", { class: "error small", text: `โหลดราคาไม่สำเร็จ: ${err.message}` })); return; }
+  const box = $("skPrices");
+  if (!box) return;                                                 // the panel was closed meanwhile
   const unit = item.unit ? `/${item.unit}` : "";
   const money = (v) => (v === null || v === undefined ? "–" : `${buMoney(v)} ฿${unit}`);
-  if (!r.count) { fill(box, el("p", { class: "muted small", text: "ยังไม่เคยซื้อ — ราคาจะขึ้นที่นี่เมื่อบันทึกบิลที่มีของชิ้นนี้" })); return; }
-  fill(box, el("h4", { class: "section-title", text: "เทียบราคาที่เคยซื้อ" }),
-    el("table", { class: "lines skprice-table" },
-      el("thead", {}, el("tr", {}, ...["ยี่ห้อ", "ล่าสุด", "ถูกสุด (ร้าน)", "ซื้อ"].map((t) => el("th", { text: t })))),
-      el("tbody", {}, ...r.by_brand.map((b, i) => el("tr", { class: i === 0 && r.by_brand.length > 1 ? "cheapest" : "" },
-        el("td", {}, el("strong", { text: b.brand })),
-        el("td", { text: `${money(b.last_cost)} · ${b.last_vendor || "ไม่ระบุร้าน"} · ${beDate(b.last_date)}` }),
-        el("td", { text: `${money(b.lowest_cost)} · ${b.lowest_vendor || "ไม่ระบุร้าน"}` }),
-        el("td", { text: `${b.times} ครั้ง` }))))),
-    r.by_vendor.length ? el("div", { class: "chips" }, ...r.by_vendor.map((v, i) => el("span", { class: `badge${i === 0 ? " ok" : ""}`, text: `${v.vendor} ${buMoney(v.last_cost)} ฿ (${beDate(v.last_date)})` }))) : null);
+  if (!r.count) { fill(box, el("h4", { class: "section-title", text: "ราคา" }), el("p", { class: "muted small", text: "ยังไม่เคยซื้อ — ราคาจะขึ้นที่นี่เมื่อบันทึกบิลที่มีของชิ้นนี้" })); return; }
+  const tbl = (cols, rows) => el("div", { class: "bu-scroll" }, el("table", { class: "lines skprice-table" }, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", { text: c })))), el("tbody", {}, ...rows)));
+  const parts = [el("h4", { class: "section-title", text: "ราคา" }),
+    el("div", { class: "pisum" },
+      r.last ? el("div", {}, el("div", { class: "muted small", text: "ล่าสุด" }), el("strong", { class: "pibig", text: money(r.last.unit_cost) }), el("div", { class: "small", text: `${r.last.vendor || "ไม่ระบุร้าน"} · ${buDmy(r.last.bill_date)}` })) : null,
+      r.lowest ? el("div", {}, el("div", { class: "muted small", text: "ถูกสุดที่เคยซื้อ" }), el("strong", { class: "pibig prlow", text: money(r.lowest.unit_cost) }), el("div", { class: "small", text: `${r.lowest.vendor || "ไม่ระบุร้าน"} · ${buDmy(r.lowest.bill_date)}` })) : null)];
+  if (r.by_vendor.length > 1) parts.push(el("div", { class: "muted small", text: "แต่ละร้าน" }), tbl(["ร้าน", "ล่าสุด", "วันที่", "ซื้อ"], r.by_vendor.map((v, i) => el("tr", { class: i === 0 ? "cheapest" : "" },
+    el("td", { text: v.vendor }), el("td", { class: "nowrap", text: money(v.last_cost) }), el("td", { class: "nowrap small", text: buDmy(v.last_date) }), el("td", { text: `${v.times} ครั้ง` })))));
+  if (r.by_brand.length > 1) parts.push(el("div", { class: "muted small", text: "แต่ละยี่ห้อ" }), tbl(["ยี่ห้อ", "ล่าสุด", "ร้าน", "ถูกสุด"], r.by_brand.map((b, i) => el("tr", { class: i === 0 ? "cheapest" : "" },
+    el("td", { text: b.brand }), el("td", { class: "nowrap", text: `${money(b.last_cost)} · ${buDmy(b.last_date)}` }), el("td", { text: b.last_vendor || "ไม่ระบุร้าน" }),
+    el("td", { class: "nowrap", text: `${money(b.lowest_cost)} · ${b.lowest_vendor || "ไม่ระบุร้าน"}` })))));
+  parts.push(el("details", {}, el("summary", { class: "small", text: `ประวัติการซื้อ (${r.history.length}${r.count > r.history.length ? ` จาก ${r.count}` : ""})` }),
+    tbl(["วันที่", "ร้าน", "ชื่อในบิล", "จำนวน", "ต่อหน่วย"], r.history.map((h) => el("tr", {},
+      el("td", { class: "nowrap small", text: buDmy(h.bill_date) }), el("td", { text: h.vendor || "–" }), el("td", { class: "muted small", text: h.description }),
+      el("td", { class: "nowrap", text: `${buQty(h.quantity)} ${h.unit || ""}`.trim() }), el("td", { class: "r nowrap", text: h.unit_cost === null ? "–" : `${buMoney(h.unit_cost)} ฿` }))))));
+  fill(box, ...parts);
+}
+
+async function skLoadMoves(item) {
+  let history;
+  try { history = await api(`/api/stock/items/${item.id}/moves`); } catch (_) { history = []; }
+  const box = $("skMoves");
+  if (!box) return;
+  if (!history.length) { fill(box); return; }
+  fill(box, el("details", {}, el("summary", { class: "small", text: `ความเคลื่อนไหว (${history.length})` }),
+    ...history.map((m) => el("div", { class: "prhist small" }, el("span", { text: buDmy(m.move_date) }), el("span", { text: SK_MOVE_NAME[m.kind] || m.kind }),
+      el("strong", { text: `${m.qty > 0 ? "+" : ""}${buQty(m.qty)}` }), el("span", { class: "muted", text: [m.machine_name, m.notes].filter(Boolean).join(" · ") }),
+      m.purchase_line_id ? el("span", { class: "muted", text: "จากบิล" }) : m.sheet_id ? el("span", { class: "muted", text: "จากใบเบิก" })
+        : el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: async () => {
+          if (!confirm("ลบรายการเคลื่อนไหวนี้ใช่ไหม?")) return;
+          try { await api(`/api/stock/moves/${m.id}`, { method: "DELETE" }); } catch (err) { showErr("buDlgError", err.message); return; }
+          await loadStock();
+          const fresh = bu.stock && bu.stock.items.find((i) => i.id === item.id);
+          if (fresh) openStockItem(fresh);
+        } })))));
 }
 
 function skSyncName(d) {                       // while typing the parts, the name field shows the standard name (and cannot be typed over)
@@ -899,91 +958,50 @@ function skSyncName(d) {                       // while typing the parts, the na
   if (name.readOnly) { d.name = skStandardName(d); name.value = d.name; }
 }
 
-// several things at once: the mechanic's paper typed once a week (kind "out"), or several things received (kind "in"): one list, one save
-function openStockBatch(kind) {
-  const isOut = kind === "out";
-  const items = bu.stock.items.filter((i) => i.active !== false), byName = new Map(items.map((i) => [i.name, i]));
-  const machines = bu.stock.machines.filter((m) => m.active !== false);
-  const d = { move_date: todayISO(), notes: "" }, rows = [], list = el("div", { class: "skw" });
-  const addRow = () => {
-    const name = el("input", { type: "text", list: "skwItems", placeholder: "พิมพ์ชื่อ/รุ่น แล้วเลือกจากรายการที่ขึ้น", autocomplete: "off", "aria-label": "รายการที่เบิก" });
-    const qty = el("input", { type: "number", min: "0", step: "any", inputmode: "decimal", placeholder: "จำนวน", "aria-label": "จำนวน" });
-    const machine = el("select", { "aria-label": "ใช้กับเครื่อง" }, el("option", { value: "", text: "— ไม่ระบุเครื่อง —" }), ...machines.map((m) => el("option", { value: m.id, text: m.name })));
-    const have = el("span", { class: "muted small skw-have" });
-    name.addEventListener("input", () => { const it = byName.get(name.value.trim()); fill(have, it ? `มี ${buQty(it.on_hand)} ${it.unit || ""}` : ""); });
-    rows.push({ name, qty, machine });
-    list.append(el("div", { class: `skw-row${isOut ? "" : " in"}` }, name, qty, isOut ? machine : null, have));
-    skSteppers(list);
-  };
-  for (let i = 0; i < 8; i++) addRow();
-  buOpenDialog(isOut ? "เบิกของประจำสัปดาห์ (จากกระดาษของช่าง)" : "รับของเข้าสต็อกหลายรายการ", [
-    el("datalist", { id: "skwItems" }, ...items.map((i) => el("option", { value: i.name }))),
-    el("p", { class: "muted small", text: (isOut ? "พิมพ์ของที่ช่างเขียนเบิกไว้ในสัปดาห์นี้ทีเดียว" : "พิมพ์ของที่รับเข้ามาทีเดียว (ไม่มีบิลก็ได้)") + " — ช่องไหนเว้นว่างไว้ข้ามให้ ถ้ามีแถวไหนผิด ระบบจะบอกเลขแถวและยังไม่บันทึกอะไรเลย กด “+ เพิ่มแถว” ได้เรื่อยๆ" }),
-    el("div", { class: "mfields" }, mfield(d, "move_date", isOut ? "วันที่เบิก (ใส่วันสิ้นสัปดาห์ก็ได้)" : "วันที่รับเข้า", { type: "date", caption: true }), mfield(d, "notes", "หมายเหตุ (เช่น สัปดาห์ 20–26 ต.ค.)", { wide: true, maxlength: 300 })),
-    list,
-    el("button", { class: "btn small", type: "button", text: "+ เพิ่มแถว", onclick: () => { addRow(); rows[rows.length - 1].name.focus(); } }),
-  ], async () => {
-    const out = [];
-    rows.forEach((r, i) => {
-      const n = r.name.value.trim();
-      if (!n && !r.qty.value.trim()) return;
-      const it = byName.get(n);
-      if (!it) throw new Error(`แถวที่ ${i + 1}: เลือกรายการจากรายการที่ขึ้นให้ (พิมพ์ชื่อหรือรุ่นแล้วกดเลือก)`);
-      out.push({ item_id: it.id, qty: r.qty.value, machine_id: r.machine.value || "" });
-    });
-    if (!out.length) throw new Error("ยังไม่ได้ใส่รายการ");
-    const r = await api("/api/stock/moves/batch", jsonOpts("POST", { kind, move_date: d.move_date, notes: d.notes, rows: out }));
-    bu.stock = r;
-    renderStock();
-    if (isOut && r.negative && r.negative.length) alert(`บันทึก ${r.written} รายการแล้ว\nแต่ของเหล่านี้ในระบบติดลบ (เช็คว่านับยอดเริ่มต้นหรือจำนวนที่ช่างเขียนถูกไหม):\n• ${r.negative.join("\n• ")}`);
-  });
-}
-
-// several NEW items at once (the standard name is built per row from ชนิด + ยี่ห้อ + รุ่น + สเปค)
-function openStockMulti() {
+// ---- "+ เพิ่มรายการ": the one add form -- one row to start, "+ เพิ่มแถว" for more; the standard name is built per row. From รอจับคู่ (fromLine) it is
+// one new item, and the bill line is matched to it after the save.
+async function openStockAdd({ fromLine = null } = {}) {
+  if (!bu.stock) { try { await buFetchStock(); } catch (err) { showErr(fromLine ? "buError" : "skError", err.message); return; } }
   const d = { category: "" }, rows = [], list = el("div", { class: "skm" });
+  const catBox = skChoice(d, "category", "หมวด", skCategories(), "หมวดใหม่…");
   const addRow = () => {
     const f = (ph, cls, type = "text") => el("input", { type, placeholder: ph, autocomplete: "off", class: cls, "aria-label": ph, ...(type === "number" ? { min: "0", step: "any", inputmode: "decimal" } : {}) });
     const r = { kind: f("ชนิด เช่น แมกเนติก", "skm-kind"), brand: f("ยี่ห้อ", "skm-brand"), model: f("รุ่น / เบอร์", "skm-model"), spec: f("สเปค เช่น 220V", "skm-spec"),
-      unit: f("หน่วย", "skm-unit"), qty: f("จำนวน", "skm-qty", "number") }, name = el("div", { class: "skm-name muted small" });
+      unit: f("หน่วย", "skm-unit"), qty: f(fromLine ? "มีตอนนี้" : "มีตอนนี้ (นับ)", "skm-qty", "number") }, name = el("div", { class: "skm-name muted small" });
     r.unit.setAttribute("list", "skmUnitList");
-    const sync = () => fill(name, skStandardName({ kind: r.kind.value, brand: r.brand.value, model: r.model.value, spec: r.spec.value }));
+    const sync = () => {
+      fill(name, skStandardName({ kind: r.kind.value, brand: r.brand.value, model: r.model.value, spec: r.spec.value }));
+      if (rows[0] === r && !catBox._touched) { const g = skGuess({ kind: r.kind.value, brand: r.brand.value, model: r.model.value, spec: r.spec.value }); if (g.category) { catBox._set(g.category); catBox._hint(`เดาให้: ${g.category} (${g.why}) — เปลี่ยนได้`); } }
+    };
     for (const k of ["kind", "brand", "model", "spec"]) r[k].addEventListener("input", sync);
     rows.push(r);
     list.append(el("div", { class: "skm-row" }, r.kind, r.brand, r.model, r.spec, r.unit, r.qty, name));
-    skSteppers(list);
   };
-  for (let i = 0; i < 6; i++) addRow();
-  buOpenDialog("เพิ่มหลายรายการ", [
-    el("p", { class: "muted small", text: "ใส่ชนิดอย่างน้อยในแต่ละแถว — ชื่อมาตรฐานสร้างให้เอง (โชว์ใต้แต่ละแถว) รุ่นจะถูกใช้เป็นคำที่เจอในบิลให้ด้วย จำนวนที่ใส่คือยอดตั้งต้นในสต็อก (เว้นว่างได้) ถ้ามีแถวไหนผิด ระบบจะบอกเลขแถวและยังไม่บันทึกอะไรเลย" }),
-    el("div", { class: "mfields" }, skChoice(d, "category", "หมวดของชุดนี้", skCategories())),
+  addRow();
+  if (fromLine && fromLine.unit) rows[0].unit.value = fromLine.unit;
+  buOpenDialog(fromLine ? "รายการใหม่จากบรรทัดในบิล" : "เพิ่มรายการ", [
+    fromLine ? el("p", { class: "buwait-from", text: `ในบิล: “${fromLine.description}” · ${fromLine.vendor || "ไม่ระบุร้าน"} · ${buDmy(fromLine.bill_date)} — บันทึกแล้วบรรทัดนี้จะจับคู่กับรายการใหม่ให้` }) : null,
+    el("p", { class: "muted small", text: "ใส่ชนิดอย่างน้อยในแต่ละแถว — ชื่อมาตรฐานสร้างให้เอง (โชว์ใต้แถว) รุ่นใช้เป็นคำที่เจอในบิล “มีตอนนี้” = ยอดตั้งต้น (เว้นว่างได้) ถ้ามีแถวไหนผิด ระบบบอกเลขแถวและยังไม่บันทึกอะไรเลย" }),
+    el("div", { class: "mfields" }, catBox),
     el("datalist", { id: "skmUnitList" }, ...skUnits().map((u) => el("option", { value: u }))),
     list,
-    el("button", { class: "btn small", type: "button", text: "+ เพิ่มแถว", onclick: () => { addRow(); rows[rows.length - 1].kind.focus(); } }),
+    fromLine ? null : el("button", { class: "btn small", type: "button", text: "+ เพิ่มแถว", onclick: () => { addRow(); rows[rows.length - 1].kind.focus(); } }),
   ], async () => {
     const body = rows.map((r) => ({ kind: r.kind.value, brand: r.brand.value, model: r.model.value, spec: r.spec.value, unit: r.unit.value, qty: r.qty.value }));
-    bu.stock = await api("/api/stock/items/batch", jsonOpts("POST", { category: d.category, rows: body }));
+    const r = await api("/api/stock/items/batch", jsonOpts("POST", { category: d.category, rows: body }));
+    bu.stock = r;
     bu.opts = null;                                    // the bill page's item list is stale now
-    renderStock();
+    if (fromLine && r.created_ids && r.created_ids[0]) {
+      bu.wait = await api(`/api/purchases/lines/${fromLine.id}`, jsonOpts("PATCH", { item_id: r.created_ids[0] }));
+      await buLoadOptions();
+      fill($("buWaitNote"), `สร้างรายการใหม่และจับคู่แล้ว: “${fromLine.description}”`);
+      renderWaiting();
+    }
+    if (!$("stockView").hidden) renderStock();
   });
+  rows[0].kind.focus();
 }
 
-function openStockMove(item, kind) {
-  const d = { qty: "", move_date: todayISO(), machine_id: "", notes: "" };
-  const title = { in: "รับเข้า", out: "เบิกออก", count: "นับสต็อก" }[kind];
-  buOpenDialog(`${title} · ${item.name}`, [
-    el("p", { class: "muted small", text: `ตอนนี้มี ${buQty(item.on_hand)} ${item.unit || ""}` }),
-    el("div", { class: "mfields" },
-      mfield(d, "qty", kind === "count" ? "นับได้จริง" : "จำนวน", { type: "number" }),
-      mfield(d, "move_date", "วันที่", { type: "date", caption: true }),
-      kind === "out" ? mselect(d, "machine_id", "ใช้กับเครื่อง", bu.stock.machines.filter((m) => m.active !== false).map((m) => [m.id, m.name])) : null,
-      mfield(d, "notes", "หมายเหตุ", { wide: true, maxlength: 300 })),
-  ], async () => {
-    bu.stock = await api("/api/stock/moves", jsonOpts("POST", { item_id: item.id, kind, ...d }));
-    renderStock();
-  });
-  skSteppers($("buDlgBody"));
-}
 
 // ================================================================== the dialog
 function buOpenDialog(title, nodes, onSave) {
@@ -1014,7 +1032,6 @@ async function buDialogSave() {
 // ================================================================== init
 function initBuy() {
   for (const id of ["buQ", "buVendor", "buBranch", "buPeriod"]) $(id).addEventListener(id === "buQ" ? "input" : "change", renderPurchases);
-  $("buNew").addEventListener("click", () => goHash("#purchase-new"));
   const drop = $("bnDrop"), input = $("bnInput");
   drop.addEventListener("click", () => input.click());
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
@@ -1034,93 +1051,117 @@ function initBuy() {
     buOpenJob(job);
   });
   $("bnAddLine").addEventListener("click", () => { bu.cur.review.lines.push(buBlankLine()); buRenderLines(); });
-  $("bnBack").addEventListener("click", () => { const editing = bu.cur && bu.cur.editId; bu.cur = null; if (editing) goHash("#purchases"); else buShowHome(); });
+  $("bnBack").addEventListener("click", buLeaveReview);
   $("bnDiscard").addEventListener("click", () => {
     if (!bu.cur) return;
     const j = bu.cur;
-    if (j.editId) { if (confirm("ยกเลิกการแก้ไข (ไม่เปลี่ยนอะไรในบิลนี้) ใช่ไหม?")) { bu.cur = null; goHash("#purchases"); } return; }
-    if (confirm("ทิ้งบิลนี้ทั้งใบ (ยังไม่ได้บันทึก) ใช่ไหม?")) { buRemoveJob(j, false); buShowHome(); }
+    if (j.editId) { if (confirm("ยกเลิกการแก้ไข (ไม่เปลี่ยนอะไรในบิลนี้) ใช่ไหม?")) buLeaveReview(); return; }
+    if (confirm("ทิ้งบิลนี้ทั้งใบ (ยังไม่ได้บันทึก) ใช่ไหม?")) { buRemoveJob(j, false); buLeaveReview(); }
   });
   $("bnSave").addEventListener("click", () => buSave(false));
-  let prTimer = null;
-  $("prQ").addEventListener("input", () => { clearTimeout(prTimer); prTimer = setTimeout(loadPrices, 300); });
-  for (const id of ["prCat", "prVendor"]) $(id).addEventListener("change", renderPrices);
-  $("prVat").addEventListener("change", () => { bu.vat = $("prVat").value; renderPrices(); });
-  $("piBack").addEventListener("click", () => goHash("#prices"));
-  $("prUq").addEventListener("input", renderUnlinked);
-  $("prUv").addEventListener("change", renderUnlinked);
-  for (const id of ["skQ", "skCat", "skKind", "skBrand", "skVolt", "skLoc", "skLow"]) $(id).addEventListener(id === "skQ" ? "input" : "change", renderStock);
-  $("skClear").addEventListener("click", skClearFilters);
-  $("skAdd").addEventListener("click", () => openStockItem(null));
-  $("skWeekly").addEventListener("click", () => bu.stock && bu.stock.ready && openStockBatch("out"));
-  $("skIn").addEventListener("click", () => bu.stock && bu.stock.ready && openStockBatch("in"));
-  $("skMulti").addEventListener("click", () => bu.stock && bu.stock.ready && openStockMulti());
-  $("skSheet").addEventListener("click", () => goHash("#stock-sheet"));
-  $("shKind").addEventListener("change", renderStockSheet);
+  $("skQ").addEventListener("input", renderStock);
+  $("skQ").addEventListener("keydown", (e) => { if (e.key === "Escape" && $("skQ").value) { $("skQ").value = ""; renderStock(); } });
+  $("skAdd").addEventListener("click", () => openStockAdd());
   $("shPrint").addEventListener("click", skPrintSheet);
   $("shBack").addEventListener("click", () => goHash("#stock"));
+  $("kyBack").addEventListener("click", () => goHash("#stock"));
+  $("kySave").addEventListener("click", () => skKeySave(false));
   $("buDlgCancel").addEventListener("click", () => $("buDialog").close());
   $("buViewerClose").addEventListener("click", () => $("buViewer").close());
   $("buViewer").addEventListener("click", (e) => { if (e.target === $("buViewer")) $("buViewer").close(); });          // a click on the dim area closes it
   $("buViewer").addEventListener("close", () => fill($("buViewerBody")));
   $("buDlgSave").addEventListener("click", buDialogSave);
   // bills read but not saved live in this page only: warn before a refresh or closing the tab throws them away
-  window.addEventListener("beforeunload", (e) => { if (bu.jobs.some((j) => j.status !== "error")) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", (e) => { if (bu.jobs.some((j) => j.status !== "error") || skKeyTyped()) { e.preventDefault(); e.returnValue = ""; } });
 }
 
 
-// ================================================================== the printed sheets (#stock-sheet)
-// "out": the mechanic's weekly sheet -- every tracked item pre-printed in the stock table's order with 6 boxes: one tick per piece taken (no names to write,
-// no day of the week); the owner adds the ticks up when typing the week in. "count": the list for counting the cheap consumables on the shelf.
+// ================================================================== the weekly paper form (#stock-sheet) and keying it (#stock-key)
+// ONE form, ใบเบิกอะไหล่ประจำสัปดาห์ (owner, 3 Dec 2026), A4 landscape, exactly two pages: every stocked part, grouped by category in the stock page's
+// order, two columns of rows a page. A part: รหัส · รายการ · มี · six tick boxes (1 tick = 1 piece taken) · "เกิน 6". A consumable (track_out = false:
+// welding rod, discs, chain ...): one "เหลือ ____" box (what is left on the shelf). Each category band has a blank second line (the owner writes the
+// Burmese there). Price-only and inactive items are not printed. The rows are laid out here, column by column, so the paper is always two pages.
 const SHEET_BOXES = 6;
+const SP = { page1: 166, page2: 146, rowMax: 5.4, band: 1.55 };        // mm of rows a column holds on page 1 / page 2 (under the headers, above the footer); a band = 1.55 rows
 
-function skSheetItems(kind) {
-  const keys = ["category", "kind", "brand", "model", "spec", "name"];
-  return bu.stock.items.filter((i) => i.active !== false && (kind === "out" ? i.track_out !== false : i.track_out === false))
-    .sort((a, b) => { for (const k of keys) { const c = String(a[k] || "").localeCompare(String(b[k] || ""), "th", { numeric: true }); if (c) return c; } return 0; });
+function skSheetItems() {
+  const items = bu.stock.items.filter((i) => i.active !== false && !i.price_only);
+  return skSortItems(items, skCatOrder(items));
+}
+
+// [[col, col], [col, col]]: the items (and the category bands) of each column of the two pages, and the row height in mm that makes them fit
+function skSheetLayout(items) {
+  const entries = [];
+  let cat = null;
+  for (const i of items) {
+    if (skCatKey(i) !== cat) { cat = skCatKey(i); entries.push({ band: skCatLabel(cat) }); }
+    entries.push({ item: i });
+  }
+  const units = entries.reduce((s, e) => s + (e.band ? SP.band : 1), 0);
+  let row = Math.min(SP.rowMax, (2 * (SP.page1 + SP.page2)) / (units + 6));
+  for (let tries = 0; tries < 40; tries++, row *= 0.97) {
+    const caps = [SP.page1, SP.page1, SP.page2, SP.page2].map((mm) => mm / row);
+    const cols = [[], [], [], []];
+    let c = 0, used = 0, band = null, ok = true;
+    for (const e of entries) {
+      if (e.band) band = e.band;
+      const need = e.band ? SP.band + 1 : 1;                 // a band goes with its first row: never alone at the foot of a column
+      if (used + need > caps[c]) {
+        if (++c > 3) { ok = false; break; }
+        used = 0;
+        if (!e.band) { cols[c].push({ band: `${band} (ต่อ)`, cont: true }); used += SP.band; }      // a category carried to the next column is named again
+      }
+      cols[c].push(e);
+      used += e.band ? SP.band : 1;
+    }
+    if (ok) return { pages: [[cols[0], cols[1]], [cols[2], cols[3]]], row };
+  }
+  return null;
 }
 
 async function openStockSheet() {
   showView("sheet");
   showErr("shError", "");
-  try { bu.stock = await api("/api/stock"); } catch (err) { showErr("shError", `โหลดสต็อกไม่สำเร็จ: ${err.message}`); return; }
+  try { await buFetchStock(); } catch (err) { showErr("shError", `โหลดสต็อกไม่สำเร็จ: ${err.message}`); return; }
   renderStockSheet();
 }
 
 function renderStockSheet() {
   if (!bu.stock) return;
-  const kind = $("shKind").value, items = skSheetItems(kind), today = beDateOf(new Date());
+  const items = skSheetItems(), layout = skSheetLayout(items), today = buDmy(bu.stock.today || todayISO());
+  if (!layout) { showErr("shError", `รายการเยอะเกินกว่าจะลงกระดาษ 2 หน้า (${items.length} รายการ)`); return; }
+  const { pages, row } = layout;
   const blank = (w) => el("span", { class: "ss-blank", style: `min-width:${w}` });
-  const boxes = () => el("span", { class: "ss-boxes" }, ...Array.from({ length: SHEET_BOXES }, () => el("span", { class: "ss-box" })));
-  const rows = [];
-  let group = "";
-  for (const i of items) {
-    const g = [i.category, i.kind].filter(Boolean).join(" · ");
-    if (g !== group) { group = g; rows.push(el("tr", { class: "ss-group" }, el("td", { colspan: kind === "out" ? "5" : "5", text: g || "อื่นๆ" }))); }
-    rows.push(kind === "out"
-      ? el("tr", {}, el("td", { class: "ss-code", text: i.code || "" }), el("td", { class: "ss-name" }, i.name, i.remark ? el("div", { class: "ss-remark", text: i.remark }) : null),
-          el("td", { class: "ss-have", text: buQty(i.on_hand) }), el("td", {}, boxes()), el("td", {}, el("span", { class: "ss-box wide" })))
-      : el("tr", {}, el("td", { class: "ss-code", text: i.code || "" }), el("td", { class: "ss-name" }, i.name, i.remark ? el("div", { class: "ss-remark", text: i.remark }) : null),
-          el("td", { class: "ss-have", text: `${buQty(i.on_hand)} ${i.unit || ""}`.trim() }), el("td", {}, el("span", { class: "ss-box count" })), el("td", { class: "ss-note" })));
-  }
-  const table = el("table", { class: "ss-table" },
-    el("thead", {}, el("tr", {}, ...(kind === "out"
-      ? ["รหัส", "รายการ", "มี", "ติ๊ก 1 ช่อง = 1 ชิ้นที่หยิบ", "เกิน 6 ชิ้น เขียนจำนวน"]
-      : ["รหัส", "รายการ", "ระบบคิดว่ามี", "นับได้จริง", "หมายเหตุ"]).map((t) => el("th", { text: t })))),
-    el("tbody", {}, ...rows));
-  const extra = kind === "out" ? el("table", { class: "ss-table ss-extra" },
-    el("thead", {}, el("tr", {}, el("th", { text: "ของที่ไม่มีในรายการข้างบน (เขียนชื่อ/รุ่น)" }), el("th", { text: "จำนวน" }), el("th", { text: "ใช้กับ" }))),
-    el("tbody", {}, ...Array.from({ length: 6 }, () => el("tr", { class: "ss-line" }, el("td"), el("td"), el("td"))))) : null;
-  const head = kind === "out"
-    ? [el("h1", { text: "ใบเบิกอะไหล่ประจำสัปดาห์" }), el("div", { class: "ss-meta" }, "สัปดาห์ที่ ", blank("90px"), " ถึง ", blank("90px"), "   ช่าง ", blank("150px"), "   สาขา ", blank("90px")),
-       el("p", { class: "ss-how", text: "ติ๊ก 1 ช่องต่อ 1 ชิ้นที่หยิบ · เกิน 6 ชิ้นเขียนจำนวนในช่อง “เกิน 6” · ของที่ไม่มีในรายการเขียนในตารางท้ายใบ · ไม่ต้องเขียนวัน" })]
-    : [el("h1", { text: "ใบนับของสิ้นเปลือง" }), el("div", { class: "ss-meta" }, "วันที่นับ ", blank("110px"), "   ผู้นับ ", blank("150px")),
-       el("p", { class: "ss-how", text: "นับของจริงบนชั้นแล้วเขียนจำนวนในช่อง “นับได้จริง” — ระบบคิดของที่ใช้ไปจากผลต่าง" })];
-  const foot = kind === "out"
-    ? el("div", { class: "ss-foot" }, el("span", {}, "ลายเซ็นช่าง ", blank("170px")), el("span", {}, "ลงระบบแล้ว ", el("span", { class: "ss-box" }), "  วันที่ ", blank("90px"), "  ผู้บันทึก ", blank("110px")))
-    : el("div", { class: "ss-foot" }, el("span", {}, "ลงระบบแล้ว ", el("span", { class: "ss-box" }), "  วันที่ ", blank("90px"), "  ผู้บันทึก ", blank("110px")));
-  fill($("shPaper"), el("div", { class: "stocksheet" }, ...head, table, extra, foot, el("p", { class: "ss-stamp", text: `พิมพ์ ${today} · คอลัมน์ “มี” = จำนวนในระบบตอนพิมพ์` })));
-  fill($("shCount"), `${items.length} รายการ${kind === "out" ? " ที่เบิกด้วยใบติ๊ก" : " ที่นับที่ชั้น (ของสิ้นเปลือง)"}`);
+  const box = (cls = "") => el("span", { class: `ss-box${cls ? ` ${cls}` : ""}` });
+  const colHead = () => el("div", { class: "sp-row sp-colhead" }, el("span", { class: "sp-code", text: "รหัส" }), el("span", { class: "sp-name", text: "รายการ" }),
+    el("span", { class: "sp-have", text: "มี" }), el("span", { class: "sp-ticks", text: "ติ๊ก 1 ช่อง = 1 ชิ้น" }), el("span", { class: "sp-more", text: "เกิน 6" }));
+  const line = (e) => {
+    if (e.band) return el("div", { class: "sp-band" }, el("div", { class: "sp-band-name", text: e.band }), el("div", { class: "sp-band-blank" }));
+    const i = e.item;
+    return el("div", { class: "sp-row" }, el("span", { class: "sp-code", text: i.code || "" }), el("span", { class: "sp-name", text: i.name }),
+      el("span", { class: "sp-have", text: buQty(i.on_hand) }),
+      i.track_out === false ? el("span", { class: "sp-left" }, "เหลือ ", el("span", { class: "sp-left-line" }), ` ${i.unit || ""}`)
+        : el("span", { class: "sp-ticks" }, ...Array.from({ length: SHEET_BOXES }, () => box())),
+      i.track_out === false ? null : el("span", { class: "sp-more" }, box("wide")));
+  };
+  const cols = (pair) => el("div", { class: "sp-cols" }, ...pair.map((col) => el("div", { class: "sp-col" }, colHead(), ...col.map(line))));
+  const page1 = el("div", { class: "sp-page" },
+    el("div", { class: "sp-head" }, el("h1", { text: "ใบเบิกอะไหล่ประจำสัปดาห์" }),
+      el("div", { class: "ss-meta" }, "สัปดาห์ที่ ", blank("26mm"), " ถึง ", blank("26mm"), "   ช่าง ", blank("40mm"), "   สาขา ", blank("24mm"), "   หน้า 1/2"),
+      el("p", { class: "ss-how", text: "ติ๊ก 1 ช่อง = 1 ชิ้นที่หยิบ · เกิน 6 ชิ้น เขียนจำนวนในช่อง “เกิน 6” · ของสิ้นเปลือง: เขียนที่เหลือบนชั้นในช่อง “เหลือ” ทุกสิ้นสัปดาห์ · ของที่ไม่มีในรายการ เขียนท้ายหน้า 2 · ไม่ต้องเขียนวัน" })),
+    cols(pages[0]));
+  const page2 = el("div", { class: "sp-page" },
+    el("div", { class: "sp-head small" }, el("div", { class: "ss-meta" }, el("strong", { text: "ใบเบิกอะไหล่ประจำสัปดาห์ (ต่อ)" }), "   สัปดาห์ที่ ", blank("26mm"), " ถึง ", blank("26mm"), "   หน้า 2/2")),
+    cols(pages[1]),
+    el("div", { class: "sp-foot" },
+      el("table", { class: "ss-table ss-extra" }, el("thead", {}, el("tr", {}, el("th", { text: "ของที่ไม่มีในรายการ (เขียนชื่อ/รุ่น)" }), el("th", { text: "จำนวน" }), el("th", { text: "ใช้กับ" }))),
+        el("tbody", {}, ...Array.from({ length: 3 }, () => el("tr", { class: "ss-line" }, el("td"), el("td"), el("td"))))),
+      el("div", { class: "ss-foot" }, el("span", {}, "ลายเซ็นช่าง ", blank("45mm")), el("span", {}, "คีย์ลงระบบแล้ว ", box(), "  วันที่ ", blank("24mm"), "  ผู้คีย์ ", blank("30mm")),
+        el("span", { class: "ss-stamp", text: `พิมพ์ ${today} · “มี” = จำนวนในระบบตอนพิมพ์` }))));
+  const paper = el("div", { class: "stocksheet sp", style: `--sp-row:${row.toFixed(2)}mm` }, page1, page2);
+  fill($("shPaper"), paper);
+  const consumables = items.filter((i) => i.track_out === false).length;
+  fill($("shCount"), `${items.length} รายการ (ติ๊ก ${items.length - consumables} · ช่อง “เหลือ” ${consumables}) · กระดาษ A4 แนวนอน 2 หน้า`);
 }
 
 function skPrintSheet() {
@@ -1129,6 +1170,76 @@ function skPrintSheet() {
   window.addEventListener("afterprint", done);
   window.print();
 }
+
+// ---- คีย์ใบเบิก: the paper typed in on one screen, in the paper's order. One box a part: "เบิก" (the ticks added up; blank = none taken) or, for a
+// consumable, "เหลือ" (what was left on the shelf; blank = not counted, nothing written). Saved in one go, all dated the week's end; a bad row
+// saves nothing and is named. Keying a week that shares a day with one keyed before asks first, then replaces it.
+const skKeyTyped = () => !!(bu.key && Object.values(bu.key.vals).some((v) => String(v).trim() !== ""));
+
+async function openStockKey() {
+  showView("stockKey");
+  showErr("kyError", "");
+  try { await buFetchStock(); } catch (err) { showErr("kyError", `โหลดสต็อกไม่สำเร็จ: ${err.message}`); return; }
+  if (!bu.key) {
+    const today = bu.stock.today || todayISO(), last = (bu.stock.sheets || [])[0];
+    let from = last ? addDaysISO(last.week_to, 1) : addDaysISO(today, -6);
+    if (from > today || from < addDaysISO(today, -27)) from = addDaysISO(today, -6);
+    bu.key = { week_from: from, week_to: today, mechanic: "", vals: {} };
+  }
+  renderStockKey();
+}
+
+function renderStockKey() {
+  const k = bu.key, items = skSheetItems();
+  fill($("kyHead"), el("div", { class: "mfields" },
+    mfield(k, "week_from", "สัปดาห์ที่ (วันแรก)", { type: "date", caption: true }), mfield(k, "week_to", "ถึง (วันสุดท้าย — วันที่ลงในระบบ)", { type: "date", caption: true }),
+    mfield(k, "mechanic", "ช่าง", { maxlength: 60 })));
+  const inputs = [];
+  const rows = [];
+  let cat = null;
+  for (const i of items) {
+    if (skCatKey(i) !== cat) { cat = skCatKey(i); rows.push(el("div", { class: "kyband", text: skCatLabel(cat) })); }
+    const left = i.track_out === false;
+    const x = el("input", { type: "text", inputmode: "decimal", autocomplete: "off", placeholder: left ? "เหลือ" : "เบิก", "aria-label": `${left ? "เหลือ" : "เบิก"} ${i.name}` });
+    x.value = k.vals[i.id] ?? "";
+    x.addEventListener("input", () => { k.vals[i.id] = x.value; skKeySum(); });
+    x.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const n = inputs[inputs.indexOf(x) + 1]; if (n) n.focus(); else $("kySave").focus(); } });
+    inputs.push(x);
+    rows.push(el("label", { class: `kyrow${left ? " left" : ""}` }, el("span", { class: "ky-code", text: i.code || "" }), el("span", { class: "ky-name", text: i.name }),
+      el("span", { class: "ky-have muted small", text: `มี ${skQtyUnit(i)}` }), el("span", { class: "ky-in" }, x, el("span", { class: "ky-tag small", text: left ? "เหลือ" : "เบิก" }))));
+  }
+  fill($("kyList"), ...rows);
+  skKeySum();
+}
+
+function skKeySum() {
+  const n = Object.values(bu.key.vals).filter((v) => String(v).trim() !== "").length;
+  fill($("kySum"), n ? `ใส่แล้ว ${n} แถว` : "ยังไม่ได้ใส่");
+}
+
+async function skKeySave(replace) {
+  const btn = $("kySave");
+  if (btn.disabled) return;
+  showErr("kyError", "");
+  const k = bu.key, items = skSheetItems();
+  const rows = items.filter((i) => String(k.vals[i.id] ?? "").trim() !== "")
+    .map((i) => ({ item_id: i.id, [i.track_out === false ? "left" : "out"]: String(k.vals[i.id]).trim() }));
+  btn.disabled = true;
+  let r;
+  try { r = await api("/api/stock/sheets", jsonOpts("POST", { week_from: k.week_from, week_to: k.week_to, mechanic: k.mechanic, rows, replace })); }
+  catch (err) {
+    btn.disabled = false;
+    if (err.status === 409 && confirm(`${err.message}\n\nกด ตกลง = ใช้ใบนี้แทนใบเดิม (ตัวเลขของใบเดิมถูกเอาออกทั้งหมด)\nกด ยกเลิก = กลับไปแก้วันที่`)) return skKeySave(true);
+    showErr("kyError", err.message);
+    return;
+  }
+  btn.disabled = false;
+  bu.stock = r;
+  bu.key = null;
+  if (r.negative && r.negative.length) alert(`บันทึก ${r.written} รายการแล้ว\nแต่ของเหล่านี้ในระบบติดลบ (เช็คว่านับยอดหรือจำนวนที่ติ๊กถูกไหม):\n- ${r.negative.join("\n- ")}`);
+  goHash("#stock");
+}
+
 
 
 // ================================================================== what a bill is: stock / a machine's repair / a reference parts list

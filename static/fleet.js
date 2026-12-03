@@ -11,7 +11,7 @@
 const fleet = { vehicles: [], loaded: false, event: null };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FLEET_VIEWS = ["users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "documents", "document", "roster", "truck", "event", "log", "where", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "prices", "priceItem", "stock", "sheet"];
+const FLEET_VIEWS = ["users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "documents", "document", "roster", "truck", "event", "log", "where", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
 
 // ------------------------------------------------------------------ routing
 function route() {
@@ -65,11 +65,10 @@ function route() {
   if (h === "machine-log") return openMachineLog();
   if (h === "purchases") return openPurchases();
   if (h === "purchase-new") return openPurchaseNew();
-  if (h === "prices") return openPrices();
-  const pri = /^price=(.+)$/.exec(h);
-  if (pri && UUID_RE.test(pri[1])) return openPriceItem(pri[1]);
+  if (h === "prices" || /^price=/.test(h)) { history.replaceState(null, "", "#stock"); return openStock(); }      // the old เทียบราคา menu: prices live in each stock item now
   if (h === "stock") return openStock();
   if (h === "stock-sheet") return openStockSheet();
+  if (h === "stock-key") return openStockKey();
   const mach = /^machine=(.+)$/.exec(h);
   if (mach && (mach[1] === "new" || UUID_RE.test(mach[1]))) return openMachinePage(mach[1]);
   const t = /^truck=(.+)$/.exec(h);

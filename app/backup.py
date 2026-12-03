@@ -81,6 +81,7 @@ TABLES: dict[str, str] = {
     "purchase_attachments": "id.asc",
     "stock_items": "id.asc",
     "stock_item_aliases": "id.asc",
+    "stock_sheets": "id.asc",              # schema_v109: a keyed weekly paper form (before its moves)
     "stock_moves": "id.asc",
     "employees": "id.asc",
     "employee_role_changes": "id.asc",

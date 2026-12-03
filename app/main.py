@@ -1849,6 +1849,13 @@ def api_machine_prices(machine_id: str, x_app_token: str = Header(default=""), t
     return _buy_call(purchasing.machine_prices, machine_id)
 
 
+@app.get("/api/purchases/unlinked")
+def api_purchase_unlinked(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """บิลซื้อของ › รอจับคู่: the stock bills' lines not matched to a stock item yet (declared before /api/purchases/{bill_id})."""
+    _check_token(x_app_token, token)
+    return _buy_call(purchasing.waiting_lines)
+
+
 @app.get("/api/purchases/{bill_id}")
 def api_purchase(bill_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)
@@ -1910,6 +1917,16 @@ def api_stock_items_batch(body: dict = Body(...), x_app_token: str = Header(defa
 def api_stock_edit_item(item_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)
     return _buy_call(stock.update_item, item_id, body)
+
+
+@app.post("/api/stock/sheets")
+def api_stock_key_sheet(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """คีย์ใบเบิก: one weekly paper form (the ticks and the เหลือ boxes) in one go; 409 when the week was keyed already (send replace=true)."""
+    _check_token(x_app_token, token)
+    try:
+        return _buy_call(stock.key_sheet, body)
+    except stock.SheetExists as exc:
+        raise HTTPException(409, str(exc))
 
 
 @app.get("/api/stock/items/{item_id}/moves")

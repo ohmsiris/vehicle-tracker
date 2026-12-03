@@ -128,7 +128,6 @@
       <button id="navMachLog" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3 17.7 6.3 21l6.3-6.3a4 4 0 0 0 5.1-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg><span>บันทึกซ่อมบำรุง</span></button>
       <div class="side-sep" role="separator"></div>
       <button id="navPurchases" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg><span>บิลซื้อของ</span></button>
-      <button id="navPrices" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg><span>เทียบราคา</span></button>
       <button id="navStock" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg><span>สต็อก</span></button>
     </nav>
   </div>
@@ -786,10 +785,18 @@
   <section id="purchasesView" hidden>
     <div class="page-head">
       <h2 class="page-title">บิลซื้อของ</h2>
-      <p class="muted small">บิล / ใบเสร็จที่ซื้ออะไหล่และของใช้ซ่อมบำรุงในโรงงาน — อ่านบิลให้อัตโนมัติ เก็บราคาของแต่ละร้านไว้เทียบ (ร้านค้าแก้ได้ที่ ตั้งค่า › ร้านค้า / ผู้ขาย)</p>
+      <p class="muted small">ของเข้าห้องอะไหล่ = บันทึกบิลที่นี่ (สต็อกเพิ่มให้เอง) — อ่านบิลให้อัตโนมัติ ราคาของแต่ละรายการดูได้ในหน้าสต็อก (ร้านค้าแก้ได้ที่ ตั้งค่า › ร้านค้า / ผู้ขาย)</p>
     </div>
     <p class="error" id="buError" hidden></p>
     <div class="edit-banner" id="buNeedsV16" hidden>ยังใช้ระบบซื้อของไม่ได้ — ต้องรันไฟล์ <strong>schema_v16.sql</strong> ใน Supabase ก่อน</div>
+    <div id="buUploadSlot"></div>
+    <section id="buWaitBox" class="card buwait" hidden>
+      <h3 class="section-title" id="buWaitTitle"></h3>
+      <p class="muted small">บรรทัดในบิลซื้อเข้าสต็อกที่ยังไม่รู้ว่าเป็นของรายการไหน — เลือกรายการ (ระบบจำคำนี้ไว้ บิลหน้ารู้เอง) หรือ “+ รายการใหม่” · ถ้าไม่ใช่ของที่เก็บในห้องอะไหล่ (ข้อต่อ วาล์ว เครื่องมือ ...) กด “ไม่ใช่ของในสต็อก”</p>
+      <p class="small buwait-note" id="buWaitNote"></p>
+      <div id="buWait"></div>
+    </section>
+    <h3 class="section-title bubills-title">บิลที่บันทึกแล้ว</h3>
     <div class="card bufilters">
       <input id="buQ" type="search" placeholder="ค้นหา: ร้าน เลขที่บิล" autocomplete="off" aria-label="ค้นหาบิล">
       <select id="buVendor" aria-label="ร้าน"><option value="">ทุกร้าน</option></select>
@@ -797,7 +804,6 @@
       <select id="buPeriod" aria-label="ช่วงเวลา">
         <option value="">ทุกช่วงเวลา</option><option value="month">เดือนนี้</option><option value="30">30 วันล่าสุด</option><option value="90">3 เดือนล่าสุด</option><option value="year">ปีนี้</option>
       </select>
-      <button id="buNew" class="btn primary push" type="button">+ บิลซื้อของใหม่</button>
     </div>
     <p class="muted small" id="buCount"></p>
     <div id="buList" class="bulist"></div>
@@ -810,7 +816,7 @@
     </div>
     <p class="error" id="bnError" hidden></p>
     <div class="edit-banner" id="bnNeedsV16" hidden>ยังใช้ระบบซื้อของไม่ได้ — ต้องรันไฟล์ <strong>schema_v16.sql</strong> ใน Supabase ก่อน</div>
-    <div id="bnUpload">
+    <div id="bnUploadSlot"><div id="bnUpload">
       <p class="muted small" id="bnNotice" hidden></p>
       <div class="modeswitch" role="tablist" aria-label="บิลนี้คืออะไร" id="bnPurposes">
         <button class="modebtn active" type="button" role="tab" data-purpose="stock">ซื้อเข้าสต็อก</button>
@@ -837,7 +843,7 @@
         <h3 class="section-title">บิลที่อ่านอยู่ / รอตรวจ <span class="muted small">(อ่านอยู่เบื้องหลัง — ไปหน้าอื่นได้ แล้วกลับมาตรวจทีหลัง · ถ้ารีเฟรชหน้าจอ รายการนี้จะหาย)</span></h3>
         <div id="bnQueue" class="bujobs"></div>
       </div>
-    </div>
+    </div></div>
     <div id="bnReview" hidden>
       <div class="card"><h2>บิล</h2><div id="bnHead"></div></div>
       <div class="card bu-origin" id="bnOrigin" hidden><h2>บิลต้นฉบับ <span class="muted small">(เทียบกับรายการด้านล่าง · กดรูปเพื่อดูภาพใหญ่ · กด ↻ เพื่อหมุนรูป)</span></h2><div id="bnThumbs" class="bu-thumbs"></div></div>
@@ -858,78 +864,50 @@
     </div>
   </section>
 
-  <!-- ============ Buying for the factory: compare prices ============ -->
-  <section id="pricesView" hidden>
-    <div class="page-head">
-      <h2 class="page-title">เทียบราคา</h2>
-      <p class="muted small">ของแต่ละรายการซื้อที่ไหน ราคาเท่าไหร่ — ราคาต่อหน่วยคิดจากที่จ่ายจริง (รวม VAT และส่วนลดท้ายบิลแล้ว) ร้านที่ถูกที่สุดตอนนี้ขึ้นก่อน</p>
-    </div>
-    <p class="error" id="prError" hidden></p>
-    <div class="edit-banner" id="prNeedsV16" hidden>ยังใช้ระบบซื้อของไม่ได้ — ต้องรันไฟล์ <strong>schema_v16.sql</strong> ใน Supabase ก่อน</div>
-    <div class="card bufilters">
-      <input id="prQ" type="search" placeholder="ค้นหา: ของ ร้าน เช่น ลูกปืน 6205, สายพาน B-82" autocomplete="off" aria-label="ค้นหาของ">
-      <select id="prCat" aria-label="หมวด"><option value="">ทุกหมวด</option></select>
-      <select id="prVendor" aria-label="ร้าน"><option value="">ทุกร้าน</option></select>
-      <select id="prVat" class="push" aria-label="ราคารวม VAT หรือไม่"><option value="inc">ราคาที่จ่ายจริง (รวม VAT)</option><option value="ex">ราคาก่อน VAT</option></select>
-    </div>
-    <div id="prList" class="prlist"></div>
-    <section id="prUnlinkedBox" class="card prunlinked-box" hidden>
-      <h3 class="section-title" id="prUnlinkedTitle"></h3>
-      <p class="muted small">เลือกว่าเป็นของรายการไหน — ระบบจะจำคำนี้ไว้ ครั้งหน้าบิลที่เขียนแบบเดียวกันจะรู้เองว่าเป็นของอะไร (ถ้าเป็นของใหม่ เลือก “+ รายการใหม่”)</p>
-      <div class="bufilters inner">
-        <input id="prUq" type="search" placeholder="ค้นหาในรายการที่ยังไม่ได้ระบุ" autocomplete="off" aria-label="ค้นหาบรรทัด">
-        <select id="prUv" aria-label="ร้าน"><option value="">ทุกร้าน</option></select>
-      </div>
-      <div id="prUnlinked"></div>
-    </section>
-  </section>
-
-  <!-- ============ Buying for the factory: one item's prices ============ -->
-  <section id="priceItemView" hidden>
-    <div class="page-head">
-      <button id="piBack" class="btn small" type="button">← เทียบราคา</button>
-      <h2 class="page-title" id="piTitle"></h2>
-      <p class="muted small" id="piSub"></p>
-    </div>
-    <p class="error" id="piError" hidden></p>
-    <div id="piBody"></div>
-  </section>
-
-  <!-- ============ Buying for the factory: the stock room (draft) ============ -->
+  <!-- ============ Buying for the factory: the stock room (app/stock.py, static/buy.js) ============ -->
   <section id="stockView" hidden>
-    <div class="page-head">
-      <h2 class="page-title">สต็อก</h2>
-      <p class="muted small">รับเข้า = คุณเป็นคนบันทึก (ของที่ซื้อเข้าสต็อกก่อนเสมอ) · เบิกออก = ช่างเขียนใส่กระดาษ แล้วคุณพิมพ์ลงทีเดียวทุกสัปดาห์ด้วยปุ่ม “เบิกประจำสัปดาห์” · ทุกรายการมีชื่อมาตรฐานเดียว: ชนิด + ยี่ห้อ + รุ่น + สเปค</p>
+    <div class="page-head skhead">
+      <div>
+        <h2 class="page-title">สต็อก</h2>
+        <p class="muted small">ห้องอะไหล่ช่าง — ของเข้า = บันทึกบิลซื้อของ · ของออก = ใบเบิกประจำสัปดาห์ · แก้ยอด = นับ (กดที่รายการเพื่อดูราคา ประวัติ และปรับยอด)</p>
+      </div>
+      <button id="skAdd" class="btn small" type="button">+ เพิ่มรายการ</button>
     </div>
     <p class="error" id="skError" hidden></p>
     <div class="edit-banner" id="skNeedsV16" hidden>ยังใช้สต็อกไม่ได้ — ต้องรันไฟล์ <strong>schema_v16.sql</strong> ใน Supabase ก่อน</div>
-    <div class="card bufilters">
-      <input id="skQ" type="search" placeholder="ค้นหา: ชื่อ ชนิด ยี่ห้อ รุ่น สเปค ที่เก็บ" autocomplete="off" aria-label="ค้นหาของในสต็อก">
-      <button id="skWeekly" class="btn primary push" type="button">เบิกประจำสัปดาห์</button><button id="skSheet" class="btn" type="button">พิมพ์ใบเบิก / ใบนับ</button><button id="skIn" class="btn" type="button">รับเข้าหลายรายการ</button><button id="skMulti" class="btn" type="button">+ เพิ่มหลายรายการ</button><button id="skAdd" class="btn" type="button">+ เพิ่มรายการ</button>
-    </div>
-    <div class="card bufilters skcascade" aria-label="กรองทีละชั้น">
-      <select id="skCat" aria-label="หมวด"><option value="">ทุกหมวด</option></select><span class="skarrow" aria-hidden="true">›</span>
-      <select id="skKind" aria-label="ชนิด"><option value="">ทุกชนิด</option></select><span class="skarrow" aria-hidden="true">›</span>
-      <select id="skVolt" aria-label="แรงดัน (V)"><option value="">ทุกแรงดัน</option></select><span class="skarrow" aria-hidden="true">›</span>
-      <select id="skBrand" aria-label="ยี่ห้อ"><option value="">ทุกยี่ห้อ</option></select>
-      <select id="skLoc" aria-label="ที่เก็บ"><option value="">ทุกที่เก็บ</option></select>
-      <label class="mgcheck"><input id="skLow" type="checkbox"> เฉพาะที่ควรสั่งเพิ่ม</label>
-      <button id="skClear" class="btn small" type="button" hidden>ล้างตัวกรอง</button>
-    </div>
+    <input id="skQ" class="skq" type="search" placeholder="ค้นหา: รหัส ชื่อ รุ่น สเปค — เช่น sc n1, 6208 c3, fuji 40a" autocomplete="off" aria-label="ค้นหาของในสต็อก">
+    <div id="skCats" class="skcats" role="toolbar" aria-label="หมวด"></div>
+    <section id="skOrder" class="card skorder" hidden></section>
+    <div id="skWeek" class="card skweek"></div>
     <p class="muted small" id="skCount"></p>
-    <div id="skList"></div>
+    <div id="skList" class="sklist"></div>
   </section>
 
   <section id="sheetView" hidden>
     <div class="evbar">
       <button id="shBack" class="btn small" type="button">← สต็อก</button>
       <span class="grow"></span>
-      <select id="shKind" aria-label="ใบอะไร"><option value="out">ใบเบิกประจำสัปดาห์ (ติ๊ก)</option><option value="count">ใบนับของสิ้นเปลือง</option></select>
-      <button id="shPrint" class="btn primary" type="button">พิมพ์ (A4 แนวนอน)</button>
+      <button id="shPrint" class="btn primary" type="button">พิมพ์</button>
     </div>
     <p class="error" id="shError" hidden></p>
     <p class="muted small" id="shCount"></p>
     <div id="shPaper" class="shpapercol"></div>
+  </section>
+
+  <section id="stockKeyView" hidden>
+    <div class="evbar">
+      <button id="kyBack" class="btn small" type="button">← สต็อก</button>
+      <h2 class="page-title kytitle">คีย์ใบเบิกประจำสัปดาห์</h2>
+    </div>
+    <div class="card" id="kyHead"></div>
+    <p class="muted small">ลำดับเดียวกับในกระดาษ — “เบิก” ใส่จำนวนติ๊กรวม (เว้นว่าง = ไม่ได้เบิก) · “เหลือ” ใส่ที่เหลือบนชั้น (เว้นว่าง = ไม่ได้นับ) · กด Enter ไปช่องถัดไป · บันทึกทีเดียว ลงวันสุดท้ายของสัปดาห์ · ถ้ามีแถวไหนผิด ระบบบอกและยังไม่บันทึกอะไรเลย</p>
+    <div id="kyList" class="kylist"></div>
+    <div class="kybar">
+      <p class="error" id="kyError" hidden></p>
+      <span class="muted small" id="kySum"></span>
+      <span class="grow"></span>
+      <button id="kySave" class="btn primary" type="button">บันทึกใบเบิก</button>
+    </div>
   </section>
 
   <!-- ============ Settings: the repair shops ============ -->
@@ -942,7 +920,7 @@
     <div class="edit-banner" id="stNeedsV15" hidden>ยังแก้ร้านในหน้านี้ไม่ได้ — ต้องรันไฟล์ <strong>schema_v15.sql</strong> ใน Supabase ก่อน</div>
     <h3 class="section-title">ร้านซ่อม / อู่ / ศูนย์ <span class="muted small">(ที่ส่งรถไปซ่อม)</span></h3>
     <div id="stShops" class="stshops"></div>
-    <h3 class="section-title st-suppliers-head">ร้านค้า / ผู้ขาย <span class="muted small">(ที่ซื้ออะไหล่และของใช้ให้โรงงาน — ใช้กับ “บิลซื้อของ” และ “เทียบราคา”)</span></h3>
+    <h3 class="section-title st-suppliers-head">ร้านค้า / ผู้ขาย <span class="muted small">(ที่ซื้ออะไหล่และของใช้ให้โรงงาน — ใช้กับ “บิลซื้อของ” และราคาในหน้าสต็อก)</span></h3>
     <div id="stSuppliers" class="stshops"></div>
     <h3 class="section-title st-suppliers-head">GPS รถ (Cartrack) <span class="muted small">(เฉพาะเจ้าของ)</span></h3>
     <div id="stGps" class="stshops"></div>

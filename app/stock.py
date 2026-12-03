@@ -7,8 +7,9 @@ moves; nothing is stored twice.
   out    - taken for a job (optionally which machine)
   count  a stock-take: the move that brings the shelf to what was counted (so the history explains every change)
 
-How the room is run: IN is recorded by the owner (a bill line, or by hand) -- everything goes into the stock first; OUT is what the mechanic writes on
-paper, and the owner types it once a week as one list (add_moves_batch). Every item has ONE standard name, built from its parts:
+How the room is run -- three doors (owner, 3 Dec 2026): IN = saving a purchase bill (a part not known yet is created there); OUT = the one weekly
+paper form ใบเบิกอะไหล่ประจำสัปดาห์ (ticks for parts, a "เหลือ" box for consumables), keyed once a week on one screen (key_sheet); a correction = a count
+by the owner (the เหลือ boxes, or ปรับยอด on one item). An item marked price_only ("เทียบราคาเท่านั้น") keeps its prices but is never on the shelf. Every item has ONE standard name, built from its parts:
     ชนิด + ยี่ห้อ + รุ่น + สเปค     e.g. "แมกเนติก Fuji SC-N8 220V", "โอเวอร์โหลด Mitsubishi TH-T25 18-26A"
 (compose_name). The model code is the word a bill is matched by (spaces, dashes and capitals do not matter: SC-N2 = SCN2 = sc n2); where one model comes
 in several ratings the word is a pair "TR-N2/3+12-18A" (both must be on the bill line).
@@ -34,6 +35,17 @@ class InvalidStock(ValueError):
 
 class NotFound(Exception):
     pass
+
+
+class SheetExists(Exception):
+    """The week was keyed already; str() is a Thai message saying which."""
+
+    def __init__(self, sheets: list[dict]):
+        def th(d):
+            d = date.fromisoformat(str(d))
+            return f"{d.day:02d}/{d.month:02d}/{d.year + 543}"
+        super().__init__("สัปดาห์นี้คีย์ไปแล้ว: " + ", ".join(f"{th(s['week_from'])} – {th(s['week_to'])}" for s in sheets))
+        self.sheets = sheets
 
 
 def _text(value, limit: int) -> str:
@@ -87,8 +99,10 @@ def clean_item(data: dict, *, existing: Optional[dict] = None, others: list[dict
         if code and any((o.get("code") or "").upper() == code for o in others):
             raise InvalidStock(f"รหัส {code} มีรายการอื่นใช้อยู่แล้ว")
         out["code"] = code or (next_code(out.get("category"), others) if creating else None)
-    if creating or "track_out" in data:                                          # False = not on the weekly sheet: counted on the shelf instead
+    if creating or "track_out" in data:                                          # False = a consumable: a "เหลือ" box on the weekly form, not ticks
         out["track_out"] = bool(data.get("track_out", True))
+    if creating or "price_only" in data:                                         # True = เทียบราคาเท่านั้น: prices only, never on the shelf
+        out["price_only"] = bool(data.get("price_only", False))
     final = {**(existing or {}), **out}
     composed = compose_name(final.get("kind"), final.get("brand"), final.get("model"), final.get("spec")) if final.get("kind") else ""
     typed = _text(data.get("name"), 120) if "name" in data else ""
@@ -182,12 +196,100 @@ def clean_batch(data: dict, *, today: date, items: set, machines: set) -> list[d
     return moves
 
 
-def on_hand(moves: list[dict]) -> dict:
-    """item id -> what is on the shelf."""
+def on_hand(moves: list[dict], *, until: Optional[str] = None) -> dict:
+    """item id -> what is on the shelf (until = an ISO date: only the moves dated on or before it)."""
     out: dict = {}
     for m in moves:
+        if until and str(m.get("move_date") or "") > until:
+            continue
         out[m["item_id"]] = round(out.get(m["item_id"], 0) + float(m["qty"]), 4)
     return out
+
+
+def stocked(item: dict) -> bool:
+    """On the shelf, the paper form and ต้องสั่ง: an active item that is not price-only."""
+    return item.get("active") is not False and not item.get("price_only")
+
+
+def needs_order(item: dict, qty: float) -> bool:
+    """ต้องสั่ง (owner, 3 Dec 2026): at or below its minimum; an item with no minimum when it has run out. A minimum of 0 = never ordered."""
+    if not stocked(item):
+        return False
+    m = item.get("min_qty")
+    if m is None:
+        return qty <= 0
+    return float(m) > 0 and qty <= float(m)
+
+
+def usual_vendor(rows: list[dict]) -> Optional[str]:
+    """The shop an item is usually bought at: the most purchases, a tie goes to the latest. rows = its purchase lines, newest first."""
+    count: dict = {}
+    for r in rows:
+        if r.get("vendor"):
+            count[r["vendor"]] = count.get(r["vendor"], 0) + 1
+    if not count:
+        return None
+    best = max(count.values())
+    return next(r["vendor"] for r in rows if r.get("vendor") and count[r["vendor"]] == best)
+
+
+SHEET_MAX_DAYS = 31
+
+
+def clean_sheet(data: dict, *, today: date, items: dict) -> tuple[dict, list[dict]]:
+    """One keyed weekly paper form: {week_from, week_to, mechanic, rows: [{item_id, out, left}]} -> (the sheet row, its moves).
+    `out` = the ticks counted (a part taken out, blank = none), `left` = the "เหลือ" box (a count; blank = not counted, nothing written).
+    Every move is dated the week's end. A count's qty is filled in later (it depends on the shelf on that day: key_sheet). All or nothing:
+    the first bad row is named by its code and name and nothing is written."""
+    try:
+        d_from = date.fromisoformat(str(data.get("week_from") or ""))
+        d_to = date.fromisoformat(str(data.get("week_to") or ""))
+    except ValueError:
+        raise InvalidStock("ใส่สัปดาห์ (วันแรก – วันสุดท้าย) ให้ครบ")
+    if d_from > d_to:
+        raise InvalidStock("วันแรกของสัปดาห์ต้องไม่หลังวันสุดท้าย")
+    if d_to > today + timedelta(days=1) or d_to.year >= 2400:
+        raise InvalidStock("วันสุดท้ายของสัปดาห์ยังมาไม่ถึง")
+    if (d_to - d_from).days >= SHEET_MAX_DAYS:
+        raise InvalidStock(f"ใบหนึ่งได้ไม่เกิน {SHEET_MAX_DAYS} วัน")
+    raw = data.get("rows")
+    if not isinstance(raw, list):
+        raise InvalidStock("ไม่มีรายการให้บันทึก")
+    note = f"ใบเบิก {d_from.strftime('%d/%m')}–{d_to.strftime('%d/%m')}/{d_to.year + 543}"
+    moves, seen = [], set()
+    for r in raw:
+        r = r if isinstance(r, dict) else {}
+        blank = lambda v: v is None or str(v).strip() == ""
+        if blank(r.get("out")) and blank(r.get("left")):
+            continue
+        item = items.get(str(r.get("item_id") or ""))
+        label = f"{item.get('code') or ''} {item['name']}".strip() if item else "แถวหนึ่ง"
+        try:
+            if item is None:
+                raise InvalidStock("ไม่พบรายการนี้")
+            if not stocked(item):
+                raise InvalidStock("รายการนี้ไม่ได้เก็บสต็อกแล้ว")
+            if item["id"] in seen:
+                raise InvalidStock("ใส่ซ้ำสองแถว")
+            seen.add(item["id"])
+            out_qty = _qty(r.get("out"), "จำนวนที่เบิก", allow_zero=True)
+            left = _qty(r.get("left"), "จำนวนที่เหลือ", allow_zero=True)
+        except InvalidStock as exc:
+            raise InvalidStock(f"{label}: {exc}")
+        if out_qty:
+            moves.append({"item_id": item["id"], "move_date": d_to.isoformat(), "kind": "out", "qty": -out_qty, "notes": note})
+        if left is not None:
+            moves.append({"item_id": item["id"], "move_date": d_to.isoformat(), "kind": "count", "qty": None, "counted": left, "notes": note + " (เหลือ)"})
+    if not moves:
+        raise InvalidStock("ยังไม่ได้ใส่จำนวนเลยสักแถว")
+    sheet = {"week_from": d_from.isoformat(), "week_to": d_to.isoformat(), "mechanic": _text(data.get("mechanic"), 60) or None,
+             "notes": _text(data.get("notes"), 300) or None}
+    return sheet, moves
+
+
+def overlapping(sheets: list[dict], week_from: str, week_to: str) -> list[dict]:
+    """The keyed sheets whose week shares a day with this one."""
+    return [s for s in sheets if str(s["week_from"]) <= week_to and str(s["week_to"]) >= week_from]
 
 
 # ------------------------------------------------------------------ database
@@ -197,17 +299,21 @@ def _require() -> None:
 
 
 def _moves() -> list[dict]:
-    return supabase.select_all("stock_moves", {"select": "item_id,qty", "order": "id.asc"})
+    return supabase.select_all("stock_moves", {"select": "item_id,qty,move_date,sheet_id", "order": "id.asc"})
+
+
+def _sheets() -> list[dict]:
+    return supabase.select_all("stock_sheets", {"select": "id,week_from,week_to,mechanic,created_at", "order": "week_to.desc,created_at.desc"})
 
 
 def overview() -> dict:
     if not (supabase.configured() and has_v16()):
-        return {"ready": False, "items": [], "machines": []}
-    items, moves, lines, machines = supabase.parallel(
+        return {"ready": False, "items": [], "machines": [], "sheets": []}
+    items, moves, lines, machines, sheets = supabase.parallel(
         items_with_aliases, _moves,
         lambda: supabase.select_all("purchase_lines", {"select": "item_id,unit_cost,unit_cost_ex_vat,quantity,unit,bill_id,created_at,purchase_bills(bill_date,vendor_name,vendor_id)",
                                                       "item_id": "not.is.null", "order": "created_at.desc"}),
-        _machines)
+        _machines, _sheets)
     have = on_hand(moves)
     from app import shops
     names = {s["id"]: s["name"] for s in shops._load()}
@@ -217,11 +323,17 @@ def overview() -> dict:
         by.setdefault(ln["item_id"], []).append({**ln, "bill_date": b.get("bill_date"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name")})
     out = []
     for it in items:
-        stats = price_stats(by.get(it["id"], []))
+        rows = by.get(it["id"], [])
+        stats = price_stats(rows)
         qty = have.get(it["id"], 0)
-        low = it.get("min_qty") is not None and qty < float(it["min_qty"])
-        out.append({**it, "on_hand": qty, "low": low, "last": stats["last"], "lowest": stats["lowest"]})
-    return {"ready": True, "items": out, "machines": machines}
+        out.append({**it, "on_hand": qty, "low": needs_order(it, qty), "stocked": stocked(it), "last": stats["last"], "lowest": stats["lowest"],
+                    "usual_vendor": usual_vendor(rows)})
+    counts: dict = {}
+    for m in moves:
+        if m.get("sheet_id"):
+            counts[m["sheet_id"]] = counts.get(m["sheet_id"], 0) + 1
+    return {"ready": True, "items": out, "machines": machines, "today": today_th().isoformat(),
+            "sheets": [{**s, "moves": counts.get(s["id"], 0)} for s in sheets[:8]]}
 
 
 def create_item(data: dict) -> dict:
@@ -260,14 +372,17 @@ def create_items_batch(data: dict) -> dict:
     if not cleaned:
         raise InvalidStock("ไม่มีรายการให้บันทึก")
     today = today_th().isoformat()
+    created_ids = []
     for v, aliases, qty in cleaned:
         row = supabase.insert("stock_items", [v])[0]
+        created_ids.append(row["id"])
         if aliases:
             supabase.insert("stock_item_aliases", [{"item_id": row["id"], "alias": a} for a in aliases])
-        if qty:
+        if qty and not v.get("price_only"):
             supabase.insert("stock_moves", [{"item_id": row["id"], "move_date": today, "kind": "count", "qty": qty, "notes": "ยอดเริ่มต้น"}])
     out = overview()
     out["created"] = len(cleaned)
+    out["created_ids"] = created_ids
     return out
 
 
@@ -289,9 +404,13 @@ def update_item(item_id: str, data: dict) -> dict:
 
 
 def add_move(data: dict) -> dict:
+    """ปรับยอด on one item: นับได้จริง (count) / รับเข้า (in) / เบิกออก (out). A price-only item has no shelf."""
     _require()
-    items = {i["id"] for i in supabase.select_all("stock_items", {"select": "id", "order": "id.asc"})}
+    rows = supabase.select_all("stock_items", {"select": "id,price_only", "order": "id.asc"})
+    items = {i["id"] for i in rows}
     item_id = str(data.get("item_id") or "")
+    if any(i["id"] == item_id and i.get("price_only") for i in rows):
+        raise InvalidStock("รายการนี้ตั้งเป็น “เทียบราคาเท่านั้น” — ไม่มียอดในสต็อก")
     now = on_hand([m for m in _moves() if m["item_id"] == item_id]).get(item_id, 0)
     row = clean_move(data, today=today_th(), items=items, machines={m["id"] for m in _machines()}, on_hand_now=now)
     if row["kind"] == "count" and row["qty"] == 0:
@@ -311,6 +430,48 @@ def add_moves_batch(data: dict) -> dict:
     out = overview()
     out["negative"] = sorted(items[i]["name"] for i in {m["item_id"] for m in moves} if have.get(i, 0) < 0)
     out["written"] = len(moves)
+    return out
+
+
+def key_sheet(data: dict) -> dict:
+    """คีย์ใบเบิก: write one weekly paper form -- 'out' for the ticks, 'count' for the เหลือ boxes, all dated the week's end, in one go.
+    A count brings the shelf to the number written AS OF the week's end (moves dated later stay as they are). A week that shares a day with
+    a sheet keyed before is refused (409, the page asks first); with replace=true those sheets' moves are taken out and this one put in
+    instead -- the new sheet is written first and the old ones deleted after, so a failure never leaves the week empty."""
+    _require()
+    items = {i["id"]: i for i in items_with_aliases()}
+    sheet, moves = clean_sheet(data, today=today_th(), items=items)
+    old = overlapping(_sheets(), sheet["week_from"], sheet["week_to"])
+    if old and not data.get("replace"):
+        raise SheetExists(old)
+    old_ids = {s["id"] for s in old}
+    all_moves = [m for m in _moves() if m.get("sheet_id") not in old_ids]
+    outs: dict = {}
+    for m in moves:
+        if m["kind"] == "out":
+            outs[m["item_id"]] = outs.get(m["item_id"], 0) + m["qty"]
+    have = on_hand(all_moves, until=sheet["week_to"])
+    rows = []
+    for m in moves:
+        if m["kind"] == "count":
+            qty = round(m.pop("counted") - (have.get(m["item_id"], 0) + outs.get(m["item_id"], 0)), 4)
+            if qty == 0:
+                continue                                          # the shelf already showed that many
+            m["qty"] = qty
+        rows.append(m)
+    new = supabase.insert("stock_sheets", [sheet])[0]
+    try:
+        if rows:
+            supabase.insert("stock_moves", [{**m, "sheet_id": new["id"]} for m in rows])
+    except Exception:
+        supabase.delete("stock_sheets", {"id": f"eq.{new['id']}"})
+        raise
+    if old_ids:
+        supabase.delete("stock_sheets", {"id": f"in.({','.join(old_ids)})"})          # their moves go with them (on delete cascade)
+    have = on_hand(_moves())
+    out = overview()
+    out["written"] = len(rows)
+    out["negative"] = sorted(items[i]["name"] for i in {m["item_id"] for m in rows} if have.get(i, 0) < 0)
     return out
 
 
