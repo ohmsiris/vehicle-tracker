@@ -7,7 +7,7 @@
 //   #purchase-new  the check screen of one bill (its photos beside it) -> save. Opened alone (from เจ้าหนี้ร้านค้า) it has the add-a-bill box too
 //   #stock         สต็อก: one search box, category buttons, ต้องสั่ง (+ the order as LINE text), this week's paper form, the list; a row opens the
 //                  item (its prices, movement history, ปรับยอด, เทียบราคาเท่านั้น). One "+ เพิ่มรายการ" form.
-//   #stock-sheet   the one weekly paper form ใบเบิกอะไหล่ประจำสัปดาห์ (A4 landscape, two pages) · #stock-key  keying it in, on one screen
+//   #stock-sheet   the one weekly paper form ใบเบิกอะไหล่ประจำสัปดาห์ (A4 portrait, two pages) · #stock-key  keying it in, on one screen
 //   #prices, #price=<id>   the old เทียบราคา menu (removed): they open สต็อก
 // The suppliers are kept on the settings page (ตั้งค่า), with the words that find them on a bill.
 // Data: /api/purchases*, /api/stock* (app/purchasing.py, app/stock.py). Loaded BEFORE app.js.
@@ -1118,12 +1118,12 @@ function initBuy() {
 
 
 // ================================================================== the weekly paper form (#stock-sheet) and keying it (#stock-key)
-// ONE form, ใบเบิกอะไหล่ประจำสัปดาห์ (owner, 3 Dec 2026), A4 landscape, exactly two pages: every stocked part, grouped by category in the stock page's
+// ONE form, ใบเบิกอะไหล่ประจำสัปดาห์ (owner, 3 Dec 2026), A4 portrait, exactly two pages: every stocked part, grouped by category in the stock page's
 // order, two columns of rows a page. A part: รหัส · รายการ · มี · six tick boxes (1 tick = 1 piece taken) · "เกิน 6". A consumable (track_out = false:
 // welding rod, discs, chain ...): one "เหลือ ____" box (what is left on the shelf). Each category band has a blank second line (the owner writes the
 // Burmese there). Price-only and inactive items are not printed. The rows are laid out here, column by column, so the paper is always two pages.
 const SHEET_BOXES = 6;
-const SP = { page1: 166, page2: 146, rowMax: 5.4, band: 1.55 };        // mm of rows a column holds on page 1 / page 2 (under the headers, above the footer); a band = 1.55 rows
+const SP = { page1: 247, page2: 225, rowMax: 7, band: 1.55 };            // mm of rows a column holds on page 1 / page 2 (under the headers, above the footer); a band = 1.55 rows
 
 function skSheetItems() {
   const items = bu.stock.items.filter((i) => i.active !== false && !i.price_only);
@@ -1202,7 +1202,7 @@ function renderStockSheet() {
   const paper = el("div", { class: "stocksheet sp", style: `--sp-row:${row.toFixed(2)}mm` }, page1, page2);
   fill($("shPaper"), paper);
   const consumables = items.filter((i) => i.track_out === false).length;
-  fill($("shCount"), `${items.length} รายการ (ติ๊ก ${items.length - consumables} · ช่อง “เหลือ” ${consumables}) · กระดาษ A4 แนวนอน 2 หน้า`);
+  fill($("shCount"), `${items.length} รายการ (ติ๊ก ${items.length - consumables} · ช่อง “เหลือ” ${consumables}) · กระดาษ A4 แนวตั้ง 2 หน้า`);
 }
 
 function skPrintSheet() {
