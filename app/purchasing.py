@@ -609,13 +609,13 @@ def update_bill(bill_id: str, payload: dict) -> dict:
     old_moves = supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,purchase_line_id,created_at", "purchase_line_id": f"in.({','.join(old)})",
                                                     "order": "id.asc"}) if old else []
     old_events = [e["id"] for e in supabase.select_all("machine_events", {"select": "id", "purchase_bill_id": f"eq.{bill_id}", "order": "id.asc"})] if has_v30() else []
-    supabase.update("purchase_bills", {"id": f"eq.{bill_id}"}, bill)
-    saved, moves = _write_lines(bill_id, bill, clean, items, suppliers)
-    new_ids = [s["id"] for s in saved]
+    prev = supabase.select("purchase_bills", {"select": ",".join(bill), "id": f"eq.{bill_id}"})[0]          # the header as it was, to put back on a failure
     done: list = []
     old_gone = False
     try:
-        mine = set(old) | set(new_ids)
+        supabase.update("purchase_bills", {"id": f"eq.{bill_id}"}, bill)
+        saved, moves = _write_lines(bill_id, bill, clean, items, suppliers)
+        mine = set(old) | {s["id"] for s in saved}
         kept = [m for m in ledger.moves_of([m["item_id"] for m in moves] + [m["item_id"] for m in old_moves]) if m.get("purchase_line_id") not in mine]
         done = ledger.settle(kept, [{**m, "qty": -float(m["qty"])} for m in old_moves] + moves)    # old receipt out, new one in: later counts keep their numbers
         if old:
@@ -625,9 +625,13 @@ def update_bill(bill_id: str, payload: dict) -> dict:
     except Exception:
         if not old_gone:                                  # nothing of the old version touched yet: back to it exactly
             ledger.undo(done)
-            if new_ids:
-                supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(new_ids)})"})
-                supabase.delete("purchase_lines", {"id": f"in.({','.join(new_ids)})"})
+            fresh = [l["id"] for l in supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "id.asc"}) if l["id"] not in set(old)]
+            if fresh:                                     # whatever the new version managed to write (lines, their moves)
+                supabase.delete("stock_moves", {"purchase_line_id": f"in.({','.join(fresh)})"})
+                supabase.delete("purchase_lines", {"id": f"in.({','.join(fresh)})"})
+            if has_v30():
+                supabase.delete("machine_events", {"purchase_bill_id": f"eq.{bill_id}", **({"id": f"not.in.({','.join(old_events)})"} if old_events else {})})
+            supabase.update("purchase_bills", {"id": f"eq.{bill_id}"}, prev)
         else:                                             # the old receipt is already off the shelf and the counts match the new one: finish taking the old lines out
             supabase.delete("purchase_lines", {"id": f"in.({','.join(old)})"})
         raise

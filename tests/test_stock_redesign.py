@@ -425,3 +425,82 @@ def test_a_hand_adjustment_reads_the_item_whatever_way_its_id_is_written(monkeyp
     monkeypatch.setattr(sk, "_machines", lambda: [])
     sk.add_move({"kind": "count", "item_id": E.upper(), "qty": 8, "move_date": "2026-12-01"})
     assert db.moves[-1]["qty"] == -2 and sk.on_hand(db.moves)[E] == 8
+
+
+# ------------------------------------------------------------------ third review: the sheet's own count is the last word on the week's end
+def test_a_sheet_keyed_over_a_same_day_hand_count_leaves_the_left_box(monkeypatch):
+    db = FakeDb([{"id": "m0", "item_id": E, "kind": "in", "qty": 10, "move_date": "2026-11-20", "created_at": "2026-11-20T01:00:00"},
+                 {"id": "h1", "item_id": E, "kind": "count", "qty": -2, "move_date": "2026-11-30", "created_at": "2026-11-30T09:00:00"}])   # นับได้ 8 on 30/11
+    db.install(monkeypatch)
+    sk.key_sheet(sheet([{"item_id": E, "out": "3", "left": "6"}]))
+    assert sk.on_hand(db.moves)[E] == 6                                   # the paper's left box
+
+
+def test_replacing_a_sheet_under_a_later_typed_hand_count_leaves_the_new_left_box(monkeypatch):
+    old = {"id": "A", "week_from": "2026-11-24", "week_to": "2026-11-30"}
+    db = FakeDb([{"id": "m0", "item_id": E, "kind": "in", "qty": 10, "move_date": "2026-11-20", "created_at": "2026-11-20T01:00:00"},
+                 {"id": "a1", "item_id": E, "kind": "out", "qty": -3, "move_date": "2026-11-30", "sheet_id": "A", "created_at": "2026-12-01T01:00:00"},
+                 {"id": "a2", "item_id": E, "kind": "count", "qty": -1, "move_date": "2026-11-30", "sheet_id": "A", "created_at": "2026-12-01T01:00:00"},
+                 {"id": "h1", "item_id": E, "kind": "count", "qty": 1, "move_date": "2026-11-30", "created_at": "2026-12-02T08:00:00"}], [old])  # นับได้ 7, typed later
+    db.install(monkeypatch)
+    sk.key_sheet(sheet([{"item_id": E, "out": "3", "left": "6"}], replace=True))
+    db.moves = [m for m in db.moves if m.get("sheet_id") != "A"]           # the cascade
+    assert sk.on_hand(db.moves)[E] == 6
+
+
+# ------------------------------------------------------------------ third review: a failed bill edit puts the bill back as it was
+def test_a_bill_edit_that_fails_writing_its_lines_leaves_the_old_bill(monkeypatch):
+    B = "44444444-4444-4444-4444-444444444444"
+    lines = [{"id": "old1", "bill_id": B}]
+    moves = [{"id": "s1", "item_id": E, "kind": "in", "qty": 2, "move_date": "2026-11-20", "purchase_line_id": "old1", "created_at": "2026-11-20T01:00:00"}]
+    header = {"id": B, "source": "manual", "bill_date": "2026-11-20", "vendor_id": None, "receive_stock": True}
+    calls = []
+
+    def select(table, q):
+        if table == "purchase_bills":
+            return [dict(header)]
+        return []
+
+    def select_all(table, q):
+        if table == "purchase_lines":
+            return [dict(l) for l in lines]
+        if table == "stock_moves":
+            ids = q["purchase_line_id"][4:-1].split(",")
+            return [dict(m) for m in moves if m["purchase_line_id"] in ids]
+        return []
+
+    def delete(table, f):
+        calls.append(("delete", table, f))
+        key, val = next(iter(f.items()))
+        ids = val[4:-1].split(",") if val.startswith("in.") else [val[3:]]
+        rows = lines if table == "purchase_lines" else moves
+        rows[:] = [r for r in rows if r.get(key) not in ids]
+
+    def update(table, f, v):
+        calls.append(("update", table, v))
+        if table == "purchase_bills":
+            header.update(v)
+        return []
+
+    def write_lines(bill_id, bill, clean, items, suppliers):
+        lines.append({"id": "new1", "bill_id": B})
+        moves.append({"id": "s2", "item_id": E, "kind": "in", "qty": 5, "move_date": "2026-11-21", "purchase_line_id": "new1"})
+        raise pu.supabase.SupabaseError("down")
+
+    monkeypatch.setattr(pu, "_require", lambda: None)
+    monkeypatch.setattr(pu, "has_v30", lambda: False)
+    monkeypatch.setattr(pu, "items_with_aliases", lambda: list(ITEMS.values()))
+    monkeypatch.setattr(pu.shops, "_load", lambda: [])
+    monkeypatch.setattr(pu.shops, "of_kind", lambda k, s: [])
+    monkeypatch.setattr(pu, "_machines", lambda: [])
+    monkeypatch.setattr(pu, "clean_bill", lambda *a, **k: {"purpose": "stock", "new_vendor": None, "receive_stock": False,
+                                                            "bill": {"bill_date": "2026-11-21", "vendor_id": None}})
+    monkeypatch.setattr(pu, "_write_lines", write_lines)
+    monkeypatch.setattr(pu.supabase, "select", select)
+    monkeypatch.setattr(pu.supabase, "select_all", select_all)
+    monkeypatch.setattr(pu.supabase, "delete", delete)
+    monkeypatch.setattr(pu.supabase, "update", update)
+    with pytest.raises(pu.supabase.SupabaseError):
+        pu.update_bill(B, {})
+    assert [l["id"] for l in lines] == ["old1"] and [m["id"] for m in moves] == ["s1"]
+    assert header["bill_date"] == "2026-11-20" and header["receive_stock"] is True

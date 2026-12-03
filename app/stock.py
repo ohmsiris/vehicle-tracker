@@ -472,18 +472,17 @@ def key_sheet(data: dict) -> dict:
     kept = [m for m in every if m.get("sheet_id") not in old_ids]
     adjust = ledger.reanchor(kept, [{**m, "qty": -float(m["qty"])} for m in removed])          # 1. the replaced sheet's moves come out
     kept = ledger.applied(kept, adjust)
-    outs: dict = {}
-    for m in moves:
-        if m["kind"] == "out":
-            outs[m["item_id"]] = outs.get(m["item_id"], 0) + m["qty"]
-    have = on_hand(kept, until=sheet["week_to"])
+    ticks = [m for m in moves if m["kind"] != "count"]
+    step = ledger.reanchor(kept, ticks)                       # 2. the ticks go in (a count already on week_to takes them: it is that day's word)
+    adjust.update(step)
+    kept = ledger.applied(kept, step)
+    have = on_hand(kept + ticks, until=sheet["week_to"])      # the shelf at the week's end with this sheet's ticks in
     rows = []
     for m in moves:
         if m["kind"] == "count":                              # a count that matched is kept (qty 0): the shelf was checked that day
-            m["qty"] = round(m.pop("counted") - (have.get(m["item_id"], 0) + outs.get(m["item_id"], 0)), 4)
+            m["qty"] = round(m.pop("counted") - have.get(m["item_id"], 0), 4)
         rows.append(m)
-    for move_id, qty in ledger.reanchor(kept, rows).items():                                  # 2. this sheet's moves go in
-        adjust[move_id] = qty
+    adjust.update(ledger.reanchor(kept, [m for m in rows if m["kind"] == "count"]))        # 3. its counts are the latest word (a later day's count takes them)
     new = supabase.insert("stock_sheets", [sheet])[0]
     done: list = []
     try:
