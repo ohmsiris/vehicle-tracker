@@ -73,9 +73,13 @@ function atCell(p, d, date) {
   const rate = p.truck ? `ร ${atNum(p.truck.rate2)}` : "";
   const c = { date, wait: flagOpen || tAuto, flagOpen, tAuto, minor: !!(flagOpen && d.minor), l1: "", l2: "", l3: "", l3s: "", tone: "" };
   const when = `${atDow(date)} ${atDM(date)}`;
+  // the LINE check (owner, 3 Dec 2026): the shift alone, no times -- "LINE: ดึก"; ยืนยันไม่ได้ shows nothing (neutral)
+  const ln = d ? d.line : ((p.line || {}).days || []).find((y) => y.date === date && !y.scans);
+  if (ln && ln.status !== "unknown") Object.assign(c, { ln: `LINE: ${ln.shift || "—"}`, lnTone: ln.status === "mismatch" ? "warn" : "muted" });
+  const lnSaid = ln ? (ln.status === "unknown" ? "LINE ยืนยันไม่ได้" : `LINE กะ${ln.shift || ""}${ln.status === "mismatch" ? ` ไม่ตรง: ${ln.text}` : " ตรงกัน"}`) : "";
   if (!d) {
     return { ...c, st: "empty", l3: x.on ? rate : "", tone: x.on ? "muted" : "",
-      label: `${when}: ${x.on ? "ไม่มีสแกน แต่อยู่ในวันเด็กรถ (ไม่ใช่วันทำงานที่นับ)" : "หยุด / ไม่มีสแกน"}` };
+      label: `${when}: ${x.on ? "ไม่มีสแกน แต่อยู่ในวันเด็กรถ (ไม่ใช่วันทำงานที่นับ)" : "หยุด / ไม่มีสแกน"}${lnSaid ? ` · ${lnSaid}` : ""}` };
   }
   const sh = d.shifts || [], first = sh[0], last = sh[sh.length - 1];
   if (!sh.length) c.l1 = "เพิ่มเอง";
@@ -103,7 +107,7 @@ function atCell(p, d, date) {
   const said = [sh.length ? `เข้า ${c.l1}${last.out ? ` ออก ${last.out}${last.next_day ? " วันถัดไป" : ""}` : " สแกนขาเดียว"}` : "เพิ่มเอง ไม่มีสแกน",
     sh.some((s) => s.out) ? `${atHM(d.minutes)} ชม.` : "",
     flagOpen ? (d.flag === "single" ? "สแกนขาเดียว รอตัดสิน" : d.flag === "twice" ? "2 กะในวันเดียว รอตัดสิน" : `${c.l3} ชม. รอตัดสิน`) : d.review ? (d.review.label || AT_SHORT[r] || "") : "",
-    tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", atDouble(d) ? "ควบกะ" : ""];
+    tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", atDouble(d) ? "ควบกะ" : "", lnSaid];
   return { ...c, label: `${when}: ${said.filter(Boolean).join(" · ")}` };
 }
 
@@ -218,11 +222,12 @@ function atSumLines(p) {
 
 function atCellHtml(p, d, date, opt) {
   const c = atCell(p, d, date), sel = !!(opt.sel && opt.sel.eid === p.employee_id && opt.sel.date === date);
-  const cls = `atc s-${c.st}${c.multi ? " multi" : ""}${c.flagOpen && c.tAuto ? " s-tline" : ""}${c.minor ? " s-minor" : ""}${atKindMatch(p, d, date, opt.kind) ? "" : " dim"}${sel ? " sel" : ""}`;
+  const cls = `atc s-${c.st}${c.multi ? " multi" : ""}${c.ln ? " has-ln" : ""}${c.flagOpen && c.tAuto ? " s-tline" : ""}${c.minor ? " s-minor" : ""}${atKindMatch(p, d, date, opt.kind) ? "" : " dim"}${sel ? " sel" : ""}`;
   const l3 = c.l3s && (opt.narrow || c.l3.length > 8) ? c.l3s : c.l3;                  // "ขาด 10:41" never fits: "−10:41"
   const l2 = atEsc(c.l2).replace(/\+1/g, '<small class="nx">+1</small>');
   return `<td><button type="button" class="${cls}" data-d="${date}" aria-label="${atEsc(c.label)}"${sel ? ' aria-current="true"' : ""}>`
     + `<span>${atEsc(c.l1).replace(/\+1/g, '<small class="nx">+1</small>')}</span><span>${l2}</span><span class="l3${c.tone ? ` t-${c.tone}` : ""}">${atEsc(l3)}</span>`
+    + `${c.ln ? `<span class="ln t-${c.lnTone}">${atEsc(c.ln)}</span>` : ""}`
     + `${c.wait ? '<i class="dot" aria-hidden="true"></i>' : ""}</button></td>`;
 }
 
@@ -451,7 +456,9 @@ function atDayPanel(p, date) {
   const head = atPanelHead(p, el("span", {}, `${atDow(date)} ${atDMY(date)} · `, who), ` ${p.code} · ${p.position || "—"} · ${p.branch || "—"}${p.truck ? ` · ${atRates(p)}` : ""}`);
   if (!d) {                                        // no scans, no review: a day off -- or a day he worked and forgot to scan
     const fake = { date, flag: "manual", shifts: [], review: null };
+    const ln = ((p.line || {}).days || []).find((y) => y.date === date && !y.scans);
     return [head, el("p", { class: "atp-facts muted", text: "ไม่มีสแกนวันนี้ (หยุด หรือไม่ได้สแกน)" }),
+      ln ? el("p", { class: "atp-facts" }, atLineBadge(ln), el("span", { class: "small", text: ` ${ln.text} — ข้อมูลประกอบ ไม่เปลี่ยนค่าแรง` })) : null,
       p.truck && x.on ? atTruckChip(p, fake) : null,
       el("div", { class: "atp-row" }, el("span", { class: "small", text: "ทำงานแต่ไม่มีสแกน:" }),
         el("button", { class: "btn small", type: "button", onclick: () => atAddManual(p, date, "approve"), text: "เพิ่ม เต็มวัน" }),
@@ -460,7 +467,7 @@ function atDayPanel(p, date) {
   }
   const hours = d.shifts.some((s) => s.out) ? `${atHM(d.minutes)} ชม.${p.fixed ? ` (กะ ${atHM(p.expected)} ชม.)` : ""}` : "";
   const facts = el("div", { class: "atp-facts" }, el("strong", { text: atTimesText(d) }), hours ? el("span", { text: hours }) : null,
-    atDayStatus(p, d), atDouble(d) ? el("span", { class: "badge", title: "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า", text: "ควบกะ" }) : null,
+    atDayStatus(p, d), atLineBadge(d.line), atDouble(d) ? el("span", { class: "badge", title: "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า", text: "ควบกะ" }) : null,
     d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null,
     d.suggest && !d.review ? el("span", { class: "badge warn", text: "ข้อเสนอ: ครึ่งวัน" }) : null);
   const note = d.review && d.review.note ? el("p", { class: "muted small atp-note", text: `หมายเหตุ: ${d.review.note}` }) : null;

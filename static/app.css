@@ -1418,6 +1418,17 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .atc.multi span:not(.l3) { font-size: .78em; letter-spacing: -.01em; }       /* every scan of a day with two shifts (owner, 29 Nov 2026) */
 .atc .nx { font-size: .8em; font-weight: 600; color: var(--text-2); }
 .atc .l3 { font-weight: 650; }
+.atc.has-ln { height: 66px; }                                                  /* the LINE check's shift under the hours (owner, 3 Dec 2026) */
+.atc .ln { font-size: .72em; line-height: 1.2; min-height: 0; }
+.atline { border-color: var(--warn-line); }
+.stline-table { width: 100%; border-collapse: collapse; }
+.stline-table td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
+.stline-table select, .stline-table input[type="text"] { max-width: 100%; }
+.stline-table tr.stline-new td:first-child { box-shadow: inset 3px 0 0 var(--warn-line); padding-left: 8px; }
+@media (max-width: 767px) { .stline-table td { display: block; border-top: 0; } .stline-table tr { display: block; border-top: 1px solid var(--line); padding: 4px 0; } }
+.atline p { margin: 0 0 6px; }
+.atline-list { margin: 0; padding-left: 18px; }
+.atline-list li { margin: 2px 0; }
 .atc:hover { filter: brightness(.97); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .atc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .atc.sel { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: inset 0 0 0 4px var(--accent-soft); }

@@ -359,15 +359,17 @@ def _person_month(eid: str, month: str) -> tuple[Optional[dict], Optional[dict]]
     start, end = attendance.month_range(month)
     window = {"and": f"(punched_at.gte.{start - timedelta(days=attendance.USUAL_DAYS)}T00:00:00,punched_at.lt.{end + timedelta(days=3)}T00:00:00)"}
     cols = attendance._EMP_COLS + ",start_date,end_date" + (",shift_start,shift_end" if attendance.has_v27() else "")
-    rows, reviews, emps = supabase.parallel(
+    from app import line_shift
+    rows, reviews, emps, line = supabase.parallel(
         lambda: supabase.select_all("attendance_punches", {"select": "employee_id,punched_at", "employee_id": f"eq.{eid}", **window, "order": "punched_at.asc"}),
         lambda: supabase.select_all("attendance_reviews", {"select": "*", "employee_id": f"eq.{eid}", "work_date": f"gte.{start}", "and": f"(work_date.lte.{end})",
                                                            "order": "work_date.asc"}),
-        lambda: supabase.select("employees", {"select": cols, "id": f"eq.{eid}", "limit": "1"}))
+        lambda: supabase.select("employees", {"select": cols, "id": f"eq.{eid}", "limit": "1"}),
+        lambda: line_shift.load(start, end))                 # read around his LINE sessions, exactly as the timetable does
     if not emps:
         return None, None
     stamps = [datetime.fromisoformat(str(r["punched_at"])[:19]) for r in rows]
-    got = attendance.build_month(month, {eid: emps[0]}, {eid: stamps}, reviews)["people"]
+    got = attendance.build_month(month, {eid: emps[0]}, {eid: stamps}, reviews, {k: v for k, v in line.items() if k == eid})["people"]
     return (got[0] if got else None), emps[0]
 
 

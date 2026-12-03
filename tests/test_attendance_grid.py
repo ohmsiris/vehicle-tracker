@@ -388,3 +388,23 @@ def test_a_drivers_two_shifts_say_which_button_keeps_the_next_day_and_are_never_
     assert got["dbl"] == [False, False, True, False, False, False, True]
     assert got["bulk"] == ["2026-11-12"]
     assert got["cell"] == ["อนุมัติ", False]
+
+
+@node
+def test_the_line_check_shows_the_shift_alone_and_never_a_time(tmp_path):
+    # owner, 3 Dec 2026: the LINE group's shift on the day ("LINE: ดึก"), no times; ยืนยันไม่ได้ is neutral and shows nothing
+    ok = day("2026-11-12", "ok", 540, [shift("23:00", "08:00", 540, True)], line={"status": "match", "shift": "ดึก", "text": ""})
+    off = day("2026-11-13", "ok", 540, [shift("14:55", "23:58", 543)], line={"status": "mismatch", "shift": "ดึก", "text": "LINE เป็นกะดึก แต่สแกนเป็นกะบ่าย"})
+    unk = day("2026-11-14", "ok", 540, [shift("23:00", "08:00", 540, True)], line={"status": "unknown", "shift": None, "text": ""})
+    p = {**C, "employee_id": "W9", "days": [ok, off, unk], "counts": counts([ok, off, unk]),
+         "line": {"days": [{"date": "2026-11-20", "status": "mismatch", "shift": "บ่าย", "text": "มีโพสต์ใน LINE กะบ่าย แต่ไม่มีสแกน", "scans": False}]}}
+    got = js("""
+      const p = DATA.p, c = (d, date) => { const x = atCell(p, d, date); return [x.ln || "", x.lnTone || "", x.label]; };
+      return { ok: c(p.days[0], "2026-11-12"), off: c(p.days[1], "2026-11-13"), unk: c(p.days[2], "2026-11-14"), none: c(null, "2026-11-20"),
+               html: atCellHtml(p, p.days[0], "2026-11-12", {}), plain: atCellHtml(DATA.c, DATA.c.days[0], "2026-10-30", {}) };""", {"p": p}, tmp_path=tmp_path)
+    assert got["ok"][:2] == ["LINE: ดึก", "muted"] and "LINE กะดึก ตรงกัน" in got["ok"][2]
+    assert got["off"][:2] == ["LINE: ดึก", "warn"] and "ไม่ตรง: LINE เป็นกะดึก แต่สแกนเป็นกะบ่าย" in got["off"][2]
+    assert got["unk"][:2] == ["", ""] and "LINE ยืนยันไม่ได้" in got["unk"][2]
+    assert got["none"][:2] == ["LINE: บ่าย", "warn"] and "แต่ไม่มีสแกน" in got["none"][2]
+    assert 'class="ln t-muted">LINE: ดึก</span>' in got["html"] and "has-ln" in got["html"]
+    assert "has-ln" not in got["plain"] and 'class="ln' not in got["plain"]        # nobody mapped: the cell as before

@@ -3500,3 +3500,22 @@ def api_line_log(limit: int = 100, x_app_token: str = Header(default=""), token:
     from app import line_log
     _check_owner(x_app_token, token)
     return line_log.recent(limit)
+
+
+# who is who in the group (app/line_shift.py, owner 3 Dec 2026): a LINE poster -> an employee, so the timetable can read his shift from
+# when he posts. Owner only; the list shows the posters nobody has named yet.
+@app.get("/api/line/people")
+def api_line_people(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_shift
+    _check_owner(x_app_token, token)
+    return line_shift.list_people()
+
+
+@app.put("/api/line/people")
+def api_line_person(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_shift
+    _check_owner(x_app_token, token)
+    try:
+        return line_shift.set_person(body)
+    except line_shift.InvalidLinePerson as exc:
+        raise HTTPException(400, str(exc))

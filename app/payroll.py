@@ -248,6 +248,9 @@ SELECTS = {
     "route_driver_settings": "employee_id,money_split",
     "attendance_punches": "employee_id,punched_at",
     "attendance_reviews": "employee_id,work_date,decision,deduct_amount,note,manual",
+    # the LINE group's post times (app/line_shift.py load): who is who, and when they posted -- never what they wrote
+    "line_people": "user_id,employee_id,counts",
+    "line_messages": "user_id,event_at,received_at,source_type,event_type",
     "truck_plant": "employee_id,truck_plant",                     # the timetable's ไม่ใช่วันเด็กรถ answers (schema_v101.sql)
     "attendance_uploads": "id,filename,period_start,period_end,unknown_codes,created_at",
     "employee_loans": "id,employee_id,kind,amount,loan_date,reason,repay_mode,repay_amount,repay_months,repay_percent,schedule,first_month,status",
@@ -2259,7 +2262,7 @@ ATT_KINDS = [("ok", "ครบกะ"), ("approve", "อนุมัติ"), ("
 ATT_SOURCE = "ตามเวลาทำงาน"
 
 
-def attendance_month(month: str, employees: list[dict], punches: list[dict], reviews: list[dict]) -> Optional[dict]:
+def attendance_month(month: str, employees: list[dict], punches: list[dict], reviews: list[dict], line: Optional[dict] = None) -> Optional[dict]:
     """{employee id: his month on the attendance page} -- app/attendance.py's own build_month over the same scans and decisions, so
     the shifts, flags and ควบกะ are exactly the ones the owner decided on (owner, 28 Nov 2026). None when it cannot be worked out."""
     stamps: dict = {}
@@ -2269,7 +2272,8 @@ def attendance_month(month: str, employees: list[dict], punches: list[dict], rev
         except (KeyError, TypeError, ValueError):
             continue
     try:
-        out = att_rules.build_month(month, {e["id"]: e for e in employees}, stamps, reviews)
+        # the LINE sessions too (app/line_shift.py): the timetable reads a mapped person's scans around them, so the pay page must as well
+        out = att_rules.build_month(month, {e["id"]: e for e in employees}, stamps, reviews, line)
     except Exception:                                        # a day the attendance rules cannot read must not blank the pay page
         logger.exception("payroll checklist: attendance month")
         return None
@@ -2321,8 +2325,16 @@ def count_attendance(person: dict, first: date, last: date) -> Optional[dict]:
         counted.append({"day": day, "worth": worth, "double": two, "minutes": int(d.get("minutes") or 0), "flag": d.get("flag"), "kind": kind})
     if not seen:
         return None
+    # the LINE check of his days in first..last (app/line_shift.py): counted for the note only, never for the money
+    line = None
+    if isinstance(person.get("line"), dict):
+        line = {k: 0 for k in ("match", "unknown", "mismatch")}
+        for x in person["line"].get("days") or []:
+            day = _d(x.get("date"))
+            if day and first <= day <= last and x.get("status") in line:
+                line[x["status"]] += 1
     return {"total": round(total, 2), "counts": counts, "double": double, "open": open_days, "fines": fines, "days": counted,
-            "expected": expected, "not_double": not_double}
+            "expected": expected, "not_double": not_double, **({"line": line} if line is not None else {})}
 
 
 def two_shifts(d: dict, expected: int) -> bool:
@@ -2387,6 +2399,9 @@ def attendance_cell(att: dict, driver: Optional[dict], first: date, last: date, 
     notes = [attendance_words(att)]
     if att["open"]:
         notes.append(open_words(att["open"]) + " ยังไม่นับ")
+    if att.get("line"):                                      # information only (owner, 3 Dec 2026): never changes the state or the money
+        from app import line_shift
+        notes.append(line_shift.summary_words(att["line"]))
     state = "carry" if att["open"] else "ok"
     extra: dict = {}
     if driver and not driver["early"]:
@@ -4046,7 +4061,7 @@ def build(src: dict, month: str, today: date) -> dict:
            "unknown": unknown_codes(src.get("uploads"), employees, start, end), "base_rate": {}, "off_rule": set(),
            # เวลาทำงาน: the attendance page's own month, worked out once for the run ({} for a caller that never asked, None = not readable)
            "attendance": ({} if "attendance_reviews" not in src else None if src.get("attendance_reviews") is None or src.get("punches") is None
-                          else attendance_month(month, employees, src["punches"], src["attendance_reviews"])),
+                          else attendance_month(month, employees, src["punches"], src["attendance_reviews"], (src.get("line") or {}).get("sessions") or {})),
            "att_open": {}, "att_used": set(),
            # the timetable's เด็กรถ switches by person (truck_auto): no column yet (schema_v101.sql) = every month typed in the box is the
            # box's (as attendance_truck.box_only); None = not read: the วันออกรถ cell reads the box alone
@@ -4288,6 +4303,14 @@ def _read(month: str) -> dict:
     cut = [a0 + timedelta(days=i) for i in range(0, (a1 - a0).days, 8)] + [a1]
     back = add_month(month, -LOOK_BACK)                      # HQ's sheets: the last months whole, everything older only for the savings
 
+    def line_rows() -> dict:
+        from app import line_shift
+        try:
+            return {"sessions": line_shift.load(start, end), "error": False}
+        except Exception:                                    # noqa: BLE001 -- never the reason a month cannot be read or exported
+            logger.exception("payroll checklist: LINE sessions")
+            return {"sessions": {}, "error": True}
+
     def rules_rows() -> list:
         # the newest columns first; a schema file not run yet (v102: savings_refund_note, v99: bonus_off, v96: paid_by, v98: the owner's
         # settings) falls back to
@@ -4368,6 +4391,9 @@ def _read(month: str) -> dict:
         # the owner's เด็กรถ switches on the timetable (schema_v101.sql, app/attendance_truck.py): no column yet = ABSENT, the
         # months typed in the box are then the box's
         ("truck_plant", "วันเด็กรถ (หน้าเวลาทำงาน)", truck_plant_rows),
+        # the shift leaders' LINE group (app/line_shift.py): information only -- it never fails the read (a failure is said on the person's
+        # LINE line, never in "failed", which holds the export back)
+        ("line", "LINE กลุ่มหัวหน้ากะ", line_rows),
     ]
 
     def guarded(name: str, fn: Callable[[], list]) -> Callable[[], Optional[list]]:

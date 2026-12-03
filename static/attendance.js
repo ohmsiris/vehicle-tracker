@@ -228,6 +228,8 @@ function atRenderTop() {
   if (t.twice) $("atKpis").append(kpi("2 กะในวันเดียว", String(t.twice), "คนขับ / เด็กรถ: ควบกะ (2 วัน) หรือ 1 วัน", "warn"));
   if (t.ot_minutes) $("atKpis").append(kpi("โอที (แก่งคอย)", `${atHM(t.ot_minutes)} ชม.`, "ส่วนที่ทำเกินกะ 9 ชม."));
   if (d.truck_error) $("atKpis").append(kpi("วันเด็กรถ", "—", d.truck_error, "bad"));
+  if (t.line_mismatch != null) $("atKpis").append(kpi("LINE ไม่ตรง", String(t.line_mismatch), "กะใน LINE กลุ่มหัวหน้ากะ ไม่ตรงกับสแกน (ไม่เปลี่ยนค่าแรง)", t.line_mismatch ? "warn" : ""));
+  atRenderLine();
   const box = $("atSuggest");
   box.hidden = !t.suggested;
   if (t.suggested) {
@@ -306,6 +308,33 @@ function atDayStatus(p, d) {
     : d.flag === "manual" ? el("span", { class: "badge", text: "เพิ่มเอง" }) : el("span", { class: "badge ok", text: "ปกติ" });
 }
 
+// ------------------------------------------------------------------ the LINE check (app/line_shift.py, owner 3 Dec 2026)
+// The shift leaders' LINE group says which shift a mapped person was at work for, from WHEN they posted -- information only, it never
+// changes the pay. The day shows the shift alone ("LINE: ดึก"), never times (owner: "no time needed"). Only ไม่ตรง days are listed.
+const AT_LINE = { match: "LINE ตรงกัน", mismatch: "LINE ไม่ตรง", unknown: "LINE ยืนยันไม่ได้" };
+
+function atLineBadge(x) {
+  if (!x) return null;
+  const words = x.status === "unknown" ? AT_LINE.unknown : `LINE: ${x.shift || "—"}`;
+  return el("span", { class: x.status === "mismatch" ? "badge warn" : x.status === "match" ? "badge ok" : "badge", title: [AT_LINE[x.status], x.text].filter(Boolean).join(" — "),
+    text: x.status === "mismatch" ? `${words} (ไม่ตรง)` : words });
+}
+
+// the ไม่ตรง days of everyone mapped, for the owner to look at: a click opens that day on the grid
+function atRenderLine() {
+  const box = $("atLine");
+  if (!box) return;
+  const rows = (at.data.people || []).flatMap((p) => ((p.line || {}).mismatch || []).map((m) => ({ p, m })));
+  box.hidden = !rows.length;
+  if (!rows.length) { box.replaceChildren(); return; }
+  const dmy = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+  box.replaceChildren(el("p", {}, el("strong", { text: `LINE ไม่ตรงกับสแกน ${rows.length} วัน` }),
+    el("span", { class: "muted small", text: " — ข้อมูลประกอบเท่านั้น ไม่เปลี่ยนค่าแรง ให้คุณดูแล้วตัดสินเอง" })),
+    el("ul", { class: "atline-list" }, ...rows.map(({ p, m }) => el("li", {},
+      el("button", { class: "linkbtn", type: "button", onclick: () => { at.view = "grid"; renderAttendance(); atSelect(p.employee_id, m.date, { focus: true }); },
+        text: `${dmy(m.date)} ${p.name} (${p.code})` }), ` — ${m.text}`))));
+}
+
 function atDayRow(p, d) {
   const dt = new Date(`${d.date}T00:00:00`);
   const times = atTimesText(d), status = atDayStatus(p, d);
@@ -314,7 +343,7 @@ function atDayRow(p, d) {
     el("td", { class: "nowrap", text: `${AT_DOW[dt.getDay()]} ${beDate(d.date).replace(/ \d{4}$/, "")}` }),
     el("td", { text: times }),
     el("td", { class: "r nowrap", text: d.shifts.some((s) => s.out) ? atHM(d.minutes) : "—" }),
-    el("td", {}, status, atDouble(d) ? el("span", { class: "badge", text: "ควบกะ" }) : null,
+    el("td", {}, status, atLineBadge(d.line), atDouble(d) ? el("span", { class: "badge", text: "ควบกะ" }) : null,
       d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null, p.truck ? atTruckChip(p, d) : null),
     el("td", {}, d.flag === "ok" ? null : atControls(p, d), p.truck ? atTruckControls(p, d) : null));
 }

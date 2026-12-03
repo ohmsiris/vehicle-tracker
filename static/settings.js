@@ -31,6 +31,48 @@ function renderAppSettings() {
   fill($("stShops"), shopTester(), ...st.data.shops.filter((s) => kind(s) === "repair").map(shopCard), newShopCard("repair"));
   fill($("stSuppliers"), ...st.data.shops.filter((s) => kind(s) === "supplier").map(shopCard), newShopCard("supplier"));
   if (!$("stGps").firstChild) fill($("stGps"), gpsCard());
+  if ($("stLine") && !$("stLine").firstChild) loadLinePeople();
+}
+
+// ชื่อใน LINE กลุ่มหัวหน้ากะ (owner only, 3 Dec 2026): who each poster is, so the timetable can read the shift of a day from WHEN they
+// posted (app/line_shift.py). "นับเป็นกะ" off = their posts are never shift evidence (the owner's own accounts, the office clerk).
+// The posters nobody has named yet come first. /api/line/people.
+async function loadLinePeople() {
+  const box = $("stLine");
+  fill(box, el("p", { class: "muted small", text: "กำลังโหลด…" }));
+  let r;
+  try { r = await api("/api/line/people"); } catch (err) { fill(box, el("p", { class: "muted small", text: err.message })); return; }
+  if (!r.ready) { fill(box, el("p", { class: "error", text: r.message || "ยังใช้ไม่ได้" })); return; }
+  const fresh = r.people.filter((x) => !x.mapped);
+  fill(box, el("section", { class: "card stshop" },
+    el("div", { class: "muted small", text: "ใช้เฉพาะเวลาที่โพสต์ (ไม่อ่านข้อความ) เพื่อดูว่าวันนั้นทำกะไหน — ข้อมูลประกอบเท่านั้น ไม่เปลี่ยนค่าแรง" }),
+    fresh.length ? el("p", { class: "small", text: `ยังไม่ได้ระบุ ${fresh.length} คน — เลือกพนักงาน หรือปล่อยว่างถ้าไม่ใช่คนทำกะ แล้วกดบันทึก` }) : null,
+    el("table", { class: "stline-table" }, el("tbody", {}, ...r.people.map((x) => linePersonRow(x, r.employees))))));
+}
+
+function linePersonRow(x, emps) {
+  const pick = el("select", { "aria-label": `พนักงานของ ${x.line_name || x.user_id}` },
+    el("option", { value: "", text: "— ไม่ใช่พนักงานที่ทำกะ —" }),
+    ...emps.map((e) => el("option", { value: e.id, text: e.label, selected: e.id === x.employee_id ? "" : null })));
+  if (x.employee_id && !emps.some((e) => e.id === x.employee_id)) pick.append(el("option", { value: x.employee_id, text: x.employee || "พนักงานที่ลาออก", selected: "" }));
+  const counts = el("input", { type: "checkbox", checked: x.mapped ? (x.counts ? "" : null) : "" });
+  const note = el("input", { type: "text", maxlength: "200", value: x.note || "", placeholder: "หมายเหตุ", "aria-label": "หมายเหตุ" });
+  const said = el("span", { class: "muted small" });
+  const save = el("button", { class: "btn small primary", type: "button", text: "บันทึก" });
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      await api("/api/line/people", jsonOpts("PUT", { user_id: x.user_id, employee_id: pick.value || null, counts: counts.checked && !!pick.value,
+        note: note.value, display_name: x.line_name }));
+      said.textContent = "บันทึกแล้ว";
+      x.mapped = true;
+    } catch (err) { said.textContent = err.message; }
+    save.disabled = false;
+  });
+  const last = x.last ? ` · ล่าสุด ${String(x.last).slice(8, 10)}/${String(x.last).slice(5, 7)}/${String(x.last).slice(0, 4)}` : "";
+  return el("tr", { class: x.mapped ? "" : "stline-new" },
+    el("td", {}, el("strong", { text: x.line_name || "(ไม่มีชื่อ)" }), el("div", { class: "muted small", text: `โพสต์ในกลุ่ม ${x.group_posts}${last}${x.mapped ? "" : " · ยังไม่ได้ระบุ"}` })),
+    el("td", {}, pick), el("td", {}, el("label", { class: "inline small" }, counts, "นับเป็นกะ")), el("td", {}, note), el("td", {}, save, " ", said));
 }
 
 // A box that has sent nothing for more than 3 days (app/cartrack.py SILENT_DAYS): unplugged or dead -- its km is not counted.

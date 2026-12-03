@@ -404,9 +404,18 @@ def split_last_start(shifts: list[dict], usual: Optional[int], target_minutes: i
     return shifts
 
 
-def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datetime]], reviews: list[dict]) -> dict:
-    """The review screen's data: per person the days of the pay month, each with its shifts, flag, suggestion and the decision so far."""
+def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datetime]], reviews: list[dict],
+                line: Optional[dict[str, list[dict]]] = None) -> dict:
+    """The review screen's data: per person the days of the pay month, each with its shifts, flag, suggestion and the decision so far.
+
+    line ({employee id: LINE sessions}, app/line_shift.py load; a key per mapped person): a mapped person's scans inside a real session
+    are one shift (line_shift.read_scans), and every day from LINE_SINCE gets d["line"] {status, shift} and the person p["line"] {counts,
+    days, mismatch}. Nobody in it, or a month before LINE_SINCE = exactly the result without it (owner, 3 Dec 2026)."""
+    from app import line_shift
     start, end = month_range(month)
+    line = line or {}
+    # the LINE check stops at the last scan loaded: a later day has no scans because the file is not in yet, not because nobody scanned
+    loaded_to = max((max(v) for v in punches.values() if v), default=None) if line else None
     by_key = {(r["employee_id"], str(r["work_date"])[:10]): r for r in reviews}
     people, skipped_hq = [], 0
     for eid in sorted(set(punches) | {r["employee_id"] for r in reviews}):
@@ -440,7 +449,16 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             if custom is not None and target == 12 * 60:   # a 12-hour worker's crew is known (the roster): no plain reading overrules it
                 return pair_shifts(stamps, target, usual_start=usual)
             return pair_month(stamps, target, usual)
-        shifts = split_last_start(pair(month_punches), usual, target)
+        mine_line = line.get(eid) or []
+        if any(s.get("real") for s in mine_line):
+            # LINE first: each real session's scans are its shift; the stretches between are paired as before, the last one as the
+            # file's end always was (split_last_start)
+            taken, stretches = line_shift.read_scans(month_punches, mine_line, pair, lambda t: work_day(t, usual), DUP_GAP)
+            shifts = sorted(taken + [s for x in stretches for s in x], key=lambda s: s["in"])
+            if shifts and not shifts[-1].get("line_day"):       # the file's last shift, when no session read it
+                shifts = split_last_start(shifts, usual, target)
+        else:
+            shifts = split_last_start(pair(month_punches), usual, target)
         # the complete days just outside the period (EDGE_DAYS before it, the scans loaded after it): the start of the days around a day
         # at the month's ends (app/attendance_truck.py candidates, review 29 Nov 2026) -- [[date, first scan], ...]
         edge: dict[date, list[dict]] = {}
@@ -450,7 +468,7 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             if start - timedelta(days=EDGE_DAYS) <= day < start:
                 edge.setdefault(day, []).append(s)
         for s in shifts:
-            day = work_day(s["in"], usual)
+            day = s.get("line_day") or work_day(s["in"], usual)
             if day > end:
                 edge.setdefault(day, []).append(s)
         edge_starts = [[day.isoformat(), _hhmm(min(s["in"] for s in got))] for day, got in sorted(edge.items()) if all(s["out"] for s in got)]
@@ -459,7 +477,9 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             # work_day, so the midnight crew's 11:59 on the 26th closes the 26th's 00:00 shift (in at 23:5x on the 25th, in the earlier file),
             # a day of this month to approve (owner, 30 Nov 2026, SB-FR037); a night crew's 08:01 on the 26th closes the 25th's night (SB-FR054)
             first_exit = not s["out"] and usual is not None and s["in"].date() <= start and is_exit(s["in"], usual, target)
-            if s.get("exit") or first_exit:
+            if s.get("line_day"):
+                day = s["line_day"]          # a LINE session's shift: the day of the session, a lone scan in it included
+            elif s.get("exit") or first_exit:
                 day = work_day(s["in"] - timedelta(minutes=target), usual)
                 if first_exit and day < start:
                     continue    # the exit of the last shift before this pay month (its IN is in the earlier file): not a day of this month
@@ -488,6 +508,18 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                          "review": review_card(r) if r else None})
         if not days:
             continue
+        line_block = None
+        if eid in line and loaded_to is not None and min(end, loaded_to.date()) >= line_shift.LINE_SINCE:
+            # the LINE check (information only): one status per day, shown as the shift alone ("LINE: ดึก", no times -- owner 3 Dec 2026)
+            got = line_shift.day_status(by_day, [x for x in mine_line if x["start"] <= loaded_to], lambda t: work_day(t, usual), start, min(end, loaded_to.date()))
+            status = {x["date"].isoformat(): x for x in got}
+            for d in days:
+                x = status.get(d["date"])
+                if x:
+                    d["line"] = {"status": x["status"], "shift": x["shift"], "text": x["text"]}
+            line_block = {"counts": line_shift.counts_of(got), "words": line_shift.summary_words(line_shift.counts_of(got)),
+                          "days": [{"date": x["date"].isoformat(), "status": x["status"], "shift": x["shift"], "text": x["text"], "scans": x["scans"]} for x in got],
+                          "mismatch": [{"date": x["date"].isoformat(), "shift": x["shift"], "text": x["text"], "scans": x["scans"]} for x in got if x["status"] == "mismatch"]}
         flagged = [d for d in days if d["flag"] in FLAGS]
         people.append({"employee_id": eid, "code": e["code"], "name": employees.display_name(e.get("prefix"), e["full_name"]), "position": e.get("position") or "",
                        "branch": e.get("branch") or "", "status": e.get("status") or "active", "fixed": fixed, "free": free, "expected": expected, "ot_applies": ot_applies,
@@ -497,11 +529,14 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                                   "minor": sum(1 for d in days if d["minor"]), "double": sum(1 for d in days if d["double"]),
                                   "open": sum(d["review"] is None for d in flagged), "decided": sum(d["review"] is not None for d in flagged),
                                   "minutes": sum(d["minutes"] for d in days), "ot_minutes": sum(d["ot_minutes"] for d in days)},
-                       "deduct": round(sum(d["review"]["deduct_amount"] for d in days if d["review"]), 2), "days": days, "edge_starts": edge_starts})
+                       "deduct": round(sum(d["review"]["deduct_amount"] for d in days if d["review"]), 2), "days": days, "edge_starts": edge_starts,
+                       **({"line": line_block} if line_block is not None else {})})
     people.sort(key=lambda p: (p["branch"], p["position"], p["code"]))
     totals = {"people": len(people), "days": sum(p["counts"]["days"] for p in people), "single": sum(p["counts"]["single"] for p in people),
               "short": sum(p["counts"]["short"] for p in people), "twice": sum(p["counts"]["twice"] for p in people), "open": sum(p["counts"]["open"] for p in people),
               "decided": sum(p["counts"]["decided"] for p in people), "ot_minutes": sum(p["counts"]["ot_minutes"] for p in people), "suggested": sum(1 for p in people for d in p["days"] if d["suggest"] and not d["review"])}
+    if any("line" in p for p in people):
+        totals["line_mismatch"] = sum(p["line"]["counts"]["mismatch"] for p in people if "line" in p)
     return {"month": month, "start": start.isoformat(), "end": end.isoformat(), "people": people, "totals": totals, "hq_skipped": skipped_hq}
 
 
@@ -607,15 +642,17 @@ def _load_month(month: str) -> dict:
     start, end = month_range(month)
     window = {"and": f"(punched_at.gte.{start - timedelta(days=USUAL_DAYS)}T00:00:00,punched_at.lt.{end + timedelta(days=3)}T00:00:00)"}   # earlier weeks: the usual start
     cols = _EMP_COLS + (",shift_start,shift_end" if has_v27() else "")
-    rows, reviews, emp_rows = supabase.parallel(
+    from app import line_shift
+    rows, reviews, emp_rows, line = supabase.parallel(
         lambda: supabase.select_all_parallel("attendance_punches", {"select": "employee_id,punched_at", **window, "order": "employee_id.asc,punched_at.asc"}),
         lambda: supabase.select_all("attendance_reviews", {"select": "*", "work_date": f"gte.{start}", "and": f"(work_date.lte.{end})", "order": "id.asc"}),
-        lambda: supabase.select_all("employees", {"select": cols, "order": "code.asc"}))
+        lambda: supabase.select_all("employees", {"select": cols, "order": "code.asc"}),
+        lambda: line_shift.load(start, end))                 # the LINE group's sessions: how a mapped person's scans are read (app/line_shift.py)
     punches: dict[str, list[datetime]] = {}
     for r in rows:
         punches.setdefault(r["employee_id"], []).append(datetime.fromisoformat(str(r["punched_at"])[:19]))
     emps = {e["id"]: e for e in emp_rows}
-    return build_month(month, emps, punches, reviews)
+    return build_month(month, emps, punches, reviews, line)
 
 
 def default_month() -> str:
