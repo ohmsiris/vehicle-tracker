@@ -45,6 +45,8 @@ def test_a_purchase_bill_books_machine_repair_or_supplies_ex_vat():
     assert {ln["account"]: ln["debit"] for ln in e["lines"] if ln["debit"]} == {"5510": 10000, "1400": 700} and balanced(e)
     assert ac.purchase_entry({**b, "purpose": "repair"})["lines"][0]["account"] == "5500"
     assert ac.purchase_entry({**b, "purpose": "reference"}) is None
+    t = ac.purchase_entry({**b, "purpose": "tyres", "vat_mode": "none", "total": 9600})                   # spare truck tyres, no truck yet
+    assert t["lines"][0]["account"] == "6110" and t["lines"][0]["debit"] == 9600 and t["description"] == "ยางรถ / ยางสำรอง" and balanced(t)
 
 
 def test_a_typed_entry_checks_its_fields_and_balances():

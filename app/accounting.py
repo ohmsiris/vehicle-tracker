@@ -169,14 +169,15 @@ def purchase_entry(bill: dict) -> Optional[dict]:
         return None
     vat = _money(bill.get("vat_amount")) if bill.get("vat_mode") in ("excluded", "included") else 0.0
     vat = min(vat, total)
-    account = "5500" if bill.get("purpose") == "repair" else "5510"
+    purpose = bill.get("purpose")
+    account = {"repair": "5500", "tyres": "6110"}.get(purpose or "", "5510")        # spare truck tyres (no truck yet): truck tyres, not factory parts
     branch = bill.get("branch")
     lines = [_line(account, round(total - vat, 2), branch=branch, machine_id=bill.get("machine_id"))]
     if vat:
         lines.append(_line("1400", vat, branch=branch))
     lines.append(_line("2100", credit=total, branch=branch))
     return {"entry_date": str(bill["bill_date"])[:10], "branch": branch, "source": "purchase", "source_id": bill["id"], "party": bill.get("vendor_name"),
-            "description": "ซ่อมเครื่องจักร" if bill.get("purpose") == "repair" else "ซื้ออะไหล่ / วัสดุโรงงาน", "doc_type": "tax_invoice" if vat else "bill",
+            "description": {"repair": "ซ่อมเครื่องจักร", "tyres": "ยางรถ / ยางสำรอง"}.get(purpose or "", "ซื้ออะไหล่ / วัสดุโรงงาน"), "doc_type": "tax_invoice" if vat else "bill",
             "doc_no": bill.get("bill_no"), "lines": lines}
 
 

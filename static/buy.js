@@ -320,7 +320,7 @@ function buBadge() {
 }
 
 function buJobTitle(job) {
-  const tag = job.purpose === "repair" ? "[ซ่อมเครื่อง] " : job.purpose === "reference" ? "[อ้างอิง ไม่นับเงิน] " : "";
+  const tag = job.purpose === "repair" ? "[ซ่อมเครื่อง] " : job.purpose === "reference" ? "[อ้างอิง ไม่นับเงิน] " : job.purpose === "tyres" ? "[ยางสำรอง] " : "";
   return tag + (job.manual ? "กรอกเอง (ไม่มีบิล)" : job.files.map((f) => f.name).join(", "));
 }
 
@@ -484,7 +484,9 @@ function buMatch(description) {
 function buRenderReview() {
   const d = bu.cur.review;
   const flag = (key, node) => { if (d.low.includes(key)) node.classList.add("flagged"); return node; };
-  const sups = bu.opts.suppliers.filter((s) => s.active !== false || s.id === d.vendor_id);
+  // a spare-tyre bill can also be from a tyre / repair shop (โชคพัฒนา): its debt joins that shop's truck-tyre bills
+  const pool = d.purpose === "tyres" ? bu.opts.suppliers.concat(bu.opts.tyre_shops || []) : bu.opts.suppliers;
+  const sups = pool.filter((s) => s.active !== false || s.id === d.vendor_id);
   const vendorSel = el("select", { id: "bnVendor" }, el("option", { value: "", text: "— ไม่ระบุร้าน —" }),
     ...sups.map((s) => el("option", { value: s.id, text: s.name })),
     el("option", { value: "__new", text: "+ ร้านใหม่ (เพิ่มเข้ารายชื่อร้าน)" }));
@@ -512,7 +514,8 @@ function buRenderReview() {
   buRenderLines();
   fill($("bnFoot"),
     el("div", { class: "mfields" }, mfield(d, "notes", "หมายเหตุ", { wide: true, maxlength: 500 })),
-    d.purpose && d.purpose !== "stock" ? el("p", { class: "muted small", text: d.purpose === "repair" ? "บิลซ่อมเครื่อง: อะไหล่ใช้กับเครื่องนี้เลย ไม่รับเข้าสต็อก" : "บิลอ้างอิง: ไม่รับเข้าสต็อก และไม่นับเงินที่ไหนเลย" })
+    d.purpose && d.purpose !== "stock" ? el("p", { class: "muted small", text: d.purpose === "repair" ? "บิลซ่อมเครื่อง: อะไหล่ใช้กับเครื่องนี้เลย ไม่รับเข้าสต็อก"
+      : d.purpose === "tyres" ? "บิลยางสำรอง: นับเป็นค่ายางรถ ค้างจ่ายร้าน ไม่ขึ้นประวัติรถคันไหน ไม่รับเข้าห้องอะไหล่" : "บิลอ้างอิง: ไม่รับเข้าสต็อก และไม่นับเงินที่ไหนเลย" })
       : el("label", { class: "mgcheck" }, (() => { const c = el("input", { type: "checkbox" }); c.checked = d.receive_stock; c.addEventListener("change", () => { d.receive_stock = c.checked; }); return c; })(),
       "รับของเข้าสต็อกด้วย", el("span", { class: "muted small", text: " (ของที่ซื้อเข้าสต็อกก่อนเสมอ — เอาติ๊กออกเฉพาะบิลที่ไม่ใช่ของเข้าห้องอะไหล่)" })));
 }
@@ -563,7 +566,8 @@ function buRenderLines() {
       el("td", {}, inp("unit", { maxlength: "20", "aria-label": "หน่วย" })),
       el("td", {}, inp("unit_price", { type: "number", "aria-label": "ราคาต่อหน่วย" })),
       el("td", {}, inp("line_total", { type: "number", "aria-label": "รวม" })),
-      el("td", { class: "bu-item" }, itemSel, newName, ln.auto_item && ln.item_id === ln.auto_item ? el("div", { class: "muted small", text: "รู้แล้วว่าเป็นของอะไร" }) : null),
+      d.purpose === "tyres" ? el("td", { class: "bu-item muted small", text: "ยางสำรอง — ไม่ผูกกับรายการในห้องอะไหล่" })
+        : el("td", { class: "bu-item" }, itemSel, newName, ln.auto_item && ln.item_id === ln.auto_item ? el("div", { class: "muted small", text: "รู้แล้วว่าเป็นของอะไร" }) : null),
       el("td", {}, el("button", { class: "btn small", type: "button", title: "ลบบรรทัดนี้", text: "✕", onclick: () => { d.lines.splice(i, 1); if (!d.lines.length) d.lines.push(buBlankLine()); buRenderLines(); } })));
   });
   fill($("bnLines"), el("table", { class: "lines bu-lines" },
@@ -1318,6 +1322,7 @@ const BU_PURPOSE_NOTE = {
   stock: "ของที่ซื้อเข้าห้องอะไหล่ — นับเงิน และรับเข้าสต็อก",
   repair: "อะไหล่ / งานซ่อม — นับเป็นค่าซ่อมเครื่องจักร · เลือกเครื่องถ้าเป็นเครื่องในรายการ (ขึ้นในประวัติงานซ่อมของเครื่องนั้น บิลหนึ่งใบ = เครื่องเดียว) · มอเตอร์ / ปั๊ม ที่ไม่ใช่เครื่องในรายการ เลือก “ไม่ใช่เครื่องในรายการ”",
   reference: "รายการอะไหล่ของรุ่นเครื่อง (เช่น ใบรายการ MYCOM 8WB-HE) — เก็บไว้รู้ว่ารุ่นนี้มีอะไหล่อะไร ราคาเท่าไหร่ ไม่นับเงินที่ไหนเลย",
+  tyres: "ยางรถที่ซื้อมาเก็บไว้ ยังไม่ได้ใส่รถคันไหน (เช่น โชคพัฒนา “เอาล้อมา”) — นับเป็นค่ายางรถ และค้างจ่ายร้าน · ยางที่ใส่รถแล้ว บันทึกเป็นบิลซ่อมรถของคันนั้น",
 };
 
 function buSetPurpose(purpose) {
@@ -1333,13 +1338,14 @@ function buSetPurpose(purpose) {
 function buPurposeText(b) {
   if (b.purpose === "repair") return `ซ่อม ${b.machine_name || "เครื่องจักร"}`;
   if (b.purpose === "reference") return `อ้างอิง ${b.machine_model || ""} (ไม่นับเงิน)`.replace("  ", " ");
+  if (b.purpose === "tyres") return "ยางสำรอง (ไม่ระบุคัน)";
   return null;
 }
 
 // on the check page: what this bill is, and its machine (repair) or model (reference)
 function buPurposeBlock(d) {
   d.purpose = d.purpose || "stock";
-  const purposes = (bu.opts && bu.opts.purposes) || { stock: "ซื้อเข้าสต็อก", repair: "ซ่อมเครื่องจักร", reference: "รายการอะไหล่อ้างอิง (ไม่นับเงิน)" };
+  const purposes = (bu.opts && bu.opts.purposes) || { stock: "ซื้อเข้าสต็อก", repair: "ซ่อมเครื่องจักร", reference: "รายการอะไหล่อ้างอิง (ไม่นับเงิน)", tyres: "ยางสำรอง / ยางรถ (ไม่ระบุคัน)" };
   const sel = el("select", { id: "bnPurpose", "aria-label": "บิลนี้คือ" }, ...Object.entries(purposes).map(([k, v]) => el("option", { value: k, text: v })));
   sel.value = d.purpose;
   sel.addEventListener("change", () => { d.purpose = sel.value; buRenderReview(); });

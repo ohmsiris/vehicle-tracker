@@ -75,7 +75,7 @@ def purchase_bill(b: dict, shop: Optional[str]) -> Optional[dict]:
     amount = _money(b.get("total"))
     if not shop or amount <= 0 or b.get("purpose") == "reference":
         return None
-    what = {"repair": "ซ่อมเครื่องจักร", "stock": "ซื้อของเข้าสต็อก"}.get(b.get("purpose") or "", "ซื้อของโรงงาน")
+    what = {"repair": "ซ่อมเครื่องจักร", "stock": "ซื้อของเข้าสต็อก", "tyres": "ยางสำรอง / ยางรถ (ไม่ระบุคัน)"}.get(b.get("purpose") or "", "ซื้อของโรงงาน")
     return {"source": "purchase", "id": str(b["id"]), "shop": shop, "date": str(b["bill_date"])[:10], "bill_no": b.get("bill_no"), "amount": amount,
             "branch": b.get("branch"), "what": what + (f" — {b['notes']}" if b.get("notes") else ""), "link": f"#purchase={b['id']}"}
 

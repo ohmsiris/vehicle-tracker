@@ -40,7 +40,8 @@ NEEDS_V16 = "ต้องรัน schema_v16.sql ใน Supabase ก่อน �
 NEEDS_V30 = "ต้องรัน schema_v30.sql ใน Supabase ก่อน จึงจะบันทึกบิลซ่อมเครื่อง / บิลอ้างอิงได้"
 # What a bill is (schema_v30): bought for the store room; a machine's repair (money counts, a repair entry of that machine is made); a parts list kept only to
 # know the parts of a machine model -- no money counts anywhere (not in spending, not in the store, not on a machine).
-PURPOSES = {"stock": "ซื้อเข้าสต็อก", "repair": "ซ่อมเครื่องจักร", "reference": "รายการอะไหล่อ้างอิง (ไม่นับเงิน)"}
+# Truck tyres with no truck (schema_v111, owner 6 Dec 2026): spare tyres bought, not on any truck yet -- owed to the shop, booked to tyres (6110).
+PURPOSES = {"stock": "ซื้อเข้าสต็อก", "repair": "ซ่อมเครื่องจักร", "reference": "รายการอะไหล่อ้างอิง (ไม่นับเงิน)", "tyres": "ยางสำรอง / ยางรถ (ไม่ระบุคัน)"}
 
 
 class InvalidPurchase(ValueError):
@@ -186,7 +187,7 @@ def clean_bill(data: dict, *, today: date, vendors: set, items: set, machines: s
     source = "manual" if data.get("source") == "manual" else "bill"
     purpose = data.get("purpose") or "stock"
     if purpose not in PURPOSES:
-        raise InvalidPurchase("เลือกว่าบิลนี้คืออะไร (ซื้อเข้าสต็อก / ซ่อมเครื่อง / อ้างอิง)")
+        raise InvalidPurchase("เลือกว่าบิลนี้คืออะไร (ซื้อเข้าสต็อก / ซ่อมเครื่อง / อ้างอิง / ยางสำรอง)")
     # a repair bill names its machine when it is one of the machines; a motor or pump rewound at a shop (หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า,
     # owner 6 Dec 2026: "but it's a motor/pump?") is no machine on the list: still a repair (5500), only in no machine's history
     machine_id = _uuid_or_none(data.get("machine_id"), "เครื่อง", machines) if purpose == "repair" else None
@@ -196,6 +197,9 @@ def clean_bill(data: dict, *, today: date, vendors: set, items: set, machines: s
     if machine_id:
         for ln in lines:                                       # every line of a repair bill is for that machine
             ln["machine_id"] = ln["machine_id"] or machine_id
+    if purpose == "tyres":                                     # spare truck tyres are not store-room items: never linked, never made one
+        for ln in lines:
+            ln.update(item_id=None, new_item=None, learn=False, not_stock=True, unlinked_by_hand=True)   # unlinked_by_hand: no auto-match on save
     return {
         "purpose": purpose, "machine_id": machine_id, "machine_model": machine_model,
         "bill": {
@@ -388,9 +392,10 @@ def options() -> dict:
     ready = supabase.configured() and has_v16()
     if not ready:
         return {"ready": False, "suppliers": [], "items": [], "machines": [], "branches": BRANCHES}
-    suppliers = [{"id": s["id"], "name": s["name"], "active": s.get("active", True)} for s in shops.of_kind("supplier", shops._load())]
+    all_shops = shops._load()
+    pick = lambda kind: [{"id": s["id"], "name": s["name"], "active": s.get("active", True)} for s in shops.of_kind(kind, all_shops)]  # noqa: E731
     machines = _machines()
-    return {"ready": True, "suppliers": suppliers, "items": items_with_aliases(), "machines": machines, "branches": BRANCHES,
+    return {"ready": True, "suppliers": pick("supplier"), "tyre_shops": pick("repair"), "items": items_with_aliases(), "machines": machines, "branches": BRANCHES,
             "purposes": PURPOSES, "machine_models": machine_models(machines), "purpose_ready": has_v30()}
 
 
@@ -422,6 +427,23 @@ def draft_from_extraction(ex: dict, items: list[dict]) -> dict:
         lines.append({**ln, "item_id": m["id"] if m else None, "item_match": m})
     return {**ex, "vendor_id": supplier["id"] if supplier else None, "vendor_match": supplier["name"] if supplier else None, "line_items": lines,
             "vendor_usual": _vendor_usual(supplier["id"] if supplier else None)}
+
+
+def _vendor_pool(purpose: Optional[str], all_shops: list[dict]) -> list[dict]:
+    """The shops a bill can be from: the suppliers; a spare-tyre bill also the tyre / repair shops (โชคพัฒนา is a repair shop, owner 6 Dec 2026),
+    so its debt joins the shop's truck-tyre bills on the payables page instead of a look-alike supplier."""
+    return shops.of_kind("supplier", all_shops) + (shops.of_kind("repair", all_shops) if purpose == "tyres" else [])
+
+
+def _new_vendor_id(name: str, purpose: Optional[str], all_shops: list[dict]) -> str:
+    """A shop typed (or read off the photo) that is not picked from the list: on a spare-tyre bill, a name that IS a known tyre / repair
+    shop ("บจก. โชคพัฒนาสระบุรี เซอร์วิส" -> โชคพัฒนา, by its words) is that shop; otherwise a new supplier."""
+    if purpose == "tyres":
+        hit = shops.explain(name, all_shops)
+        found = next((s for s in all_shops if hit["matched"] and s["name"] == hit["shop"]), None)
+        if found:
+            return found["id"]
+    return _create_supplier(name)
 
 
 def _create_supplier(name: str) -> str:
@@ -493,8 +515,8 @@ def _find_same_bill(bill: dict) -> list[dict]:
 def save_bill(payload: dict, files: list[tuple[str, bytes]], *, allow_duplicates: bool = False, extraction_model: Optional[str] = None) -> dict:
     _require()
     items = items_with_aliases()
-    suppliers = shops.of_kind("supplier", shops._load())
-    clean = clean_bill(payload, today=today_th(), vendors={s["id"] for s in suppliers}, items={i["id"] for i in items},
+    all_shops = shops._load()
+    clean = clean_bill(payload, today=today_th(), vendors={s["id"] for s in _vendor_pool(payload.get("purpose"), all_shops)}, items={i["id"] for i in items},
                        machines={m["id"] for m in _machines()})
     prepared = []
     for i, (name, raw) in enumerate(files):
@@ -521,7 +543,7 @@ def save_bill(payload: dict, files: list[tuple[str, bytes]], *, allow_duplicates
     if has_v30():
         bill.update(purpose=clean["purpose"], machine_id=clean["machine_id"], machine_model=clean["machine_model"])
     if clean["new_vendor"]:
-        bill["vendor_id"] = _create_supplier(clean["new_vendor"])
+        bill["vendor_id"] = _new_vendor_id(clean["new_vendor"], clean["purpose"], all_shops)
     bill["receive_stock"] = clean["receive_stock"]                    # kept, so a line matched later goes on the shelf only if the bill was received
     if payload.get("extraction") and isinstance(payload["extraction"], dict):
         bill["extraction"] = payload["extraction"]
@@ -536,7 +558,7 @@ def save_bill(payload: dict, files: list[tuple[str, bytes]], *, allow_duplicates
             uploaded.append(path)
             supabase.insert("purchase_attachments", [{"bill_id": bill_id, "storage_path": path, "mime_type": p["mime"], "byte_size": len(p["data"]),
                                                       "sha256": p["sha256"] if not allow_duplicates else f"{p['sha256']}:{bill_id}", "sort_order": p["sort_order"]}])
-        saved, moves = _write_lines(bill_id, bill, clean, items, suppliers)
+        saved, moves = _write_lines(bill_id, bill, clean, items, all_shops)
         mine = {s["id"] for s in saved}
         ledger.settle([m for m in ledger.moves_of(m["item_id"] for m in moves) if m.get("purchase_line_id") not in mine], moves)   # a bill dated before a count
     except Exception:
@@ -596,8 +618,9 @@ def update_bill(bill_id: str, payload: dict) -> dict:
     if not rows:
         raise NotFound()
     items = items_with_aliases()
-    suppliers = shops.of_kind("supplier", shops._load())
-    clean = clean_bill(payload, today=today_th(), vendors={s["id"] for s in suppliers}, items={i["id"] for i in items}, machines={m["id"] for m in _machines()})
+    all_shops = shops._load()
+    clean = clean_bill(payload, today=today_th(), vendors={s["id"] for s in _vendor_pool(payload.get("purpose"), all_shops)}, items={i["id"] for i in items},
+                       machines={m["id"] for m in _machines()})
     if clean["purpose"] != "stock" and not has_v30():
         raise InvalidPurchase(NEEDS_V30)
     bill = dict(clean["bill"])
@@ -605,7 +628,7 @@ def update_bill(bill_id: str, payload: dict) -> dict:
     if has_v30():
         bill.update(purpose=clean["purpose"], machine_id=clean["machine_id"], machine_model=clean["machine_model"])
     if clean["new_vendor"]:
-        bill["vendor_id"] = _create_supplier(clean["new_vendor"])
+        bill["vendor_id"] = _new_vendor_id(clean["new_vendor"], clean["purpose"], all_shops)
     bill["receive_stock"] = clean["receive_stock"]
     old = [l["id"] for l in supabase.select_all("purchase_lines", {"select": "id", "bill_id": f"eq.{bill_id}", "order": "id.asc"})]
     old_moves = supabase.select_all("stock_moves", {"select": "id,item_id,kind,qty,move_date,purchase_line_id,created_at", "purchase_line_id": f"in.({','.join(old)})",
@@ -616,7 +639,7 @@ def update_bill(bill_id: str, payload: dict) -> dict:
     old_gone = False
     try:
         supabase.update("purchase_bills", {"id": f"eq.{bill_id}"}, bill)
-        saved, moves = _write_lines(bill_id, bill, clean, items, suppliers)
+        saved, moves = _write_lines(bill_id, bill, clean, items, all_shops)
         mine = set(old) | {s["id"] for s in saved}
         kept = [m for m in ledger.moves_of([m["item_id"] for m in moves] + [m["item_id"] for m in old_moves]) if m.get("purchase_line_id") not in mine]
         done = ledger.settle(kept, [{**m, "qty": -float(m["qty"])} for m in old_moves] + moves)    # old receipt out, new one in: later counts keep their numbers

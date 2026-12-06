@@ -166,6 +166,8 @@ def test_a_bill_is_for_stock_by_default_a_reference_bill_needs_its_model_and_a_r
     assert motor["purpose"] == "repair" and motor["machine_id"] is None and motor["receive_stock"] is False and motor["lines"][0]["machine_id"] is None
     with pytest.raises(pu.InvalidPurchase):
         clean(bill(purpose="repair", machine_id="00000000-0000-0000-0000-000000000000"))       # a machine that is not one of ours
+    tyres = clean(bill(purpose="tyres", machine_id=MACHINE, machine_model="x", receive_stock=True))    # spare truck tyres: no machine, never the store room
+    assert tyres["purpose"] == "tyres" and tyres["machine_id"] is None and tyres["machine_model"] is None and tyres["receive_stock"] is False
     for data, frag in ((bill(purpose="reference"), "เลือกรุ่น"), (bill(purpose="gift"), "คืออะไร")):
         with pytest.raises(pu.InvalidPurchase, match=frag):
             clean(data)
@@ -224,3 +226,26 @@ def test_a_repair_with_no_machine_logs_what_was_repaired(monkeypatch):
     pu._write_lines("b2", bill_row, {"purpose": "repair", "machine_id": MACHINE, "receive_stock": False, "lines": [{**line, "machine_id": MACHINE}]}, [], [])
     ev = written["machine_events"][0]
     assert ev["machine_id"] == MACHINE and "equipment" not in ev
+
+
+# ------------------------------------------------------------- spare truck tyres with no truck (owner, 6 Dec 2026)
+SHOPS = [{"id": "s1", "name": "วิศวภัณฑ์", "kind": "supplier", "aliases": []},
+         {"id": "r1", "name": "โชคพัฒนา", "kind": "repair", "aliases": ["โชค", "สระบุรีเซอร์วิส"]}]
+
+
+def test_a_spare_tyre_bill_can_be_from_the_tyre_shop_and_its_lines_are_never_store_items():
+    assert [s["id"] for s in pu._vendor_pool("stock", SHOPS)] == ["s1"]
+    assert [s["id"] for s in pu._vendor_pool("tyres", SHOPS)] == ["s1", "r1"]         # โชคพัฒนา is a repair shop: offered for tyres
+    out = clean(bill(purpose="tyres", lines=[{"description": "ยาง 11R22.5", "quantity": 4, "unit_price": 2400, "item_id": ITEM, "learn": True,
+                                              "new_item": {"name": "ยาง 11R22.5"}}]))
+    ln = out["lines"][0]
+    assert ln["item_id"] is None and ln["new_item"] is None and ln["learn"] is False and ln["not_stock"] is True and out["receive_stock"] is False
+    assert ln["unlinked_by_hand"] is True                                               # _write_lines does not match it to an item either
+
+
+def test_a_tyre_shop_typed_or_read_off_the_photo_is_the_known_shop_not_a_new_supplier(monkeypatch):
+    made = []
+    monkeypatch.setattr(pu, "_create_supplier", lambda name: made.append(name) or "new")
+    assert pu._new_vendor_id("บจก. โชคพัฒนาสระบุรี เซอร์วิส", "tyres", SHOPS) == "r1" and not made
+    assert pu._new_vendor_id("ร้านยางอื่น", "tyres", SHOPS) == "new" and made == ["ร้านยางอื่น"]
+    assert pu._new_vendor_id("โชคพัฒนา", "stock", SHOPS) == "new"                      # a factory bill keeps making suppliers as before
