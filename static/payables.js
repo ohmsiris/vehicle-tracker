@@ -120,11 +120,11 @@ function pyShop() {
 function pyPayForm(s, picked, pickedSum) {
   const f = py_.form || (py_.form = { method: "cheque", book: "", cheque_no: "", paid_on: py_.data.today, amount: "", note: "", before: "" });
   const statusOf = () => {
-    const amount = f.method === "before" ? pickedSum : Number(f.amount || 0);
+    // the amount box left empty = the ticked bills' total: type only when the cheque or transfer is different
+    const amount = f.method === "before" || String(f.amount).trim() === "" ? pickedSum : Number(f.amount);
     const diff = Math.round((amount - pickedSum) * 100) / 100;
     return !picked.length ? el("span", { class: "small muted", text: "ติ๊กบิลที่จ่ายด้านบน" })
-      : f.method !== "before" && !f.amount ? el("span", { class: "small muted", text: `บิลที่ติ๊ก ${picked.length} ใบ รวม ฿${pyBaht(pickedSum)} — ใส่ยอดที่จ่าย` })
-        : el("span", { class: `lc-badge ${Math.abs(diff) <= 1 ? "ok" : "warn"}`,
+      : el("span", { class: `lc-badge ${Math.abs(diff) <= 1 ? "ok" : "warn"}`,
           text: Math.abs(diff) <= 1 ? `ตรงกัน · ${picked.length} บิล ฿${pyBaht(pickedSum)}` : `ไม่ตรง: จ่าย ฿${pyBaht(amount)} · บิล ฿${pyBaht(pickedSum)} · ต่าง ฿${pyBaht(Math.abs(diff))} (ใส่หมายเหตุ)` });
   };
   const status = el("span", { class: "py-status" }, statusOf());
@@ -135,7 +135,7 @@ function pyPayForm(s, picked, pickedSum) {
     el("div", { class: "lc-grid" },
       field("วิธีจ่าย", el("select", { onchange: (e) => { f.method = e.target.value; pyShop(); } },
         ...py_.data.methods.map((m) => el("option", { value: m.key, text: m.label, selected: m.key === f.method })))),
-      f.method === "before" ? null : field("ยอดที่จ่าย (บาท)", inp("amount", { type: "number", step: "0.01", min: "0", inputmode: "decimal", placeholder: pyBaht(pickedSum) })),
+      f.method === "before" ? null : field("ยอดที่จ่าย (บาท)", inp("amount", { type: "number", step: "0.01", min: "0", inputmode: "decimal", placeholder: picked.length ? `${pyBaht(pickedSum)} (ยอดบิลที่ติ๊ก)` : "" })),
       field("วันที่จ่าย", inp("paid_on", { type: "date" })),
       f.method === "cheque" || f.method === "transfer" ? field("สมุดเช็ค / บัญชี", el("select", { onchange: (e) => { f.book = e.target.value; } },
         el("option", { value: "", text: "— ไม่ระบุ —" }), ...py_.data.books.map((b) => el("option", { value: b, text: b, selected: b === f.book })))) : null,

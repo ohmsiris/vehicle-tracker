@@ -54,6 +54,10 @@ def test_a_payment_must_match_its_bills_or_say_why():
         pb.check_payment({"method": "cheque", "amount": 1, "paid_on": "2026-11-10", "bills": []}, due)
     old = pb.check_payment({"method": "before", "paid_on": "2026-11-13", "bills": [{"source": "truck", "id": "e2"}]}, due)
     assert old["payment"]["amount"] == 500.5                                                # paid before the app: the bills' own total
+    blank = pb.check_payment({"method": "cheque", "amount": " ", "paid_on": "2026-11-10", "bills": [{"source": "truck", "id": "e2"}, {"source": "purchase", "id": "p1"}]}, due)
+    assert blank["payment"]["amount"] == 2500.5                                              # the box left empty: the ticked bills' total
+    with pytest.raises(pb.PayablesError, match="ใส่ยอด"):                                   # 0 typed is not "left empty"
+        pb.check_payment({"method": "cheque", "amount": "0", "paid_on": "2026-11-10", "bills": [{"source": "truck", "id": "e2"}]}, due)
 
 
 def test_review_fixes_edited_bill_moved_payment_and_month_tile():

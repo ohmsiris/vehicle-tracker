@@ -133,7 +133,9 @@ def check_payment(body: dict, due: dict) -> dict:
     if not picked:
         raise PayablesError("ติ๊กบิลที่จ่ายอย่างน้อย 1 ใบ")
     billed = round(sum(p["amount"] for p in picked), 2)
-    amount = billed if method == "before" else _money(body.get("amount"))
+    typed = str(body.get("amount") if body.get("amount") is not None else "").strip()
+    # paid before the app, or the amount box left empty: the ticked bills' total (owner, 6 Dec 2026: "do I have to put the number in manually?")
+    amount = billed if method == "before" or not typed else _money(typed)
     if amount <= 0:
         raise PayablesError("ใส่ยอดที่จ่าย")
     note = str(body.get("note") or "").strip()[:300]
