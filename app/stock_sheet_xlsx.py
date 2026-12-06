@@ -297,8 +297,8 @@ def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
         ws.merge_cells(start_row=r, start_column=a, end_row=r, end_column=z)
         c = ws.cell(row=r, column=a, value=th)
         c.font, c.alignment = f(12, True), center
-        for k in range(a, z + 1):
-            ws.cell(row=r, column=k).border = box
+        for k in range(a, z + 1):                      # with Burmese, its line is the heading's second line: one grey block, no line between
+            ws.cell(row=r, column=k).border = Border(left=thin, right=thin, top=thin, bottom=None if burmese else thin)
             ws.cell(row=r, column=k).fill = grey
     r += 1
     if burmese:
@@ -306,9 +306,10 @@ def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
         for a, z, th, key in spans:
             ws.merge_cells(start_row=r, start_column=a, end_row=r, end_column=z)
             c = ws.cell(row=r, column=a, value=MY[key])
-            c.font, c.alignment = fm(8), center
+            c.font, c.alignment = fm(8), Alignment(horizontal="center", vertical="top")
             for k in range(a, z + 1):
-                ws.cell(row=r, column=k).border = box
+                ws.cell(row=r, column=k).border = Border(left=thin, right=thin, bottom=thin)
+                ws.cell(row=r, column=k).fill = grey
         r += 1
     for _ in range(3):
         ws.row_dimensions[r].height = 22
