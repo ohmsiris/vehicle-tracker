@@ -1,8 +1,8 @@
 """
 ใบเบิกอะไหล่ประจำสัปดาห์ as an Excel file (owner, 6 Dec 2026: "formatting is bad if it's not printed from excel"). The same paper as the stock page's
-print view (static/buy.js renderStockSheet): A4 portrait, exactly two pages, two columns of rows a page, every stocked part in the stock page's
-order. A part: รหัส · รายการ · มี · six tick boxes (1 tick = 1 piece taken) · "เกิน 6". A consumable: "เหลือ ____ unit". Page 2 ends with the
-"ของที่ไม่มีในรายการ" table and the signatures.
+print view (static/buy.js renderStockSheet), roomier: A4 landscape (owner: "I don't mind if it's horizontal ... it looks cramped"), two columns of
+rows a page, as many pages as the list needs, every stocked part in the stock page's order. A part: รหัส · รายการ · มี · six tick boxes (1 tick =
+1 piece taken) · "เกิน 6". A consumable: "เหลือ ____ unit". The last page ends with the "ของที่ไม่มีในรายการ" table and the signatures.
 
 The page sends the items already in its order (the keying screen goes by the same order, so the paper and the screen agree); this module
 only lays them out. With burmese=True every printed instruction, heading and category also carries its Burmese line (MY below) -- the
@@ -19,8 +19,8 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.pagebreak import Break
 
-TH = "Sarabun"                 # the office PC has Sarabun (not TH Sarabun New, whose letters are much smaller at the same size)
-MYF = "Myanmar Text"           # Windows' Burmese font: Sarabun has no Burmese letters
+TH = "Leelawadee UI"           # comes with Windows; its lines are 1.33x the size (Sarabun's 1.85x got the Thai marks cut in Excel, and it is not on every PC)
+MYF = "Myanmar Text"           # Windows' Burmese font (its lines are 1.86x the size: rows below are sized for it)
 BOXES = 6
 MAX_ITEMS = 400
 
@@ -29,7 +29,7 @@ MY = {
     "title": "အပတ်စဉ် အပိုပစ္စည်း ထုတ်ယူမှုစာရွက်",
     "meta": "ရက်စွဲ ____ မှ ____ ထိ   ·   စက်ပြင်ဆရာ   ·   ဌာနခွဲ",
     "how": ("၁ ခုယူရင် ၁ ကွက် အမှန်ခြစ်ပါ · ၆ ခုထက်ပိုရင် “၆ ထက်ပို” အကွက်မှာ အရေအတွက်ရေးပါ · ကုန်ပစ္စည်း (ဂဟေချောင်း၊ ဖြတ်ချပ် စသည်) - "
-            "အပတ်ကုန်တိုင်း စင်ပေါ်မှာကျန်တာကို “ကျန်” မှာရေးပါ · စာရင်းမှာမပါတဲ့ပစ္စည်းကို စာမျက်နှာ ၂ အောက်ဆုံးမှာရေးပါ · ရက်စွဲ ရေးစရာမလို"),
+            "အပတ်ကုန်တိုင်း စင်ပေါ်မှာကျန်တာကို “ကျန်” မှာရေးပါ · စာရင်းမှာမပါတဲ့ပစ္စည်းကို နောက်ဆုံးစာမျက်နှာ အောက်ဆုံးမှာရေးပါ · ရက်စွဲ ရေးစရာမလို"),
     "code": "ကုဒ်", "name": "ပစ္စည်း", "have": "ရှိ", "ticks": "၁ ကွက် = ၁ ခု", "more": "၆ ထက်ပို", "left": "ကျန်",
     "extra": "စာရင်းမှာမပါတဲ့ပစ္စည်း (အမည် / မော်ဒယ်)", "qty": "အရေအတွက်", "used": "ဘယ်စက်မှာသုံးလဲ", "sign": "စက်ပြင်ဆရာ လက်မှတ်",
     "cont": "ဆက်ရန်",
@@ -42,13 +42,15 @@ MY_CATS = {
 
 # one column block: รหัส · รายการ · มี · 6 ticks · เกิน 6 ; a narrow gap ; the second block
 BLOCK = ["code", "name", "have"] + [f"t{k}" for k in range(BOXES)] + ["more"]
-WIDTHS = {"code": 5.6, "name": 30.0, "have": 3.6, "more": 4.6, **{f"t{k}": 2.55 for k in range(BOXES)}}
-GAP = 1.4
+WIDTHS = {"code": 6.4, "name": 34.0, "have": 4.2, "more": 5.4, **{f"t{k}": 2.9 for k in range(BOXES)}}
+GAP = 1.6
 NCOL = 2 * len(BLOCK) + 1
 MARGIN_IN = 0.25
-# the page is A4, but a printer (or Excel's PDF) set to US Letter still gets two pages: A4's width (the narrower) and Letter's height (the shorter)
-PRINT_W_MM, PRINT_H_PT = 210 - 2 * 25.4 * MARGIN_IN, (279.4 - 2 * 25.4 * MARGIN_IN) / 25.4 * 72
-ROW_MAX, ROW_MIN = 17.0, 15.0     # a 12pt Sarabun name needs about 15pt of row (its tone marks and lower vowels); below that, refuse
+# the page is A4 landscape, but a printer (or Excel's PDF) set to US Letter still gets the same pages: Letter's width (the narrower when lying
+# down) and A4's height (the shorter)
+PRINT_W_MM, PRINT_H_PT = 279.4 - 2 * 25.4 * MARGIN_IN, (210 - 2 * 25.4 * MARGIN_IN) / 25.4 * 72
+ROW_MAX, ROW_MIN = 22.0, 18.0     # a 12pt Leelawadee UI line is 16pt: rows of 18-22pt leave it (and a pen) room
+MAX_PAGES = 8
 
 
 def scale() -> int:
@@ -111,12 +113,15 @@ def columns(rows: list[dict], caps: list[int]) -> list[list[dict]] | None:
     for e in rows:
         if "band" in e:
             band = e["band"]
-        need = 2 if "band" in e else 1
+        need = 2 if "band" in e else 1              # a band takes its first item with it
         if used + need > caps[c]:
-            c += 1
-            if c >= len(caps):
-                return None
-            used = 0
+            while True:                             # the next column with room (an item there needs its band named again too)
+                c += 1
+                if c >= len(caps):
+                    return None
+                used = 0
+                if need + (0 if "band" in e else 1) <= caps[c]:
+                    break
             if "band" not in e:
                 cols[c].append({"band": band, "cont": True})
                 used = 1
@@ -125,16 +130,22 @@ def columns(rows: list[dict], caps: list[int]) -> list[list[dict]] | None:
     return cols
 
 
-def plan(rows: list[dict], head1_pt: float, head2_pt: float, foot2_pt: float) -> tuple[list[list[dict]], float]:
-    """The largest row height (pt) at which the rows fit two pages of two columns, and the four columns."""
-    h, page = ROW_MAX, page_pt()
-    while h >= ROW_MIN:
-        caps = [math.floor((page - head1_pt) / h)] * 2 + [math.floor((page - head2_pt - foot2_pt) / h)] * 2
-        cols = columns(rows, caps)
-        if cols is not None:
-            return cols, h
-        h = round(h - 0.25, 2)
-    raise ValueError(f"รายการเยอะเกินกว่าจะลงกระดาษ 2 หน้า ({sum(1 for r in rows if 'item' in r)} รายการ)")
+def plan(rows: list[dict], head1_pt: float, headn_pt: float, foot_pt: float) -> tuple[list[list[list[dict]]], float]:
+    """The fewest pages (two columns each) the rows fit at a row height of at least ROW_MIN, the largest row height at that many pages, and
+    the pages ([[column, column], ...]). Page 1 carries the big heading, every later page a one-line one, the last page the foot."""
+    page = page_pt()
+    for n in range(1, MAX_PAGES + 1):
+        h = ROW_MAX
+        while h >= ROW_MIN:
+            caps = []
+            for k in range(n):
+                room = page - (head1_pt if k == 0 else headn_pt) - (foot_pt if k == n - 1 else 0)
+                caps += [max(0, math.floor(room / h))] * 2
+            cols = columns(rows, caps)
+            if cols is not None:
+                return [cols[k:k + 2] for k in range(0, len(cols), 2)], h
+            h = round(h - 0.25, 2)
+    raise ValueError(f"รายการเยอะเกินกว่าจะลงกระดาษ {MAX_PAGES} หน้า ({sum(1 for r in rows if 'item' in r)} รายการ)")
 
 
 def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
@@ -170,44 +181,49 @@ def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
         return height
 
     blank = "_" * 14
-    meta1 = f"สัปดาห์ที่ {blank} ถึง {blank}     ช่าง {'_' * 22}     สาขา {'_' * 12}     หน้า 1/2"
     how = ("ติ๊ก 1 ช่อง = 1 ชิ้นที่หยิบ · เกิน 6 ชิ้น เขียนจำนวนในช่อง “เกิน 6” · ของสิ้นเปลือง: เขียนที่เหลือบนชั้นในช่อง “เหลือ” ทุกสิ้นสัปดาห์ · "
-           "ของที่ไม่มีในรายการ เขียนท้ายหน้า 2 · ไม่ต้องเขียนวัน")
+           "ของที่ไม่มีในรายการ เขียนท้ายหน้าสุดท้าย · ไม่ต้องเขียนวัน")
 
-    def colheads(height_th, height_my):
+    def colheads():
         nonlocal r
         for b in (0, 1):
             for key, th, my in (("code", "รหัส", MY["code"]), ("name", "รายการ", MY["name"]), ("have", "มี", MY["have"]), ("more", "เกิน 6", MY["more"])):
                 c = ws.cell(row=r, column=_col(b, key), value=th)
-                c.font = f(9 if key == "more" else 11, True)
+                c.font = f(10 if key == "more" else 12, True)
                 c.alignment = Alignment(horizontal="center", vertical="center", shrink_to_fit=True)
                 if burmese:
                     m = ws.cell(row=r + 1, column=_col(b, key), value=my)
-                    m.font, m.alignment = fm(7), Alignment(horizontal="center", vertical="center", shrink_to_fit=True)
+                    m.font, m.alignment = fm(7.5), Alignment(horizontal="center", vertical="center", shrink_to_fit=True)
             t0, t5 = _col(b, "t0"), _col(b, f"t{BOXES - 1}")
             ws.merge_cells(start_row=r, start_column=t0, end_row=r, end_column=t5)
             c = ws.cell(row=r, column=t0, value="1 ช่อง = 1 ชิ้น")
-            c.font, c.alignment = f(10, True), center
+            c.font, c.alignment = f(11, True), center
             if burmese:
                 ws.merge_cells(start_row=r + 1, start_column=t0, end_row=r + 1, end_column=t5)
                 m = ws.cell(row=r + 1, column=t0, value=MY["ticks"])
-                m.font, m.alignment = fm(7), center
+                m.font, m.alignment = fm(7.5), center
             for key in BLOCK:
                 ws.cell(row=r + (1 if burmese else 0), column=_col(b, key)).border = Border(bottom=thin)
-        ws.row_dimensions[r].height = height_th
-        h = height_th
+        ws.row_dimensions[r].height = 22
         if burmese:
-            ws.row_dimensions[r + 1].height = height_my
-            h += height_my
+            ws.row_dimensions[r + 1].height = 17
             r += 1
         r += 1
-        return h
 
-    # how tall the heads and the foot are, before anything is placed (the row height depends on them)
-    head1 = 34 + 24 + 54 + 17 + ((16 + 34 + 12) if burmese else 0)     # Excel spaces Sarabun lines wide (win metrics): rows sized to fit
-    head2 = 24 + 17 + (12 if burmese else 0)
-    foot2 = 22 + 3 * 20 + 26 + 16 + ((14 + 14) if burmese else 0)
-    cols, rh = plan(entries(items), head1, head2, foot2)
+    # how tall the heads and the foot are, before anything is placed (the row height and the pages depend on them). Each row is sized to its
+    # font's line as Excel spaces it (win metrics: Leelawadee UI 1.33x the size, Myanmar Text 1.86x), with room to spare.
+    head1 = 30 + 22 + 40 + 22 + ((22 + 50 + 17) if burmese else 0)
+    headn = 24 + 22 + (17 if burmese else 0)
+    foot = 24 + 3 * 22 + 28 + 18 + ((18 + 18) if burmese else 0)
+    pages, rh = plan(entries(items), head1, headn, foot)
+    n = len(pages)
+
+    def have_value(v):
+        try:
+            x = float(v)
+        except ValueError:
+            return v
+        return int(x) if x.is_integer() else x                  # a number, not text (Excel flags a number typed as text)
 
     def body(pair):
         nonlocal r
@@ -219,7 +235,7 @@ def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
                     a, z = _col(b, "code"), _col(b, "name")
                     ws.merge_cells(start_row=rr, start_column=a, end_row=rr, end_column=z)
                     c = ws.cell(row=rr, column=a, value=f"{e['band']} (ต่อ)" if e.get("cont") else e["band"])
-                    c.font, c.alignment = f(11, True), Alignment(horizontal="left", vertical="center")
+                    c.font, c.alignment = f(12, True), Alignment(horizontal="left", vertical="center")
                     a2, z2 = _col(b, "have"), _col(b, "more")
                     ws.merge_cells(start_row=rr, start_column=a2, end_row=rr, end_column=z2)
                     if burmese:
@@ -230,14 +246,14 @@ def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
                         ws.cell(row=rr, column=_col(b, key)).fill = grey
                 else:
                     i = e["item"]
-                    for key, val, font, al in (("code", i["code"], f(10, color="404040"), Alignment(horizontal="left", vertical="center")),
-                                               ("name", i["name"], f(11), left), ("have", i["have"], f(11), center)):
+                    for key, val, font, al in (("code", i["code"], f(11, color="404040"), Alignment(horizontal="left", vertical="center", shrink_to_fit=True)),
+                                               ("name", i["name"], f(12), left), ("have", have_value(i["have"]), f(12), center)):
                         c = ws.cell(row=rr, column=_col(b, key), value=val)
                         c.font, c.alignment, c.border = font, al, under
                     if i["left"]:                                    # a consumable: เหลือ ____ unit
                         ws.merge_cells(start_row=rr, start_column=_col(b, "t0"), end_row=rr, end_column=_col(b, "t1"))
                         c = ws.cell(row=rr, column=_col(b, "t0"), value="เหลือ")
-                        c.font, c.alignment = f(11), Alignment(horizontal="right", vertical="center")
+                        c.font, c.alignment = f(12), Alignment(horizontal="right", vertical="center")
                         a, z = _col(b, "t2"), _col(b, "t4")
                         ws.merge_cells(start_row=rr, start_column=a, end_row=rr, end_column=z)
                         for k in range(a, z + 1):
@@ -251,31 +267,32 @@ def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
                             ws.cell(row=rr, column=_col(b, f"t{k}")).border = box
                         ws.cell(row=rr, column=_col(b, "more")).border = box
                 rr += 1
-        n = max(len(c) for c in pair)
-        for k in range(n):
+        rows_here = max(len(c) for c in pair)
+        for k in range(rows_here):
             ws.row_dimensions[start + k].height = rh
-        r = start + n
+        r = start + rows_here
 
-    # ---- page 1
-    line("ใบเบิกอะไหล่ประจำสัปดาห์", f(20, True), 34, Alignment(horizontal="center", vertical="center"))
-    if burmese:
-        line(MY["title"], fm(11, True), 16, Alignment(horizontal="center", vertical="center"))
-    line(meta1, f(14), 24, Alignment(horizontal="left", vertical="center"))
-    line(how, f(12), 54)
-    if burmese:
-        line(MY["how"], fm(8), 34)
-    colheads(17, 12)
-    body(cols[0:2])
-    ws.row_breaks.append(Break(id=r - 1))
-
-    # ---- page 2
-    line(f"ใบเบิกอะไหล่ประจำสัปดาห์ (ต่อ)     สัปดาห์ที่ {blank} ถึง {blank}     หน้า 2/2", f(14, True), 24, Alignment(horizontal="left", vertical="center"))
-    colheads(17, 12)
-    body(cols[2:4])
+    for p, pair in enumerate(pages):
+        if p == 0:
+            line("ใบเบิกอะไหล่ประจำสัปดาห์", f(18, True), 30, Alignment(horizontal="center", vertical="center"))
+            if burmese:
+                line(MY["title"], fm(10, True), 22, Alignment(horizontal="center", vertical="center"))
+            line(f"สัปดาห์ที่ {blank} ถึง {blank}      ช่าง {'_' * 24}      สาขา {'_' * 14}      หน้า 1/{n}", f(12), 22,
+                 Alignment(horizontal="left", vertical="center"))
+            line(how, f(11), 40)
+            if burmese:
+                line(MY["how"], fm(8), 50)
+        else:
+            line(f"ใบเบิกอะไหล่ประจำสัปดาห์ (ต่อ)      สัปดาห์ที่ {blank} ถึง {blank}      หน้า {p + 1}/{n}", f(12, True), 24,
+                 Alignment(horizontal="left", vertical="center"))
+        colheads()
+        body(pair + [[]] * (2 - len(pair)))
+        if p < n - 1:
+            ws.row_breaks.append(Break(id=r - 1))
 
     # the foot: things not on the list, the signatures
     spans = ((1, 13, "ของที่ไม่มีในรายการ (เขียนชื่อ/รุ่น)", "extra"), (14, 16, "จำนวน", "qty"), (17, NCOL, "ใช้กับ", "used"))
-    ws.row_dimensions[r].height = 22
+    ws.row_dimensions[r].height = 24
     for a, z, th, key in spans:
         ws.merge_cells(start_row=r, start_column=a, end_row=r, end_column=z)
         c = ws.cell(row=r, column=a, value=th)
@@ -285,7 +302,7 @@ def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
             ws.cell(row=r, column=k).fill = grey
     r += 1
     if burmese:
-        ws.row_dimensions[r].height = 14
+        ws.row_dimensions[r].height = 18
         for a, z, th, key in spans:
             ws.merge_cells(start_row=r, start_column=a, end_row=r, end_column=z)
             c = ws.cell(row=r, column=a, value=MY[key])
@@ -294,33 +311,32 @@ def to_xlsx(items, printed: str = "", burmese: bool = False) -> bytes:
                 ws.cell(row=r, column=k).border = box
         r += 1
     for _ in range(3):
-        ws.row_dimensions[r].height = 20
+        ws.row_dimensions[r].height = 22
         for a, z, _th, _k in spans:
             ws.merge_cells(start_row=r, start_column=a, end_row=r, end_column=z)
             for k in range(a, z + 1):
                 ws.cell(row=r, column=k).border = box
         r += 1
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=11)
-    c = ws.cell(row=r, column=1, value=f"ลายเซ็นช่าง {'_' * 26}")
+    c = ws.cell(row=r, column=1, value=f"ลายเซ็นช่าง {'_' * 30}")
     c.font, c.alignment = f(13), Alignment(horizontal="left", vertical="bottom")
     ws.merge_cells(start_row=r, start_column=12, end_row=r, end_column=NCOL)
-    c = ws.cell(row=r, column=12, value=f"คีย์ลงระบบแล้ว ☐   วันที่ {'_' * 10}   ผู้คีย์ {'_' * 12}")
+    c = ws.cell(row=r, column=12, value=f"คีย์ลงระบบแล้ว ☐   วันที่ {'_' * 12}   ผู้คีย์ {'_' * 16}")
     c.font, c.alignment = f(13), Alignment(horizontal="right", vertical="bottom", shrink_to_fit=True)
-    ws.row_dimensions[r].height = 26
+    ws.row_dimensions[r].height = 28
     r += 1
     if burmese:
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=11)
         c = ws.cell(row=r, column=1, value=MY["sign"])
         c.font, c.alignment = fm(8), Alignment(horizontal="left", vertical="top")
-        ws.row_dimensions[r].height = 14
-    stamp = f"พิมพ์ {printed} · “มี” = จำนวนในระบบตอนพิมพ์" if printed else "“มี” = จำนวนในระบบตอนพิมพ์"
-    if burmese:
+        ws.row_dimensions[r].height = 18
         r += 1
-    line(stamp, f(10, color="595959"), 16, Alignment(horizontal="right", vertical="center"))
+    stamp = f"พิมพ์ {printed} · “มี” = จำนวนในระบบตอนพิมพ์" if printed else "“มี” = จำนวนในระบบตอนพิมพ์"
+    line(stamp, f(10, color="595959"), 18, Alignment(horizontal="right", vertical="center"))
 
-    # A4 portrait, two pages, everything on them
+    # A4 landscape, our pages, everything on them
     ws.print_area = f"A1:{last}{r - 1}"
-    ws.page_setup.paperSize, ws.page_setup.orientation = ws.PAPERSIZE_A4, "portrait"
+    ws.page_setup.paperSize, ws.page_setup.orientation = ws.PAPERSIZE_A4, "landscape"
     ws.page_setup.scale = scale()
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0      # one page wide (Excel measures with the printer); tall: our break, never squeezed
     ws.sheet_properties.pageSetUpPr.fitToPage = True

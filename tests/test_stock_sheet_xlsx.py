@@ -57,12 +57,20 @@ def test_a_band_never_stands_alone_at_the_foot_and_a_category_carried_on_is_name
     assert sx.columns(rows, [2, 2]) is None
 
 
-def test_plan_fits_the_real_list_on_two_pages_and_refuses_too_many():
-    cols, h = sx.plan(sx.entries(sx.clean(many(140))), 150, 40, 140)
-    assert len(cols) == 4 and sx.ROW_MIN <= h <= sx.ROW_MAX
-    assert sum(1 for c in cols for r in c if "item" in r) == 140
+def test_plan_uses_the_fewest_pages_and_refuses_too_many():
+    pages, h = sx.plan(sx.entries(sx.clean(many(140))), 120, 50, 140)
+    assert all(len(p) == 2 for p in pages) and sx.ROW_MIN <= h <= sx.ROW_MAX
+    assert sum(1 for p in pages for c in p for r in c if "item" in r) == 140
+    fewer, _ = sx.plan(sx.entries(sx.clean(many(20))), 120, 50, 140)
+    assert len(fewer) == 1 < len(pages)
     with pytest.raises(ValueError):
-        sx.plan(sx.entries(sx.clean(many(sx.MAX_ITEMS))), 150, 40, 140)
+        sx.plan(sx.entries(sx.clean(many(sx.MAX_ITEMS))), 120, 50, 140)
+
+
+def test_columns_skip_a_column_with_no_room():
+    rows = sx.entries(sx.clean([item(k) for k in range(3)]))
+    cols = sx.columns(rows, [3, 0, 1, 4])
+    assert [len(c) for c in cols] == [3, 0, 0, 2] and cols[3][0] == {"band": "ไฟฟ้า", "cont": True}
 
 
 def test_every_item_is_printed_once_in_order_and_consumables_get_a_left_box():
@@ -75,25 +83,30 @@ def test_every_item_is_printed_once_in_order_and_consumables_get_a_left_box():
                 codes.append((c.column > len(sx.BLOCK), c.row, c.value))
     assert sorted(v for *_, v in codes) == sorted(i["code"] for i in items)
     # read column by column, page by page: the page's order
-    brk = ws.row_breaks.brk[0].id
-    order = [v for _, _, v in sorted(codes, key=lambda t: (t[1] > brk, t[0], t[1]))]
+    brks = [b.id for b in ws.row_breaks.brk]
+    page = lambda row: sum(1 for b in brks if row > b)
+    order = [v for _, _, v in sorted(codes, key=lambda t: (page(t[1]), t[0], t[1]))]
     assert order == [i["code"] for i in items]
     values = [c.value for row in ws.iter_rows() for c in row]
     assert values.count("เหลือ") == sum(1 for i in items if i["left"])
     assert "พิมพ์ 06/12/2569 · “มี” = จำนวนในระบบตอนพิมพ์" in values
+    haves = [c for row in ws.iter_rows() for c in row if c.column in (3, 3 + len(sx.BLOCK) + 1) and isinstance(c.value, int)]
+    assert haves and all(c.data_type == "n" for c in haves)                  # "มี" is a number, not text
 
 
-def test_two_a4_portrait_pages_at_a_fixed_scale_with_the_break_kept():
+def test_a4_landscape_pages_each_within_a_page_with_the_breaks_kept():
     ws = load(sx.to_xlsx(many(126)))
-    assert ws.page_setup.orientation == "portrait" and int(ws.page_setup.paperSize) == int(ws.PAPERSIZE_A4)
-    assert ws.sheet_properties.pageSetUpPr.fitToPage and int(ws.page_setup.fitToWidth) == 1 and int(ws.page_setup.fitToHeight) == 0   # 1 wide, our break kept
-    assert 50 <= sx.scale() <= 100
-    assert len(ws.row_breaks.brk) == 1
-    brk = ws.row_breaks.brk[0].id
+    assert ws.page_setup.orientation == "landscape" and int(ws.page_setup.paperSize) == int(ws.PAPERSIZE_A4)
+    assert ws.sheet_properties.pageSetUpPr.fitToPage and int(ws.page_setup.fitToWidth) == 1 and int(ws.page_setup.fitToHeight) == 0   # 1 wide, our breaks kept
+    assert 90 <= sx.scale() <= 100
+    brks = [b.id for b in ws.row_breaks.brk]
+    assert len(brks) >= 1
     height = lambda a, z: sum(ws.row_dimensions[r].height or 15 for r in range(a, z + 1))
     last = int(ws.print_area[0].split("$")[-1]) if isinstance(ws.print_area, list) else int(str(ws.print_area).split("$")[-1])
-    assert height(1, brk) <= sx.page_pt() + 0.01
-    assert height(brk + 1, last) <= sx.page_pt() + 0.01
+    for a, z in zip([1] + [b + 1 for b in brks], brks + [last]):
+        assert height(a, z) <= sx.page_pt() + 0.01
+    values = [c.value for row in ws.iter_rows() for c in row if isinstance(c.value, str)]
+    assert any(v.endswith(f"หน้า {len(brks) + 1}/{len(brks) + 1}") for v in values)
 
 
 def test_black_white_and_grey_only():

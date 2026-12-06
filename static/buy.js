@@ -1211,7 +1211,9 @@ function renderStockSheet() {
 async function skSheetXlsx(btn) {
   if (!bu.stock) return;
   showErr("shError", "");
-  const items = skSheetItems().map((i) => ({ code: i.code || "", name: i.name, have: buQty(i.on_hand), unit: i.unit || "", left: i.track_out === false, category: skCatLabel(skCatKey(i)) }));
+  // bearings: the model alone (UCF208-24 says what it is; owner, 6 Dec 2026: "no need to write the type")
+  const items = skSheetItems().map((i) => { const category = skCatLabel(skCatKey(i));
+    return { code: i.code || "", name: category === "ลูกปืน" && i.model ? i.model : i.name, have: buQty(i.on_hand), unit: i.unit || "", left: i.track_out === false, category }; });
   const printed = buDmy(bu.stock.today || todayISO());
   btn.disabled = true;
   try {
