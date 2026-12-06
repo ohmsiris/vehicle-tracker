@@ -214,13 +214,14 @@ def stocked(item: dict) -> bool:
 
 
 def needs_order(item: dict, qty: float) -> bool:
-    """ต้องสั่ง (owner, 3 Dec 2026): at or below its minimum; an item with no minimum when it has run out. A minimum of 0 = never ordered."""
+    """ต้องสั่ง: below its minimum (owner, 6 Dec 2026: "should be when it's below, not when it's equal" -- 12 of a minimum of 12 is enough);
+    an item with no minimum when it has run out. A minimum of 0 = never ordered."""
     if not stocked(item):
         return False
     m = item.get("min_qty")
     if m is None:
         return qty <= 0
-    return float(m) > 0 and qty <= float(m)
+    return float(m) > 0 and qty < float(m)
 
 
 def usual_vendor(rows: list[dict]) -> Optional[str]:

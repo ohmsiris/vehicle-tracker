@@ -721,7 +721,7 @@ function renderStock() {
     el("tbody", {}, ...rows)));
 }
 
-// ---- ต้องสั่ง: at or below the minimum (no minimum: run out); the order as plain text for LINE, grouped by the shop it is usually bought at
+// ---- ต้องสั่ง: below the minimum (no minimum: run out); the order as plain text for LINE, grouped by the shop it is usually bought at
 function skRenderOrder(order) {
   const card = $("skOrder");
   card.hidden = !order.length;

@@ -20,9 +20,10 @@ TODAY = date(2026, 12, 3)
 
 
 # ------------------------------------------------------------------ ต้องสั่ง and the shop
-def test_an_item_needs_ordering_at_or_below_its_minimum_or_when_it_has_run_out():
+def test_an_item_needs_ordering_below_its_minimum_or_when_it_has_run_out():
     item = {"active": True, "min_qty": 2}
-    assert sk.needs_order(item, 2) and sk.needs_order(item, 0) and not sk.needs_order(item, 3)
+    assert sk.needs_order(item, 1) and sk.needs_order(item, 0) and sk.needs_order(item, 1.5)
+    assert not sk.needs_order(item, 2) and not sk.needs_order(item, 3)          # at the minimum is enough
     assert sk.needs_order({"active": True, "min_qty": None}, 0) and not sk.needs_order({"active": True, "min_qty": None}, 1)
     assert not sk.needs_order({"active": True, "min_qty": 0}, 0)                  # a minimum of 0: never ordered
     assert not sk.needs_order({"active": True, "price_only": True, "min_qty": None}, 0)
