@@ -1929,6 +1929,23 @@ def api_stock_key_sheet(body: dict = Body(...), x_app_token: str = Header(defaul
         raise HTTPException(409, str(exc))
 
 
+@app.post("/api/stock/sheet.xlsx")
+def api_stock_sheet_xlsx(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
+    """ใบเบิกอะไหล่ประจำสัปดาห์ as an Excel file (owner, 6 Dec 2026: it prints properly from Excel). The page sends its items in its own order
+    (the keying screen follows it); burmese=true adds the Burmese lines."""
+    _check_token(x_app_token, token)
+    from urllib.parse import quote
+
+    from app import stock_sheet_xlsx
+    printed = str(body.get("printed") or "")[:10]
+    try:
+        data = stock_sheet_xlsx.to_xlsx(body.get("items"), printed, bool(body.get("burmese")))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    name = f"ใบเบิกอะไหล่ประจำสัปดาห์ {printed.replace('/', '-')}".strip() + ".xlsx"
+    return Response(content=data, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename=\"sheet.xlsx\"; filename*=UTF-8''{quote(name)}"})
+
+
 @app.get("/api/stock/items/{item_id}/moves")
 def api_stock_moves(item_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> list:
     _check_token(x_app_token, token)

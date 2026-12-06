@@ -3290,7 +3290,9 @@ table.bubills th.r, table.bubills td.r { text-align: right; }
 
 .skhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .skhead > div { min-width: 0; }
-input.skq { width: 100%; font-size: 17px; padding: 12px 14px; margin: 2px 0 10px; }
+input.skq { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 12px 14px; margin: 2px 0 10px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+input.skq:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .skcats { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; scrollbar-width: thin; }
 .skcat { flex: 0 0 auto; white-space: nowrap; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; border-radius: 999px; padding: 5px 12px; cursor: pointer; }
 .skcat:hover { border-color: var(--accent); }

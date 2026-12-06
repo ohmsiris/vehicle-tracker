@@ -1104,6 +1104,7 @@ function initBuy() {
   $("skQ").addEventListener("keydown", (e) => { if (e.key === "Escape" && $("skQ").value) { $("skQ").value = ""; renderStock(); } });
   $("skAdd").addEventListener("click", () => openStockAdd());
   $("shPrint").addEventListener("click", skPrintSheet);
+  $("shXlsx").addEventListener("click", (e) => skSheetXlsx(e.currentTarget));
   $("shBack").addEventListener("click", () => goHash("#stock"));
   $("kyBack").addEventListener("click", () => goHash("#stock"));
   $("kySave").addEventListener("click", () => skKeySave(false));
@@ -1203,6 +1204,26 @@ function renderStockSheet() {
   fill($("shPaper"), paper);
   const consumables = items.filter((i) => i.track_out === false).length;
   fill($("shCount"), `${items.length} รายการ (ติ๊ก ${items.length - consumables} · ช่อง “เหลือ” ${consumables}) · กระดาษ A4 แนวตั้ง 2 หน้า`);
+}
+
+// the same paper as an Excel file (owner, 6 Dec 2026: printing from Excel keeps the layout). The items go in this page's order, so the paper and
+// the keying screen still agree; the server only lays them out (app/stock_sheet_xlsx.py).
+async function skSheetXlsx(btn) {
+  if (!bu.stock) return;
+  showErr("shError", "");
+  const items = skSheetItems().map((i) => ({ code: i.code || "", name: i.name, have: buQty(i.on_hand), unit: i.unit || "", left: i.track_out === false, category: skCatLabel(skCatKey(i)) }));
+  const printed = buDmy(bu.stock.today || todayISO());
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/stock/sheet.xlsx", { method: "POST", headers: { "Content-Type": "application/json", "X-App-Token": state.token },
+      body: JSON.stringify({ items, printed, burmese: $("shMy").checked }) });
+    if (!res.ok) { let msg = `HTTP ${res.status}`; try { msg = (await res.json()).detail || msg; } catch (e) { /* not json */ } throw new Error(msg); }
+    const u = URL.createObjectURL(await res.blob());
+    const a = el("a", { href: u, download: `ใบเบิกอะไหล่ประจำสัปดาห์ ${printed.replace(/\//g, "-")}.xlsx` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 5000);
+  } catch (err) { showErr("shError", `ดาวน์โหลดไม่สำเร็จ: ${err.message}`); }
+  finally { btn.disabled = false; }
 }
 
 function skPrintSheet() {
