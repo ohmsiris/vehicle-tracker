@@ -63,9 +63,7 @@ async function ssOverview() {
   });
   const all = el("div", { class: "ss-custbar" },
     el("span", { class: "small muted", text: "ใบงานเปล่า ทุกสาย:" }),
-    el("button", { class: "btn", type: "button", text: "PDF (พิมพ์)", onclick: () => ssPrintAll("", "pdf") }),
-    el("button", { class: "btn", type: "button", text: "Word", onclick: () => ssPrintAll("", "docx") }),
-    el("button", { class: "btn", type: "button", text: "Excel", onclick: () => ssPrintAll("", "xlsx") }));
+    el("button", { class: "btn", type: "button", text: "Excel", onclick: () => ssPrintAll("") }));
   fill($("ssBody"), link, all, el("div", { class: "ss-grid" }, ...blocks));
 }
 
@@ -282,8 +280,6 @@ function ssDayTab() {
       : sheet ? el("button", { class: "btn", type: "button", text: "ตรวจแล้ว ✓", onclick: () => ssCheck(sheet.id, true) }) : null,
     el("span", { class: "grow" }),
     el("span", { class: "small muted", text: "ใบงาน:" }),
-    el("button", { class: "btn", type: "button", text: "PDF (พิมพ์)", onclick: () => ssPrintSheet(d.route.id, sheet ? ss_.day : "") }),
-    el("button", { class: "btn", type: "button", text: "Word", onclick: () => ssSheetDocx(d.route.id, sheet ? ss_.day : "") }),
     el("button", { class: "btn", type: "button", text: "Excel", onclick: () => ssSheetXlsx(d.route.id, sheet ? ss_.day : "") }));
   setTimeout(ssPaintNumbers, 0);
   return el("div", {}, nav, tiles, ...warn, table, under, bar, ssHistory(sheet));
@@ -455,8 +451,6 @@ function ssCustomersTab() {
       q, binQ,
       el("span", { class: "grow" }),
       el("span", { class: "small muted", text: "ใบงานเปล่า:" }),
-      el("button", { class: "btn", type: "button", text: "PDF (พิมพ์)", onclick: () => ssPrintSheet(d.route.id, "") }),
-      el("button", { class: "btn", type: "button", text: "Word", onclick: () => ssSheetDocx(d.route.id, "") }),
       el("button", { class: "btn", type: "button", text: "Excel", onclick: () => ssSheetXlsx(d.route.id, "") })),
     binOut, table);
 }
@@ -653,9 +647,9 @@ async function ssSignOut(r) {
   await ssLoadDay();
 }
 
-// ------------------------------------------------------------------ ใบงานคนขับ: the owner's own Word sheet, filled from IceBox
-// Word = app/route_docx.py (their template, rows added); PDF = that Word file turned to PDF on the server; Excel = app/route_sheet.py.
-async function ssSheetFile(path, kind) {
+// ------------------------------------------------------------------ files from the server: ใบงานคนขับ as Excel (app/route_sheet.py; owner,
+// 6 Dec 2026: "remove word and pdf exports"), and cashfuel.js's PDF, which opens in a new tab to print
+async function ssSheetFile(path, kind = "xlsx") {
   const w = kind === "pdf" ? window.open("", "_blank") : null;
   if (kind === "pdf" && !w) { alert("เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาตป๊อปอัปของเว็บนี้แล้วลองใหม่"); return; }
   if (w) w.document.write("<p style='font-family:sans-serif;padding:16px'>กำลังทำ PDF… (ประมาณ 10–30 วินาที)</p>");
@@ -672,7 +666,5 @@ async function ssSheetFile(path, kind) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 const ssQ = (day) => (day ? `?day=${day}` : "");
-const ssPrintSheet = (routeId, day) => ssSheetFile(`/api/sales-routes/${routeId}/sheet.pdf${ssQ(day)}`, "pdf");
-const ssSheetDocx = (routeId, day) => ssSheetFile(`/api/sales-routes/${routeId}/sheet.docx${ssQ(day)}`, "docx");
-const ssSheetXlsx = (routeId, day) => ssSheetFile(`/api/sales-routes/${routeId}/sheet.xlsx${ssQ(day)}`, "xlsx");
-const ssPrintAll = (day = "", kind = "pdf") => ssSheetFile(`/api/sales-routes/all/sheet.${kind}${ssQ(day)}`, kind);
+const ssSheetXlsx = (routeId, day) => ssSheetFile(`/api/sales-routes/${routeId}/sheet.xlsx${ssQ(day)}`);
+const ssPrintAll = (day = "") => ssSheetFile(`/api/sales-routes/all/sheet.xlsx${ssQ(day)}`);

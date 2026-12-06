@@ -50,7 +50,7 @@ def test_a_shop_with_its_own_price_per_product_gets_the_diagonal_cells():
     b = s["rows"][1]                                                            # ร้านบี: ใหญ่ 40, แพ็ค 90
     assert b["price"] == "" and b["split"] == {"lod": 40.0, "pack": 90.0}
     ws = load_workbook(BytesIO(rsh.to_xlsx(s))).active
-    cell = ws.cell(row=5, column=4 + 2)                                         # row 2 of the customers, column ใหญ่
+    cell = ws.cell(row=5, column=rsh.grid()[1][5][0])                           # row 2 of the customers, column ใหญ่
     assert str(cell.value) == "40" and cell.border.diagonalUp
 
 
@@ -97,7 +97,8 @@ def test_page_breaks_never_leave_the_totals_alone():
     starts = rsh.page_breaks([30] * 30, 56, 400)
     assert starts[0] == 13                                                  # 13 rows (390) a page
     assert 30 - starts[-1] >= 2                                             # the last page carries rows, not just the totals
-    assert rsh.first_page([30] * 5, 56, 200, 400) == 5                      # everything fits on page 1 with the box
+    assert rsh.first_page([30] * 4, 56, 200, 400) == 4                      # everything fits on page 1 with the box
+    assert rsh.first_page([30] * 5, 56, 200, 400) == 3                      # the box fits, the totals don't: 2 rows go over with them
     assert rsh.first_page([30] * 30, 56, 200, 400) == 6                     # else as many as fit above the box
 
 
@@ -119,7 +120,7 @@ def test_excel_is_sarabun_thin_margins_no_page_number_and_the_box_on_page_one():
     assert col_a.index("รวมถุง") > first_after                              # the totals come after them
     breaks = [b.id for b in ws.row_breaks.brk]
     assert breaks and breaks[0] >= box                                      # page 1 ends after the box
-    assert ws.cell(row=4, column=10).number_format.startswith("#,##0;")     # whole baht, no stray dot, 0 prints as nothing
+    assert ws.cell(row=4, column=rsh.grid()[1][9][0]).number_format.startswith("#,##0;")   # whole baht, no stray dot, 0 prints as nothing
 
 
 def test_every_route_in_one_excel_file():
@@ -141,6 +142,29 @@ def test_the_box_matches_the_paper():
                   "คงเหลือ", "จ่ายเก่า", "รวมรับเงิน", "ส่งเงิน", "1000 =", "20 =", "เหรียญ =", "เขียนแจ้ง", "ถุง"):
         assert label in vals, label
     r3 = vals["3"].row                                                       # trip 3 = trips 3 and 4 added up
-    assert ws.cell(row=r3, column=4 + rsh.KEYS.index("lod")).value == 3
-    assert len(ws._images) == 1                                              # the ส่งเงิน oval
-    assert ws._images[0].anchor._from.col == 11 and ws._images[0].anchor._from.row == vals["ส่งเงิน"].row - 1
+    widths, cc, bc, cust_px, box_px = rsh.grid()
+    assert ws.cell(row=r3, column=bc[1 + rsh.KEYS.index("lod")][0]).value == 3
+    assert len(ws._images) == 1                                              # the ส่งเงิน oval, inside its box
+    assert ws._images[0].anchor._from.col == bc[9][0] - 1 and ws._images[0].anchor._from.row == vals["ส่งเงิน"].row - 1
+    assert vals["ส่งเงิน"].column == bc[9][0] and vals["1000 ="].column == bc[11][0]
+
+
+def test_the_box_has_its_own_columns_on_one_grid_with_the_customers():
+    # owner, 6 Dec 2026: "make รับ smaller and have even spaces for the ice types / รวมขาย รวมรับ cash columns should be bigger"
+    widths, cc, bc, cust_px, box_px = rsh.grid()
+    assert abs(sum(widths) - sum(rsh.WIDTHS)) < 0.2                          # the sheet is as wide as before (the pages plan the same)
+    edges = [0]
+    for w in widths:
+        edges.append(edges[-1] + w * 7)
+    assert {round(e) for e in edges} == set(cust_px) | set(box_px)          # every edge of both tables, nothing else
+    ice = [box_px[i + 1] - box_px[i] for i in range(1, 7)]
+    assert max(ice) - min(ice) <= 2                                          # the six ice types even
+    assert box_px[1] < cust_px[1] / 2                                        # รับ: far narrower than the ลูกค้า column
+    assert box_px[9] - box_px[8] > rsh.WIDTHS[10] * 7 and box_px[11] - box_px[10] > rsh.WIDTHS[12] * 7   # the money: wider
+    assert min(b - a for a, b in zip(sorted(edges), sorted(edges)[1:])) >= 1
+    s = rsh.build(ROUTE, CUST, None, None, [], {})
+    ws = load_workbook(BytesIO(rsh.to_xlsx(s))).active
+    merged = {str(m) for m in ws.merged_cells.ranges}
+    from openpyxl.utils import get_column_letter as L
+    assert f"{L(cc[0][0])}3:{L(cc[0][1])}3" in merged or cc[0][0] == cc[0][1]
+    assert f":${L(len(widths))}$" in ws.print_area                           # prints every grid column
