@@ -24,7 +24,7 @@ MYF = "Myanmar Text"           # Windows' Burmese font (its lines are 1.86x the 
 BOXES = 6
 MAX_ITEMS = 400
 
-# The Burmese lines (proposed 6 Dec 2026 -- to be checked by a Burmese reader before they go on the paper).
+# The Burmese lines (proposed 6 Dec 2026; owner approved the Burmese sheet the same day: "looks great use this version" -- printed by default).
 MY = {
     "title": "အပတ်စဉ် အပိုပစ္စည်း ထုတ်ယူမှုစာရွက်",
     "meta": "ရက်စွဲ ____ မှ ____ ထိ   ·   စက်ပြင်ဆရာ   ·   ဌာနခွဲ",
