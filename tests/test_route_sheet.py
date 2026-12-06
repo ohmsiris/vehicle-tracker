@@ -127,3 +127,20 @@ def test_every_route_in_one_excel_file():
     b = rsh.build({**ROUTE, "truck_no": "35"}, CUST, None, None, [], {})
     wb = load_workbook(BytesIO(rsh.to_xlsx_many([a, b])))
     assert wb.sheetnames == ["รถ 35", "รถ 35 (2)"]
+
+
+def test_the_box_matches_the_paper():
+    from app import route_sales as rs
+    doc = {"loads": [{"q": {"lod": 10}}, {"q": {"lod": 5}}, {"q": {"lod": 2}}, {"q": {"lod": 1}}], "sales": {"1": {"q": {"lod": 6}}},
+           "cash": {"100": 2, "20": 1}, "returns": {"lod": 10}}
+    t = rs._public(rs.compute(doc, {"1": {"prices": {"lod": 40}}}))
+    s = rsh.build(ROUTE, CUST, "2026-12-05", {"status": "closed", "returns_foh": None, "doc": doc, "totals": t}, [], {})
+    ws = load_workbook(BytesIO(rsh.to_xlsx(s))).active
+    vals = {c.value: c for row in ws.iter_rows() for c in row if isinstance(c.value, str)}
+    for label in ("รับ", "รวม", "ขายได้", "รวมขาย", "คืนถุง", "ขาด", "เกิน", "ค้างยกมา", "ค้างยกไป", "ผู้นับถุง", "รวมรับ", "รวมจ่าย",
+                  "คงเหลือ", "จ่ายเก่า", "รวมรับเงิน", "ส่งเงิน", "1000 =", "20 =", "เหรียญ =", "เขียนแจ้ง", "ถุง"):
+        assert label in vals, label
+    r3 = vals["3"].row                                                       # trip 3 = trips 3 and 4 added up
+    assert ws.cell(row=r3, column=4 + rsh.KEYS.index("lod")).value == 3
+    assert len(ws._images) == 1                                              # the ส่งเงิน oval
+    assert ws._images[0].anchor._from.col == 11 and ws._images[0].anchor._from.row == vals["ส่งเงิน"].row - 1

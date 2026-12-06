@@ -138,11 +138,10 @@ def be_date(iso: Optional[str]) -> str:
 # tall as Excel draws Sarabun (its line is 1.853 em: usWinAscent 1286 + usWinDescent 567), so nothing is cut.
 XL_FONT = "Sarabun"
 #         ลูกค้า ถัง  ราคา ซอง  กั๊ก ใหญ่ เล็ก แพ็ค บด  รวมเงิน เก่ายกมา จ่ายเก่า จ่ายสด รวมจ่าย ค้าง
-WIDTHS = [27, 16, 5.5, 5.2, 5.2, 5.2, 5.2, 5.2, 5.2, 8, 8.5, 7.5, 8, 8, 8]
+WIDTHS = [24.5, 15, 5.5, 5.2, 5.2, 5.2, 5.2, 5.2, 5.2, 9.5, 8.5, 9, 8, 8, 8]    # J, L wide enough for the box labels (ค้างยกมา, รวมรับเงิน)
 MARGIN_LR, MARGIN_TB = 0.15, 0.15                 # inches: almost none (owner, 6 Dec 2026)
 HARD_EDGE = 14.2                                  # points a printer can't reach on each side anyway (the office HP: measured)
-PAPERS = [(595.3, 841.9), (612.0, 792.0)]         # A4, Letter (the office HP is set to Letter): the pages are planned for whichever
-                                                  # of the two holds fewer rows, so neither ever gets a row pushed onto a new page
+PAPERS = [(595.3, 841.9)]                         # A4 only (owner, 6 Dec 2026: "i only use A4")
 LINE = 1.853                                      # Excel's line height for Sarabun, in em
 PAD = 5.0                                         # points of room above + below the text in a row
 ROW_MIN = 28.0                                    # never smaller than a hand can write in
@@ -394,44 +393,128 @@ def _write(ws, s: dict) -> None:
             r += 1
         return r
 
-    # the box: รับ by trip / คืน / ขายได้ under the product columns; the money; the notes counted
+    # the box underneath, exactly as the paper draws it (owner, 6 Dec 2026: "the table below doesn't match the original"; the cells and
+    # what goes in them as route_docx._summary fills the Word template): 9 rows --
+    #   label | 6 products | label + value | label + value | note + count
+    #   รับ   | titles     | รวมขาย       | รวมรับ        | 1000 =
+    #   1     | trip 1     | คืนถุง        | รวมจ่าย       | 500 =
+    #   2     | trip 2     | ขาด          | คงเหลือ       | 100 =
+    #   3     | trip 3+    | เกิน          | จ่ายเก่า       | 50 =
+    #   รวม   | loaded     | ค้างยกมา      | รวมรับเงิน     | 20 =
+    #   คืน   | returned   | ค้างยกไป      | ส่งเงิน (4 rows, the oval inside) | เหรียญ =
+    #   ขายได้ | sold       | ผู้นับถุง       |               | รวมเงิน (3 rows)
+    #   รวมขาย | .......... n ถุง | (blank)  |
+    #   เขียนแจ้ง | จ่ายเก่า ..........  | รวมจ่าย  |
     sm = s["summary"] or {}
     loads = sm.get("loads") or []
-    stock = [(f"เที่ยว {i + 1}", ld) for i, ld in enumerate(loads)] or [("เที่ยว 1", {}), ("เที่ยว 2", {}), ("เที่ยว 3", {})]
-    stock += [("รวมรับ", sm.get("loaded") or {}), (sm.get("returned_label") or "คืน", sm.get("returned") or {}),
-              ("ขายได้", sm.get("sold") or {}), ("ขาด (-) / เกิน (+)", sm.get("diff") or {})]
-    money = [("รวมขาย", sm.get("amount")), ("วางบิล", sm.get("invoiced")), ("ค้าง (ขายเชื่อ)", sm.get("credit")),
-             ("ขายสด", sm.get("cash_sales")), ("จ่ายเก่า", sm.get("old_paid")), ("รวมรับเงิน", sm.get("expected_cash")),
-             ("ค้างยกมา", sm.get("owed_before")), ("ค้างยกไป", sm.get("owed_after"))]
-    notes = [(f"{n:,} ×", (sm.get("notes") or {}).get(str(n))) for n in NOTES] + [("เหรียญ", sm.get("coins")), ("นับได้", sm.get("counted"))]
-    box_rows = max(len(stock) + 1, len(money), len(notes))
+    trips = [loads[0] if loads else {}, loads[1] if len(loads) > 1 else {},
+             {k: sum((ld or {}).get(k) or 0 for ld in loads[2:]) or None for k in KEYS} if len(loads) > 2 else {}]
+    stock = [("1", trips[0]), ("2", trips[1]), ("3", trips[2]), ("รวม", sm.get("loaded") or {}),
+             (sm.get("returned_label") or "คืน", sm.get("returned") or {}), ("ขายได้", sm.get("sold") or {})]
+    diff = sm.get("diff") or {}
+    short = sum(-v for v in diff.values() if v and v < 0) or None
+    over = sum(v for v in diff.values() if v and v > 0) or None
+    col_g = [("รวมขาย", sm.get("amount")), ("คืนถุง", None), ("ขาด", short), ("เกิน", over), ("ค้างยกมา", sm.get("owed_before")),
+             ("ค้างยกไป", sm.get("owed_after")), ("ผู้นับถุง", None)]
+    col_i = [("รวมรับ", None), ("รวมจ่าย", None), ("คงเหลือ", None), ("จ่ายเก่า", sm.get("old_paid")), ("รวมรับเงิน", sm.get("expected_cash"))]
+    notes = sm.get("notes") or {}
+    note_rows = [(f"{n} =", notes.get(str(n))) for n in NOTES] + [("เหรียญ =", sm.get("coins"))]
+    sold_bags = sum((sm.get("sold") or {}).get(k) or 0 for k in KEYS) or None
+    box_rows = 9
     flags = " · ".join(sm.get("flags") or [])
     flags_h = _lines_h(wrap_lines("ที่ไม่ตรง: " + flags, sum(inner) - 10, 12), 12) if flags else 0
     GAP = 10.0
     box_h = GAP + box_rows * BOX_H + (GAP + flags_h if flags else 0)
+    dot = Side(style="dotted", color="000000")
+
+    def fitted(text, c1, c2, bold=False, top=SZ, low=9):
+        """A label's font: the largest size (<= top) that keeps it on one line across columns c1..c2."""
+        w = sum(inner[c - 1] + 6 for c in range(c1, c2 + 1)) - 6
+        size = top
+        while size > low and text_pt(text, size, bold) > w:
+            size -= 0.5
+        return Font(name=F, size=size, bold=bold)
+
+    def block(r1, c1, r2, c2, v=None, font=f_n, align=center, fmt=None):
+        """A merged cell over rows r1..r2 and columns c1..c2, boxed."""
+        if (r1, c1) != (r2, c2):
+            ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
+        for rr in range(r1, r2 + 1):
+            for cc in range(c1, c2 + 1):
+                ws.cell(row=rr, column=cc).border = Border(left=thin if cc == c1 else None, right=thin if cc == c2 else None,
+                                                           top=thin if rr == r1 else None, bottom=thin if rr == r2 else None)
+        cell = ws.cell(row=r1, column=c1, value=v)
+        cell.font, cell.alignment = font, align
+        if fmt:
+            cell.number_format = fmt
+        return cell
+
+    def oval(top_row, r_off_pt, col, height_pt, width_pt):
+        """The ส่งเงิน oval: a picture (openpyxl draws no shapes), anchored inside its box."""
+        from openpyxl.drawing.image import Image as XLImage
+        from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+        from openpyxl.drawing.xdr import XDRPositiveSize2D
+        from PIL import Image, ImageDraw
+        px_w, px_h = width_pt * 4 / 3, height_pt * 4 / 3                 # points -> screen pixels
+        k = 4                                                             # drawn at 4x, for a clean line
+        im = Image.new("RGBA", (int(px_w * k), int(px_h * k)), (255, 255, 255, 0))
+        ImageDraw.Draw(im).ellipse((k, k, int(px_w * k) - k - 1, int(px_h * k) - k - 1), outline=(0, 0, 0, 255), width=int(1.6 * k))
+        buf = BytesIO()
+        im.save(buf, format="PNG")
+        buf.seek(0)
+        pic = XLImage(buf)
+        pic.anchor = OneCellAnchor(_from=AnchorMarker(col=col - 1, colOff=int(4 * 12700), row=top_row - 1, rowOff=int(r_off_pt * 12700)),
+                                   ext=XDRPositiveSize2D(int(px_w * 9525), int(px_h * 9525)))
+        ws.add_image(pic)
 
     def write_box(r):
         ws.row_dimensions[r].height = GAP
-        top = r + 1
-        merge(top, 1, 3, "รับ", f_b, center)
+        t = r + 1                                          # the box's first row
+        for j in range(box_rows):
+            ws.row_dimensions[t + j].height = BOX_H
+        block(t, 1, t, 3, "รับ", f_b)
         for i, (_, lab) in enumerate(PRODUCTS):
-            put(top, 4 + i, lab, f_t, center)
+            block(t, 4 + i, t, 4 + i, lab, f_t)
         for j, (lab, q) in enumerate(stock, start=1):
-            merge(top + j, 1, 3, lab, f_b if lab == "ขายได้" else f_n, center)
+            block(t + j, 1, t + j, 3, lab, fitted(lab, 1, 3, lab == "ขายได้"))
             for i, k in enumerate(KEYS):
                 v = (q or {}).get(k)
-                put(top + j, 4 + i, v, f_n, center, fmt=_fmt(v))
-        for j, (lab, v) in enumerate(money):
-            bold = lab in ("รวมขาย", "รวมรับเงิน")
-            merge(top + j, 10, 11, lab, f_b if bold else f_n, left1)
-            merge(top + j, 12, 13, v, f_b if bold else f_n, right, fmt=_fmt(v))
-        for j, (lab, v) in enumerate(notes):
-            bold = lab == "นับได้"
-            put(top + j, 14, lab, f_b if bold else Font(name=F, size=12), right)
-            put(top + j, 15, v, f_b if bold else f_n, right, fmt=_fmt(v))
-        for j in range(box_rows):
-            ws.row_dimensions[top + j].height = BOX_H
-        r = top + box_rows
+                block(t + j, 4 + i, t + j, 4 + i, v, f_n, center, _fmt(v))
+        for j, (lab, v) in enumerate(col_g):               # J label, K value
+            block(t + j, 10, t + j, 10, lab, fitted(lab, 10, 10, False, 13))   # labels plain, as on the paper
+            block(t + j, 11, t + j, 11, v, f_b if lab == "รวมขาย" else f_n, right, _fmt(v))
+        for j, (lab, v) in enumerate(col_i):               # L label, M value
+            block(t + j, 12, t + j, 12, lab, fitted(lab, 12, 12, False, 13))
+            block(t + j, 13, t + j, 13, v, f_b if lab == "รวมรับเงิน" else f_n, right, _fmt(v))
+        for j, (lab, v) in enumerate(note_rows):           # N note, O count
+            block(t + j, 14, t + j, 14, lab, fitted(lab, 14, 14, False, 13), right)
+            block(t + j, 15, t + j, 15, v, f_n, right, _fmt(v))
+        # ส่งเงิน: L:M over rows 6-9, the label at the top and the oval inside the box
+        block(t + 5, 12, t + 8, 13, "ส่งเงิน", Font(name=F, size=13, bold=True), Alignment(horizontal="left", vertical="top"))
+        w_box = _col_pt(WIDTHS[11]) + _col_pt(WIDTHS[12])
+        oval(t + 5, 21, 12, 4 * BOX_H - 21 - 5, w_box - 8)
+        # รวมเงิน: N:O over rows 7-9 -- the money counted
+        counted = sm.get("counted")
+        v = CellRichText(TextBlock(InlineFont(rFont=F, sz=13, b=True), "รวมเงิน\n"),
+                         TextBlock(InlineFont(rFont=F, sz=16, b=True), f"{counted:,.0f}" if counted == int(counted) else f"{counted:,.2f}")) \
+            if counted else "รวมเงิน"
+        block(t + 6, 14, t + 8, 15, v, Font(name=F, size=13, bold=True), Alignment(horizontal="left", vertical="top", wrap_text=True))
+        # the two rows the driver writes on: รวมขาย .... n ถุง / เขียนแจ้ง จ่ายเก่า .... รวมจ่าย
+        a, b = t + 7, t + 8
+        block(a, 1, a, 3, "รวมขาย", fitted("รวมขาย", 1, 3))
+        block(a, 4, a, 8, sold_bags, f_n, right, _fmt(sold_bags))
+        block(a, 9, a, 9, "ถุง", f_n, right)
+        block(a, 10, a, 10, None)
+        block(a, 11, a, 11, None)
+        block(b, 1, b, 3, "เขียนแจ้ง", fitted("เขียนแจ้ง", 1, 3))
+        block(b, 4, b, 9, "จ่ายเก่า", f_n, left1)
+        block(b, 10, b, 10, "รวมจ่าย", fitted("รวมจ่าย", 10, 10, False, 13))
+        block(b, 11, b, 11, None)
+        for rr in (a, b):                                  # the paper's dotted lines between the writing cells
+            for cc in range(4, 10):
+                c = ws.cell(row=rr, column=cc)
+                c.border = Border(left=dot if cc > 4 else thin, right=dot if cc < 9 else thin, top=thin, bottom=thin)
+        r = t + box_rows
         if flags:                                         # (no mileage / ตรวจ row: owner, 11 Nov 2026)
             ws.row_dimensions[r].height = GAP
             merge(r + 1, 1, ncol, "ที่ไม่ตรง: " + flags, Font(name=F, size=12),
@@ -472,7 +555,7 @@ def _write(ws, s: dict) -> None:
     ws.print_area = f"A1:{get_column_letter(ncol)}{last}"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = "portrait"
-    # one page wide: Excel picks the scale itself, for whatever paper the printer has (_room plans for the tighter of A4 and Letter)
+    # one page wide: Excel picks the scale itself (_room plans the pages for A4 at that scale)
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.print_options.horizontalCentered = True
