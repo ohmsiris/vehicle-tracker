@@ -1096,6 +1096,9 @@ dialog.bu-viewer { width: min(96vw, 1100px); max-width: none; padding: 12px; }
 /* ---- the home entry at the top of the menu */
 .side-top { margin-bottom: 10px; }
 .side-top .sideitem { margin-left: 0; width: 100%; font-weight: 650; }
+.side-foot { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
+.side-foot .sideitem { margin-left: 0; width: 100%; }
+.side-foot .side-out:hover { color: var(--bad, #c0392b); }
 
 /* ======================================================================
    home (เช้านี้) -- the owner's home page (static/home.js). Both branches as one view.

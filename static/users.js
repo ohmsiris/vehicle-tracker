@@ -22,11 +22,10 @@ function applyMe() {
   if (!me) { box.hidden = true; return; }
   box.hidden = false;
   $("meName").textContent = me.name;
-  $("logoutBtn").hidden = !me.username;                 // signed in with a name (not the access code)
   $("navUsers").hidden = me.role === "staff";
   if (me.role !== "staff") return;
   const keep = new Set(me.nav || []);
-  document.querySelectorAll("#sidebar .sideitem").forEach((b) => { b.hidden = !keep.has(b.id); });
+  document.querySelectorAll("#sidebar .sideitem:not(.side-out)").forEach((b) => { b.hidden = !keep.has(b.id); });
   document.querySelectorAll("#sidebar .side-group").forEach((g) => { g.hidden = !g.querySelector(".sideitem:not([hidden])"); });
 }
 
@@ -39,9 +38,22 @@ function keepOwnerCode() {
 function ownerCode() { try { return localStorage.getItem("vt_owner_code") || ""; } catch (e) { return ""; } }
 
 async function logout() {
+  if (state.me && !state.me.username) {                    // the owner's access code: nothing to end on the server, this browser forgets it
+    if (!confirm("ออกจากระบบเครื่องนี้?\n\nครั้งหน้าต้องใส่รหัสเจ้าของใหม่")) return;
+    forgetTokens();
+    location.href = "/";
+    return;
+  }
   try { await api("/api/auth/logout", jsonOpts("POST", {})); } catch (e) { /* signed out on this browser anyway */ }
   saveToken(ownerCode());                                  // back to the access code if this browser had it
   location.href = "/";
+}
+
+function forgetTokens() {
+  for (const k of ["vt_token", "vt_owner_code"]) {
+    try { localStorage.removeItem(k); } catch (e) { /* storage blocked */ }
+    try { sessionStorage.removeItem(k); } catch (e) { /* storage blocked */ }
+  }
 }
 
 async function loginWithName(ev) {
