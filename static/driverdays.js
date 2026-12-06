@@ -120,6 +120,8 @@ function ddSheet() {
         dd_.dirty = true; ddTotals(cols); ddStatus();
       });
       inp.addEventListener("keydown", ddKey);
+      inp.addEventListener("dblclick", () => { inp.dataset.edit = "1"; });      // double-clicked: edit mode (see ddKey)
+      inp.addEventListener("blur", () => { inp.dataset.edit = ""; });
       tr.append(el("td", { class: "r" }, inp));
     });
     // สำรองขับ (owner, 17 Nov 2026): one dropdown -- "—" = his own day; a name (or ไม่ระบุชื่อ) = the spare drove: the day counts for nobody,
@@ -197,14 +199,34 @@ function ddStatus() {
   st.textContent = at ? `บันทึกล่าสุด ${ddDMY(at.slice(0, 10))} ${new Date(at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}` : "ยังไม่มีข้อมูลของเดือนนี้";
 }
 
+// Moving like Excel (bookkeeper, 6 Dec 2026: "use arrow keys to move around like excel"): Enter / ↓ / ↑ go down and up a column,
+// ← / → go to the box beside (skipping the read-only รวมให้ box). As in Excel, a box reached with the keys or clicked once is in
+// "enter" mode -- the arrows always move, even after typing; a double-click (or F2) is "edit" mode -- ← / → move the cursor inside it.
+function ddGo(next) {
+  if (!next) return;
+  next.dataset.edit = "";
+  next.focus(); next.select();
+}
+
 function ddKey(e) {
   if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "S")) { e.preventDefault(); ddSave(); return; }
-  const r = Number(e.target.dataset.r), c = Number(e.target.dataset.c);
+  const inp = e.target;
+  const r = Number(inp.dataset.r), c = Number(inp.dataset.c);
+  if (e.key === "F2") { e.preventDefault(); inp.dataset.edit = "1"; const n = inp.value.length; inp.setSelectionRange(n, n); return; }
+  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (inp.dataset.edit === "1") return;                     // edit mode: the cursor moves inside the box
+    e.preventDefault();
+    const d = e.key === "ArrowRight" ? 1 : -1;
+    const row = [...document.querySelectorAll(`#ddBody .dd-in[data-r="${r}"]`)].filter((x) => !x.readOnly)
+      .sort((a, b) => Number(a.dataset.c) - Number(b.dataset.c));
+    const i = row.indexOf(inp);
+    ddGo(row[i + d]);
+    return;
+  }
   const step = e.key === "Enter" || e.key === "ArrowDown" ? (e.shiftKey && e.key === "Enter" ? -1 : 1) : e.key === "ArrowUp" ? -1 : 0;
   if (!step) return;
-  const next = document.querySelector(`#ddBody .dd-in[data-r="${r + step}"][data-c="${c}"]`);
   e.preventDefault();
-  if (next) { next.focus(); next.select(); }
+  ddGo(document.querySelector(`#ddBody .dd-in[data-r="${r + step}"][data-c="${c}"]`));
 }
 
 async function ddSave() {
