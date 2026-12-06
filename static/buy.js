@@ -356,7 +356,7 @@ async function buEditBill(b) {
   const lines = b.lines.map((ln) => ({ ...buBlankLine(), description: ln.description, quantity: ln.quantity ?? "", unit: ln.unit || "", unit_price: ln.unit_price ?? "", line_total: ln.line_total ?? "",
     item_id: ln.item_id || "", auto_item: ln.item_id || "", used_for: ln.used_for || "", unlinked_by_hand: !ln.item_id, low_confidence_fields: ln.low_confidence_fields || [],
     not_stock: !!ln.not_stock }));
-  const review = { source: b.source, purpose: b.purpose || "stock", machine_id: b.machine_id || "", machine_model: b.machine_model || "",
+  const review = { source: b.source, purpose: b.purpose || "stock", machine_id: b.machine_id || (b.purpose === "repair" ? BU_NOT_MACHINE : ""), machine_model: b.machine_model || "",
     vendor_id: b.vendor_id || "", vendor_name: b.vendor_name || "", new_vendor: b.vendor_id ? "" : (b.vendor_name || ""), bill_date: String(b.bill_date).slice(0, 10), bill_no: b.bill_no || "",
     branch: b.branch || "", vat_mode: b.vat_mode || "none", subtotal: b.subtotal ?? "", vat_amount: b.vat_amount ?? "", discount: b.discount ?? "", total: b.total ?? "", notes: b.notes || "",
     receive_stock: !!b.received_stock, low: [], lines: lines.length ? lines : [buBlankLine()] };
@@ -594,7 +594,7 @@ async function buSave(allowDuplicates = false) {
   const btn = $("bnSave");
   if (btn.disabled) return;
   showErr("bnSaveError", "");
-  if (d.purpose === "repair" && !d.machine_id) return showErr("bnSaveError", "บิลซ่อมเครื่อง: เลือกเครื่องที่ซ่อมก่อน");
+  if (d.purpose === "repair" && !d.machine_id) return showErr("bnSaveError", "บิลซ่อมเครื่อง: เลือกเครื่องที่ซ่อม หรือ “ไม่ใช่เครื่องในรายการ” (มอเตอร์ ปั๊ม)");
   if (d.purpose === "reference" && !String(d.machine_model || "").trim()) return showErr("bnSaveError", "บิลอ้างอิง: เลือกรุ่นเครื่องก่อน");
   const lines = d.lines.filter((ln) => String(ln.description || "").trim() || ln.line_total !== "" || ln.quantity !== "");
   const editing = !!job.editId;
@@ -602,7 +602,7 @@ async function buSave(allowDuplicates = false) {
     source: d.source, vendor_id: d.vendor_id || null, new_vendor: d.vendor_id ? null : (d.new_vendor || null), vendor_name: d.vendor_name || d.new_vendor || null,
     bill_date: d.bill_date, bill_no: d.bill_no, branch: d.branch, vat_mode: d.vat_mode || "none",
     subtotal: d.subtotal, vat_amount: d.vat_amount, discount: d.discount, total: d.total, notes: d.notes, receive_stock: d.receive_stock,
-    purpose: d.purpose || "stock", machine_id: d.machine_id || null, machine_model: d.machine_model || null,
+    purpose: d.purpose || "stock", machine_id: d.machine_id && d.machine_id !== BU_NOT_MACHINE ? d.machine_id : null, machine_model: d.machine_model || null,
     extraction: job.extraction,
     lines: lines.map((ln) => ({ description: ln.description, quantity: ln.quantity, unit: ln.unit, unit_price: ln.unit_price, line_total: ln.line_total,
       item_id: ln.item_id || null, new_item: ln.new_item, learn: ln.learn, unlinked_by_hand: !!ln.unlinked_by_hand, used_for: ln.used_for || null,
@@ -1311,9 +1311,12 @@ async function skKeySave(replace) {
 
 
 // ================================================================== what a bill is: stock / a machine's repair / a reference parts list
+// a repair of something that is no machine on the list (a motor or pump rewound at a shop, owner 6 Dec 2026): chosen on purpose, never by
+// leaving the machine blank -- a compressor's bill with its machine forgotten must not slip out of that machine's history
+const BU_NOT_MACHINE = "none";
 const BU_PURPOSE_NOTE = {
   stock: "ของที่ซื้อเข้าห้องอะไหล่ — นับเงิน และรับเข้าสต็อก",
-  repair: "อะไหล่ / งานซ่อมของเครื่องจักร 1 เครื่อง — นับเป็นค่าซ่อมของเครื่องนั้น และขึ้นในประวัติงานซ่อมของเครื่อง (บิลหนึ่งใบ = เครื่องเดียว)",
+  repair: "อะไหล่ / งานซ่อม — นับเป็นค่าซ่อมเครื่องจักร · เลือกเครื่องถ้าเป็นเครื่องในรายการ (ขึ้นในประวัติงานซ่อมของเครื่องนั้น บิลหนึ่งใบ = เครื่องเดียว) · มอเตอร์ / ปั๊ม ที่ไม่ใช่เครื่องในรายการ เลือก “ไม่ใช่เครื่องในรายการ”",
   reference: "รายการอะไหล่ของรุ่นเครื่อง (เช่น ใบรายการ MYCOM 8WB-HE) — เก็บไว้รู้ว่ารุ่นนี้มีอะไหล่อะไร ราคาเท่าไหร่ ไม่นับเงินที่ไหนเลย",
 };
 
@@ -1347,7 +1350,7 @@ function buPurposeBlock(d) {
       el("button", { class: "btn small", type: "button", text: "เปลี่ยนเป็น " + purposes[d.vendor_usual], onclick: () => { d.purpose = d.vendor_usual; buRenderReview(); } })));
   }
   if (d.purpose === "repair") {
-    parts.push(mselect(d, "machine_id", "เครื่องที่ซ่อม", (bu.opts.machines || []).filter((m) => m.active !== false || m.id === d.machine_id).map((m) => [m.id, m.name]), { blank: "— เลือกเครื่อง —" }));
+    parts.push(mselect(d, "machine_id", "เครื่องที่ซ่อม", (bu.opts.machines || []).filter((m) => m.active !== false || m.id === d.machine_id).map((m) => [m.id, m.name]).concat([[BU_NOT_MACHINE, "ไม่ใช่เครื่องในรายการ (มอเตอร์ ปั๊ม ฯลฯ)"]]), { blank: "— เลือกเครื่อง —" }));
   } else if (d.purpose === "reference") {
     parts.push(mfield(d, "machine_model", "รุ่นเครื่อง (ใช้กับทุกเครื่องรุ่นนี้)", { list: "bnModelList", placeholder: "MYCOM 8WB-HE", maxlength: 80 }),
       el("datalist", { id: "bnModelList" }, ...(bu.opts.machine_models || []).map((m) => el("option", { value: m }))));

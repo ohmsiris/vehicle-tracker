@@ -187,9 +187,9 @@ def clean_bill(data: dict, *, today: date, vendors: set, items: set, machines: s
     purpose = data.get("purpose") or "stock"
     if purpose not in PURPOSES:
         raise InvalidPurchase("เลือกว่าบิลนี้คืออะไร (ซื้อเข้าสต็อก / ซ่อมเครื่อง / อ้างอิง)")
+    # a repair bill names its machine when it is one of the machines; a motor or pump rewound at a shop (หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า,
+    # owner 6 Dec 2026: "but it's a motor/pump?") is no machine on the list: still a repair (5500), only in no machine's history
     machine_id = _uuid_or_none(data.get("machine_id"), "เครื่อง", machines) if purpose == "repair" else None
-    if purpose == "repair" and not machine_id:
-        raise InvalidPurchase("บิลซ่อมเครื่อง: เลือกเครื่องที่ซ่อม")
     machine_model = (_text(data.get("machine_model"), 80) or None) if purpose == "reference" else None
     if purpose == "reference" and not machine_model:
         raise InvalidPurchase("บิลอ้างอิง: เลือกรุ่นเครื่องที่รายการนี้เป็นของ")
@@ -581,7 +581,9 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
         supabase.insert("machine_events", [{
             "branch": bill.get("branch") or machine.get("branch") or BRANCHES[0], "machine_id": clean["machine_id"], "event_date": bill["bill_date"], "kind": "ซ่อม",
             "summary": f"ซ่อม / อะไหล่จาก {vendor} ({len(saved)} รายการ)"[:300], "vendor": vendor[:200], "cost": bill.get("total"),
-            "notes": f"จากบิลซื้อของ{' เลขที่ ' + bill['bill_no'] if bill.get('bill_no') else ''}", "purchase_bill_id": bill_id}])
+            "notes": f"จากบิลซื้อของ{' เลขที่ ' + bill['bill_no'] if bill.get('bill_no') else ''}", "purchase_bill_id": bill_id,
+            # no machine (a motor / pump): the log says what was repaired -- the bill's first line -- instead of a bare "ทั่วไป"
+            **({} if clean["machine_id"] else {"equipment": ((saved[0].get("description") if saved else "") or "มอเตอร์ / ปั๊ม")[:120]})}])
     return saved, moves
 
 

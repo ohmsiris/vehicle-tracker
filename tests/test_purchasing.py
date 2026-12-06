@@ -154,7 +154,7 @@ def test_a_bill_photographed_again_is_caught_by_supplier_and_bill_number_or_date
 
 
 # ------------------------------------------------------------- what a bill is: stock / a machine's repair / a reference parts list
-def test_a_bill_is_for_stock_by_default_and_a_repair_or_reference_bill_needs_its_machine_or_model():
+def test_a_bill_is_for_stock_by_default_a_reference_bill_needs_its_model_and_a_repair_names_its_machine_if_any():
     out = clean(bill(receive_stock=True))
     assert out["purpose"] == "stock" and out["machine_id"] is None and out["machine_model"] is None and out["receive_stock"] is True
     rep = clean(bill(purpose="repair", machine_id=MACHINE, receive_stock=True, machine_model="ignored"))
@@ -162,7 +162,11 @@ def test_a_bill_is_for_stock_by_default_and_a_repair_or_reference_bill_needs_its
     assert rep["receive_stock"] is False and rep["lines"][0]["machine_id"] == MACHINE          # a repair's parts go into the machine, not the store
     ref = clean(bill(purpose="reference", machine_model=" MYCOM 8WB-HE ", machine_id=MACHINE, receive_stock=True))
     assert ref["purpose"] == "reference" and ref["machine_model"] == "MYCOM 8WB-HE" and ref["machine_id"] is None and ref["receive_stock"] is False
-    for data, frag in ((bill(purpose="repair"), "เลือกเครื่อง"), (bill(purpose="reference"), "เลือกรุ่น"), (bill(purpose="gift"), "คืออะไร")):
+    motor = clean(bill(purpose="repair", receive_stock=True))                                  # a motor / pump: no machine on the list
+    assert motor["purpose"] == "repair" and motor["machine_id"] is None and motor["receive_stock"] is False and motor["lines"][0]["machine_id"] is None
+    with pytest.raises(pu.InvalidPurchase):
+        clean(bill(purpose="repair", machine_id="00000000-0000-0000-0000-000000000000"))       # a machine that is not one of ours
+    for data, frag in ((bill(purpose="reference"), "เลือกรุ่น"), (bill(purpose="gift"), "คืออะไร")):
         with pytest.raises(pu.InvalidPurchase, match=frag):
             clean(data)
 
@@ -200,3 +204,23 @@ def test_only_a_stock_purchase_waits_to_be_matched_on_the_price_page(monkeypatch
     monkeypatch.setattr(pu.supabase, "select_all", lambda t, p=None: [dict(x, purchase_bills=dict(x["purchase_bills"])) for x in lines] if t == "purchase_lines" else [])
     out = pu.prices()
     assert [r["id"] for r in out["unlinked"]] == ["l2", "l3"]      # repair / reference lines are not asked about; an old bill with no purpose is stock
+
+
+def test_a_repair_with_no_machine_logs_what_was_repaired(monkeypatch):
+    # a motor rewound at a shop (no machine on the list): the repair log row names the work, a machine's row does not need to
+    written = {}
+    monkeypatch.setattr(pu.supabase, "insert", lambda table, rows, **kw: written.setdefault(table, []).extend(rows) or
+                        [{**r, "id": f"l{k}"} for k, r in enumerate(rows)])
+    monkeypatch.setattr(pu, "_machines", lambda: [{"id": MACHINE, "name": "เครื่อง 1", "branch": "สระบุรี"}])
+    monkeypatch.setattr(pu, "has_v31", lambda: False)
+    bill_row = {"vendor_name": "หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า", "bill_date": "2026-11-03", "bill_no": "0019", "branch": "สระบุรี", "total": 2824.8}
+    line = {"description": "REWINDING COIL STATOR MOTOR 1.5 KW", "item_id": None, "new_item": None, "unlinked_by_hand": True, "learn": False, "quantity": 1,
+            "unit": "งาน", "unit_price": 2000, "line_total": 2000, "unit_cost": 2000, "unit_cost_ex_vat": 2000, "machine_id": None, "used_for": None,
+            "low_confidence_fields": []}
+    pu._write_lines("b1", bill_row, {"purpose": "repair", "machine_id": None, "receive_stock": False, "lines": [line]}, [], [])
+    ev = written["machine_events"][0]
+    assert ev["machine_id"] is None and ev["equipment"] == "REWINDING COIL STATOR MOTOR 1.5 KW" and ev["cost"] == 2824.8
+    written.clear()
+    pu._write_lines("b2", bill_row, {"purpose": "repair", "machine_id": MACHINE, "receive_stock": False, "lines": [{**line, "machine_id": MACHINE}]}, [], [])
+    ev = written["machine_events"][0]
+    assert ev["machine_id"] == MACHINE and "equipment" not in ev
