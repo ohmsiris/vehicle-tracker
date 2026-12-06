@@ -202,7 +202,7 @@ function ddStatus() {
 // Moving like Excel (bookkeeper, 6 Dec 2026: "use arrow keys to move around like excel"): Enter / ↓ / ↑ go down and up a column,
 // ← / → go to the box beside (skipping the read-only รวมให้ box). As in Excel, a box reached with the keys or clicked once is in
 // "enter" mode -- the arrows always move, even after typing; a double-click (or F2) is "edit" mode -- ← / → move the cursor inside it.
-function ddGo(next) {
+function ddFocus(next) {
   if (!next) return;
   next.dataset.edit = "";
   next.focus(); next.select();
@@ -220,13 +220,13 @@ function ddKey(e) {
     const row = [...document.querySelectorAll(`#ddBody .dd-in[data-r="${r}"]`)].filter((x) => !x.readOnly)
       .sort((a, b) => Number(a.dataset.c) - Number(b.dataset.c));
     const i = row.indexOf(inp);
-    ddGo(row[i + d]);
+    ddFocus(row[i + d]);
     return;
   }
   const step = e.key === "Enter" || e.key === "ArrowDown" ? (e.shiftKey && e.key === "Enter" ? -1 : 1) : e.key === "ArrowUp" ? -1 : 0;
   if (!step) return;
   e.preventDefault();
-  ddGo(document.querySelector(`#ddBody .dd-in[data-r="${r + step}"][data-c="${c}"]`));
+  ddFocus(document.querySelector(`#ddBody .dd-in[data-r="${r + step}"][data-c="${c}"]`));
 }
 
 async function ddSave() {
