@@ -71,3 +71,59 @@ def test_the_drivers_returns_print_when_the_plant_has_not_counted():
     t = rs._public(rs.compute(doc, {"1": {"prices": {"lod": 40, "lek": 40}}}, returns={"lod": 4, "lek": 0}))
     s = rsh.build(ROUTE, CUST, "2026-11-10", {"status": "closed", "returns_foh": {"lod": 4, "lek": 0}, "doc": doc, "totals": t}, [], {})
     assert s["summary"]["returned"]["lod"] == 4 and s["summary"]["returned_label"] == "คืน" and s["summary"]["diff"]["lod"] is None
+
+
+# ---------------------------------------------------------------- the Excel layout (owner, 6 Dec 2026)
+def _many(n, name="ร้าน"):
+    return [{"id": i, "seq": i, "name": f"{name}{i}", "bins": "V200-1, V200-2", "prices": {"lod": 40}} for i in range(1, n + 1)]
+
+
+def test_a_long_name_gets_a_smaller_font_before_it_wraps():
+    w = rsh._col_pt(rsh.WIDTHS[0]) - 6
+    assert rsh.fit_name("1. ร้านเอ", w, True) == (14, 1)
+    size, lines = rsh.fit_name("15. อาหารตามสั่ง - ปลาสด", w, True)
+    assert size < 14 and lines == 1
+    size, lines = rsh.fit_name("67. Lotus's ตลาดหนองปลาหมอ (รหัสสาขา 1734) สาขาใหม่ ถนนใหญ่", w, False)
+    assert lines >= 2 and size <= 12
+
+
+def test_bins_keep_every_number_and_stay_on_few_lines():
+    text, size = rsh.fit_bins("V200-1805, V200-1806, V850-241, V850-249", rsh._col_pt(rsh.WIDTHS[1]) - 6)
+    assert all(b in text for b in ("V200-1805", "V200-1806", "V850-241", "V850-249")) and size >= 8
+
+
+def test_page_breaks_never_leave_the_totals_alone():
+    assert rsh.page_breaks([30] * 10, 56, 400) == []                       # 300 + 56 fits on one page
+    starts = rsh.page_breaks([30] * 30, 56, 400)
+    assert starts[0] == 13                                                  # 13 rows (390) a page
+    assert 30 - starts[-1] >= 2                                             # the last page carries rows, not just the totals
+    assert rsh.first_page([30] * 5, 56, 200, 400) == 5                      # everything fits on page 1 with the box
+    assert rsh.first_page([30] * 30, 56, 200, 400) == 6                     # else as many as fit above the box
+
+
+def test_excel_is_sarabun_thin_margins_no_page_number_and_the_box_on_page_one():
+    from app import route_sales as rs
+    cust = _many(80)
+    doc = {"loads": [{"q": {"lod": 100}}], "sales": {"1": {"q": {"lod": 2}}}, "cash": {"100": 1}}
+    t = rs._public(rs.compute(doc, {"1": {"prices": {"lod": 40}}}))
+    lines = [{"customer_id": 1, "qty": {"lod": 2}, "amount": 80, "paid": 80, "old_paid": 0, "billing": "cash"}]
+    s = rsh.build(ROUTE, cust, "2026-12-05", {"status": "closed", "returns_foh": None, "doc": doc, "totals": t}, lines, {})
+    ws = load_workbook(BytesIO(rsh.to_xlsx(s))).active
+    assert ws["A4"].font.name == "Sarabun" and ws["A3"].value == "ลูกค้า"
+    assert ws.page_margins.top == ws.page_margins.bottom == 0.15 and ws.page_margins.header == 0
+    assert not (ws.oddFooter.center.text or "") and ws.print_title_rows == "$1:$3"
+    assert ws.page_setup.fitToWidth == 1 and ws.page_setup.fitToHeight == 0
+    col_a = [c.value for c in ws["A"]]
+    box, first_after = col_a.index("รับ"), next(i for i, v in enumerate(col_a) if isinstance(v, str) and v.startswith("80."))
+    assert box < first_after                                                # the box comes before the last customers (page 1)
+    assert col_a.index("รวมถุง") > first_after                              # the totals come after them
+    breaks = [b.id for b in ws.row_breaks.brk]
+    assert breaks and breaks[0] >= box                                      # page 1 ends after the box
+    assert ws.cell(row=4, column=10).number_format.startswith("#,##0;")     # whole baht, no stray dot, 0 prints as nothing
+
+
+def test_every_route_in_one_excel_file():
+    a = rsh.build(ROUTE, CUST, None, None, [], {})
+    b = rsh.build({**ROUTE, "truck_no": "35"}, CUST, None, None, [], {})
+    wb = load_workbook(BytesIO(rsh.to_xlsx_many([a, b])))
+    assert wb.sheetnames == ["รถ 35", "รถ 35 (2)"]

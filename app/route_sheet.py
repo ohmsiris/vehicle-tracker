@@ -10,6 +10,7 @@ box underneath: รับ by trip, คืน, ขายได้, the money, the
 * เก่ายกมา = what the customer owed before this day (all earlier days in IceBox); ค้าง = what they owe after it.
 * Shops a driver added (เพิ่มลูกค้าเอง) come after the route's customers, marked "(เพิ่มเอง)".
 """
+import re
 from datetime import date
 from io import BytesIO
 from typing import Optional
@@ -128,30 +129,176 @@ def be_date(iso: Optional[str]) -> str:
 
 
 # --------------------------------------------------------------------------------------------- Excel
-def to_xlsx(s: dict) -> bytes:
-    from openpyxl import Workbook
+# Owner, 6 Dec 2026: "I believe you can do better" -- Sarabun, no page number, thin margins (top and bottom most of all), the driver's
+# details at the top of EVERY page, the summary box on the FIRST page only, nothing overflowing, long names made to fit.
+# So: rows 1-3 (driver details + column titles) repeat on each printed page; A4 portrait at a fixed scale worked out from the column
+# widths (not "fit to page", so the page breaks we set are where Excel breaks); page 1 = the first customers + the box (รับ / คืน /
+# ขายได้, the money, the notes counted); the other pages = the rest of the customers, then รวมถุง / รวมเงิน. Every text is measured with
+# the Sarabun font file: a long name gets a smaller font to stay on one line, and only wraps when even that is too small; rows are as
+# tall as Excel draws Sarabun (its line is 1.853 em: usWinAscent 1286 + usWinDescent 567), so nothing is cut.
+XL_FONT = "Sarabun"
+#         ลูกค้า ถัง  ราคา ซอง  กั๊ก ใหญ่ เล็ก แพ็ค บด  รวมเงิน เก่ายกมา จ่ายเก่า จ่ายสด รวมจ่าย ค้าง
+WIDTHS = [27, 16, 5.5, 5.2, 5.2, 5.2, 5.2, 5.2, 5.2, 8, 8.5, 7.5, 8, 8, 8]
+MARGIN_LR, MARGIN_TB = 0.15, 0.15                 # inches: almost none (owner, 6 Dec 2026)
+HARD_EDGE = 14.2                                  # points a printer can't reach on each side anyway (the office HP: measured)
+PAPERS = [(595.3, 841.9), (612.0, 792.0)]         # A4, Letter (the office HP is set to Letter): the pages are planned for whichever
+                                                  # of the two holds fewer rows, so neither ever gets a row pushed onto a new page
+LINE = 1.853                                      # Excel's line height for Sarabun, in em
+PAD = 5.0                                         # points of room above + below the text in a row
+ROW_MIN = 28.0                                    # never smaller than a hand can write in
+TITLE_H = [34.0, 31.0, 25.0]                      # the three rows repeated on every page
+BOX_H = 27.0                                      # a row of the summary box
+SAFETY = 0.98                                     # Excel's own rounding: leave a little room
+SZ, SZ_TITLE, SZ_BINS = 14, 11, 10
+NAME_SIZES = [14, 13.5, 13, 12.5, 12, 11.5, 11]    # one line at the largest that fits ...
+NAME_WRAP_SIZES = [12, 11.5, 11, 10.5, 10, 9.5, 9]  # ... else two lines (then three at 9)
+BIN_SIZES = [10, 9.5, 9, 8.5, 8]
+SPLIT_Q, SPLIT_P = 12, 9                          # a priced-per-product cell: the quantity over the price
+EXTRA_BLANK_ROWS = 6                              # a blank sheet gets room for shops the driver adds by hand
+
+
+def _col_pt(w: float) -> float:
+    return (w * 7 + 5) * 0.75                     # Excel width (characters of the default font) -> pixels -> points
+
+
+def _room() -> float:
+    """What one printed page holds under the three repeated rows, in row-height points. The sheet prints one page wide (Excel picks the
+    scale), so everything is shrunk by (paper width - edges) / (the columns' width); a page then holds (paper height - edges) / that."""
+    total = sum(_col_pt(w) for w in WIDTHS)
+    return min((h - 2 * HARD_EDGE) * total / (w - 2 * HARD_EDGE) for w, h in PAPERS) * SAFETY - sum(TITLE_H)
+
+
+def _lines_h(lines: int, size: float) -> float:
+    return lines * size * LINE + PAD
+
+
+_FONTS: dict = {}
+
+
+def text_pt(text: str, size: float, bold: bool = False) -> float:
+    """How wide `text` prints in Sarabun at `size` pt (static/fonts/sarabun-*.ttf), plus 4% for Excel's own rounding; a rough guess if
+    the font file can't be read."""
+    if bold not in _FONTS:
+        try:
+            from pathlib import Path
+
+            from PIL import ImageFont
+            f = Path(__file__).resolve().parent.parent / "static" / "fonts" / ("sarabun-bold.ttf" if bold else "sarabun-regular.ttf")
+            _FONTS[bold] = ImageFont.truetype(str(f), size=100)
+        except Exception:
+            _FONTS[bold] = None
+    f = _FONTS[bold]
+    return (f.getlength(text) * size / 100 if f else len(text) * size * 0.6) * 1.04
+
+
+def wrap_lines(text: str, width_pt: float, size: float, bold: bool = False) -> int:
+    """How many lines `text` takes in a cell `width_pt` wide (Excel breaks at spaces; a word longer than the cell breaks inside)."""
+    lines = 0
+    for para in (text or "").split("\n"):
+        n, cur = 1, ""
+        for word in para.split(" "):
+            nxt = f"{cur} {word}" if cur else word
+            if text_pt(nxt, size, bold) <= width_pt or not cur:
+                cur = nxt
+            else:
+                n, cur = n + 1, word
+            while text_pt(cur, size, bold) > width_pt and len(cur) > 1:          # one word wider than the cell
+                n, cur = n + 1, cur[max(1, int(len(cur) * width_pt / text_pt(cur, size, bold))):]
+        lines += n
+    return max(1, lines)
+
+
+def fit_name(text: str, width_pt: float, bold: bool) -> tuple[float, int]:
+    """(font size, lines) for a customer's name: one line at the largest size that fits, else two (then three) smaller lines."""
+    for size in NAME_SIZES:
+        if text_pt(text, size, bold) <= width_pt:
+            return size, 1
+    for size in NAME_WRAP_SIZES:
+        if wrap_lines(text, width_pt, size, bold) <= 2:
+            return size, 2
+    return NAME_WRAP_SIZES[-1], max(3, wrap_lines(text, width_pt, NAME_WRAP_SIZES[-1], bold))
+
+
+def bins_text(bins: str, width_pt: float, size: float = SZ_BINS) -> str:
+    """The bin numbers, as many to a line as fit (the paper lists every bin, so they all stay)."""
+    out, cur = [], ""
+    for b in [x.strip() for x in (bins or "").split(",") if x.strip()]:
+        nxt = f"{cur}, {b}" if cur else b
+        if cur and text_pt(nxt + ",", size) > width_pt:
+            out.append(cur + ",")
+            cur = b
+        else:
+            cur = nxt
+    return "\n".join(out + ([cur] if cur else []))
+
+
+def fit_bins(bins: str, width_pt: float) -> tuple[str, float]:
+    """(text, font size): the largest size that keeps the bins to two lines, else the smallest size."""
+    for size in BIN_SIZES:
+        t = bins_text(bins, width_pt, size)
+        if t.count("\n") < 2:
+            return t, size
+    return bins_text(bins, width_pt, BIN_SIZES[-1]), BIN_SIZES[-1]
+
+
+def _fmt(v) -> str:
+    """Whole baht with commas; satang only when there are some; 0 prints as nothing."""
+    whole = v is None or float(v) == int(float(v))
+    return "#,##0;-#,##0;" if whole else "#,##0.00;-#,##0.00;"
+
+
+def page_breaks(heights: list[float], tail: float, room: float, carry: int = 2) -> list[int]:
+    """Where the pages break in a run of rows: heights = each row's height; tail = what must follow the last row on the same page
+    (รวมถุง / รวมเงิน); room = what a page holds. Returns the indexes of the rows a new page starts with. If the tail does not fit under
+    the last rows, the last `carry` rows move over with it (so it never stands alone on a page)."""
+    starts, used = [], 0.0
+    for i, h in enumerate(heights):
+        if used + h > room and used > 0:
+            starts.append(i)
+            used = 0.0
+        used += h
+    if heights and used + tail > room:
+        first = starts[-1] if starts else 0
+        k = len(heights) - min(carry, len(heights) - first)
+        while k < len(heights) and sum(heights[k:]) + tail > room:                # carry fewer if even those don't fit
+            k += 1
+        if k > first:                             # (k == len: not even one row fits beside it -- it goes alone)
+            starts.append(k)
+    return starts
+
+
+def first_page(heights: list[float], totals_h: float, box_h: float, room: float) -> int:
+    """How many customers page 1 takes: all of them when they fit with the totals and the box, else as many as fit above the box."""
+    if sum(heights) + totals_h + box_h <= room:
+        return len(heights)
+    k, used = 0, box_h
+    while k < len(heights) and used + heights[k] <= room:
+        used += heights[k]
+        k += 1
+    return k
+
+
+def _write(ws, s: dict) -> None:
     from openpyxl.cell.rich_text import CellRichText, TextBlock
     from openpyxl.cell.text import InlineFont
     from openpyxl.styles import Alignment, Border, Font, Side
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.pagebreak import Break
 
-    wb = Workbook()
-    ws = wb.active
-    ws.title = f"รถ {s['truck_no']}"
+    F = XL_FONT
     thin = Side(style="thin", color="000000")
     box = Border(left=thin, right=thin, top=thin, bottom=thin)
-    F = "TH Sarabun New"                          # the Word sheets' font (16 pt there; a little smaller to fit 15 columns)
-    f_n, f_b, f_h = Font(name=F, size=14), Font(name=F, size=14, bold=True), Font(name=F, size=18, bold=True)
     slash = Border(left=thin, right=thin, top=thin, bottom=thin, diagonal=thin, diagonalUp=True)
-    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    left = Alignment(horizontal="left", vertical="center", wrap_text=True)
-    right = Alignment(horizontal="right", vertical="center")
-    widths = [24, 10, 6, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 8.5, 7.5, 7.5, 7.5, 8.5, 7.5]
-    for i, w in enumerate(widths, start=1):
+    f_n, f_b = Font(name=F, size=SZ), Font(name=F, size=SZ, bold=True)
+    f_t = Font(name=F, size=SZ_TITLE, bold=True)
+    fit = dict(vertical="center", shrink_to_fit=True)               # one line; Excel shrinks it if it would still overflow
+    center, right, left1 = Alignment(horizontal="center", **fit), Alignment(horizontal="right", **fit), Alignment(horizontal="left", **fit)
+    for i, w in enumerate(WIDTHS, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ncol = len(COLS)
+    inner = [_col_pt(w) - 6 for w in WIDTHS]              # room for text inside a cell (less the cell's own padding)
 
-    def put(r, c, v, font=f_n, align=left, border=True, fmt=None):
+    def put(r, c, v, font=f_n, align=left1, border=True, fmt=None):
         cell = ws.cell(row=r, column=c, value=v)
         cell.font, cell.alignment = font, align
         if border:
@@ -160,104 +307,205 @@ def to_xlsx(s: dict) -> bytes:
             cell.number_format = fmt
         return cell
 
-    # header (rows 1-2), repeated on every printed page with the column titles (row 3)
-    one = Alignment(horizontal="left", vertical="center", wrap_text=False)
-    for rr, cells in ((1, [(1, 3, f"รถเบอร์  {s['truck_no']}", f_h), (4, 5, "พนักงานขับรถ", f_n), (6, 10, s["driver"], f_h),
-                           (11, 12, "วันที่", f_n), (13, 15, be_date(s["day"]) or "....................", f_h)]),
-                      (2, [(1, 3, f"สาย  {s['route']}", f_h), (4, 5, "เบอร์โทรศัพท์", f_n), (6, 10, s["phone"], f_h)])):
-        for c1, c2, v, font in cells:
-            ws.merge_cells(start_row=rr, start_column=c1, end_row=rr, end_column=c2)
-            put(rr, c1, v, font, one, False)
-        ws.row_dimensions[rr].height = 22
+    def merge(r, c1, c2, v, font=f_n, align=left1, border=True, fmt=None):
+        if c2 > c1:
+            ws.merge_cells(start_row=r, start_column=c1, end_row=r, end_column=c2)
+            if border:
+                for c in range(c1 + 1, c2 + 1):
+                    ws.cell(row=r, column=c).border = box
+        return put(r, c1, v, font, align, border, fmt)
+
+    # rows 1-2: the driver's details; row 3: the column titles. All three repeat on every printed page.
+    def label_value(label, value, big=16):
+        return CellRichText(TextBlock(InlineFont(rFont=F, sz=12), f"{label}  "), TextBlock(InlineFont(rFont=F, sz=big, b=True), value or " "))
+
+    one = Alignment(horizontal="left", vertical="center")
+    one_r = Alignment(horizontal="right", vertical="center")
+    merge(1, 1, 2, label_value("รถเบอร์", str(s["truck_no"] or ""), 18), align=one, border=False)
+    merge(1, 3, 9, label_value("พนักงานขับรถ", s["driver"]), align=one, border=False)
+    merge(1, 10, ncol, label_value("วันที่", be_date(s["day"]) or "...................."), align=one_r, border=False)
+    merge(2, 1, 9, label_value("สาย", s["route"]), align=one, border=False)
+    merge(2, 10, ncol, label_value("เบอร์โทรศัพท์", s["phone"]), align=one_r, border=False)
     for c, title in enumerate(COLS, start=1):
-        put(3, c, title, f_b, center)
-    ws.row_dimensions[3].height = 30
-    MONEY, QTY = "#,##0.##;-#,##0.##;", "#,##0.##;-#,##0.##;"
-    r = 4
-    for row in s["rows"]:
-        put(r, 1, row["name"], f_b if row["sold"] else f_n)
-        put(r, 2, row["bins"].replace(", ", "\n"), Font(name=F, size=11), center)
-        put(r, 3, row["price"], f_n, center)
+        put(3, c, title, f_t, center)
+    for r, h in enumerate(TITLE_H, start=1):
+        ws.row_dimensions[r].height = h
+
+    # every customer row, measured first (the page breaks need the heights)
+    specs = []
+    rows = list(s["rows"]) + ([None] * EXTRA_BLANK_ROWS if not s["day"] else [])
+    for row in rows:
+        if row is None:
+            specs.append({"row": None, "h": ROW_MIN})
+            continue
+        bold = row["sold"]
+        size, lines = fit_name(row["name"], inner[0], bold)
+        bins, bsize = fit_bins(row["bins"], inner[1])
+        h = max(ROW_MIN, _lines_h(lines, size), _lines_h(bins.count("\n") + 1, bsize) if bins else 0,
+                SPLIT_Q * LINE + SPLIT_P * LINE + 2 if row["split"] else 0)
+        specs.append({"row": row, "h": h, "size": size, "lines": lines, "bins": bins, "bsize": bsize})
+
+    def write_customer(r, sp):
+        ws.row_dimensions[r].height = sp["h"]
+        row = sp["row"]
+        if row is None:                                   # an empty row for a shop the driver adds by hand
+            for c in range(1, ncol + 1):
+                put(r, c, None)
+            return
+        grey = "595959" if s["day"] and not row["sold"] else None       # a shop that bought nothing that day: grey
+        nf = Font(name=F, size=sp["size"], bold=row["sold"], color=grey)
+        # no shrink_to_fit on names: Excel's own shrink misjudges Thai and makes names tiny that fit already -- fit_name sized them
+        put(r, 1, row["name"], nf, Alignment(horizontal="left", vertical="center", wrap_text=sp["lines"] > 1))
+        put(r, 2, sp["bins"] or None, Font(name=F, size=sp["bsize"]),
+            Alignment(horizontal="center", vertical="center", wrap_text=True) if "\n" in sp["bins"] else center)
+        put(r, 3, row["price"] or None, f_n, center)
         for i, k in enumerate(KEYS):
-            if k in row["split"]:                  # this product has its own price: diagonal line, the price under it
+            q = row["q"][k]
+            if k in row["split"]:                         # this product has its own price: diagonal line, the price under it
                 p = f"{row['split'][k]:g}"
                 cell = ws.cell(row=r, column=4 + i)
-                cell.value = CellRichText(TextBlock(InlineFont(rFont=F, sz=15, b=True), f"{row['q'][k]:g}\n"), TextBlock(InlineFont(rFont=F, sz=11), p)) \
-                    if row["q"][k] else p
-                cell.font = Font(name=F, size=11)
+                cell.value = CellRichText(TextBlock(InlineFont(rFont=F, sz=SPLIT_Q, b=True), f"{q:g}\n"),
+                                          TextBlock(InlineFont(rFont=F, sz=SPLIT_P), p)) if q else p
+                cell.font = Font(name=F, size=SPLIT_P)
                 cell.alignment = Alignment(horizontal="right", vertical="bottom", wrap_text=True)
                 cell.border = slash
             else:
-                put(r, 4 + i, row["q"][k], f_n, center, fmt=QTY)
-        put(r, 10, row["amount"], f_n, right, fmt=MONEY)
+                put(r, 4 + i, q, f_n, center, fmt=_fmt(q))
+        put(r, 10, row["amount"], f_n, right, fmt=_fmt(row["amount"]))
         for c, key in ((11, "owed_before"), (12, "old_paid"), (13, "paid"), (14, "paid_all")):
-            put(r, c, row[key], f_n, right, fmt=MONEY)
-        if not (row["invoice"] and row["amount"]):
-            put(r, 15, row["owed_after"], f_n, right, fmt=MONEY)
+            put(r, c, row[key], f_n, right, fmt=_fmt(row[key]))
+        if row["invoice"] and row["amount"]:
+            put(r, 15, "วางบิล", Font(name=F, size=12), center)
         else:
-            put(r, 15, "วางบิล", f_n, center)
-        nb = max(1, len([b for b in row["bins"].split(", ") if b]))
-        ws.row_dimensions[r].height = max(28, 13 * nb + 4)        # never smaller than a hand can write in (~10 mm)
-        r += 1
-    tt = s["totals"]
-    for label, vals in (("รวมถุง", None), ("รวมเงิน", tt)):
-        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=3)
-        put(r, 1, label, f_b, center)
-        for c in (2, 3):
-            ws.cell(row=r, column=c).border = box
-        for i, k in enumerate(KEYS):
-            put(r, 4 + i, tt["q"][k] if vals is None else None, f_b, center, fmt=QTY)
-        for c, key in ((10, "amount"), (11, "owed_before"), (12, "old_paid"), (13, "paid"), (14, "paid_all"), (15, "owed_after")):
-            put(r, c, tt[key] if vals is not None else None, f_b, right, fmt=MONEY)
-        r += 1
+            put(r, 15, row["owed_after"], f_n, right, fmt=_fmt(row["owed_after"]))
 
-    # the box underneath
-    r += 1
+    tt = s["totals"]
+
+    def write_totals(r):
+        for label, money in (("รวมถุง", False), ("รวมเงิน", True)):
+            merge(r, 1, 3, label, f_b, center)
+            for i, k in enumerate(KEYS):
+                q = None if money else tt["q"][k]
+                put(r, 4 + i, q, f_b, center, fmt=_fmt(q))
+            for c, key in ((10, "amount"), (11, "owed_before"), (12, "old_paid"), (13, "paid"), (14, "paid_all"), (15, "owed_after")):
+                v = tt[key] if money else None
+                put(r, c, v, f_b, right, fmt=_fmt(v))
+            ws.row_dimensions[r].height = ROW_MIN
+            r += 1
+        return r
+
+    # the box: รับ by trip / คืน / ขายได้ under the product columns; the money; the notes counted
     sm = s["summary"] or {}
-    put(r, 1, "รับ", f_b, center)
-    for i, (_, lab) in enumerate(PRODUCTS):
-        put(r, 2 + i, lab, f_b, center)
-    put(r, 9, "", f_b)
+    loads = sm.get("loads") or []
+    stock = [(f"เที่ยว {i + 1}", ld) for i, ld in enumerate(loads)] or [("เที่ยว 1", {}), ("เที่ยว 2", {}), ("เที่ยว 3", {})]
+    stock += [("รวมรับ", sm.get("loaded") or {}), (sm.get("returned_label") or "คืน", sm.get("returned") or {}),
+              ("ขายได้", sm.get("sold") or {}), ("ขาด (-) / เกิน (+)", sm.get("diff") or {})]
     money = [("รวมขาย", sm.get("amount")), ("วางบิล", sm.get("invoiced")), ("ค้าง (ขายเชื่อ)", sm.get("credit")),
              ("ขายสด", sm.get("cash_sales")), ("จ่ายเก่า", sm.get("old_paid")), ("รวมรับเงิน", sm.get("expected_cash")),
              ("ค้างยกมา", sm.get("owed_before")), ("ค้างยกไป", sm.get("owed_after"))]
-    notes = [(f"{n:,} =", (sm.get("notes") or {}).get(str(n))) for n in NOTES] + [("เหรียญ =", sm.get("coins")), ("รวมเงิน", sm.get("counted"))]
-    loads = sm.get("loads") or []
-    stock = [(str(i + 1), ld) for i, ld in enumerate(loads)] or [("1", {}), ("2", {}), ("3", {})]
-    stock += [("รวม", sm.get("loaded") or {}), (sm.get("returned_label") or "คืน", sm.get("returned") or {}), ("ขายได้", sm.get("sold") or {}),
-              ("ขาด(-) / เกิน(+)", sm.get("diff") or {})]
-    top = r
-    for j in range(1, max(len(stock), len(money), len(notes)) + 1):
-        ws.row_dimensions[top + j].height = 24              # the box underneath: room to write too
-    ws.row_dimensions[top].height = 24
-    for j, (lab, q) in enumerate(stock, start=1):
-        put(top + j, 1, lab, f_n, center)
-        for i, k in enumerate(KEYS):
-            put(top + j, 2 + i, (q or {}).get(k), f_n, center, fmt=QTY)
-    for j, (lab, v) in enumerate(money):
-        put(top + j, 10, lab, f_n, left)
-        ws.merge_cells(start_row=top + j, start_column=10, end_row=top + j, end_column=11)
-        ws.cell(row=top + j, column=11).border = box
-        put(top + j, 12, v, f_b, right, fmt=MONEY)
-    for j, (lab, v) in enumerate(notes):
-        put(top + j, 14, lab, f_n, right)
-        put(top + j, 15, v, f_b, right, fmt=MONEY)
-    r = top + max(len(stock), len(money), len(notes)) + 2
-    if sm.get("flags"):                           # (no mileage / ตรวจ row: owner, 11 Nov 2026)
-        put(r, 1, "ที่ไม่ตรง: " + " · ".join(sm["flags"]), Font(name=F, size=12), left, False)
-        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=ncol)
-        ws.row_dimensions[r].height = 28
+    notes = [(f"{n:,} ×", (sm.get("notes") or {}).get(str(n))) for n in NOTES] + [("เหรียญ", sm.get("coins")), ("นับได้", sm.get("counted"))]
+    box_rows = max(len(stock) + 1, len(money), len(notes))
+    flags = " · ".join(sm.get("flags") or [])
+    flags_h = _lines_h(wrap_lines("ที่ไม่ตรง: " + flags, sum(inner) - 10, 12), 12) if flags else 0
+    GAP = 10.0
+    box_h = GAP + box_rows * BOX_H + (GAP + flags_h if flags else 0)
 
+    def write_box(r):
+        ws.row_dimensions[r].height = GAP
+        top = r + 1
+        merge(top, 1, 3, "รับ", f_b, center)
+        for i, (_, lab) in enumerate(PRODUCTS):
+            put(top, 4 + i, lab, f_t, center)
+        for j, (lab, q) in enumerate(stock, start=1):
+            merge(top + j, 1, 3, lab, f_b if lab == "ขายได้" else f_n, center)
+            for i, k in enumerate(KEYS):
+                v = (q or {}).get(k)
+                put(top + j, 4 + i, v, f_n, center, fmt=_fmt(v))
+        for j, (lab, v) in enumerate(money):
+            bold = lab in ("รวมขาย", "รวมรับเงิน")
+            merge(top + j, 10, 11, lab, f_b if bold else f_n, left1)
+            merge(top + j, 12, 13, v, f_b if bold else f_n, right, fmt=_fmt(v))
+        for j, (lab, v) in enumerate(notes):
+            bold = lab == "นับได้"
+            put(top + j, 14, lab, f_b if bold else Font(name=F, size=12), right)
+            put(top + j, 15, v, f_b if bold else f_n, right, fmt=_fmt(v))
+        for j in range(box_rows):
+            ws.row_dimensions[top + j].height = BOX_H
+        r = top + box_rows
+        if flags:                                         # (no mileage / ตรวจ row: owner, 11 Nov 2026)
+            ws.row_dimensions[r].height = GAP
+            merge(r + 1, 1, ncol, "ที่ไม่ตรง: " + flags, Font(name=F, size=12),
+                  Alignment(horizontal="left", vertical="center", wrap_text=True), border=False)
+            ws.row_dimensions[r + 1].height = flags_h
+            r += 2
+        return r                                          # the next free row
+
+    # lay it out: page 1 = customers + the box; then the rest + the totals
+    room = _room()
+    heights = [sp["h"] for sp in specs]
+    totals_h = 2 * ROW_MIN
+    k = first_page(heights, totals_h, box_h, room)
+    r = 4
+    for sp in specs[:k]:
+        write_customer(r, sp)
+        r += 1
+    if k == len(specs):                                   # everything on page 1
+        r = write_totals(r)
+        r = write_box(r)
+    else:
+        r = write_box(r)
+        ws.row_breaks.append(Break(id=r - 1))             # Excel breaks AFTER the row given
+        rest = specs[k:]
+        starts = set(page_breaks([sp["h"] for sp in rest], totals_h, room))
+        for i, sp in enumerate(rest):
+            if i in starts:
+                ws.row_breaks.append(Break(id=r - 1))
+            write_customer(r, sp)
+            r += 1
+        if len(rest) in starts:
+            ws.row_breaks.append(Break(id=r - 1))
+        r = write_totals(r)
+    last = r - 1
+
+    # print: A4 portrait at a fixed scale, thin margins, no page number
     ws.print_title_rows = "1:3"
-    ws.print_area = f"A1:{get_column_letter(ncol)}{r}"
+    ws.print_area = f"A1:{get_column_letter(ncol)}{last}"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = "portrait"
+    # one page wide: Excel picks the scale itself, for whatever paper the printer has (_room plans for the tighter of A4 and Letter)
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_margins.left = ws.page_margins.right = 0.3
-    ws.page_margins.top = ws.page_margins.bottom = 0.4
-    ws.oddFooter.center.text = "หน้า &P / &N"
+    ws.print_options.horizontalCentered = True
+    ws.page_margins.left = ws.page_margins.right = MARGIN_LR
+    ws.page_margins.top = ws.page_margins.bottom = MARGIN_TB
+    ws.page_margins.header = ws.page_margins.footer = 0
     ws.freeze_panes = "A4"
+    ws.sheet_view.zoomScale = 90
+
+
+def _title(s: dict, taken: set) -> str:
+    base = re.sub(r"[\[\]:*?/\\]", "-", f"รถ {s['truck_no']}")[:28]
+    t, n = base, 2
+    while t in taken:
+        t, n = f"{base} ({n})", n + 1
+    taken.add(t)
+    return t
+
+
+def to_xlsx_many(sheets: list[dict]) -> bytes:
+    """Several routes in one file: one tab per route, each printing on its own pages."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    wb.remove(wb.active)
+    taken: set = set()
+    for s in sheets:
+        _write(wb.create_sheet(_title(s, taken)), s)
+    if not sheets:
+        wb.create_sheet("ว่าง")
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
+
+
+def to_xlsx(s: dict) -> bytes:
+    return to_xlsx_many([s])

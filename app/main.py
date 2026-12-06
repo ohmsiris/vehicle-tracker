@@ -3287,12 +3287,17 @@ def api_sales_routes_all_sheets(kind: str, day: str = "", branch: str = "สร�
     """Every route's ใบงานคนขับ in one file (blank, or one day)."""
     from app import route_sales, route_sheet
     _check_token(x_app_token, token)
-    if kind not in ("docx", "pdf"):
+    if kind not in ("docx", "pdf", "xlsx"):
         raise HTTPException(404, "ไม่พบ")
     d = _sheet_day(day)
     routes = [r for r in _route_call(route_sales.routes_overview, branch) if r.get("active", True)]
     sheets = [_route_call(route_sheet.load, r["id"], d) for r in routes]
-    return _sheet_file(sheets, kind, f"ใบงานคนขับ ทุกสาย {route_sheet.be_date(d.isoformat()).replace('/', '-') if d else 'ใบเปล่า'}")
+    name = f"ใบงานคนขับ ทุกสาย {route_sheet.be_date(d.isoformat()).replace('/', '-') if d else 'ใบเปล่า'}"
+    if kind == "xlsx":                                      # one tab per route (app/route_sheet.to_xlsx_many)
+        from urllib.parse import quote
+        return Response(content=route_sheet.to_xlsx_many(sheets), media_type=XLSX,
+                        headers={"Content-Disposition": f"attachment; filename=sheet.xlsx; filename*=UTF-8''{quote(name + '.xlsx')}"})
+    return _sheet_file(sheets, kind, name)
 
 
 @app.get("/api/sales-routes/{route_id}/sheet.docx")

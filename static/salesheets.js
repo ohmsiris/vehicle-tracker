@@ -64,7 +64,8 @@ async function ssOverview() {
   const all = el("div", { class: "ss-custbar" },
     el("span", { class: "small muted", text: "ใบงานเปล่า ทุกสาย:" }),
     el("button", { class: "btn", type: "button", text: "PDF (พิมพ์)", onclick: () => ssPrintAll("", "pdf") }),
-    el("button", { class: "btn", type: "button", text: "Word", onclick: () => ssPrintAll("", "docx") }));
+    el("button", { class: "btn", type: "button", text: "Word", onclick: () => ssPrintAll("", "docx") }),
+    el("button", { class: "btn", type: "button", text: "Excel", onclick: () => ssPrintAll("", "xlsx") }));
   fill($("ssBody"), link, all, el("div", { class: "ss-grid" }, ...blocks));
 }
 
