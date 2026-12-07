@@ -93,3 +93,19 @@ def test_one_shop_two_names_vat_and_no_vat():
     assert pb.payee("ร้าน สระบุรี อะไหล่", "ร้าน สระบุรี อะไหล่") == pb.SRB_PARTS
     assert pb.payee("ปัญจบวร / สระบุรีอะไหล่", None, vat=False) == pb.SRB_PARTS     # both names in one shop: the earlier word wins
     assert pb.payee("หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า", None) == "หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า"   # not สระบุรีอะไหล่
+
+
+def test_paying_the_bills_before_vat_says_the_bills_have_no_vat():
+    # owner, 7 Dec 2026: วิบูลย์'s bills entered with VAT added (21,000.89), the shop charged none and was paid 19,627 by transfer
+    import pytest
+    from app import payables as pb
+    due = {("purchase", "a"): 6012.33, ("purchase", "b"): 12163.76, ("purchase", "c"): 2824.80}
+    body = {"method": "transfer", "paid_on": "2026-12-01", "amount": "19627", "bills": [{"source": "purchase", "id": k} for k in "abc"]}
+    with pytest.raises(pb.PayablesError, match="ไม่มี VAT"):
+        pb.check_payment(body, due)
+    assert pb.check_payment({**body, "note": "โอนสด"}, due)["payment"]["amount"] == 19627         # a note still lets it through
+
+
+def test_a_shops_usual_vat():
+    from app import purchasing as pu
+    assert pu.usual_vat(["none", "none", None]) == "none" and pu.usual_vat(["excluded"]) is None and pu.usual_vat(["none", "excluded"]) is None

@@ -417,6 +417,24 @@ def _vendor_usual(vendor_id: Optional[str]) -> Optional[str]:
     return usual_purpose([r.get("purpose") for r in rows])
 
 
+def usual_vat(modes: list) -> Optional[str]:
+    """How a supplier's bills always were for VAT (none / excluded / included), from his latest bills: the mode when every one of
+    them (at least two) agrees, else None. Pure. (Owner, 7 Dec 2026: วิบูลย์'s bills read as "VAT added" but the shop charges none --
+    the payment never matched.)"""
+    kinds = {m or "none" for m in modes}
+    return next(iter(kinds)) if len(modes) >= 2 and len(kinds) == 1 else None
+
+
+def _vendor_vat(vendor_id: Optional[str]) -> Optional[str]:
+    if not vendor_id:
+        return None
+    try:
+        rows = supabase.select("purchase_bills", {"select": "vat_mode", "vendor_id": f"eq.{vendor_id}", "order": "bill_date.desc", "limit": "10"})
+    except supabase.SupabaseError:
+        return None
+    return usual_vat([r.get("vat_mode") for r in rows])
+
+
 def draft_from_extraction(ex: dict, items: list[dict]) -> dict:
     """The reader's output -> what the review page shows: the supplier and every line already matched where we can, and what this
     supplier's bills usually are (vendor_usual: the page suggests that kind of bill when the owner picked another)."""
@@ -426,7 +444,7 @@ def draft_from_extraction(ex: dict, items: list[dict]) -> dict:
         m = match_item(ln.get("description"), items)
         lines.append({**ln, "item_id": m["id"] if m else None, "item_match": m})
     return {**ex, "vendor_id": supplier["id"] if supplier else None, "vendor_match": supplier["name"] if supplier else None, "line_items": lines,
-            "vendor_usual": _vendor_usual(supplier["id"] if supplier else None)}
+            "vendor_usual": _vendor_usual(supplier["id"] if supplier else None), "vendor_vat": _vendor_vat(supplier["id"] if supplier else None)}
 
 
 def _vendor_pool(purpose: Optional[str], all_shops: list[dict]) -> list[dict]:

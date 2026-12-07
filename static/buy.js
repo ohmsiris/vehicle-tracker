@@ -384,6 +384,7 @@ function buMakeReview(draft, purpose = "stock") {
     purpose, machine_id: purpose === "repair" ? (bu.presetMachine || "") : "", machine_model: models.length === 1 ? models[0] : "",
     vendor_id: d.vendor_id || "", vendor_name: d.vendor_name || "", new_vendor: d.vendor_id ? "" : (d.vendor_name || ""),
     vendor_usual: d.vendor_usual || "",                                                     // what this supplier's bills always were
+    vendor_vat: d.vendor_vat || "",                                                         // ... and their VAT (owner, 7 Dec 2026)
     bill_date: d.date || todayISO(), bill_no: d.bill_no || "", branch: "สระบุรี", vat_mode: d.vat_mode || "none",
     subtotal: d.subtotal ?? "", vat_amount: d.vat_amount ?? "", discount: d.discount ?? "", total: d.total ?? "", notes: "", receive_stock: true,
     low: d.low_confidence_fields || [],
@@ -509,6 +510,11 @@ function buRenderReview() {
       flag("bill_no", mfield(d, "bill_no", "เลขที่บิล", { maxlength: 60 })),
       mselect(d, "branch", "สาขา", bu.opts.branches.map((b) => [b, b]), { blank: "— ไม่ระบุ —" }),
       flag("vat_mode", mselect(d, "vat_mode", "VAT", BU_VAT, { blank: "— เลือก —", onChange: buRenderSum })),
+      // this shop's earlier bills were all another VAT kind (วิบูลย์: no VAT, read as "VAT added"): suggest, never switch by itself
+      d.vendor_vat && d.vendor_vat !== d.vat_mode && BU_VAT.some(([k]) => k === d.vendor_vat) ? el("div", { class: "mfield" },
+        el("p", { class: "warn-text small", text: `บิลของร้านนี้ที่ผ่านมาเป็น “${BU_VAT.find(([k]) => k === d.vendor_vat)[1]}” ทุกใบ` }),
+        el("button", { class: "btn small", type: "button", text: `เปลี่ยนเป็น ${BU_VAT.find(([k]) => k === d.vendor_vat)[1]}`,
+          onclick: () => { d.vat_mode = d.vendor_vat; buRenderReview(); } })) : null,
       flag("total", mfield(d, "total", "ยอดรวมที่จ่ายจริง (บาท)", { type: "number" }))));
   $("mf_total").addEventListener("input", buRenderSum);
   buRenderLines();

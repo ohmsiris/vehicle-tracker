@@ -14,6 +14,7 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 TOLERANCE = 1.0
+VAT = 0.07
 METHODS = {"cheque": "เช็ค", "transfer": "โอน", "cash": "เงินสด", "before": "จ่ายก่อนเริ่มใช้"}
 BOOKS = ["บริษัท (กรุงไทย)", "คุณรัชนิดา (กรุงไทย)", "HQ"]
 
@@ -139,6 +140,11 @@ def check_payment(body: dict, due: dict) -> dict:
     if amount <= 0:
         raise PayablesError("ใส่ยอดที่จ่าย")
     note = str(body.get("note") or "").strip()[:300]
+    if abs(amount - billed) > TOLERANCE and not note and abs(amount * (1 + VAT) - billed) <= TOLERANCE * 2:
+        # paid the bills' amount before VAT: the bills were entered with VAT added but the shop charged none (owner, 7 Dec 2026:
+        # วิบูลย์'s 3 Nov bills, 19,627 paid by transfer against 21,000.89 entered) -- say so, the fix is on the bills
+        raise PayablesError(f"ยอดจ่าย ฿{amount:,.2f} เท่ากับยอดบิลก่อน VAT พอดี (บิลที่ติ๊กรวม VAT ฿{billed:,.2f}) — ร้านนี้น่าจะไม่ได้คิด VAT: "
+                            "แก้บิลเป็น “ไม่มี VAT” ในหน้าบิลซื้อของ / บันทึกบิลรถ ก่อน แล้วบันทึกการจ่ายอีกครั้ง")
     if abs(amount - billed) > TOLERANCE and not note:
         raise PayablesError(f"ยอดจ่าย ฿{amount:,.2f} ไม่ตรงกับบิลที่ติ๊ก ฿{billed:,.2f} (ต่าง ฿{abs(amount - billed):,.2f}) — ใส่หมายเหตุว่าทำไม")
     try:
