@@ -335,7 +335,7 @@ def _employees() -> Optional[dict]:
     if not supabase.configured():
         return None
     try:
-        rows = supabase.select_all("employees", {"select": "id,code,branch", "order": "code.asc"})
+        rows = supabase.select_all("employees", {"select": "id,code,branch,position", "order": "code.asc"})
     except Exception:
         return None
     return {str(e["code"]).strip().upper(): e for e in rows if e.get("code")}
@@ -592,7 +592,10 @@ def build_batch(month: str, grp: str, branch: str, s: dict, ppl: Optional[dict],
     _branch, wage_acc, _label = acc_payroll.GROUPS[grp]
     day = f"{month}-25"
     flags: list = []
-    entry = acc_payroll.build_entry(month, grp, s, file_name)
+    people = (ppl or {}).get("people") or []
+    acc_of = {r["code"]: acc_payroll.dept_account(r.get("dept"), (_emp(emp, r["code"]) or {}).get("position")) for r in people}
+    split = acc_payroll.split_wages(round(s["gross"] - sum(s.get("reimburse") or []), 2), [(acc_of[r["code"]], r["gross"]) for r in people])         if grp in ("FAC", "KK") and people else None       # each person's wage to what they did (owner, 7 Dec 2026)
+    entry = acc_payroll.build_entry(month, grp, s, file_name, split)
     diff = round(sum(ln["debit"] for ln in entry["lines"]) - sum(ln["credit"] for ln in entry["lines"]), 2)
     if 0 < abs(diff) <= 1.5:                                         # printed totals each rounded to the baht: the net paid takes the satang
         net_line = next(ln for ln in entry["lines"] if ln["account"] == "1100")
@@ -612,7 +615,8 @@ def build_batch(month: str, grp: str, branch: str, s: dict, ppl: Optional[dict],
         if r.get("refund"):
             flag = "; ".join(x for x in (flag, f"รวมเงินคืนสะสม/จ่ายค้าง {r['refund']:,.0f} (ตามหมายเหตุ HQ)") if x)
         rows.append({"date": day, "text": f"{r['code']} {r['name']}" + (f" · {r['dept']}" if r.get("dept") else "") + f" · {r['days']:g} วัน",
-                     "party": r["name"], "amount": round(r["gross"], 2), "role": "wages", "account": wage_acc, "flag": flag, "code": r["code"]})
+                     "party": r["name"], "amount": round(r["gross"], 2), "role": "wages", "account": acc_of.get(r["code"], wage_acc) if split else wage_acc,
+                     "flag": flag, "code": r["code"]})
     back = s.get("reimburse") or []
     labels = [x.get("label") or "" for x in extras if x.get("gross")]
     for i, amt in enumerate(back):

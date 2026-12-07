@@ -75,11 +75,49 @@ def parse_summary(tokens: list[str]) -> dict:
     return {"gross": gross, "deductions": ded, "net": net, "parts": parts, "reimburse": reimbursements(tokens)}
 
 
-def build_entry(month: str, group: str, s: dict, source_note: str = "") -> dict:
+# Each person's wage to the account of what they did that month (owner, 7 Dec 2026: "COGS goes to production only, no distribution"),
+# as the pay page does from 11/2569 (app/acc_app_payroll, app/wage_account): HQ's department on the slip first -- it is that month's
+# job, people change roles -- else the person's position. Drivers and เด็กรถ -> 6200, office -> 7100, production (ผลิต, แพ็ค, ช่าง,
+# ล้างกระสอบ, หัวหน้างาน ...) -> 5400.
+DRIVER_DEPT = re.compile(r"พขร|ขับรถ|เด็กรถ")
+OFFICE_DEPT = re.compile(r"ออฟฟิศ|เสมียน|ธุรการ")
+
+
+def dept_account(dept: Optional[str], position: Optional[str] = None) -> str:
+    from app.wage_account import account_of_position
+    d = (dept or "").strip()
+    if DRIVER_DEPT.search(d):
+        return "6200"
+    if OFFICE_DEPT.search(d):
+        return "7100"
+    if not d or d == "หน้าโรง":                          # no department, or หน้าโรง (a หน้าโรง driver or the yard): the position says
+        return account_of_position(position)
+    return "5400"
+
+
+def split_wages(total: float, people: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """The wage total of a sheet split by account in proportion to its people's gross [(account, gross)]; the rounding goes to the
+    largest account so the parts add up to the total exactly. [] when there is nothing to split by."""
+    by: dict = {}
+    for acc, g in people:
+        by[acc] = by.get(acc, 0.0) + float(g or 0)
+    base = sum(by.values())
+    if base <= 0:
+        return []
+    order = [a for a in ("5400", "6200", "7100") if by.get(a)] + sorted(a for a in by if a not in ("5400", "6200", "7100") and by[a])
+    parts = [(a, round(total * by[a] / base, 2)) for a in order]
+    big = max(range(len(parts)), key=lambda i: parts[i][1])
+    parts[big] = (parts[big][0], round(parts[big][1] + total - sum(v for _, v in parts), 2))
+    return parts
+
+
+def build_entry(month: str, group: str, s: dict, source_note: str = "", split: Optional[list[tuple[str, float]]] = None) -> dict:
+    """split = split_wages() of the sheet's people: the wage booked to each one's account; without it, all to the sheet's account."""
     branch, wage_acc, label = GROUPS[group]
     y, m = (int(x) for x in month.split("-"))
     back = round(sum(s.get("reimburse") or []), 2)          # petty cash paid back through the sheet: not wages
-    lines = [(wage_acc, s["gross"] - back, 0.0, None)]
+    wage = round(s["gross"] - back, 2)
+    lines = [(a, v, 0.0, None) for a, v in split] if split and abs(sum(v for _, v in split) - wage) <= 0.01 else [(wage_acc, s["gross"] - back, 0.0, None)]
     if s["parts"]:
         for (name, acc), amt in zip(DEDUCTIONS, s["parts"]):
             if amt:

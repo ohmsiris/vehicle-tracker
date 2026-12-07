@@ -28,3 +28,18 @@ def test_groups():
     assert ap.group_of("สรุปเงินเดือน พขร. สระบุรี ตุลาคม 2569 -.pdf") == "DRV"
     assert ap.group_of("สรุป-เงินเดือนแก่งคอย ตุลาคม 2569.pdf") == "KK"
     assert ap.group_of("รับสด-เงินเดือน ช่าง.pdf") is None
+
+
+def test_each_persons_wage_goes_to_what_they_did_that_month():
+    # owner, 7 Dec 2026: "COGS goes to production only, no distribution" -- HQ's months split like the pay page's
+    from app import acc_payroll as ap
+    assert ap.dept_account("ผลิต") == "5400" and ap.dept_account("ช่าง") == "5400" and ap.dept_account("แพ็ค") == "5400"
+    assert ap.dept_account("เด็กรถสำเริง") == "6200" and ap.dept_account("พขร.(หน้าโรง)") == "6200" and ap.dept_account("ขับรถหลอด(ใหญ่)") == "6200"
+    assert ap.dept_account("เสมียนออฟฟิศ") == "7100" and ap.dept_account("ธุรการ") == "7100"
+    assert ap.dept_account("หน้าโรง", "พนักงานขับรถหน้าโรง") == "6200" and ap.dept_account("หน้าโรง", "หน้าโรง") == "5400"
+    parts = ap.split_wages(1000.0, [("5400", 600), ("6200", 300), ("7100", 100.5)])
+    assert round(sum(v for _, v in parts), 2) == 1000.0 and dict(parts)["6200"] == round(1000 * 300 / 1000.5, 2)
+    s = {"gross": 1000.0, "deductions": 0.0, "net": 1000.0, "parts": None, "reimburse": []}
+    e = ap.build_entry("2026-10", "FAC", s, "", parts)
+    assert sorted(ln["account"] for ln in e["lines"] if ln["debit"]) == ["5400", "6200", "7100"]
+    assert [ln["account"] for ln in ap.build_entry("2026-10", "FAC", s)["lines"] if ln["debit"]] == ["5400"]      # no people: as before
