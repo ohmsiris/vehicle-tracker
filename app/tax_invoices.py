@@ -121,8 +121,9 @@ def clean(data: dict, customers: dict, prices: list[dict]) -> dict:
     cust = customers.get(code) or {}
     kg = _num(data.get("kg"), "น้ำหนัก")
     bags = _num(data.get("bags"), "จำนวนก้อน / กระสอบ")
-    if p["kind"] == "invoice" and cust.get("entry") == "bags" and cust.get("kg_per_bag") and bags is not None:
+    if p["kind"] == "invoice" and cust.get("entry") == "bags" and cust.get("kg_per_bag") and bags is not None and kg is None:
         kg = bags * float(cust["kg_per_bag"])                    # ศูนย์จำหน่าย 90 ก้อน x 65 = 5,850 kg; โกลบอล 140 กระสอบ x 25 = 3,500 kg
+        # (kg typed off the ใบชั่งน้ำหนัก wins; the ก้อน still go in รายการ)
     price = _num(data.get("price"), "ราคาต่อกิโลกรัม")
     typed = _num(data.get("amount"), "ยอดก่อน VAT")
     by_total = cust.get("mode") == "total"

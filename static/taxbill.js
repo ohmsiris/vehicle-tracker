@@ -38,6 +38,8 @@ function tbBill(c) {
   const f = (label, node, cls = "") => el("label", { class: `ti-f ${cls}` }, el("span", { class: "small muted", text: label }), node);
   const date = el("input", { type: "date", id: "tbDate", value: ti_.date });
   const qty = el("input", { type: "text", id: "tbQty", inputmode: "decimal", autocomplete: "off" });
+  // ก้อน customers: the kg off CPF's ใบชั่งน้ำหนัก when there is one (owner, 7 Dec 2026); left empty = ก้อน x kg per ก้อน
+  const wt = byBags ? el("input", { type: "text", id: "tbKg", inputmode: "decimal", autocomplete: "off", placeholder: `= ${bagWord} x ${Number(c.kg_per_bag)}` }) : null;
   const items = c.items || [];
   const item = items.length > 1 ? el("select", { id: "tbItem" }, ...items.map((t) => el("option", { value: t, text: t.replace(/\s*\(.*\)$/, "") }))) : null;
   const ticket = el("input", { type: "text", id: "tbTicket", autocomplete: "off", placeholder: "ถ้ามี" });
@@ -49,7 +51,8 @@ function tbBill(c) {
   const price = () => tiPriceOn(c.code, date.value || tbToday());
   const refresh = () => {
     const q = tiNum(qty.value), p = price();
-    const kg = q == null ? null : (byBags ? q * Number(c.kg_per_bag) : q);
+    const w = wt ? tiNum(wt.value) : null;
+    const kg = q == null ? null : (byBags ? (w != null ? w : q * Number(c.kg_per_bag)) : q);
     const parts = [];
     if (p == null) parts.push(el("span", { class: "ti-bad", text: `ยังไม่มีราคาของ ${c.name} — ใส่ที่ “ลูกค้าและราคา” ด้านล่าง` }));
     if (kg != null && p != null && Number.isFinite(kg)) {
@@ -67,6 +70,7 @@ function tbBill(c) {
   };
   no.addEventListener("input", () => { noAuto = no.value === ""; });
   qty.addEventListener("input", refresh);
+  if (wt) wt.addEventListener("input", refresh);
   if (item) item.addEventListener("change", refresh);
   date.addEventListener("change", () => { ti_.date = date.value; noAuto = true; loadNext(); refresh(); tbDayList(c, dayList, date.value); });
   const save = async () => {
@@ -75,12 +79,12 @@ function tbBill(c) {
     const q = tiNum(qty.value);
     if (q == null || !(q > 0)) { showErr("tiError", byBags ? `กรุณาใส่จำนวน${bagWord}` : "กรุณาใส่น้ำหนักสุทธิ (กก.)"); qty.focus(); return; }
     const body = { doc_no: no.value, doc_date: date.value, customer_code: c.code, item: item ? item.value : "", ticket_no: ticket.value,
-                   ...(byBags ? { bags: q } : { kg: q }) };
+                   ...(byBags ? { bags: q, kg: wt.value } : { kg: q }) };
     tb_.busy = true; btn.disabled = true;
     try {
       const row = await api("/api/tax-invoices", jsonOpts("POST", body));
       $("tiOk2").textContent = `บันทึก ${row.doc_no} แล้ว — ${tiB(row.total)} บาท`;
-      qty.value = ""; ticket.value = ""; noAuto = true; refresh();
+      qty.value = ""; ticket.value = ""; if (wt) wt.value = ""; noAuto = true; refresh();
       await loadNext();
       tbDayList(c, dayList, date.value);
       tiReloadQuiet();
@@ -93,6 +97,7 @@ function tbBill(c) {
     el("div", { class: "ti-fields", onkeydown: (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); save(); } } },
       f("วันที่", date),
       f(byBags ? `จำนวน${bagWord}` : "น้ำหนักสุทธิ (กก.)", qty),
+      wt ? f("น้ำหนัก (กก.)", wt) : null,
       item ? f("รายการ", item, "ti-wide") : null,
       f("เลขที่ (เลขถัดไป)", no, "ti-wide"),
       el("div", { class: "ti-go" }, btn)),

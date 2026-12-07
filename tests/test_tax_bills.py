@@ -34,6 +34,8 @@ def test_bags_give_the_kg_for_sun_jamnai_and_global():
     cust = {"07": {"code": "07", "name": "CPF ศูนย์จำหน่าย", "mode": "kg", "entry": "bags", "kg_per_bag": 65, "item_format": "น้ำแข็งซอง {bags} ก้อน (ศูนย์จำหน่าย)"}}
     row = ti.clean({"doc_no": "SRI-2569-0711023", "doc_date": "2026-11-16", "bags": 90}, cust, [{"code": "07", "price": 0.51, "from_date": "2026-07-01"}])
     assert row["kg"] == 5850 and row["item"] == "น้ำแข็งซอง 90 ก้อน (ศูนย์จำหน่าย)" and row["total"] == 3192.35
+    weighed = ti.clean({"doc_no": "SRI-2569-0711024", "doc_date": "2026-11-16", "bags": 90, "kg": "5,720"}, cust, [{"code": "07", "price": 0.51, "from_date": "2026-07-01"}])
+    assert weighed["kg"] == 5720 and weighed["item"] == "น้ำแข็งซอง 90 ก้อน (ศูนย์จำหน่าย)" and weighed["amount"] == 2917.2
 
 
 def test_formulas_move_with_the_totals():
