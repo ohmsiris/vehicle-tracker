@@ -65,6 +65,9 @@ TABLES: dict[str, str] = {
     "service_records": "id.asc",
     "km_readings": "id.asc",
     "cartrack_odometer": "day.asc",
+    "cartrack_trips": "trip_id.asc",                       # เส้นทางรถ (GPS): trips, tracks and the days fetched (schema_v114, owner 7 Dec 2026)
+    "cartrack_tracks": "vehicle_id.asc,day.asc",
+    "cartrack_days": "day.asc",
     "service_intervals": "vehicle_class.asc,item_key.asc",
     "service_snoozes": "vehicle_id.asc,item_key.asc",
     "mgr_types": "key.asc",

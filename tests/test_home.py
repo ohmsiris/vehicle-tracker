@@ -634,6 +634,9 @@ def sources(**over):
                   "elec_bills": "2026-10", "payroll": "2026-10", "failed": []},
         "gps": {"ready": True, "trucks": [{"truck": "37", "branch": "สระบุรี", "stuck": [{"day": "2026-11-20", "km": 0.0, "engine_h": 4.0}],
                                            "no_clock": []}]},
+        "gps_stops": {"ready": True, "day": "2026-11-20", "fetched": True,
+                      "trucks": [{"vehicle_id": "v5", "truck": "5", "branch": "สระบุรี",
+                                  "stops": [{"start_ts": "2026-11-20T10:15:00+07:00", "minutes": 80, "place": "x", "long": True, "off_route": None}]}]},
         "books": books}
     return {**src, **over}
 
@@ -644,10 +647,10 @@ def test_the_home_answer_has_the_contracts_shape_and_the_todo_order():
     assert out["as_of"] == "2026-11-21" and out["time"] == "07:42" and out["failed"] == []
     assert [i["key"] for i in out["todo"]["items"]] == [
         "repair_danger", "licence_expired", "at_shop_long",                                                     # bad
-        "oil_due", "my_overdue", "licence_soon", "awaiting_bill", "open_long", "sales_sheets", "machines", "gps_box", "stale_data", "stale_data",      # warn
+        "oil_due", "my_overdue", "licence_soon", "awaiting_bill", "open_long", "sales_sheets", "machines", "gps_box", "gps_stops", "stale_data", "stale_data",      # warn
         "next7"]                                                                                                # info
-    assert (out["todo"]["bad"], out["todo"]["warn"]) == (3, 10)
-    assert [i["level"] for i in out["todo"]["items"]] == ["bad"] * 3 + ["warn"] * 10 + ["info"]
+    assert (out["todo"]["bad"], out["todo"]["warn"]) == (3, 11)
+    assert [i["level"] for i in out["todo"]["items"]] == ["bad"] * 3 + ["warn"] * 11 + ["info"]
     assert [t["key"] for t in out["tiles"]] == ["route_sales", "kk_invoice", "phone_sales", "at_shop", "repair_mtd", "payables"]
     assert out["tiles"][3]["suffix"] == "จาก 5 คัน"                                               # the active fleet; the retired truck is not in it
     assert out["profit"]["month"] == "2026-09" and out["profit"]["total"] == 400
@@ -869,3 +872,15 @@ def test_a_truck_that_drove_far_more_than_usual_is_a_question_for_the_driver():
                      "long": [{"day": "2026-11-20", "km": 230.0, "engine_h": 12.0, "usual": 150}]}]}
     out = h.todo_gps_box(g, TODAY)
     assert [i["key"] for i in out] == ["gps_far"] and out[0]["detail"].startswith("#5 สระบุรี 20/11 230 กม. (ปกติ ~150 กม.)")
+
+
+def test_yesterdays_long_or_off_route_stops_are_one_todo_linking_to_the_routes_page():
+    g = {"ready": True, "day": "2026-11-20", "trucks": [
+        {"truck": "5", "branch": "สระบุรี", "stops": [{"start_ts": "2026-11-20T10:15:00+07:00", "minutes": 80, "long": True, "off_route": None},
+                                                       {"start_ts": "2026-11-20T13:05:00+07:00", "minutes": 20, "long": False, "off_route": True}]}]}
+    out = h.todo_gps_stops(g, TODAY)
+    assert len(out) == 1 and out[0]["key"] == "gps_stops" and out[0]["level"] == "warn" and out[0]["link"] == "#gps"
+    assert out[0]["title"] == "รถจอดนานนอกจุดที่รู้จัก / นอกเส้นทางปกติ เมื่อวาน 1 คัน"
+    assert out[0]["detail"] == "#5 สระบุรี 10:15 จอดนาน 1 ชม. 20 นาที, 13:05 นอกเส้นทาง 20 นาที — ดูเส้นทางรถ"
+    assert h.todo_gps_stops({**g, "day": "2026-11-19"}, TODAY) == []                     # not yesterday: old news
+    assert h.todo_gps_stops({"ready": False, "trucks": []}, TODAY) == []

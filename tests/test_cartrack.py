@@ -142,8 +142,9 @@ def test_a_stuck_count_with_the_engine_running_is_not_written_as_0_km_and_a_sile
     assert not cartrack._silent_on({"day": "2026-12-06", "cartrack_ts": "2026-12-05T22:39:38+00:00"})
 
 
-def test_probe_shape_is_short():
-    from app.cartrack import _shape
-    s = _shape({"data": [{"lat": i, "lng": i} for i in range(10)], "meta": {"total": 10}})
-    assert s["rows"] == 10 and len(s["first"]) == 3 and len(s["last"]) == 3 and s["row_keys"] == ["lat", "lng"] and s["meta"] == {"total": 10}
-    assert _shape({"error": "x"})["body"] == {"error": "x"} and _shape("not json")["body"] == "not json"
+def test_check_never_passes_on_driver_details():
+    from app.cartrack import summarize
+    row = {"registration": "814648", "event_ts": "2026-12-06 10:00:00+07", "speed": 0,
+           "driver": {"first_name": "ก", "id_number": "1100700000001", "phone_number": "0810000000", "license_number": "L-99"}}
+    out = str(summarize({"data": [row]}, [{"id": "v1", "vehicle_number": "37", "plate_number": "81-4648", "branch": "สระบุรี"}]))
+    assert "1100700000001" not in out and "0810000000" not in out and "L-99" not in out and "registration" in out

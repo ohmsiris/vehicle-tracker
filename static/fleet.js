@@ -11,7 +11,7 @@
 const fleet = { vehicles: [], loaded: false, event: null };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FLEET_VIEWS = ["users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
+const FLEET_VIEWS = ["users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
 
 // ------------------------------------------------------------------ routing
 function route() {
@@ -77,6 +77,7 @@ function route() {
   if (t && (t[1] === "new" || UUID_RE.test(t[1]))) return openTruck(t[1]);
   if (h === "log") return openLog();
   if (h === "where") return openWhere();
+  if (h === "gps" || h.startsWith("gps=")) return openGps(h.slice(4));            // เส้นทางรถ (gps.js, owner only): #gps=<vehicle_id>/<YYYY-MM-DD> is one truck's day
   const m = /^(vehicle|event)=(.+)$/.exec(h);
   if (m && UUID_RE.test(m[2])) {
     if (m[1] === "event") return openEvent(m[2]);

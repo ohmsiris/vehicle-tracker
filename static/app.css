@@ -999,8 +999,124 @@ input[type=time], input[type=tel] { width: 100%; padding: 9px 12px; font: inheri
 .stgps-warn { color: #9a6700; }
 .odo-gps { color: var(--ok, #1a7f37); }
 .stgps-pre { max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; }
-.stgps-probe-box { margin-top: 10px; display: grid; gap: 6px; }
-.stgps-probe details summary { cursor: pointer; }
+.stgps-store { margin: 8px 0 2px; }
+
+/* ============ เส้นทางรถ (GPS) (#gps, gps.js), owner 7 Dec 2026: the map of every truck now, and one truck's day over its usual route ============ */
+:root { --gp-track: #2f5bea; --gp-casing: #ffffff; --gp-usual: #4b5261; --gp-usual-op: .12; --gp-on-fill: #ffffff; --gp-off-ring: #f08c00; --gp-idle: #c27c0e; }
+[data-theme="dark"] { --gp-track: #7aa2ff; --gp-casing: #0b1020; --gp-usual: #d7dbe4; --gp-usual-op: .16; --gp-on-fill: #0b1020; --gp-off-ring: #ffa94d; --gp-idle: #e0a23c; }
+.gp-bar { padding: 12px 16px; }
+.gp-barrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.gp-daybar .gp-pick { width: auto; min-width: 220px; max-width: 100%; }
+.gp-dates { display: inline-flex; align-items: center; gap: 6px; }
+.gp-dates input[type=date] { width: auto; padding: 6px 10px; }
+.gp-counts { font-size: 14px; }
+.gp-notes:empty { display: none; }
+.gp-note { margin: 0 0 10px; padding: 8px 14px; border-radius: var(--radius-sm); background: var(--accent-soft); font-size: 14px; }
+.gp-note.warn { background: var(--warn-soft); color: var(--warn); }
+.gp-note.muted { background: var(--surface-2); }
+.gp-mapbox { margin-bottom: 16px; }
+/* its own stacking context: Leaflet's panes use z-index 400-1000, which must stay under the top bar and the phone's menu drawer */
+.gp-map { position: relative; z-index: 0; isolation: isolate; height: 520px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--surface-2); box-shadow: var(--shadow-sm); }
+.gp-map.leaflet-container { font-family: inherit; font-size: 13px; }
+[data-theme="dark"] .gp-map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.88); }
+.gp-map .leaflet-popup-content-wrapper, .gp-map .leaflet-popup-tip { background: var(--surface); color: var(--text); box-shadow: var(--shadow-md); }
+.gp-map .leaflet-popup-content { margin: 10px 14px; line-height: 1.5; }
+.gp-map .leaflet-popup-close-button { color: var(--muted); }
+.gp-map .leaflet-bar a { background: var(--surface); color: var(--text); border-bottom-color: var(--line); }
+.gp-map .leaflet-bar a:hover { background: var(--surface-2); }
+.gp-map .leaflet-control-attribution { background: var(--surface); color: var(--muted); opacity: .85; }
+.gp-map .leaflet-control-attribution a { color: var(--accent); }
+.gp-mapmsg { margin: 0 0 10px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--bad-soft); }
+.gp-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
+.gp-key { display: inline-flex; align-items: center; gap: 6px; }
+.gp-key .gp-stop { width: 18px; height: 18px; font-size: 10px; }
+.gp-line { display: inline-block; width: 26px; border-radius: 4px; }
+.gp-line.today { height: 4px; background: var(--gp-track); }
+.gp-line.usual { height: 8px; background: var(--gp-usual); opacity: .3; }
+.gp-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; background: var(--text-2); }
+.gp-dot.moving { background: var(--ok); }
+.gp-dot.idle { background: var(--gp-idle); }
+.gp-dot.parked { background: var(--surface); border: 2px solid var(--text-2); }
+.gp-dot.nobox { background: transparent; border: 2px dashed var(--muted); }
+/* the markers: a divIcon of size 0 at the point, the label centred on it */
+.gp-pinwrap { background: none; border: 0; }
+.gp-pin, .gp-pinwrap .gp-stop { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); }
+.gp-pin { padding: 1px 7px; min-width: 22px; text-align: center; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 18px; white-space: nowrap;
+  background: var(--surface); color: var(--text); border: 2px solid var(--text-2); box-shadow: 0 1px 4px rgba(0, 0, 0, .3); cursor: pointer; }
+.gp-pin.moving { background: var(--ok); border-color: var(--ok); color: var(--gp-on-fill); }
+.gp-pin.idle { background: var(--gp-idle); border-color: var(--gp-idle); color: var(--gp-on-fill); }
+.gp-pin.nobox { background: var(--surface-2); color: var(--muted); border-style: dashed; border-color: var(--muted); opacity: .8; box-shadow: none; }
+.gp-stop { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 50%; font-size: 12px; font-weight: 700;
+  background: var(--gp-track); color: var(--gp-on-fill); border: 2px solid var(--gp-casing); box-shadow: 0 1px 3px rgba(0, 0, 0, .35); font-variant-numeric: tabular-nums; }
+.gp-stop.long { background: var(--bad); }
+.gp-stop.off { box-shadow: 0 0 0 3px var(--gp-off-ring), 0 1px 3px rgba(0, 0, 0, .35); }
+.gp-stop.home { background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
+.gp-pop { display: grid; gap: 3px; min-width: 190px; font-size: 13px; }
+.gp-pop-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.gp-offtext { color: var(--gp-off-ring); font-weight: 600; }
+.gp-sv { font-size: 13px; white-space: nowrap; color: var(--accent); }
+/* ตอนนี้: the table under the map */
+.gp-tablecard { padding: 6px 0; }
+table.gp-live { width: 100%; border-collapse: collapse; }
+table.gp-live th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 8px 12px; border-bottom: 1px solid var(--line-strong); }
+table.gp-live td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.gp-live tbody tr { cursor: pointer; }
+table.gp-live tbody tr:hover td, table.gp-live tbody tr:focus-visible td { background: var(--accent-soft); }
+table.gp-live tbody tr:focus-visible { outline: none; }
+table.gp-live tr.nobox td { color: var(--muted); }
+table.gp-live .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.gp-live .gp-c-truck, table.gp-live .gp-c-state, table.gp-live .gp-c-seen { white-space: nowrap; }
+table.gp-live .gp-c-addr { min-width: 200px; color: var(--text-2); }
+table.gp-live .gp-c-acts { white-space: nowrap; text-align: right; }
+/* รายวัน: summary, the strip of stored days, the stops */
+.gp-sum { padding: 14px 18px; }
+.gp-sum-title { margin-bottom: 8px; }
+.gp-sum-row { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.gp-stat { display: grid; line-height: 1.3; }
+.gp-stat b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.gp-stat.bad b { color: var(--bad); }
+.gp-stat.warn b { color: var(--warn); }
+.gp-dayscard { padding: 10px 14px; }
+.gp-days { position: relative; display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 4px; }
+.gp-daychip { flex: none; display: grid; line-height: 1.25; text-align: center; font: inherit; font-size: 12px; padding: 5px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: var(--surface); color: var(--text-2); cursor: pointer; }
+.gp-daychip b { font-size: 13px; color: var(--text); }
+.gp-daychip:hover { border-color: var(--accent); }
+.gp-daychip.active { background: var(--accent-soft); border-color: var(--accent); }
+.gp-daychip.active b { color: var(--accent); }
+.gp-tl-title { margin: 0 0 6px; font-size: 15px; }
+.gp-tl-edge { padding: 4px 0 4px 36px; }
+.gp-stops { list-style: none; margin: 0; padding: 0; }
+.gp-stoprow { display: flex; align-items: flex-start; gap: 12px; padding: 10px 8px; border-top: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
+.gp-stoprow:hover, .gp-stoprow:focus-visible { background: var(--surface-2); outline: none; }
+.gp-stoprow.active { background: var(--accent-soft); }
+.gp-stoprow.long { box-shadow: inset 3px 0 0 var(--bad); }
+.gp-stoprow.off:not(.long) { box-shadow: inset 3px 0 0 var(--gp-off-ring); }
+.gp-stop-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.gp-stop-main b { font-variant-numeric: tabular-nums; }
+.gp-stop-place { overflow-wrap: anywhere; }
+.gp-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.gp-stop-acts { flex: none; padding-top: 2px; }
+@media (max-width: 700px) {
+  .gp-map { height: 58vh; min-height: 300px; max-height: 460px; }
+  .gp-daybar .gp-pick { width: 100%; min-width: 0; }
+  .gp-dates { width: 100%; }
+  .gp-dates input[type=date] { flex: 1; min-width: 0; }
+  /* the live table as stacked rows: truck + state on top, the address under, the buttons last */
+  table.gp-live thead { display: none; }
+  table.gp-live, table.gp-live tbody { display: block; }
+  table.gp-live tr { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "truck state" "speed seen" "addr addr" "acts acts";
+    gap: 2px 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  table.gp-live td { padding: 0; border: 0; }
+  table.gp-live tbody tr:hover td, table.gp-live tbody tr:focus-visible td { background: none; }
+  table.gp-live tbody tr:hover, table.gp-live tbody tr:focus-visible { background: var(--accent-soft); }
+  table.gp-live .gp-c-truck { grid-area: truck; }
+  table.gp-live .gp-c-state { grid-area: state; text-align: right; }
+  table.gp-live .gp-c-speed { grid-area: speed; text-align: left; }
+  table.gp-live .gp-c-seen { grid-area: seen; text-align: right; }
+  table.gp-live .gp-c-addr { grid-area: addr; min-width: 0; }
+  table.gp-live .gp-c-acts { grid-area: acts; text-align: left; margin-top: 4px; }
+}
 @media (max-width: 720px) { .strow { grid-template-columns: 1fr auto; } .strow input:first-child { grid-column: 1 / -1; } .strow.head { grid-template-columns: 1fr auto; } }
 #mgrRecList { gap: 8px; }
 

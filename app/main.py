@@ -2330,23 +2330,47 @@ def api_cartrack_box_checks(x_app_token: str = Header(default=""), token: str = 
     return cartrack.load_box_checks()
 
 
-@app.get("/api/cartrack/probe-day")
-def api_cartrack_probe_day(vehicle_id: str, day: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
-    """One truck's day from Cartrack's history, by each likely path (status + the shape of what comes back) -- to learn which path
-    gives the stops before the nightly stops list is built on it. Nothing stored. The owner's alone."""
+@app.get("/api/gps/live")
+def api_gps_live(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """เส้นทางรถ (GPS), owner 7 Dec 2026: where every truck is now, from Cartrack (kept 15 s, so a few open pages stay inside
+    Cartrack's one call a second). No driver details. The owner's alone."""
     _check_owner(x_app_token, token)
     if not supabase.configured():
         raise HTTPException(503, "Supabase is not configured on the server")
-    from datetime import date as _date, timedelta
-    from app import cartrack
+    from app import cartrack, gps_routes
     try:
-        d = _date.fromisoformat(day) if day else cartrack.thai_now().date() - timedelta(days=1)
+        return gps_routes.live()
+    except cartrack.CartrackError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/gps/day")
+def api_gps_day(vehicle_id: str, day: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """One truck's day: its trips, stops, track and its usual route (the last 30 stored days). A past day not stored yet is fetched from
+    Cartrack and stored; today is fetched and not stored (kept 2 minutes). The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from datetime import date as _date
+    from app import cartrack, gps_routes
+    try:
+        d = _date.fromisoformat(day) if day else None
     except ValueError:
         raise HTTPException(422, "วันที่ไม่ถูกต้อง")
     try:
-        return cartrack.probe_day(vehicle_id, d)
+        return gps_routes.day(vehicle_id, d)
     except cartrack.CartrackError as exc:
         raise HTTPException(422, str(exc))
+
+
+@app.get("/api/gps/status")
+def api_gps_status(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """How far back the stored GPS days reach, and where the backfill is. The database only. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import gps_routes
+    return gps_routes.status()
 
 
 @app.post("/api/cartrack/reading")

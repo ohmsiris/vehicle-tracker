@@ -71,11 +71,11 @@ function initTheme() {
 
 let lastBillView = "capture";   // where "บันทึกบิล" in the menu returns to, so a half-reviewed bill isn't abandoned by a peek at the board
 
-const VIEW_NAMES = ["home", "users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "board", "dash", "capture", "busy", "review", "done", "roster", "truck", "event", "log", "where", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
+const VIEW_NAMES = ["home", "users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "board", "dash", "capture", "busy", "review", "done", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
 // which sidebar entry lights up for each view
 const NAV_OF = {
   home: "navHome", users: "navUsers", customers: "navCustomers", iceOrders: "navIceOrders", cashFuel: "navCashFuel", licences: "navLicences", payables: "navPayables", employees: "navEmployees", employee: "navEmployees", loans: "navLoans", loan: "navLoans", attendance: "navAttendance", payroll: "navPayroll", advances: "navAdvances", forms: "navForms", documents: "navDocs", document: "navDocs", board: "navBoard", dash: "navDash", capture: "navBills", busy: "navBills", review: "navBills", done: "navBills",
-  roster: "navRoster", truck: "navRoster", event: "navLog", log: "navLog", where: "navWhere", plan: "navPlan", tyreStock: "navTyreStock", odometers: "navOdometers", accounts: "navAccounts", inboxCheck: "navAccountsIn", electricity: "navElectricity", routes: "navRoutes", salesSheets: "navSalesSheets", driverDays: "navDriverDays", taxInvoices: "navTaxInvoices", mgr: "navMgr", mgrCal: "navMgrCal", mgrRecurring: "navMgrRecurring", mgrSettings: "navMgrSettings", settings: "navSettings", machinery: "navMachIndex", machine: "navMachIndex", machineParts: "navMachParts", machinePlan: "navMachPlan", machineLog: "navMachLog", purchases: "navPurchases", purchaseNew: "navPurchases", stock: "navStock", sheet: "navStock", stockKey: "navStock",
+  roster: "navRoster", truck: "navRoster", event: "navLog", log: "navLog", where: "navWhere", gps: "navGps", plan: "navPlan", tyreStock: "navTyreStock", odometers: "navOdometers", accounts: "navAccounts", inboxCheck: "navAccountsIn", electricity: "navElectricity", routes: "navRoutes", salesSheets: "navSalesSheets", driverDays: "navDriverDays", taxInvoices: "navTaxInvoices", mgr: "navMgr", mgrCal: "navMgrCal", mgrRecurring: "navMgrRecurring", mgrSettings: "navMgrSettings", settings: "navSettings", machinery: "navMachIndex", machine: "navMachIndex", machineParts: "navMachParts", machinePlan: "navMachPlan", machineLog: "navMachLog", purchases: "navPurchases", purchaseNew: "navPurchases", stock: "navStock", sheet: "navStock", stockKey: "navStock",
 };
 
 const HR_VIEWS = ["employees", "employee", "loans", "loan", "attendance", "documents", "document"];
@@ -883,6 +883,7 @@ async function init() {
   $("navRoster").addEventListener("click", () => goHash("#roster"));
   $("navLog").addEventListener("click", () => goHash("#log"));
   $("navWhere").addEventListener("click", () => goHash("#where"));
+  $("navGps").addEventListener("click", () => goHash("#gps"));
   $("navPlan").addEventListener("click", () => goHash("#plan"));
   $("navTyreStock").addEventListener("click", () => goHash("#tyre-stock"));
   $("navOdometers").addEventListener("click", () => goHash("#odometers"));

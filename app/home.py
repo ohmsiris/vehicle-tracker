@@ -495,6 +495,29 @@ def todo_gps_box(checks: dict, today: date) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------ yesterday's stops worth a question (pure)
+def _mins(n: int) -> str:
+    return f"{n // 60} ชม. {n % 60} นาที" if n >= 60 else f"{n} นาที"
+
+
+def todo_gps_stops(g: dict, today: date) -> list[dict]:
+    """g = gps_routes.yesterday_stops(): the trucks that stood LONG_STOP_MIN or more away from the owner's geofences, or stopped where
+    their last 30 days never went (owner, 7 Dec 2026: "does he stop for long?"). Yesterday's only: an older day is old news."""
+    if not g or g.get("day") != (today - timedelta(days=1)).isoformat() or not g.get("trucks"):
+        return []
+    bits = []
+    for t in g["trucks"]:
+        name = " ".join(x for x in (f"#{t['truck']}" if t.get("truck") else "", t.get("branch") or "") if x)
+        stops = []
+        for s in t.get("stops") or []:
+            flag = "นอกเส้นทาง" if s.get("off_route") else "จอดนาน"
+            stops.append(f"{str(s.get('start_ts') or '')[11:16]} {flag} {_mins(int(s.get('minutes') or 0))}")
+        bits.append(f"{name} " + ", ".join(stops[:2] + _more(len(stops) - 2, "จุด")))
+    n = len(bits)
+    return [item("gps_stops", "warn", f"รถจอดนานนอกจุดที่รู้จัก / นอกเส้นทางปกติ เมื่อวาน {n} คัน",
+                 detail=" · ".join(bits[:3] + _more(n - 3, "คัน")) + " — ดูเส้นทางรถ", link="#gps", link_label="เส้นทางรถ")]
+
+
 # ------------------------------------------------------------------ the next 7 days (pure)
 def todo_next7(tickets: list[dict], rules: list[dict], made: set, plan_rows: list[dict], machines: list[dict], today: date) -> list[dict]:
     """What is coming: the owner's dated tickets, the routine jobs not on the board yet, and the oil-change visits of trucks and
@@ -819,6 +842,12 @@ def _src_gps(today: date, fresh: bool) -> dict:
     return _cached("gps", SLOW_SECONDS, lambda: cartrack.load_box_checks(today), fresh)
 
 
+def _src_gps_stops(today: date, fresh: bool) -> dict:
+    """Yesterday's flagged stops from the stored GPS days ({"ready": False} before schema_v114 runs); Cartrack is not asked."""
+    from app import gps_routes
+    return _cached("gps_stops", SLOW_SECONDS, lambda: gps_routes.yesterday_stops(today), fresh)
+
+
 def _src_tickets(today: date, fresh: bool) -> list[dict]:
     return supabase.select_all("mgr_tickets", {"select": "id,seq,title,urgent,status,due_date,recurring_id,request_id,request_kind",
                                                "status": "in.(todo,doing,waiting)", "order": "seq.asc"})
@@ -962,7 +991,8 @@ def _src_books(today: date, fresh: bool) -> dict:
 HOME_SOURCES: dict[str, Callable[[date, bool], object]] = {
     "requests": _src_requests, "vehicles": _src_vehicles, "tickets": _src_tickets, "routine": _src_routine, "sheets": _src_sheets,
     "route_days": _src_route_days, "tax": _src_tax, "repair_bills": _src_repair_bills, "licences": _src_licences, "plan": _src_plan,
-    "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books, "gps": _src_gps}
+    "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books, "gps": _src_gps,
+    "gps_stops": _src_gps_stops}
 TREND_SOURCES: dict[str, Callable[[date, bool], object]] = {"route_days": _src_route_days, "books": _src_books}
 
 
@@ -1027,6 +1057,7 @@ def build_home(src: dict, today: date, now: datetime) -> dict:
         ("sales_sheets", ("sheets", "vehicles"), lambda s, veh: todo_sales_sheets(s["days"], s["routes"], veh, now)),
         ("machines", ("machines",), todo_machines),
         ("gps_box", ("gps",), lambda g: todo_gps_box(g, today)),
+        ("gps_stops", ("gps_stops",), lambda g: todo_gps_stops(g, today)),
         ("stale_data", (), lambda: todo_stale_data(sales_through, meters, today, sales_part)),
         ("next7", ("tickets", "routine", "plan", "machines"), lambda t, r, pl, m: todo_next7(t, r["rules"], r["made"], pl, m, today)),
     ]

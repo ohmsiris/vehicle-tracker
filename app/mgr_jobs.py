@@ -232,6 +232,11 @@ def tick() -> int:
     except Exception:
         logger.exception("cartrack nightly hook failed")
     try:
+        from app import gps_routes
+        gps_routes.job()            # เส้นทางรถ: yesterday's trips and track, then the past day by day (own thread; never raises)
+    except Exception:
+        logger.exception("gps routes hook failed")
+    try:
         return mgr.generate_recurring() if mgr.has_v12() else 0
     except Exception:
         logger.exception("recurring tickets job failed")

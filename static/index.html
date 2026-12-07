@@ -108,6 +108,7 @@
       <button id="navBills" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg><span>บันทึกงานซ่อม</span></button>
       <div class="side-sep" role="separator"></div>
       <button id="navWhere" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.2-6-10a6 6 0 0 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg><span>รถอยู่ที่ไหน</span></button>
+      <button id="navGps" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h7.5a3.5 3.5 0 0 0 0-7h-7a3.5 3.5 0 0 1 0-7H16"/></svg><span>เส้นทางรถ (GPS)</span></button>
       <button id="navLog" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 9h6M9 13h6"/></svg><span>สมุดงานซ่อม</span></button>
       <div class="side-sep" role="separator"></div>
       <button id="navRoster" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>ทะเบียนรถ</span></button>
@@ -667,6 +668,27 @@
     <p class="error" id="whereError" hidden></p>
     <div id="whereSummary" class="lgsummary"></div>
     <div id="whereList" class="wherelist"></div>
+  </section>
+
+  <!-- ============ เส้นทางรถ (GPS) (gps.js), owner only: every truck on a map now, and one truck's day over its usual route ============ -->
+  <section id="gpsView" hidden>
+    <div class="page-head">
+      <h2 class="page-title">เส้นทางรถ (GPS)</h2>
+      <p class="muted small">ตำแหน่งรถทุกคันตอนนี้ และเส้นทางรายวันของแต่ละคันเทียบกับเส้นทางปกติ 30 วันก่อนหน้า — จุดจอดแต่ละจุด จอดนานเท่าไร ที่ไหน กดดูภาพถนนจริงได้</p>
+    </div>
+    <div class="seg" role="tablist" aria-label="มุมมอง">
+      <button id="gpTabLive" class="segbtn active" type="button" role="tab" aria-selected="true">ตอนนี้</button>
+      <button id="gpTabDay" class="segbtn" type="button" role="tab" aria-selected="false">รายวัน</button>
+    </div>
+    <div id="gpBar" class="card gp-bar"></div>
+    <p class="error" id="gpError" hidden></p>
+    <div id="gpNotes" class="gp-notes"></div>
+    <div id="gpMapBox" class="gp-mapbox">
+      <div id="gpMap" class="gp-map" role="region" aria-label="แผนที่"></div>
+      <p id="gpMapMsg" class="error gp-mapmsg" hidden></p>
+      <div id="gpLegend" class="gp-legend small muted"></div>
+    </div>
+    <div id="gpBody"></div>
   </section>
 
   <!-- ============ Maintenance log ============ -->
@@ -1798,6 +1820,7 @@
 <script src="/static/fleet.js"></script>
 <script src="/static/logbook.js"></script>
 <script src="/static/where.js"></script>
+<script src="/static/gps.js"></script>
 <script src="/static/roster.js"></script>
 <script src="/static/employees.js"></script>
 <script src="/static/loans.js"></script>
