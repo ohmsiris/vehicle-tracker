@@ -49,3 +49,8 @@ create table if not exists cartrack_days (
   fetched_at  timestamptz not null default now()
 );
 alter table cartrack_days enable row level security;
+
+-- 7 Dec 2026, the same evening: a delivery truck keeps its engine running at the shops, so Cartrack's trips (ignition on -> off) hide
+-- the stops; they are worked out from the box's MOTION_END -> MOTION_START events and kept with the day's track
+-- ([{start_ts, end_ts, lat, lng, place, geofence, engine_on_min}], null for a box that sends no motion events).
+alter table cartrack_tracks add column if not exists stops jsonb;

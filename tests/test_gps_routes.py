@@ -48,7 +48,7 @@ def test_a_trip_row_is_ours_in_thai_time_without_the_driver():
     r = g.trip_row(RAW, "v5")
     assert r["trip_id"] == "991" and r["day"] == "2026-12-06" and r["start_ts"] == "2026-12-06T00:04:10+07:00"
     assert (r["start_lat"], r["start_lng"], r["end_lat"], r["end_lng"]) == (14.53, 100.91, None, None)
-    assert r["km"] == 12.4 and r["idle_s"] == 62 and r["start_geofence"].startswith("โรงน้ำแข็ง") and r["end_geofence"] is None
+    assert r["km"] == 12.3 and r["idle_s"] == 62 and r["start_geofence"].startswith("โรงน้ำแข็ง") and r["end_geofence"] is None
     assert not any("driver" in k for k in r)
     assert g.trip_row({**RAW, "trip_distance": 12300}, "v5")["km"] == 12.3            # sent in metres: the odometer says so
     assert g.trip_row({**RAW, "trip_distance": None}, "v5")["km"] == 12.3
@@ -282,3 +282,34 @@ def test_trip_km_stays_km_when_the_box_sends_no_odometer():
     assert g.trip_km({"trip_distance": 30, "start_odometer": 0, "end_odometer": 0}) == 30
     assert g.trip_km({"trip_distance": 30, "start_odometer": 1000, "end_odometer": 31000}) == 30
     assert g.trip_km({"trip_distance": 30000, "start_odometer": 1000, "end_odometer": 31000}) == 30
+
+
+def _ev(hm, desc, ign=True, at=(14.6, 100.9), place="ร้าน"):
+    return {"event_ts": f"2026-12-06 {hm}:00+07", "event_description": desc, "ignition": ign, "latitude": at[0], "longitude": at[1],
+            "position_description": place}
+
+
+def test_stops_come_from_the_motion_events_engine_running_or_not():
+    plant = (14.5376, 100.9469)
+    shop, far = (14.60, 100.90), (14.70, 100.80)
+    trips = [{"start_ts": "2026-12-06T05:00:00+07:00", "end_ts": "2026-12-06T11:00:00+07:00", "km": 80,
+              "start_lat": plant[0], "start_lng": plant[1], "start_geofence": "โรงน้ำแข็งสระบุรีวารีเทพ",
+              "end_lat": plant[0], "end_lng": plant[1], "end_geofence": "โรงน้ำแข็งสระบุรีวารีเทพ"}]
+    ev = [_ev("04:50", "IGNITION_ON", at=plant), _ev("05:00", "MOTION_START", at=plant),
+          _ev("06:00", "MOTION_END", at=shop), _ev("06:10", "MOTION_START", at=shop),          # 10 min at a shop, engine running
+          _ev("06:30", "MOTION_END", at=far), _ev("06:31", "MOTION_START", at=far),            # a red light: not a stop
+          _ev("07:00", "MOTION_END", at=far), _ev("07:20", "IGNITION_OFF", False, at=far),
+          _ev("08:00", "IGNITION_ON", at=far), _ev("08:05", "MOTION_START", at=far),           # 65 min, engine on 25 of them
+          _ev("08:30", "MOTION_END", at=far), _ev("08:31", "MOTION_START", at=(far[0] + 0.0005, far[1])),
+          _ev("08:32", "MOTION_END", at=(far[0] + 0.0005, far[1])), _ev("08:40", "MOTION_START", at=far),  # moved along the shop front: one stop
+          _ev("11:00", "MOTION_END", at=plant)]                                                 # back for the night: not a stop
+    st = g.event_stops(ev, trips)
+    assert [(s["start_ts"][11:16], s["end_ts"][11:16], s["engine_on_min"]) for s in st] == [("06:00", "06:10", 10), ("07:00", "08:05", 25), ("08:30", "08:40", 10)]
+    assert st[0]["place"] == "ร้าน" and st[0]["geofence"] is None
+    fin = g.finish_stops(st, None)
+    assert [s["n"] for s in fin] == [1, 2, 3] and fin[1]["minutes"] == 65 and fin[1]["long"] and not fin[0]["long"]
+    at_plant = g.event_stops([_ev("06:00", "MOTION_END", at=plant), _ev("07:00", "MOTION_START", at=plant)], trips)
+    assert at_plant[0]["geofence"].startswith("โรงน้ำแข็ง") and g.finish_stops(at_plant, None)[0]["home"]
+    assert g.event_stops([_ev("06:00", "IGNITION_ON")], trips) is None                        # no motion events: the trips decide
+    out = g.stops_of(trips, None, st)
+    assert len(out["stops"]) == 3 and out["first_out"] == "2026-12-06T05:00:00+07:00"

@@ -32,9 +32,16 @@ from app.cartrack import THAI_TZ, CartrackError
 logger = logging.getLogger(__name__)
 
 # the stop rules (owner, 7 Dec 2026)
-MOVING_KM = 0.1               # a trip this long or longer moved the truck ...
-MOVING_M = 150                # ... or one whose start and end are this far apart; the rest are ignition cycles while parked
+MOVING_KM = 0.5               # a trip this long or longer moved the truck ...
+MOVING_M = 300                # ... or one whose start and end are this far apart; the rest are ignition cycles while parked
+MAX_TRIP_KM = 1000            # more in one trip is a box swapped or a reset, not driving
 LONG_STOP_MIN = 45            # a stop this long, not at one of the owner's geofences, is "long"
+# Stops come from the box's MOTION_END -> MOTION_START events, not from Cartrack's trips (7 Dec 2026, #5 on 06/12: a trip is ignition
+# on -> off, and a delivery truck keeps its engine running at the shops -- one "trip" 05:42-11:02 held every shop of the morning)
+STOP_MIN = 3                  # standing still shorter than this is traffic, not a stop
+MERGE_MIN = 2                 # two stops this close in time ...
+MERGE_M = 150                 # ... and place are one (the truck moved along the shop front)
+GEOFENCE_M = 300              # a stop this near a trip end Cartrack named after a geofence is at that geofence
 HOME_WORD = "โรงน้ำแข็ง"        # a geofence with this in its name is one of our plants
 CELL_DEG = 0.003              # the usual-route grid: about 300 m
 USUAL_DAYS = 30               # the usual route = the truck's stored tracks of this many days before
@@ -179,15 +186,15 @@ def _int(x) -> Optional[int]:
 def trip_km(raw: dict) -> Optional[float]:
     """Cartrack's trip_distance, read as km -- checked against the box's odometer (metres): if the figure is nearer the odometer's
     difference when read as metres, it was metres."""
+    # The box's own odometer (metres) first: it is what the nightly km adds up (#5 on 06/12: the trips' odometers made the day's 124
+    # km, while trip_distance said "100" for each five-minute ignition cycle at the plant). trip_distance only without odometers.
     td = _num(raw.get("trip_distance"))
     o1, o2 = _num(raw.get("start_odometer")), _num(raw.get("end_odometer"))
-    odo = (o2 - o1) / 1000 if o1 is not None and o2 is not None and o2 >= o1 else None
+    if o1 and o2 and o2 >= o1 and (o2 - o1) / 1000 <= MAX_TRIP_KM:
+        return round((o2 - o1) / 1000, 2)
     if td is None:
-        return round(odo, 2) if odo is not None else None
-    # metres only when the box's own odometer moved and says so (a box that sends 0/0 odometers must not turn 30 km into 0.03)
-    if odo is not None and odo > 0 and td > 1000 * MOVING_KM and abs(td / 1000 - odo) < abs(td - odo):
-        td = td / 1000
-    return round(max(td, 0.0), 2)
+        return None
+    return round(min(max(td, 0.0), MAX_TRIP_KM), 2)
 
 
 def trip_row(raw: dict, vehicle_id: str) -> Optional[dict]:
@@ -247,6 +254,85 @@ def track_of(events: list[dict]) -> tuple[str, int, int]:
     return encode_polyline(kept), len(pts), len(kept)
 
 
+def _geofence_near(lat, lng, trips: list[dict]) -> Optional[str]:
+    """The name of the owner's geofence a trip started or ended in, nearest to (lat, lng) within GEOFENCE_M."""
+    best = None
+    for t in trips:
+        for end in ("start", "end"):
+            g, la, ln = t.get(f"{end}_geofence"), _num(t.get(f"{end}_lat")), _num(t.get(f"{end}_lng"))
+            if g and _valid(la, ln):
+                m = haversine((lat, lng), (la, ln))
+                if m <= GEOFENCE_M and (best is None or m < best[0]):
+                    best = (m, g)
+    return best[1] if best else None
+
+
+def event_stops(events: list[dict], trips: list[dict]) -> Optional[list[dict]]:
+    """Pure. One truck's events of a day -> its stops as stored (cartrack_tracks.stops): from each MOTION_END to the next
+    MOTION_START, STOP_MIN or longer, two stops MERGE_MIN / MERGE_M apart taken as one; engine_on_min = the part of it the ignition
+    was on. None when the box sends no motion events at all (the stops then come from the trips, as before)."""
+    ev = []
+    for e in events:
+        at = parse_ts(e.get("event_ts"))
+        if at:
+            ev.append((at, e))
+    ev.sort(key=lambda x: x[0])
+    if not any(str(e.get("event_description") or "") in ("MOTION_START", "MOTION_END") for _, e in ev):
+        return None
+    raw, i = [], 0
+    while i < len(ev):
+        at, e = ev[i]
+        if e.get("event_description") != "MOTION_END":
+            i += 1
+            continue
+        j = next((k for k in range(i + 1, len(ev)) if ev[k][1].get("event_description") == "MOTION_START"), None)
+        if j is None:
+            break                                             # stood still to the end of the day: the night, not a stop
+        end = ev[j][0]
+        on = 0.0                                              # ignition on, from each event's state to the next one
+        for k in range(i, j):
+            if ev[k][1].get("ignition"):
+                on += (ev[k + 1][0] - ev[k][0]).total_seconds()
+        lat, lng = e.get("latitude"), e.get("longitude")
+        raw.append({"start": at, "end": end, "on": on, "lat": float(lat) if _valid(lat, lng) else None,
+                    "lng": float(lng) if _valid(lat, lng) else None, "place": e.get("position_description") or None})
+        i = j
+    merged: list[dict] = []
+    for r in raw:
+        p = merged[-1] if merged else None
+        if p and (r["start"] - p["end"]).total_seconds() <= MERGE_MIN * 60 and None not in (p["lat"], r["lat"]) \
+                and haversine((p["lat"], p["lng"]), (r["lat"], r["lng"])) <= MERGE_M:
+            p["on"] += r["on"] + (r["start"] - p["end"]).total_seconds()   # it rolled along the shop front: the engine was on
+            p["end"] = r["end"]
+            continue
+        merged.append(dict(r))
+    out = []
+    for r in merged:
+        if (r["end"] - r["start"]).total_seconds() < STOP_MIN * 60:
+            continue
+        out.append({"start_ts": th_iso(r["start"]), "end_ts": th_iso(r["end"]), "lat": r["lat"], "lng": r["lng"], "place": r["place"],
+                    "geofence": _geofence_near(r["lat"], r["lng"], trips) if r["lat"] is not None else None,
+                    "engine_on_min": int(round(r["on"] / 60))})
+    return out
+
+
+def finish_stops(raw: list[dict], cells: Optional[set]) -> list[dict]:
+    """Pure. Stored stops -> the day view's: numbered, minutes, long, home, off the usual route."""
+    out = []
+    for r in raw:
+        a, b = parse_ts(r.get("start_ts")), parse_ts(r.get("end_ts"))
+        if not a or not b:
+            continue
+        minutes = max(0, int(round((b - a).total_seconds() / 60)))
+        g = r.get("geofence") or None
+        s = {"n": len(out) + 1, "start_ts": th_iso(a), "end_ts": th_iso(b), "minutes": minutes, "lat": _num(r.get("lat")),
+             "lng": _num(r.get("lng")), "place": r.get("place") or None, "geofence": g, "engine_on_min": _int(r.get("engine_on_min")) or 0,
+             "long": minutes >= LONG_STOP_MIN and not g, "home": bool(g and HOME_WORD in g)}
+        s["off_route"] = off_route(s, cells)
+        out.append(s)
+    return out
+
+
 # ------------------------------------------------------------------ the stop rules (pure)
 def is_moving(t: dict) -> bool:
     km = _num(t.get("km")) or 0.0
@@ -291,7 +377,7 @@ def off_route(stop: dict, cells: Optional[set]) -> Optional[bool]:
     return not any((c0 + dx, c1 + dy) in cells for dx in (-1, 0, 1) for dy in (-1, 0, 1))
 
 
-def stops_of(trips: list[dict], cells: Optional[set] = None) -> dict:
+def stops_of(trips: list[dict], cells: Optional[set] = None, stored: Optional[list] = None) -> dict:
     """Pure. One truck's trips of a day (our rows) -> {"stops", "first_out", "last_in"}.
 
     A stop is the time between two moving trips: from where the one ended to when the next started, at the first one's end place.
@@ -299,6 +385,11 @@ def stops_of(trips: list[dict], cells: Optional[set] = None) -> dict:
     add up to engine_on_min. Before the first moving trip and after the last is the night at the plant, not a stop."""
     ts = sorted((t for t in trips if parse_ts(t.get("start_ts"))), key=lambda t: parse_ts(t["start_ts"]))
     moving_idx = [i for i, t in enumerate(ts) if is_moving(t)]
+    first = ts[moving_idx[0]] if moving_idx else None
+    last = ts[moving_idx[-1]] if moving_idx else None
+    edges = {"first_out": th_iso(first["start_ts"]) if first else None, "last_in": th_iso(last.get("end_ts") or last["start_ts"]) if last else None}
+    if stored is not None:                                   # the stops from the box's motion events (event_stops)
+        return {"stops": finish_stops(stored, cells), **edges}
     stops = []
     for a, b in zip(moving_idx, moving_idx[1:]):
         prev, nxt = ts[a], ts[b]
@@ -324,13 +415,13 @@ def _place(t: dict, end: str) -> dict:
 
 
 def day_view(vehicle: dict, day: date, trips: list[dict], track: str, usual: list[str], days: list[dict], source: str,
-             ready: bool = True) -> dict:
+             ready: bool = True, stops: Optional[list] = None) -> dict:
     """Pure. The /api/gps/day answer. usual = the encoded tracks of up to USUAL_DAYS earlier days (as stored, 25 m): read for the
     usual cells, then sent coarser (100 m) -- the page draws them as a faint band."""
     usual_pts = [decode_polyline(u) for u in usual if u]
     usual_pts = [p for p in usual_pts if p]
     cells = usual_cells(usual_pts)
-    st = stops_of(trips, cells)
+    st = stops_of(trips, cells, stops)
     ts = sorted((t for t in trips if parse_ts(t.get("start_ts"))), key=lambda t: parse_ts(t["start_ts"]))
     moving = [t for t in ts if is_moving(t)]
     stops = st["stops"]
@@ -348,13 +439,15 @@ def day_view(vehicle: dict, day: date, trips: list[dict], track: str, usual: lis
             "days": days}
 
 
-def days_list(rows: list[dict], limit: int = DAYS_LISTED) -> list[dict]:
-    """Pure. A truck's stored trips of many days -> [{"day", "km", "stops"}], newest first (the day view's date strip)."""
+def days_list(rows: list[dict], limit: int = DAYS_LISTED, stored: Optional[dict] = None) -> list[dict]:
+    """Pure. A truck's stored trips of many days -> [{"day", "km", "stops"}], newest first (the day view's date strip). stored = {day:
+    the stops kept from the motion events}, used where there."""
     by: dict = {}
     for r in rows:
         by.setdefault(str(r["day"])[:10], []).append(r)
-    out = [{"day": d, "km": round(sum(_num(t.get("km")) or 0.0 for t in ts), 1), "stops": len(stops_of(ts)["stops"])}
-           for d, ts in by.items()]
+    stored = stored or {}
+    out = [{"day": d, "km": round(sum(_num(t.get("km")) or 0.0 for t in ts), 1),
+            "stops": len(stored[d]) if isinstance(stored.get(d), list) else len(stops_of(ts)["stops"])} for d, ts in by.items()]
     out.sort(key=lambda x: x["day"], reverse=True)
     return out[:limit]
 
@@ -507,8 +600,10 @@ def _trips(day: date, regs: dict) -> dict:
     return assign(_paged("/trips", _window(day), key=lambda r: r.get("trip_id")), regs, day)
 
 
-def _track(reg: str, day: date) -> tuple[str, int, int]:
-    return track_of(_paged(f"/vehicles/{quote(reg, safe='')}/events", _window(day), key=_event_key))
+def _track(reg: str, day: date, trips: list[dict]) -> tuple[str, int, int, Optional[list]]:
+    """(encoded track, positions sent, points kept, stops from the motion events)."""
+    events = _paged(f"/vehicles/{quote(reg, safe='')}/events", _window(day), key=_event_key)
+    return (*track_of(events), event_stops(events, trips))
 
 
 def _reg_of(regs: dict, vehicle_id: str) -> Optional[str]:
@@ -529,7 +624,8 @@ def _store(day: date, trips: dict, tracks: dict, *, vehicle_ids: Optional[list] 
         supabase.insert("cartrack_trips", rows, on_conflict="trip_id")
     if tracks:
         now = datetime.now(THAI_TZ).isoformat()
-        supabase.insert("cartrack_tracks", [{"vehicle_id": vid, "day": d, "points": t[0], "n_raw": t[1], "n": t[2], "read_at": now}
+        supabase.insert("cartrack_tracks", [{"vehicle_id": vid, "day": d, "points": t[0], "n_raw": t[1], "n": t[2],
+                                             "stops": t[3] if len(t) > 3 else None, "read_at": now}
                                             for vid, t in tracks.items()], on_conflict="vehicle_id,day")
 
 
@@ -546,7 +642,7 @@ def fetch_day(day: date, *, partial_ok: bool = False) -> dict:
         if not reg:
             continue
         try:
-            tracks[vid] = _track(reg, day)
+            tracks[vid] = _track(reg, day, trips[vid])
         except CartrackError as exc:
             logger.warning("gps: track of %s on %s failed: %s", reg, day, exc)
             failed.append(reg)
@@ -566,7 +662,7 @@ def _fetch_one(vehicle: dict, day: date) -> tuple[list[dict], str]:
     if not reg:
         raise CartrackError("รถคันนี้ไม่มีใน Cartrack")
     trips = _trips(day, regs).get(vehicle["id"], [])
-    track = _track(reg, day) if trips else ("", 0, 0)
+    track = _track(reg, day, trips) if trips else ("", 0, 0, [])
     return trips, track
 
 
@@ -589,15 +685,18 @@ def has_v114() -> bool:
     return ok
 
 
-def load_day(vehicle_id: str, day: date) -> Optional[tuple[list[dict], str]]:
-    """A stored day of a truck (trips, encoded track), or None when that day was never fetched for it."""
+def load_day(vehicle_id: str, day: date) -> Optional[tuple[list[dict], str, Optional[list]]]:
+    """A stored day of a truck (trips, encoded track, stops from the motion events or None), or None when that day was never fetched
+    for it."""
     from app import supabase
     d = day.isoformat()
-    tracks = supabase.select("cartrack_tracks", {"select": "points", "vehicle_id": f"eq.{vehicle_id}", "day": f"eq.{d}"})
+    tracks = supabase.select("cartrack_tracks", {"select": "points,stops", "vehicle_id": f"eq.{vehicle_id}", "day": f"eq.{d}"})
     if not tracks and not supabase.select("cartrack_days", {"select": "day", "day": f"eq.{d}"}):
         return None
     trips = supabase.select_all("cartrack_trips", {"select": "*", "vehicle_id": f"eq.{vehicle_id}", "day": f"eq.{d}", "order": "start_ts.asc,trip_id.asc"})
-    return trips, (tracks[0].get("points") or "") if tracks else ""
+    if not tracks:
+        return trips, "", ([] if not trips else None)
+    return trips, tracks[0].get("points") or "", tracks[0].get("stops")
 
 
 def _usual(vehicle_id: str, day: date) -> list[str]:
@@ -616,7 +715,9 @@ def _days(vehicle_id: str, day: date) -> list[dict]:
                                                   "vehicle_id": f"eq.{vehicle_id}", "day": f"lte.{top.isoformat()}",
                                                   "and": f"(day.gte.{(top - timedelta(days=DAYS_LISTED * 2)).isoformat()})",
                                                   "order": "day.desc,trip_id.asc"})
-    return days_list(rows)
+    kept = supabase.select_all("cartrack_tracks", {"select": "day,stops", "vehicle_id": f"eq.{vehicle_id}", "day": f"lte.{top.isoformat()}",
+                                                   "and": f"(day.gte.{(top - timedelta(days=DAYS_LISTED * 2)).isoformat()})", "order": "day.desc"})
+    return days_list(rows, stored={str(r["day"])[:10]: r.get("stops") for r in kept})
 
 
 _today: dict = {}
@@ -643,11 +744,11 @@ def day(vehicle_id: str, d: Optional[date] = None) -> dict:
         with _today_lock:
             hit = _today.get(vehicle_id)
             if hit and hit[0] == d and time.monotonic() - hit[1] < TODAY_SECONDS:
-                trips, track = hit[2], hit[3]
+                trips, track, stops = hit[2], hit[3], hit[4]
             else:
                 trips, t = _fetch_one(v, d)
-                track = t[0]
-                _today[vehicle_id] = (d, time.monotonic(), trips, track)
+                track, stops = t[0], t[3]
+                _today[vehicle_id] = (d, time.monotonic(), trips, track, stops)
     elif ready:
         got = load_day(vehicle_id, d)
         if got is None:
@@ -657,15 +758,15 @@ def day(vehicle_id: str, d: Optional[date] = None) -> dict:
             except supabase.SupabaseError:
                 # the day was read from Cartrack: show it anyway; the nightly job stores it later
                 logger.exception("gps: storing %s of %s failed", d, vehicle_id)
-            track = t[0]
+            track, stops = t[0], t[3]
         else:
-            (trips, track), source = got, "stored"
+            (trips, track, stops), source = got, "stored"
     else:
         trips, t = _fetch_one(v, d)
-        track = t[0]
+        track, stops = t[0], t[3]
     usual = _usual(vehicle_id, d) if ready else []
     days = _days(vehicle_id, d) if ready else []
-    return day_view(v, d, trips, track, usual, days, source, ready)
+    return day_view(v, d, trips, track, usual, days, source, ready, stops)
 
 
 def live() -> dict:
@@ -753,13 +854,13 @@ def status() -> dict:
 
 
 # ------------------------------------------------------------------ the home to-do: yesterday's stops worth a question
-def flagged_trucks(trips_by: dict, usual_by: dict, vehicles: dict) -> list[dict]:
+def flagged_trucks(trips_by: dict, usual_by: dict, vehicles: dict, stored_by: Optional[dict] = None) -> list[dict]:
     """Pure. trips_by = {vehicle id: that day's trips}, usual_by = {vehicle id: [encoded tracks of the USUAL_DAYS before]}. The trucks
     with a long stop or a stop off the usual route, and those stops."""
     out = []
     for vid, trips in trips_by.items():
         cells = usual_cells([p for p in (decode_polyline(u) for u in usual_by.get(vid) or []) if p])
-        stops = [s for s in stops_of(trips, cells)["stops"] if s["long"] or s["off_route"]]
+        stops = [s for s in stops_of(trips, cells, (stored_by or {}).get(vid))["stops"] if s["long"] or s["off_route"]]
         if stops:
             v = vehicles.get(vid) or {}
             out.append({"vehicle_id": vid, "truck": v.get("vehicle_number"), "branch": v.get("branch"),
@@ -799,6 +900,8 @@ def yesterday_stops(today: Optional[date] = None) -> dict:
             usual_by.setdefault(r["vehicle_id"], []).append(r.get("points") or "")
         vehicles = {v["id"]: v for v in supabase.select_all("vehicles", {"select": "id,vehicle_number,branch", "id": f"in.({','.join(ids)})",
                                                                           "order": "id.asc"})}
-    value = {"ready": True, "day": y, "fetched": True, "trucks": flagged_trucks(trips_by, usual_by, vehicles)}
+    stored_by = {r["vehicle_id"]: r.get("stops") for r in supabase.select_all("cartrack_tracks", {"select": "vehicle_id,stops", "day": f"eq.{y}",
+                                                                                                   "order": "vehicle_id.asc"})}
+    value = {"ready": True, "day": y, "fetched": True, "trucks": flagged_trucks(trips_by, usual_by, vehicles, stored_by)}
     _flags.update(key=key, value=value)
     return value
