@@ -184,3 +184,16 @@ def test_it_goes_by_who_took_the_money_not_the_truck():
     assert ws.cell(row=5, column=1).value == "34" and ws.cell(row=7, column=1).value == "รวม" and ws.cell(row=7, column=6).value == 1500
     assert wb["ตามรถ"].cell(row=7, column=6).value == 2500
     assert load_workbook(BytesIO(cf.to_xlsx("2026-11", cf.summary(lines[:2], ROSTER, route_names=route)))).sheetnames == ["ตามวันที่", "ตามรถ"]
+
+
+def test_a_route_driver_filling_another_truck_must_be_checked():
+    # owner, 7 Dec 2026: a route driver's cash fill in another truck -- "how do we prevent that from happening again": the line says so,
+    # and the page cannot be confirmed until it is ticked ถูกแล้ว or the truck is corrected
+    ppl = {"route": [{"name": "มานัส ใจดี", "nickname": "นัส", "truck": "52"}], "foh": []}
+    read = {"lines": [{"is_fuel": True, "date": "2026-11-03", "text": "เติมน้ำมัน 34", "plate": None, "truck_number": "34", "amount": 700,
+                       "requester": "มานัส", "position": None, "unsure": False},
+                      {"is_fuel": True, "date": "2026-11-03", "text": "เติมน้ำมัน 52", "plate": None, "truck_number": "52", "amount": 900,
+                       "requester": "มานัส", "position": None, "unsure": False}]}
+    other, own = cf.fuel_lines(read, ROSTER, "สระบุรี", ppl)
+    assert other["vehicle_id"] == "b" and "ขับรถสาย #52 แต่เติมรถ #34" in other["note"]
+    assert own["note"] is None

@@ -421,10 +421,9 @@ def test_the_importer_leaves_a_month_booked_here_alone(db):
     assert 'if "--force" not in sys.argv:' in src and "booked_by_app(months)" in src
 
 
-def test_the_routes_page_says_it_stops_where_hqs_data_stops():
+def test_the_routes_page_takes_over_where_hqs_data_stops():
     from app import routes_report
-    assert "10/2569" in routes_report.daily_note(["2026-09", "2026-10"]) and "ยอดขายรายวัน" in routes_report.daily_note(["2026-10"])
-    assert routes_report.daily_note(["2026-10", "2026-11"]) is None
+    assert routes_report.APP_FROM == rs.FIRST_MONTH                  # one switch-over month for the books and the page
 
 
 def test_runs_of_days():

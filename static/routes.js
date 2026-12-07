@@ -18,7 +18,10 @@ const RT_GROUPS = {
   lean: ["ประหยัดแต่ยอดน้อย", "คุ้มน้ำมัน ยังขยายยอดได้", "var(--el-off)"],
   watch: ["ต้องดู", "ยอดต่ำ + น้ำมันสูง", "var(--el-dem)"],
 };
-const RT_STATUS = { ok: ["ครบ", "ok"], no_cash: ["ไม่มีน้ำมันเงินสด", "warn"], est: ["น้ำมันประมาณ (แบ่งตามสัดส่วน)", "warn"], short: ["น้ำมันไม่ครบ · ไม่จัดอันดับ", "bad"] };
+const RT_STATUS = { ok: ["ครบ", "ok"], no_cash: ["ไม่มีน้ำมันเงินสด", "warn"], est: ["น้ำมันประมาณ (แบ่งตามสัดส่วน)", "warn"], short: ["น้ำมันไม่ครบ · ไม่จัดอันดับ", "bad"],
+  // from 11/2569 (IceBox's own data, app/routes_report.icebox_rows): the first thing still missing names the month
+  pay: ["ค่าแรงยังไม่ปิด · ไม่จัดอันดับ", "bad"], cash_part: ["น้ำมันเงินสดยังไม่ครบ", "warn"], sales_gap: ["ยอดขายยังไม่ครบ", "warn"] };
+const RT_RANKED = ["ok", "no_cash", "cash_part", "sales_gap"];     // the months a range starts from; the others are chosen by hand
 
 async function openRoutes() {
   showView("routes");
@@ -40,7 +43,7 @@ async function openRoutes() {
 }
 
 function rtBestRange() {
-  const ok = rt_.data.months.filter((m) => m.status === "ok" || m.status === "no_cash");     // the exact months; ประมาณ ones are chosen by hand
+  const ok = rt_.data.months.filter((m) => RT_RANKED.includes(m.status));     // the exact months; ประมาณ / not-yet-closed ones are chosen by hand
   const ms = ok.length ? ok : rt_.data.months;
   $("rtFrom").value = ms[0].month;
   $("rtTo").value = ms[ms.length - 1].month;
@@ -52,14 +55,15 @@ function rtRows(from, to) {
     const ms = Object.entries(t.months).filter(([m]) => m >= from && m <= to);
     if (!ms.length) return null;
     const s = { sales: 0, written: 0, fuel: 0, pay: 0, repairs: 0, km: 0, kmMonths: 0, fuelKm: 0 };
-    const drivers = new Set();
-    for (const [, x] of ms) {
+    const drivers = new Set(), notes = [];
+    for (const [m, x] of ms) {
+      (x.notes || []).forEach((n) => notes.push(ms.length > 1 ? `${elMon(m)} ${n}` : n));
       for (const k of ["sales", "written", "fuel", "pay", "repairs"]) s[k] += x[k] || 0;
       if (x.km) { s.km += x.km; s.fuelKm += x.fuel; s.kmMonths++; }
       x.drivers.forEach((d) => d && drivers.add(d.split(" ")[0]));
     }
     s.profit = s.sales - s.fuel - s.pay - s.repairs;
-    return { ...t, ...s, n: ms.length, drivers: [...drivers], margin: s.sales ? s.profit / s.sales : null,
+    return { ...t, ...s, n: ms.length, drivers: [...drivers], notes, margin: s.sales ? s.profit / s.sales : null,
       perFuel: s.fuel ? s.sales / s.fuel : null, fuelPerKm: s.km ? s.fuelKm / s.km : null, perMonth: s.profit / ms.length };
   }).filter((r) => r && (r.sales || r.fuel));
 }
@@ -81,8 +85,10 @@ function renderRoutes() {
   }
   const short = months.some((m) => m.status === "short");
   fill($("rtBody"),
-    el("div", { class: "rt-status" }, ...months.map((m) => el("span", { class: `badge ${RT_STATUS[m.status][1]}`, title: RT_STATUS[m.status][0], text: `${elMon(m.month)} · ${RT_STATUS[m.status][0]}` }))),
-    rt_.data.note ? el("p", { class: "muted small", text: rt_.data.note }) : null,
+    el("div", { class: "rt-status" }, ...months.map((m) => el("span", { class: `badge ${RT_STATUS[m.status][1]}`, title: (m.issues || []).join(" · ") || RT_STATUS[m.status][0],
+      text: `${elMon(m.month)} · ${RT_STATUS[m.status][0]}` }))),
+    ...months.filter((m) => (m.issues || []).length).map((m) => el("p", { class: "small warn-text", text: `${elMon(m.month)} — ${m.issues.join(" · ")}` })),
+    rt_.data.note && months.some((m) => m.source === "icebox") ? el("p", { class: "muted small", text: rt_.data.note }) : null,
     short ? el("p", { class: "muted small", text: "เดือนที่ 'น้ำมันไม่ครบ': ไม่มีน้ำมันแยกคัน — รถใหญ่ยอดขายเต็มต่ำไป และน้ำมันเป็น 0 กำไรจึงสูงเกินจริง ไม่ควรใช้จัดอันดับ" }) : null,
     months.some((m) => m.status === "est") ? el("p", { class: "muted small", text: "เดือนที่ 'น้ำมันประมาณ' (ม.ค.–เม.ย.): บางจากสถานีวารีเทพตรงตามบิลรายคัน · อีกสถานี และ PT แบ่งจากยอดรวมเดือนตามสัดส่วนของแต่ละคันในเดือนที่มีข้อมูล · PT เม.ย. ไม่มียอด ใช้ค่าเฉลี่ย — ดูแนวโน้มได้ ตัวเลขรายคันคลาดได้" }) : null,
     rtKpis(rows, ranked, medR, months.length),
@@ -235,7 +241,7 @@ function rtTable(rows) {
     out.push(el("div", { class: `acx-elec-row rt-row${rt_.open === r.vehicle_id ? " open" : ""}`, "data-rt": r.vehicle_id, role: "button", tabindex: "0",
       onclick: () => { rt_.open = rt_.open === r.vehicle_id ? null : r.vehicle_id; renderRoutes(); } },
     el("span", {}, r.group ? el("i", { class: "rt-gdot", style: `background:${RT_GROUPS[r.group][2]}`, title: RT_GROUPS[r.group][0] }) : null, rtName(r)),
-    el("span", { text: rtDriver(r), title: r.drivers.join(", ") }),
+    el("span", { text: rtDriver(r) + (r.notes.length ? ` · ${r.notes.join(" · ")}` : ""), title: r.drivers.join(", ") }),
     el("span", { text: rtK(r.sales) }), el("span", { text: rtK(r.fuel) }), el("span", { text: rtK(r.pay) }), el("span", { text: rtK(r.repairs) }),
     el("strong", { class: r.profit < 0 ? "warn-text" : "", text: rtK(r.profit) }),
     el("span", { text: r.margin == null ? "–" : `${elN(r.margin * 100)}%` }),
@@ -257,7 +263,8 @@ function rtTruckMonths(r) {
     elStack(ms.map((x) => ({ ...x, profit: Math.max(0, x.profit) })), RT_PARTS.slice().reverse().map(([k, t2, c]) => [k, t2, c]), (v) => `${elN(v)} ฿`),
     el("div", { class: "acx-elec-row rt-mrow head small muted" }, ...["เดือน", "คนขับ", "ยอดเขียน", "ยอดเต็ม", "น้ำมัน", "ค่าแรง", "ซ่อม", "กำไร", "กม."].map((h) => el("span", { text: h }))),
     ...[...ms].reverse().map((x) => el("div", { class: "acx-elec-row rt-mrow small" },
-      el("span", { class: st[x.bill_period] === "short" ? "muted" : "", text: elMon(x.bill_period) + (st[x.bill_period] === "short" ? " *" : "") }),
+      el("span", { class: st[x.bill_period] === "short" ? "muted" : "", title: (x.notes || []).join(" · "),
+        text: elMon(x.bill_period) + (st[x.bill_period] === "short" ? " *" : "") + ((x.notes || []).length ? ` · ${x.notes.join(" · ")}` : "") }),
       el("span", { text: x.drivers.map((d) => d.split(" ")[0]).join(" / ") || "–" }),
       el("span", { text: elN(x.written) }), el("span", { text: elN(x.sales) }), el("span", { text: elN(x.fuel) }), el("span", { text: elN(x.pay) }),
       el("span", { text: elN(x.repairs) }), el("strong", { class: x.profit < 0 ? "warn-text" : "", text: elN(x.profit) }), el("span", { class: "muted", text: x.km ? elN(x.km) : "–" }))),

@@ -36,8 +36,8 @@ the daily sheets (re-booked like one; driver_sales_monthly keeps HQ's rows for t
 whole on every run -- the new entries are inserted first, then the old ones deleted (a failure either way takes the new ones back
 out, so the month is never left empty or doubled); a re-run or a late correction never doubles.
 scripts/import_driver_sales.py leaves a month booked here alone unless given --force.
-driver_sales_monthly (the per-truck profit page, routes_report) is NOT written: that page needs each truck's fuel and driver pay,
-which HQ's sheet carried and the daily sheets do not; it says it stops at 10/2569.
+driver_sales_monthly (the per-truck profit page, routes_report) is NOT written: from this month on that page reads these routes
+itself, with the card / cash fuel and the closed payroll (routes_report.icebox_rows).
 
 WHEN: mgr_jobs.tick -> auto_book() books the pay month that has just ended once its last day (the 25th) has money for nearly every
 route (FULL_DAY_SHARE of all routes, the ones with nothing typed included), or GRACE_DAYS after it ended whatever is typed; until the

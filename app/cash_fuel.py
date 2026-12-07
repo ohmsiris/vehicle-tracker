@@ -222,6 +222,10 @@ def fuel_lines(read: dict, roster: list[dict], branch: str, ppl: Optional[dict] 
                 notes.append(f"ไม่ได้เขียนทะเบียน — ใช้รถที่ {short_name(took)} ขับ")
         if not v:
             notes.append("ไม่พบรถ")
+        own = next((x.get("truck") for x in (ppl or {}).get("route") or [] if x["name"] == took), None) if took else None
+        if v and own and str(v.get("truck_number") or "") != str(own):   # a route driver filling another truck (owner, 7 Dec 2026:
+            notes.append(f"{short_name(took)} ขับรถสาย #{own} แต่เติมรถ #{v.get('truck_number') or v.get('plate')}"   # "how do we prevent
+                         " — ถามคนขับ หรือแก้ทะเบียนถ้าเขียนผิด")                                                  # that"): checked first
         if ln.get("unsure"):
             notes.append("อ่านไม่ชัด — ตรวจกับรูป")
         if i in second:
