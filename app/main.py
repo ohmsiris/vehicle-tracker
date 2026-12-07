@@ -2331,7 +2331,7 @@ def api_cartrack_box_checks(x_app_token: str = Header(default=""), token: str = 
 
 
 @app.get("/api/cartrack/probe-day")
-def api_cartrack_probe_day(vehicle_id: int, day: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+def api_cartrack_probe_day(vehicle_id: str, day: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """One truck's day from Cartrack's history, by each likely path (status + the shape of what comes back) -- to learn which path
     gives the stops before the nightly stops list is built on it. Nothing stored. The owner's alone."""
     _check_owner(x_app_token, token)

@@ -487,12 +487,14 @@ def _shape(body) -> dict:
     return out
 
 
-def probe_day(vehicle_id: int, day: date) -> dict:
+def probe_day(vehicle_id: str, day: date) -> dict:
     """One truck's day from Cartrack, by each likely path: status code and the shape of the answer. The owner's, nothing stored."""
     from app import supabase
     if not configured():
         raise CartrackError("ยังไม่ได้ตั้งค่า Cartrack — ใส่ CARTRACK_USER และ CARTRACK_API_KEY ในการตั้งค่าของเซิร์ฟเวอร์ (Railway > Variables)")
-    vehicles = supabase.select("vehicles", {"select": "id,vehicle_number,plate_number,branch,active", "id": f"eq.{int(vehicle_id)}"})
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", vehicle_id or ""):
+        raise CartrackError("ไม่พบรถคันนี้")
+    vehicles = supabase.select("vehicles", {"select": "id,vehicle_number,plate_number,branch,active", "id": f"eq.{vehicle_id}"})
     if not vehicles:
         raise CartrackError("ไม่พบรถคันนี้")
     pairs, _, _ = match(rows_of(_get("/vehicles/status")), vehicles)
