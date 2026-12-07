@@ -276,15 +276,34 @@ def earned_attendance(person: Optional[dict], rates: list[dict], first: date, st
     return round(total, 2)
 
 
-def warning(earned: Optional[float], through: Optional[date] = None, stop: Optional[date] = None) -> tuple[Optional[bool], Optional[str]]:
-    """(warn, words). None, None when nothing could be worked out. When the day data stops before the day looked at, the words say how far
-    it goes (a file not uploaded yet makes the figure low)."""
+def warning(earned: Optional[float], through: Optional[date] = None, stop: Optional[date] = None, first: Optional[date] = None,
+            pay_day: Optional[date] = None) -> tuple[Optional[bool], Optional[str]]:
+    """(warn, words). None, None when nothing could be worked out.
+    With first and pay_day (the page): the question is whether he will have earned 3,000 by the advance day, judged on the days that are
+    in for HIM -- his figure over first..through, carried on at the same pace to the advance day. ยอดขายรายวัน is typed days late (owner,
+    7 Dec 2026: every route driver was flagged because their days were only in to 30/11), and on the 7th nobody has earned 3,000 yet:
+    neither is a reason to warn. Someone who really stopped coming still is (his pace is low). Projected words say how far his data goes.
+    Without them (older callers): the figure as it stands."""
     if earned is None:
         return None, None
-    if earned >= WARN_BELOW:
+    if first is None or pay_day is None:
+        if earned >= WARN_BELOW:
+            return False, None
+        late = through and stop and through < stop - timedelta(days=1)
+        return True, WARN_TEXT + (f" (ข้อมูลถึง {dmy(through)})" if late else "")
+    if through is None:                                # nothing is in for him yet: nothing to judge
+        return None, None
+    upto = min(through, pay_day)
+    if upto < first:
+        return None, None
+    covered = (upto - first).days + 1
+    whole = (pay_day - first).days + 1
+    projected = earned * whole / covered
+    if projected >= WARN_BELOW:
         return False, None
-    late = through and stop and through < stop - timedelta(days=1)
-    return True, WARN_TEXT + (f" (ข้อมูลถึง {dmy(through)})" if late else "")
+    if upto >= pay_day:
+        return True, f"ค่าแรงถึงวันที่ {dmy(pay_day)} ไม่ถึง 3,000"
+    return True, f"คาดว่าค่าแรงถึงวันที่ {dmy(pay_day)} ไม่ถึง 3,000 (จากข้อมูลถึง {dmy(upto)})"
 
 
 # --------------------------------------------------------------------------------------------- amounts (pure)
@@ -668,7 +687,7 @@ def _closing_lines(month: str) -> list:
 
 
 def _earned_all(month: str, today: date, people: list[dict], employees: list[dict], rules: dict) -> dict:
-    """{employee id: (earned, through, stop)} for everyone listed who is paid by us. Route drivers from ยอดขายรายวัน, everyone else from
+    """{employee id: (earned, through, stop, first)} for everyone listed who is paid by us. Route drivers from ยอดขายรายวัน, everyone else from
     เวลาทำงาน. A source that cannot be read leaves its people without a figure (no warning) -- never a guess. Before the pay month has
     started there is nothing to look at."""
     from app import payroll
@@ -725,7 +744,11 @@ def _earned_all(month: str, today: date, people: list[dict], employees: list[dic
         if payroll.on_route({**e, "first": first}, rule):
             if route is None:
                 continue
-            got, through = earned_route(route_by.get(p["employee_id"], []), rate_by.get(p["employee_id"], []), rule, first, last), route_through
+            mine_rows = route_by.get(p["employee_id"], [])
+            # how far HIS days are typed in (ยอดขายรายวัน is typed truck by truck, days late): his last row; none of his yet = as far as
+            # anyone's go (he has not driven since the others' days were typed)
+            through = max((_d(r["day"]) for r in mine_rows if _d(r.get("day"))), default=None) or route_through
+            got = earned_route(mine_rows, rate_by.get(p["employee_id"], []), rule, first, last)
         else:
             # เวลาทำงาน is the only day data of สระบุรี's other staff mid-month: when the scans uploaded do not reach his first day (no
             # file of this month yet) there is nothing to go on -- no warning. When they do and he has no day there, he has not come (0).
@@ -733,7 +756,7 @@ def _earned_all(month: str, today: date, people: list[dict], employees: list[dic
                 continue
             got, through = earned_attendance(att_by.get(p["employee_id"]), rate_by.get(p["employee_id"], []), first, last), att_through
         if got is not None:
-            out[p["employee_id"]] = (got, through, last)
+            out[p["employee_id"]] = (got, through, last, first)
     return out
 
 
@@ -751,7 +774,10 @@ def context(month: str, today: date) -> dict:
     infos = {}
     for p in everyone:
         got = earned.get(p["employee_id"])
-        warn, text = warning(got[0], got[1], got[2]) if got and not p["hq"] else (None, None)
+        # (earned, how far his days are in, the last day looked at, his first day): judged at the advance day (warning)
+        first = got[3] if got and len(got) > 3 else None
+        warn, text = (warning(got[0], min(got[1], got[2]) if got[1] and got[2] else got[1], got[2], first, advance_day(month) if first else None)
+                      if got and not p["hq"] else (None, None))
         infos[p["employee_id"]] = {"eligible": p["eligible"], "reason": p["reason"], "leaving": p["leaving"], "warn": warn, "warn_text": text,
                                    "earned": got[0] if got and not p["hq"] else None}
     out = {"lists": lists, "infos": infos}

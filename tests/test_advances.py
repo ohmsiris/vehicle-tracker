@@ -109,6 +109,23 @@ def test_roster_by_form_in_scan_no_order():
 
 
 # --------------------------------------------------------------------------------------------- the warning
+def test_the_warning_is_judged_at_the_advance_day_on_his_own_days():
+    # owner, 7 Dec 2026: every route driver was flagged because ยอดขายรายวัน was only typed to 30/11 -- his pace on the days that are in,
+    # carried to the 15th, is what is judged
+    first, pay = date(2026, 11, 26), date(2026, 12, 15)                        # 20 days
+    assert adv.warning(1750, date(2026, 11, 30), date(2026, 12, 7), first, pay) == (False, None)   # 5 days in, 350 a day: 7,000 by the 15th
+    assert adv.warning(2400, date(2026, 12, 7), date(2026, 12, 7), first, pay) == (False, None)    # on the 7th nobody has 3,000 yet: 4,000 by then
+    assert adv.warning(500, date(2026, 11, 30), date(2026, 12, 7), first, pay) == (
+        True, "คาดว่าค่าแรงถึงวันที่ 15/12/2026 ไม่ถึง 3,000 (จากข้อมูลถึง 30/11/2026)")              # he really stopped coming: 2,000 by then
+    assert adv.warning(2000, date(2026, 12, 20), date(2026, 12, 15), first, pay) == (True, "ค่าแรงถึงวันที่ 15/12/2026 ไม่ถึง 3,000")
+    assert adv.warning(0, None, date(2026, 12, 7), first, pay) == (None, None)  # nothing of his is in yet: nothing to judge
+    late = date(2026, 12, 10)                                                 # started on the 10th: judged on his own days
+    assert adv.warning(1200, date(2026, 12, 12), date(2026, 12, 12), late, pay) == (                # 3 days at 400: 6 days by the 15th = 2,400
+        True, "คาดว่าค่าแรงถึงวันที่ 15/12/2026 ไม่ถึง 3,000 (จากข้อมูลถึง 12/12/2026)")
+    assert adv.warning(1600, date(2026, 12, 12), date(2026, 12, 12), late, pay) == (False, None)    # 4 days' pay in 3: 3,200 by then
+    assert adv.warning(None, date(2026, 12, 1), date(2026, 12, 7), first, pay) == (None, None)
+
+
 def test_warning_only_below_3000_and_never_without_data():
     assert adv.warning(None) == (None, None)
     assert adv.warning(3000) == (False, None)
@@ -142,7 +159,8 @@ def test_earned_from_attendance_counts_waiting_days_as_come():
 
 
 def test_earned_all_reads_route_and_attendance_and_skips_hq(monkeypatch):
-    db = FakeDB({"route_driver_days": [{"id": 1, "employee_id": "id-SB-PD001", "day": "2026-11-26", "money": 1000, "qty": {}}],
+    db = FakeDB({"route_driver_days": [{"id": 1, "employee_id": "id-SB-PD001", "day": "2026-11-26", "money": 1000, "qty": {}},
+                                       {"id": 2, "employee_id": "id-SB-PD999", "day": "2026-12-05", "money": 1000, "qty": {}}],   # another truck typed further
                  "employee_rates": [{"id": 1, "employee_id": "id-SB-PD001", "daily_rate": 120, "effective_from": "2020-01-01"},
                                     {"id": 2, "employee_id": "id-SB-FR001", "daily_rate": 400, "effective_from": "2020-01-01"},
                                     {"id": 3, "employee_id": "id-SB-FR007", "daily_rate": 500, "effective_from": "2020-01-01"}]})
@@ -155,6 +173,8 @@ def test_earned_all_reads_route_and_attendance_and_skips_hq(monkeypatch):
     people = [p for f in adv.FORMS for p in adv.roster(emps, rules, MONTH, {e["id"]: {"2026-10"} for e in emps})[f]]
     got = adv._earned_all(MONTH, TODAY, people, emps, rules)
     assert got["id-SB-PD001"][0] == 120 + 50                                 # 1 day + 5% of 1,000
+    # judged on HIS days: in to the 26th, though another truck's are typed to 05/12 (owner, 7 Dec 2026 -- every driver was flagged)
+    assert got["id-SB-PD001"][1] == date(2026, 11, 26) and got["id-SB-PD001"][3] == START
     assert got["id-SB-FR001"][0] == 2400 and got["id-SB-FR002"][0] == 0.0    # scans reach him, no day of his: 0
     assert "id-SB-FR007" not in got                                         # HQ-paid: never worked out
     assert adv._earned_all(MONTH, date(2026, 11, 20), people, emps, rules) == {}       # the month has not started
