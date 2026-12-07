@@ -257,7 +257,7 @@ function renderEmployee() {
     el("section", { class: "card tkcard" }, el("h3", { text: "ค่าจ้าง / ทดลองงาน" }), el("div", { id: "empRatesBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))),
     el("section", { class: "card tkcard" }, el("h3", { text: "เงินกู้ / หักเงินเดือน" }), el("div", { id: "empLoansBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))),
     el("section", { class: "card tkcard" }, el("h3", { text: "ใบเตือน / บันทึกข้อความ" }), el("div", { id: "empDocsBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))),
-    /ขับรถ/.test(e.position || "") ? el("section", { class: "card tkcard" }, el("h3", { text: "ใบขับขี่" }), el("div", { id: "empLicBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))) : null,
+    /ขับรถ|พขร/.test(e.position || "") ? el("section", { class: "card tkcard" }, el("h3", { text: "ใบขับขี่" }), el("div", { id: "empLicBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))) : null,
     el("section", { class: "card tkcard emp-pay" }, el("h3", { text: "เงินเดือนรายเดือน" }), el("div", { id: "empPayBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))));
   return Promise.allSettled([renderEmployeeLoans(e), renderEmployeeDocs(e), renderEmployeeRates(e),
     typeof renderEmployeePay === "function" ? renderEmployeePay(e) : null, typeof lcEmployeeBox === "function" ? lcEmployeeBox(e) : null]);
@@ -347,6 +347,38 @@ function addThreeMonths(iso) {                              // the last day of a
 }
 
 // ------------------------------------------------------------------ add / edit
+// รหัสถัดไป (owner, 7 Dec 2026): สระบุรี drivers (รถสาย and หน้าโรง) are SB-PD, everyone else at สระบุรี SB-FR, แก่งคอย SB-KK; the next
+// number = the highest used so far (resigned people too) + 1. A suggestion only -- HQ's slip has the final say.
+function empCodePrefix(branch, position) {
+  if (branch === "แก่งคอย") return "SB-KK";
+  if (branch === "สระบุรี") return /ขับ|พขร/.test(position || "") ? "SB-PD" : "SB-FR";
+  return "";
+}
+function empNextCode(prefix) {
+  const re = new RegExp(`^${prefix}(\\d+)$`);
+  let max = 0;
+  for (const x of emp.all || []) {
+    const m = re.exec(String(x.code || "").toUpperCase());
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `${prefix}${String(max + 1).padStart(3, "0")}`;
+}
+function empSuggestCode() {
+  const box = $("emdCode"), hint = $("emdCodeHint");
+  const adding = !$("emdSave").dataset.id;
+  const cur = box.value.trim().toUpperCase();
+  const prefix = empCodePrefix($("emdBranch").value, $("emdPosition").value);
+  if (!prefix || (!adding && /\d/.test(cur))) { hint.replaceChildren(); return; }   // editing: only a code with no number yet
+  const next = empNextCode(prefix);
+  if (adding && (!/\d/.test(cur) || cur === box.dataset.suggested)) {   // empty, just "SB-PD", or our own earlier suggestion
+    box.value = next;
+    box.dataset.suggested = next;
+  }
+  hint.replaceChildren(el("span", { class: "muted", text: `รหัสถัดไป (${prefix}): ` }),
+    box.value.trim().toUpperCase() === next ? el("b", { text: next })
+      : el("button", { class: "linkbtn small", type: "button", text: `${next} — ใช้รหัสนี้`, onclick: () => { box.value = next; box.dataset.suggested = next; empSuggestCode(); } }));
+}
+
 async function openEmpDialog(e) {
   const isNew = !e;
   $("empDlgTitle").textContent = isNew ? "เพิ่มพนักงาน" : "แก้ไขข้อมูลพนักงาน";
@@ -372,6 +404,8 @@ async function openEmpDialog(e) {
   $("emdRateRow").hidden = !!e;                              // a rate of someone already here is changed on their page ("+ ปรับค่าจ้าง")
   showErr("emdError", "");
   $("emdSave").dataset.id = e ? e.id : "";
+  $("emdCode").dataset.suggested = "";
+  empSuggestCode();
   $("empDialog").showModal();
 }
 
@@ -512,6 +546,7 @@ function initEmployees() {
   $("emBack").addEventListener("click", () => goHash("#employees"));
   $("emdCancel").addEventListener("click", () => $("empDialog").close());
   $("emdSave").addEventListener("click", saveEmployee);
+  for (const [id, ev] of [["emdPosition", "input"], ["emdPosition", "change"], ["emdBranch", "change"], ["emdCode", "input"]]) $(id).addEventListener(ev, empSuggestCode);
   // a title typed in front of the name moves to the คำนำหน้า box at once (and the gender follows it)
   $("emdName").addEventListener("input", () => {
     const [title, rest] = empSplitTitle($("emdName").value);

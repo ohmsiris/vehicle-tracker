@@ -186,16 +186,91 @@ function lcCalendar() {
     el("p", { class: "small muted", text: "ทุกวันหมดอายุ / วันครบกำหนดจะขึ้นในปฏิทินชื่อ “IceBox ใบอนุญาต · เอกสาร” พร้อมวันเตือนล่วงหน้า · Google อัปเดตเองทุกครึ่งวันถึงหนึ่งวัน · ลิงก์นี้เป็นความลับ อย่าส่งต่อ" })));
 }
 
-// the driver's own record: their licence, linked both ways (owner, 12 Nov 2026)
+// the driver's own record: their licence, linked both ways (owner, 12 Nov 2026), and added / uploaded / dated right here too (owner,
+// 7 Dec 2026: "drivers license should be here too") -- the same company_docs row the ใบอนุญาต · เอกสาร page shows.
+const lcEmp = { person: null, form: null };
+
 async function lcEmployeeBox(person) {
   const box = document.getElementById("empLicBox");
   if (!box) return;
+  lcEmp.person = person;
   let d;
   try { d = await api(`/api/licences/employee/${person.id}`); } catch (_) { box.closest("section").remove(); return; }
-  if (!d.docs.length) { fill(box, el("p", { class: "muted small" }, el("span", { text: "ยังไม่มีในทะเบียน · " }), el("a", { href: "#licences", text: "ใบอนุญาต · เอกสาร" }))); return; }
-  fill(box, ...d.docs.map((x) => {
+  if (lcEmp.person !== person) return;                         // another person opened meanwhile
+  lcEmp.docs = d.docs;
+  lcEmpDraw();
+}
+
+function lcEmpDraw() {
+  const box = document.getElementById("empLicBox");
+  if (!box) return;
+  const docs = lcEmp.docs || [], f = lcEmp.form;
+  const parts = docs.map((x) => {
     const [left, tone] = lcLeft(x);
-    return el("div", { class: "lc-emprow" }, el("span", { text: x.title }), el("span", { text: x.expires_on ? lcDate(x.expires_on) : "—" }),
-      el("span", { class: `lc-badge ${tone}`, text: left }));
-  }), el("p", { class: "small" }, el("a", { href: "#licences", text: "เปิดในหน้า ใบอนุญาต · เอกสาร →" })));
+    const input = el("input", { type: "file", accept: "image/*,application/pdf", hidden: true, onchange: (e) => e.target.files[0] && lcEmpUpload(x, e.target.files[0]) });
+    return el("div", { class: "lc-empdoc" },
+      el("div", { class: "lc-emprow" }, el("span", { text: `${x.title}${x.doc_no ? ` · เลขที่ ${x.doc_no}` : ""}` }),
+        el("span", { text: x.expires_on ? lcDate(x.expires_on) : "—" }), el("span", { class: `lc-badge ${tone}`, text: left })),
+      el("div", { class: "lc-acts small" },
+        x.file ? el("button", { class: "linkish", type: "button", text: "ดูไฟล์", onclick: () => lcView(x.file.id) }) : el("span", { class: "muted", text: "ยังไม่มีไฟล์" }),
+        input, el("button", { class: "linkish", type: "button", text: x.file ? "อัปโหลดใบใหม่" : "อัปโหลด", onclick: () => input.click() }),
+        el("button", { class: "linkish", type: "button", text: "แก้ไขวันที่", onclick: () => { lcEmp.form = { doc: x, values: { doc_no: x.doc_no || "", issued_on: x.issued_on || "", expires_on: x.expires_on || "" } }; lcEmpDraw(); } })));
+  });
+  if (!docs.length && !f) {
+    const input = el("input", { type: "file", accept: "image/*,application/pdf", hidden: true, onchange: (e) => e.target.files[0] && lcEmpAdd(e.target.files[0]) });
+    parts.push(el("p", { class: "muted small", text: "ยังไม่มีในทะเบียน" }),
+      el("div", { class: "lc-acts" }, input,
+        el("button", { class: "btn small primary", type: "button", text: "+ อัปโหลดใบขับขี่", title: "รูปหรือ PDF — ระบบอ่านวันหมดอายุให้", onclick: () => input.click() }),
+        el("button", { class: "btn small", type: "button", text: "ใส่วันที่เอง (ไม่มีรูป)", onclick: () => lcEmpAdd(null) })));
+  }
+  if (f && f.reading) parts.push(el("p", { class: "small", text: `กำลังเก็บไฟล์และอ่านวันที่จาก ${f.reading}… (ประมาณ 10–30 วินาที)` }));
+  else if (f) {
+    const v = f.values;
+    const inp = (key, attrs = {}) => el("input", { type: "text", value: v[key] || "", oninput: (ev) => { v[key] = ev.target.value; }, onchange: (ev) => { v[key] = ev.target.value; }, ...attrs });
+    const field = (label, ctl) => el("label", { class: "lc-field" }, el("span", { class: "small muted", text: label }), ctl);
+    parts.push(el("div", { class: "lc-form" },
+      f.readError ? el("p", { class: "warn-text small", text: f.readError }) : f.uploaded ? el("p", { class: "muted small", text: "วันที่ด้านล่างอ่านจากไฟล์ — แก้ได้ถ้าไม่ตรง แล้วกดบันทึก" }) : null,
+      el("div", { class: "lc-grid" }, field("เลขที่", inp("doc_no")), field("วันที่ออก", inp("issued_on", { type: "date" })),
+        field("วันหมดอายุ", inp("expires_on", { type: "date" }))),
+      el("div", { class: "lc-formbar" }, el("span", { class: "grow" }),
+        el("button", { class: "btn small", type: "button", text: "ยกเลิก", onclick: () => { lcEmp.form = null; lcEmployeeBox(lcEmp.person); } }),
+        el("button", { class: "btn small primary", type: "button", text: "บันทึก", onclick: lcEmpSave }))));
+  }
+  parts.push(el("p", { class: "small" }, el("a", { href: "#licences", text: "ทะเบียนทั้งหมด: ใบอนุญาต · เอกสาร →" })));
+  fill(box, ...parts);
+}
+
+async function lcEmpAdd(file) {                                 // a new ใบขับขี่ row for this person, then its file (if any)
+  try {
+    const doc = await api("/api/licences", jsonOpts("POST", { kind: "driving", employee_id: lcEmp.person.id }));
+    lcEmp.docs = [{ ...doc, file: null, state: "nodate", days: null }];
+    if (file) return lcEmpUpload(doc, file);
+    lcEmp.form = { doc, values: { doc_no: "", issued_on: "", expires_on: "" } };
+    lcEmpDraw();
+  } catch (err) { alert(err.message); }
+}
+
+async function lcEmpUpload(doc, file) {
+  lcEmp.form = { doc, reading: file.name };
+  lcEmpDraw();
+  const fd = new FormData();
+  fd.append("file", file);
+  let res;
+  try { res = await api(`/api/licences/${doc.id}/files`, { method: "POST", body: fd }); }
+  catch (err) { lcEmp.form = null; alert(`อัปโหลดไม่สำเร็จ: ${err.message}`); return lcEmployeeBox(lcEmp.person); }
+  const sg = res.suggest || {};
+  lcEmp.form = { doc, uploaded: true, readError: res.read && res.read.error, values: {
+    doc_no: sg.doc_no || doc.doc_no || "", issued_on: sg.issued_on || "", expires_on: sg.expires_on || doc.expires_on || "" } };
+  lcEmpDraw();
+}
+
+async function lcEmpSave() {
+  const f = lcEmp.form, body = { ...f.values };
+  if (f.uploaded) body.submitted_on = null;                    // the new paper is here: the reminders start again from its date
+  try {
+    await api(`/api/licences/${f.doc.id}`, jsonOpts("PATCH", body));
+    lcEmp.form = null;
+    lc_.data = null;                                            // the register page reloads with it
+    await lcEmployeeBox(lcEmp.person);
+  } catch (err) { alert(err.message); }
 }

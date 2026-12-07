@@ -280,15 +280,24 @@ def load(today: date) -> dict:
     files = supabase.select_all("company_doc_files", {"select": "id,doc_id,name,current,uploaded_at", "order": "id.asc"})
     out = view(docs, files, people, today)
     drivers = sorted([{"id": k, "name": v["name"], "nickname": v["nickname"], "truck": v["truck"]} for k, v in people.items()
-                      if v["active"] and "ขับรถ" in v["position"]], key=lambda x: x["name"])
+                      if v["active"] and ("ขับรถ" in v["position"] or "พขร" in v["position"])], key=lambda x: x["name"])
     return {**out, "kinds": [{"key": k, "label": v["label"], "note": v["note"]} for k, v in KINDS.items()], "places": PLACES,
             "drivers": drivers}
 
 
 def for_employee(employee_id: str, today: date) -> list[dict]:
+    """This person's documents (their ใบขับขี่), with the current file, for the card on their employee page (owner, 7 Dec 2026: added,
+    uploaded and dated there too)."""
     from app import supabase
     docs = supabase.select_all("company_docs", {"select": "*", "employee_id": f"eq.{employee_id}", "active": "eq.true", "order": "id.asc"})
-    return [{"id": d["id"], "title": d["title"], "expires_on": d.get("expires_on"), **status(d, today)} for d in docs]
+    files: dict = {}
+    if docs:
+        ids = ",".join(str(int(d["id"])) for d in docs)
+        for f in supabase.select_all("company_doc_files", {"select": "id,doc_id,name,current", "doc_id": f"in.({ids})", "current": "eq.true",
+                                                           "order": "id.asc"}):
+            files[f["doc_id"]] = {"id": f["id"], "name": f["name"]}
+    return [{"id": d["id"], "kind": d["kind"], "title": d["title"], "doc_no": d.get("doc_no"), "issued_on": d.get("issued_on"),
+             "expires_on": d.get("expires_on"), "file": files.get(d["id"]), **status(d, today)} for d in docs]
 
 
 def _get(doc_id: int) -> dict:

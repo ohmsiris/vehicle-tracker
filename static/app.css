@@ -2472,6 +2472,9 @@ main:has(#cashFuelView:not([hidden]) .cf-review) { max-width: 1840px; }
 .lc-formbar { display: flex; gap: 8px; align-items: center; }
 .lc-urlrow { display: flex; gap: 8px; } .lc-url { flex: 1; min-width: 0; font-size: 13px; }
 .lc-emprow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 4px 0; }
+.lc-empdoc { padding: 6px 0; border-bottom: 1px solid var(--line, #e5e5e5); }
+.lc-empdoc .lc-acts { display: flex; gap: 12px; flex-wrap: wrap; }
+#empLicBox > .lc-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 @media (max-width: 700px) {
   .lc-table, .lc-table tbody { display: block; }
   .lc-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin-bottom: 6px; border-radius: 8px; }
