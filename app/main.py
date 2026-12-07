@@ -885,6 +885,164 @@ def api_attendance_apply(body: dict = Body(...), x_app_token: str = Header(defau
     return _hr_call(x_hr_pin, attendance.apply_suggestions, body.get("month") or "")
 
 
+# ------------------------------------------------------------- ใบลงเวลา (app/timeslip.py, owner 7 Dec 2026): the bookkeeper's side, same lock as เวลาทำงาน
+def _ts_call(fn, *args, **kwargs):
+    from app import timeslip
+    try:
+        return fn(*args, **kwargs)
+    except timeslip.TimeslipNotReady as exc:
+        raise HTTPException(503, str(exc))
+    except timeslip.TimeslipError as exc:
+        raise HTTPException(400, str(exc))
+    except supabase.SupabaseError:
+        logger.exception("timeslip")
+        raise HTTPException(502, "บันทึก / โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+
+
+@app.get("/api/attendance/slips")
+def api_attendance_slips(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """The month's ใบลงเวลา: its uploads and read, every slip with both reads of each cell, and the roll call (made on first look)."""
+    from app import mgr, timeslip
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, _ts_call, timeslip.month_view, month, mgr.today_th())
+
+
+@app.get("/api/attendance/slips/sheet/{sheet_id}")
+def api_attendance_slip_sheet(sheet_id: int, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """One sheet again (polled while a read runs)."""
+    from app import timeslip
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, _ts_call, timeslip.sheet_view, sheet_id)
+
+
+@app.post("/api/attendance/slips/{sheet_id}/scan")
+def api_attendance_slip_scan(sheet_id: int, files: list[UploadFile] = File(...), replace: int = Query(default=0),
+                             x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """Photos or a scanned PDF of the slips: stored full size, read twice by Claude in the background (poll the sheet). replace = the
+    slip a "ถ่ายใหม่" photo is for."""
+    from app import timeslip
+    _check_token(x_app_token, token)
+    uploads = _read_uploads(files, timeslip.MAX_FILES)
+    return _hr_call(x_hr_pin, _ts_call, timeslip.add_scan, sheet_id, uploads, _who(x_app_token or token), replace or None)
+
+
+@app.post("/api/attendance/slips/{sheet_id}/reread")
+def api_attendance_slip_reread(sheet_id: int, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """อ่านใหม่: the pages no read got through, read again in the background."""
+    from app import timeslip
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, _ts_call, timeslip.reread, sheet_id, _who(x_app_token or token))
+
+
+@app.get("/api/attendance/slips/{sheet_id}/scan/{n}")
+def api_attendance_slip_page(sheet_id: int, n: int, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> Response:
+    from app import timeslip
+    _check_token(x_app_token, token)
+    data = _hr_call(x_hr_pin, _ts_call, timeslip.scan_image, sheet_id, n)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/attendance/slips/slip/{slip_id}/image")
+def api_attendance_slip_image(slip_id: int, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> Response:
+    """One slip cut out of its page, upright (ดูใบ)."""
+    from app import timeslip
+    _check_token(x_app_token, token)
+    data = _hr_call(x_hr_pin, _ts_call, timeslip.slip_image, slip_id)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+
+@app.patch("/api/attendance/slips/{slip_id}")
+def api_attendance_slip_fix(slip_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""),
+                            x_hr_pin: str = Header(default="")) -> dict:
+    """The bookkeeper's fix of one slip: a cell, ตรงกับรูป, the person, the form, keep / drop, checked (app/timeslip.py slip_changes)."""
+    from app import timeslip
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, _ts_call, timeslip.update_slip, slip_id, body, _who(x_app_token or token))
+
+
+@app.post("/api/attendance/slips/{sheet_id}/checked")
+def api_attendance_slips_checked(sheet_id: int, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """ตรวจใบลงเวลาครบ: every slip with nothing left on it is checked (only then does it reach the timetable)."""
+    from app import timeslip
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, _ts_call, timeslip.mark_checked, sheet_id, _who(x_app_token or token))
+
+
+# the owner's side of the slips (owner, 7 Dec 2026, "me first"): only the owner confirms what a slip suggests -- the gate of the truck-day
+# switch (_check_owner) -- on top of the page's own lock; the list must still be the one he saw (409 otherwise: read again)
+def _slip_owner_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except attendance.SlipsStale as exc:
+        raise HTTPException(409, str(exc))
+
+
+@app.post("/api/attendance/slip-items/apply")
+def api_attendance_slip_apply(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """{month, fingerprint, picks: [{key, decision} | {key, ack: true}], bulk}: the owner's choices on the slip items, written as decisions
+    (ignore-duplicates: a decision made meanwhile is kept and said as skipped). app/attendance.py apply_slip_items."""
+    _check_owner(x_app_token, token)
+    return _hr_call(x_hr_pin, _slip_owner_call, attendance.apply_slip_items, body.get("month") or "", body.get("picks"), str(body.get("fingerprint") or ""),
+                    bool(body.get("bulk")), _who(x_app_token or token))
+
+
+@app.post("/api/attendance/slip-items/ack")
+def api_attendance_slip_ack(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """{month, keys, on}: ดูแล้ว on information items (on false takes it back); answers the list's new fingerprint."""
+    _check_owner(x_app_token, token)
+    return _hr_call(x_hr_pin, _slip_owner_call, attendance.ack_slip_items, body.get("month") or "", body.get("keys"), body.get("on", True) is not False,
+                    _who(x_app_token or token))
+
+
+# ------------------------------------------------------------- แบบฟอร์ม (app/forms.py, owner 7 Dec 2026): the list of the company's forms; the
+# ใบลงเวลา print itself is under /api/attendance -- whoever may open เวลาทำงาน, behind the same PIN (it prints names, no pay)
+def _form_call(fn, *args, **kwargs):
+    from app import forms
+    try:
+        return fn(*args, **kwargs)
+    except forms.FormError as exc:
+        raise HTTPException(400, str(exc))
+
+
+def _viewer_menus(supplied: str) -> list | None:
+    """The menus of whoever is looking: None = the owner (every menu)."""
+    if _is_owner(supplied):
+        return None
+    user = users.session_user(supplied) if supplied.startswith("u_") else None
+    return None if users.is_owner_user(user) else users.clean_menus((user or {}).get("menus"))
+
+
+@app.get("/api/forms")
+def api_forms(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Every form, each with whether this person may use it (its own menu's gate) and the pay months the ใบลงเวลา prints for."""
+    from app import forms
+    _check_token(x_app_token, token)
+    return forms.catalogue(_viewer_menus(x_app_token or token), mgr.today_th())
+
+
+@app.get("/api/attendance/forms/timeslip")
+def api_form_timeslip_people(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """Who gets a ใบลงเวลา this pay month: the slips' roll-call list (codes and names only)."""
+    from app import forms
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, _form_call, forms.timeslip_people, month, mgr.today_th())
+
+
+@app.get("/api/attendance/forms/timeslip.html")
+def api_form_timeslip(month: str = "", blank: int = 0, only: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""),
+                      x_hr_pin: str = Header(default="")) -> Response:
+    """The ใบลงเวลา print (A4, two slips a sheet): everyone on the list, the ones in `only` (ids), or `blank` sheets with no name. Sent as a
+    download (never shown as a page of this site); the forms page opens it in a window to print."""
+    from urllib.parse import quote
+
+    from app import forms
+    _check_token(x_app_token, token)
+    body, name = _hr_call(x_hr_pin, _form_call, forms.timeslip_form, month, mgr.today_th(), blank, only)
+    return Response(content=body.encode("utf-8"), media_type="text/html; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename=timeslip.html; filename*=UTF-8''{quote(name)}",
+                             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
 # ------------------------------------------------------------- เอกสารพนักงาน (หนังสือเตือน / บันทึกข้อความ): same lock as the rest of พนักงาน
 @app.get("/api/documents/options")
 def api_document_options(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:

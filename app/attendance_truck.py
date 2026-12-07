@@ -350,8 +350,12 @@ def annotate(out: dict, today: date, can_decide: bool) -> dict:
 
 
 def get_month(month: str, today: date, can_decide: bool) -> dict:
-    """GET /api/attendance: the timetable with the truck days (annotate)."""
-    return annotate(attendance.get_month(month), today, can_decide)
+    """GET /api/attendance: the timetable with the truck days (annotate). The ใบลงเวลา laid on it by attendance.get_month are left as they
+    are (annotate only takes suggestions away); who may confirm a slip's suggestion is the same owner (slip.can_decide)."""
+    out = annotate(attendance.get_month(month), today, can_decide)
+    if isinstance(out.get("slip"), dict):
+        out["slip"]["can_decide"] = bool(can_decide)
+    return out
 
 
 def _person_month(eid: str, month: str) -> tuple[Optional[dict], Optional[dict]]:

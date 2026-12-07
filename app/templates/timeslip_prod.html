@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>{{TITLE}}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- ใบลงเวลา ผลิต สระบุรี: copied from the owner's ใบตอกบัตร/ใบลงเวลา_ผลิต_สระบุรี.html (7 Dec 2026) and filled by app/forms.py --
+     the layout is the one app/timeslip.py reads back: keep the rows, columns and สรุป box as they are. -->
+<style>
+  @font-face { font-family: "Sarabun"; src: url("/static/fonts/sarabun-regular.ttf"); }
+  @font-face { font-family: "Sarabun"; src: url("/static/fonts/sarabun-bold.ttf"); font-weight: 700; }
+  @page { size: A4 portrait; margin: 0; }
+  :root { --ink: #222; --line: #444; --soft: #8a8a8a; --fill: #eeeeee; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #d9d9d9; }
+  body {
+    font-family: "Sarabun", "TH Sarabun New", "Leelawadee UI", "Tahoma", sans-serif;
+    color: var(--ink); font-size: 10pt; line-height: 1.15;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+
+  /* ---------- sheet: A4 portrait, 2 slips ---------- */
+  .sheet {
+    width: 210mm; height: 297mm; margin: 8mm auto; background: #fff;
+    padding: 8mm 0; display: flex; page-break-after: always; break-after: page;
+    overflow: hidden;
+  }
+  .sheet:last-of-type { page-break-after: auto; break-after: auto; }
+  .slip { width: 105mm; flex: none; padding: 0 6mm; display: flex; flex-direction: column; }
+  .slip + .slip { border-left: 0.3mm dashed var(--soft); }
+
+  /* ---------- header ---------- */
+  .banner {
+    display: flex; justify-content: space-between; align-items: center;
+    height: 8mm; padding: 0 2mm; font-weight: 700; font-size: 12pt;
+  }
+  .banner small { font-size: 8.5pt; font-weight: 500; }
+  .banner.outline{ border: 0.7mm solid #222; }
+  .fld { display: flex; border: 0.25mm solid var(--line); border-top: 0; height: 9mm; }
+  .fld > div { padding: 0.6mm 1.5mm; font-size: 9pt; }
+  .fld small { font-size: 7.5pt; }
+  .fld.id { height: 12mm; }
+  .fld .v { display: block; margin-top: 0.8mm; font-weight: 700; font-size: 10pt; line-height: 1.15; }
+  .fld > div + div { border-left: 0.25mm solid var(--line); }
+  .fld .grow { flex: 1; }
+  .fld .code { width: 29mm; }
+  .banner + .fld { border-top: 0.25mm solid var(--line); }
+  .fld.short { height: 8mm; }
+  .fld.per { height: 10mm; }                           /* the period written in: the label, and the month under it */
+  .fld.per .v { margin-top: 0.4mm; font-size: 9.5pt; white-space: nowrap; }
+
+  /* ---------- day table ---------- */
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; margin-top: 1.5mm; }
+  th, td { border: 0.25mm solid var(--line); padding: 0; text-align: center; vertical-align: middle; }
+  th { font-weight: 600; font-size: 8.5pt; background: var(--fill); }
+  td { height: 5.8mm; font-size: 9pt; }
+  td.day { background: var(--fill); font-weight: 600; font-size: 9pt; }
+  tr.sep td { border-top: 0.6mm solid var(--line); }
+  tr.off td { background: repeating-linear-gradient(135deg, #fff 0 1.2mm, #e4e4e4 1.2mm 1.5mm); }
+  tr.total td { height: 6.5mm; font-weight: 700; background: var(--fill); font-size: 9pt; }
+
+  /* ---------- summary ---------- */
+  .sum { margin-top: 1.8mm; border: 0.25mm solid var(--line); }
+  .sum .title { background: var(--fill); font-weight: 700; font-size: 9pt; padding: 0.6mm 1.5mm; border-bottom: 0.25mm solid var(--line); }
+  .sum .row { display: flex; align-items: flex-end; height: 6.2mm; padding: 0 1.5mm 0.6mm; font-size: 8.5pt; gap: 1mm; }
+  .sum .row + .row { border-top: 0.25mm solid var(--line); }
+  .sum .u { flex: none; }
+  .sum .w { flex: 1; border-bottom: 0.25mm solid var(--line); height: 4mm; }
+  .sum .big { font-weight: 700; font-size: 9.5pt; height: 7.5mm; }
+  .sum .big .w { height: 5mm; }
+  .sum .notes { height: 24mm; align-items: flex-start; padding-top: 0.8mm; }
+
+  /* ---------- screen toolbar ---------- */
+  .bar {
+    position: sticky; top: 0; z-index: 9; background: #222; color: #fff; padding: 2.5mm 6mm;
+    font-size: 10pt; display: flex; gap: 4mm; align-items: center;
+  }
+  .bar button { font: inherit; padding: 1.5mm 4mm; border: 0; border-radius: 1.5mm; cursor: pointer; background: #fff; color: #222; font-weight: 600; }
+  @media print {
+    html, body { background: #fff; }
+    .bar { display: none; }
+    .sheet { margin: 0; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <span>{{BAR}}</span>
+  <button type="button" onclick="window.print()">พิมพ์</button>
+</div>
+
+{{SHEETS}}
+</body>
+</html>

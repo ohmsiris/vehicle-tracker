@@ -140,6 +140,8 @@ TABLES: dict[str, str] = {
     "pay_forms": "form.asc",                               # the form keys an export is recorded under (schema_v103: แก่งคอย's kk)
     "advance_sheets": "id.asc",                            # เบิกกลางเดือน: one sheet a pay month and form (schema_v112, owner 7 Dec 2026)
     "advance_rows": "id.asc",
+    "timeslip_sheets": "id.asc",                           # ใบลงเวลา: one sheet a pay month and form (schema_v113, owner 7 Dec 2026)
+    "timeslip_slips": "id.asc",
 }
 # the tables whose rows point at a file in Storage (storage_path, byte_size): bill photos and purchase-bill photos
 FILE_TABLES = ("event_attachments", "purchase_attachments")

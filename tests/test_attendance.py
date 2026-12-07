@@ -656,3 +656,223 @@ def test_a_drivers_break_rescan_is_one_day_never_a_question_and_his_approve_take
         assert d6["flag"] == "twice" and d6["double"] is double, decision
     out = at.build_month("2026-11", {E1: pd}, {E1: stamps}, [])
     assert out["totals"]["twice"] == 1 and out["totals"]["open"] == 1
+
+
+# ------------------------------------------------------------------ ใบลงเวลา on the timetable (owner, 7 Dec 2026)
+SLIP_MONTH = "2026-12"                         # 26/11/2026 - 25/12/2026; slips handed out 07/12/2026
+SLIP_TODAY = date(2026, 12, 26)
+SHEET_ID = 7
+
+
+def slip_read(d_in="", d_out="", remark="", cls="none"):
+    return {"d_in": d_in, "d_out": d_out, "n_in": "", "n_out": "", "ot": "", "remark": remark, "remark_class": cls, "off": False, "unsure": [], "crossed": []}
+
+
+def stored_slip(days, eid=E1):
+    """A checked slip as timeslip_slips keeps it (both reads the same), turned into what timeslip.slips_for gives (plain_slip)."""
+    from app import timeslip
+    s = {"id": 9, "employee_id": eid, "page": 1, "pos": 0, "variant": "day_night", "uniform": False, "state": "checked", "edits": {},
+         "rows": [{"day": day, "a": r, "b": r} for day, r in days.items()], "summary": {"a": {"total_days": ""}, "b": {"total_days": ""}}}
+    return timeslip.plain_slip(s, SLIP_MONTH, {eid: {"code": "SB-FR001", "name": "คน SB-FR001"}})
+
+
+# SB-FR001: day shifts 8 - 12 Dec, no scans on the 10th, one scan on the 11th; E2 and E3 scanned on the 10th (no machine gap)
+SLIP_PUNCHES = {E1: [t for d in ("08", "09", "12") for t in (dt(f"2026-12-{d}", "07:00"), dt(f"2026-12-{d}", "19:00"))] + [dt("2026-12-11", "07:00")],
+                E2: [dt("2026-12-10", "07:00"), dt("2026-12-10", "19:00"), dt("2026-12-12", "07:00"), dt("2026-12-12", "19:00")],
+                E3: [dt("2026-12-10", "07:05"), dt("2026-12-10", "19:00")]}
+SLIP_DAYS = {8: slip_read("07:00", "19:00"), 9: slip_read("07:00", "19:00", "ลาป่วย", "leave_sick"), 10: slip_read("07:00", "19:00"),
+             11: slip_read("07:00", "19:00"), 12: slip_read("07:00", "19:00")}
+
+
+class SlipDb(Fake):
+    def __init__(self):
+        super().__init__()
+        self.t["employees"] = [{**emp(E1, "SB-FR001"), "start_date": "2025-01-01", "end_date": None}, emp(E2, "SB-FR002"), emp(E3, "SB-FR003")]
+        self.t["attendance_uploads"] = [{"filename": "dec.xls", "period_start": "2026-11-26", "period_end": "2026-12-20", "people": 3, "punches_added": 11,
+                                         "unknown_codes": None, "created_at": "2026-12-21T09:00:00+07:00"}]
+        self.t["pay_closings"] = []
+        self.t["timeslip_sheets"] = [{"id": SHEET_ID, "month": SLIP_MONTH, "acks": {}}]
+
+    def update(self, table, match, values):
+        out = []
+        for r in self._eq(self.t[table], match):
+            r.update(values)
+            out.append(dict(r))
+        return out
+
+
+@pytest.fixture
+def slipdb(db, monkeypatch):
+    """The timetable of SLIP_MONTH over SLIP_PUNCHES and whatever reviews `frozen` holds (None: the database's), with SB-FR001's checked slip."""
+    from app import timeslip
+    d = SlipDb()
+    for name in ("select", "select_all", "insert", "delete", "update"):
+        monkeypatch.setattr(at.supabase, name, getattr(d, name))
+    monkeypatch.setattr(em, "today_th", lambda: SLIP_TODAY)
+    emps = {e["id"]: e for e in d.t["employees"]}
+    d.frozen = None
+    monkeypatch.setattr(at, "_load_month", lambda m: at.build_month(m, emps, SLIP_PUNCHES, list(d.frozen if d.frozen is not None else d.t["attendance_reviews"])))
+    d.slip = stored_slip(SLIP_DAYS)
+    monkeypatch.setattr(timeslip, "slips_for", lambda m: {"month": m, "ready": True, "sheet_id": SHEET_ID, "status": "checked", "checked_at": None,
+                                                          "acks": dict(d.t["timeslip_sheets"][0]["acks"]), "slips": [d.slip], "pending": []})
+    return d
+
+
+def _strip_slips(out):
+    """The month without what the slips added: what it was before them."""
+    import copy
+    out = copy.deepcopy(out)
+    at._drop_slips(out)
+    for k in ("uploads", "decisions", "free_singles", "ready"):
+        out.pop(k, None)
+    return out
+
+
+def test_get_month_lays_the_checked_slips_over_the_timetable_and_moves_nothing(slipdb):
+    from app import payroll
+    out = at.get_month(SLIP_MONTH)
+    p = next(x for x in out["people"] if x["employee_id"] == E1)
+    by = {d["date"]: d for d in p["days"]}
+    assert "2026-12-10" not in by                                                   # a slip-only day never enters days[] ...
+    assert [x["date"] for x in p["slip"]["extra"]] == ["2026-12-10"]                # ... it is an extra, suggested, in ต้องดู
+    add = next(i for i in out["slip"]["items"] if i["kind"] == "add")
+    assert add["rec"] == {"decision": "approve", "manual": True, "label": "เพิ่ม เต็มวัน"} and add["group"] == "look" and add["open"]
+    assert by["2026-12-09"]["slip"]["kind"] == "away_scanned" and by["2026-12-08"]["slip"]["status"] == "match"
+    assert by["2026-12-11"]["slip"]["kind"] == "single" and by["2026-12-11"]["suggest"] == "half"      # the forgotten scan keeps today's rule
+    assert out["slip"]["sheet"] == {"id": SHEET_ID, "status": "checked", "checked_at": None} and out["slip"]["loaded_to"] == "2026-12-12"
+    assert out["totals"]["slip_open"] == 2 and "slip_error" not in out
+    # nothing the timetable or the pay page counts has moved
+    plain = at.build_month(SLIP_MONTH, {e["id"]: e for e in slipdb.t["employees"]}, SLIP_PUNCHES, [])
+    assert _strip_slips(out) == plain
+    for q in plain["people"]:
+        mine = next(x for x in out["people"] if x["employee_id"] == q["employee_id"])
+        assert payroll.count_attendance(mine, date(2026, 11, 26), date(2026, 12, 25)) == payroll.count_attendance(q, date(2026, 11, 26), date(2026, 12, 25))
+
+
+def test_a_slip_failure_never_blanks_the_timetable_and_earlier_months_have_none(slipdb, monkeypatch):
+    from app import timeslip
+
+    def boom(m):
+        raise RuntimeError("down")
+    monkeypatch.setattr(timeslip, "slips_for", boom)
+    out = at.get_month(SLIP_MONTH)
+    assert out["slip_error"] == at.SLIP_ERROR and "slip" not in out and out["people"] and out["ready"]
+    assert not any("slip" in d for p in out["people"] for d in p["days"])
+    monkeypatch.setattr(timeslip, "slips_for", lambda m: pytest.fail("no slips before 2026-12"))
+    assert "slip" not in at.get_month("2026-11") and "slip_error" not in at.get_month("2026-11")
+
+
+def test_the_real_get_path_keeps_the_slips_and_says_who_may_confirm(slipdb):
+    from app import attendance_truck
+    out = attendance_truck.get_month(SLIP_MONTH, SLIP_TODAY, True)
+    assert out["slip"]["can_decide"] is True and out["slip"]["items"] and any("slip" in d for p in out["people"] for d in p["days"])
+    assert attendance_truck.get_month(SLIP_MONTH, SLIP_TODAY, False)["slip"]["can_decide"] is False
+
+
+def test_the_bulk_suggestions_never_apply_a_slip_item(slipdb):
+    assert at.apply_suggestions(SLIP_MONTH) == {"applied": 1}                       # the single scan of the 11th: FREE_SINGLES, as before
+    assert [(r["work_date"], r["decision"]) for r in slipdb.t["attendance_reviews"]] == [("2026-12-11", "half")]
+    assert not any((r.get("note") or "").startswith("ใบลงเวลา") for r in slipdb.t["attendance_reviews"])
+
+
+def test_apply_slip_items_refuses_a_stale_list_and_writes_what_the_owner_chose(slipdb):
+    out = at.get_month(SLIP_MONTH)
+    seen, add = out["slip"]["fingerprint"], next(i for i in out["slip"]["items"] if i["kind"] == "add")
+    with pytest.raises(at.SlipsStale):
+        at.apply_slip_items(SLIP_MONTH, [{"key": add["key"], "decision": "approve"}], "not-what-he-saw")
+    with pytest.raises(at.InvalidAttendance, match="เลือกการตัดสินให้ถูกต้อง"):
+        at.apply_slip_items(SLIP_MONTH, [{"key": add["key"], "decision": "full_penalty"}], seen)
+    with pytest.raises(at.InvalidAttendance, match="ไม่มีแล้ว"):
+        at.apply_slip_items(SLIP_MONTH, [{"key": "nobody:2026-12-10:add", "decision": "approve"}], seen)
+    assert slipdb.t["attendance_reviews"] == []
+    got = at.apply_slip_items(SLIP_MONTH, [{"key": add["key"], "decision": "approve"}], seen, who="เจ้าของ")
+    assert got == {"written": 1, "skipped": [], "acked": 0, "exported": None}
+    r = slipdb.t["attendance_reviews"][0]
+    assert (r["employee_id"], r["work_date"], r["decision"], r["manual"]) == (E1, "2026-12-10", "approve", True)
+    assert r["note"].startswith("ใบลงเวลา: ไม่มีสแกน")
+    after = at.get_month(SLIP_MONTH)                                                 # the day is the owner's now: the item is closed
+    assert after["slip"]["fingerprint"] != seen and not any(i["kind"] == "add" and i["open"] for i in after["slip"]["items"])
+    with pytest.raises(at.SlipsStale):                                               # the old tab cannot write again
+        at.apply_slip_items(SLIP_MONTH, [{"key": add["key"], "decision": "half"}], seen)
+
+
+def test_apply_slip_items_never_overwrites_a_decision_made_meanwhile(slipdb):
+    seen = at.get_month(SLIP_MONTH)["slip"]
+    add = next(i for i in seen["items"] if i["kind"] == "add")
+    slipdb.frozen = []                                                               # the list read before ...
+    slipdb.t["attendance_reviews"].append({"id": "x", "employee_id": E1, "work_date": "2026-12-10", "decision": "half", "manual": True, "note": "เจ้าของ"})
+    got = at.apply_slip_items(SLIP_MONTH, [{"key": add["key"], "decision": "approve"}], seen["fingerprint"])    # ... the decision made meanwhile
+    assert got["written"] == 0 and got["skipped"] == [{"employee_id": E1, "work_date": "2026-12-10"}]
+    assert [(r["decision"], r["note"]) for r in slipdb.t["attendance_reviews"]] == [("half", "เจ้าของ")]
+
+
+def test_slip_acks_close_information_items_and_an_exported_month_refuses_the_bulk(slipdb):
+    out = at.get_month(SLIP_MONTH)
+    info = next(i for i in out["slip"]["items"] if i["kind"] == "away_scanned")
+    assert info["ack"] and info["open"] and info["group"] == "info"
+    with pytest.raises(at.InvalidAttendance, match="ไม่มีแล้ว"):
+        at.ack_slip_items(SLIP_MONTH, ["nobody"])
+    got = at.ack_slip_items(SLIP_MONTH, [info["key"]], who="เจ้าของ")
+    assert got["acked"] == 1 and set(slipdb.t["timeslip_sheets"][0]["acks"]) == {info["key"]}
+    again = at.get_month(SLIP_MONTH)
+    assert got["fingerprint"] == again["slip"]["fingerprint"] and next(i for i in again["slip"]["items"] if i["key"] == info["key"])["acked"]
+    assert at.ack_slip_items(SLIP_MONTH, [info["key"]], on=False)["fingerprint"] == out["slip"]["fingerprint"]
+    assert slipdb.t["timeslip_sheets"][0]["acks"] == {}
+    # an ack through apply too, with the list it was made on
+    assert at.apply_slip_items(SLIP_MONTH, [{"key": info["key"], "ack": True}], out["slip"]["fingerprint"])["acked"] == 1
+    # the ผลิต form exported: said, and the one-click bulk refused (one by one still works)
+    slipdb.t["pay_closings"] = [{"month": SLIP_MONTH, "status": "closed", "exports": {"fac": {"at": "2026-12-26T10:00:00+07:00", "by": "เจ้าของ"}}}]
+    now = at.get_month(SLIP_MONTH)["slip"]
+    assert now["exported"]["text"] == "เดือนนี้ส่งออกแล้ว — ยืนยันแล้วต้องดาวน์โหลดใหม่" and now["bulk"] is False
+    add = next(i for i in now["items"] if i["kind"] == "add")
+    with pytest.raises(at.InvalidAttendance, match="ส่งออกแล้ว"):
+        at.apply_slip_items(SLIP_MONTH, [{"key": add["key"], "decision": "approve"}], now["fingerprint"], bulk=True)
+    one = at.apply_slip_items(SLIP_MONTH, [{"key": add["key"], "decision": "approve"}], now["fingerprint"])
+    assert one["written"] == 1 and one["exported"] == "เดือนนี้ส่งออกแล้ว — ยืนยันแล้วต้องดาวน์โหลดใหม่"
+
+
+def test_the_slip_routes_are_the_owners_only(slipdb, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main, users
+    was = main.settings.app_token
+    object.__setattr__(main.settings, "app_token", "secret")
+    try:
+        monkeypatch.setattr(main.supabase, "configured", lambda: True)
+        monkeypatch.setattr(main.employees, "check_pin", lambda pin: None)
+        monkeypatch.setattr(users, "session_user", lambda t: {"id": 1, "name": "เมย์", "username": "may", "menus": ["attendance"]} if t == "u_hr" else None)
+        monkeypatch.setattr(users, "is_owner_user", lambda u: False)
+        c = TestClient(main.app)
+        out = at.get_month(SLIP_MONTH)["slip"]
+        add = next(i for i in out["items"] if i["kind"] == "add")
+        body = {"month": SLIP_MONTH, "fingerprint": out["fingerprint"], "picks": [{"key": add["key"], "decision": "approve"}]}
+        assert c.post("/api/attendance/slip-items/apply", json=body, headers={"X-App-Token": "u_hr"}).status_code == 403     # the clerk: no
+        assert c.post("/api/attendance/slip-items/ack", json={"month": SLIP_MONTH, "keys": ["x"]}, headers={"X-App-Token": "u_hr"}).status_code == 403
+        assert slipdb.t["attendance_reviews"] == []
+        stale = c.post("/api/attendance/slip-items/apply", json={**body, "fingerprint": "old"}, headers={"X-App-Token": "secret"})
+        assert stale.status_code == 409 and "เปลี่ยนไปแล้ว" in stale.json()["detail"]
+        ok = c.post("/api/attendance/slip-items/apply", json=body, headers={"X-App-Token": "secret"})
+        assert ok.status_code == 200 and ok.json()["written"] == 1 and slipdb.t["attendance_reviews"][0]["manual"] is True
+    finally:
+        object.__setattr__(main.settings, "app_token", was)
+
+
+def test_the_pay_page_gets_a_note_and_one_decision_line_never_a_hold(slipdb):
+    from app import payroll, timeslip
+    emps = slipdb.t["employees"]
+    month = at.build_month(SLIP_MONTH, {e["id"]: e for e in emps}, SLIP_PUNCHES, [])
+    people = {p["employee_id"]: p for p in month["people"]}
+    got = timeslip.slips_for(SLIP_MONTH)
+    notes = payroll.slip_notes(SLIP_MONTH, {"got": got}, people, emps, [], [], slipdb.t["attendance_uploads"])
+    assert notes["people"] == {E1: "ใบลงเวลา: ตรวจแล้ว · ไม่ตรง 2 · รอตัดสิน 2"} and notes["open"] == 2
+    assert not any("slip" in p for p in people.values())                            # worked on a copy: the pay page's month is untouched
+    first, last = date(2026, 11, 26), date(2026, 12, 25)
+    att = payroll.count_attendance(people[E1], first, last)
+    plain, noted = payroll.attendance_cell(att, None, first, last, None), payroll.attendance_cell(att, None, first, last, None, notes["people"][E1])
+    assert noted["state"] == plain["state"] and noted["value"] == plain["value"] and noted["note"] == f"{plain['note']} · {notes['people'][E1]}"
+    assert payroll.slip_notes(SLIP_MONTH, {"error": True}, people, emps, [], [], []) is None                   # unread: nothing said, nothing held
+    assert payroll.slip_notes(SLIP_MONTH, {"got": {**got, "slips": [{"rows": "broken"}]}}, people, emps, [], [], []) is None
+    ctx = {"rules": {}, "rates": {}, "start": first, "end": last, "advance": {"branches": set(), "by_person": {}}, "slip": notes}
+    lines = payroll.build_decisions([], ctx)
+    assert [x["title"] for x in lines] == ["ใบลงเวลา: รอคุณดู 2 รายการ"] and lines[0]["wait"] is False
+    assert payroll.build_decisions([], {**ctx, "slip": None}) == []

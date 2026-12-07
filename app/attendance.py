@@ -18,6 +18,7 @@ becomes a decision only when it is accepted (one at a time, or with "ใช้�
 
 Pure rules (parse_report, pair_shifts, build_month ...) are unit-tested; the database calls are thin. Same HR_PIN lock as พนักงาน.
 """
+import logging
 import re
 import time
 import uuid
@@ -25,6 +26,8 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from app import employees, supabase
+
+logger = logging.getLogger("attendance")
 
 DECISIONS = {"approve": "อนุมัติ", "half": "ค่าแรงครึ่งวัน", "full_penalty": "ค่าแรงเต็ม + ใบเตือน + หักเงิน", "unpaid": "ไม่จ่าย",
              "double": "ควบกะ (จ่าย 2 วัน)"}     # owner, 29 Nov 2026 (SB-FR008 14/11): a ควบกะ the scans do not show -- twice the pay
@@ -677,7 +680,7 @@ def get_month(month: str = "") -> dict:
     out["decisions"] = DECISIONS
     out["free_singles"] = FREE_SINGLES
     out["ready"] = True
-    return out
+    return attach_slips(out)
 
 
 def set_review(data: dict) -> dict:
@@ -712,6 +715,206 @@ def apply_suggestions(month: str) -> dict:
     for i in range(0, len(rows), 200):
         supabase.insert("attendance_reviews", rows[i:i + 200], on_conflict="employee_id,work_date")
     return {"applied": len(rows)}
+
+
+# ------------------------------------------------------------------ ใบลงเวลา on the timetable (owner, 7 Dec 2026)
+# The paper time slips the bookkeeper checked (app/timeslip.py) laid over the month by app/timeslip_check.py: additive keys only (d["slip"],
+# p["slip"], out["slip"], out["slip_people"], totals slip_*), so what build_month gives payroll never moves. SCANS ARE PRIMARY: a slip only
+# ever becomes pay through a decision the owner confirms here ("me first": only the owner, the gate of the truck-day switch), written with
+# ignore-duplicates (never over a decision made meanwhile) and only when the list he saw is still the list (its fingerprint).
+SLIP_ERROR = "โหลดใบลงเวลาไม่สำเร็จ — ตารางเวลายังใช้ได้ตามสแกน"
+SLIP_STALE = "รายการใบลงเวลาเปลี่ยนไปแล้ว — โหลดหน้าใหม่แล้วดูอีกครั้ง"
+SLIP_GONE = "รายการนี้ไม่มีแล้ว — โหลดหน้าใหม่"
+SLIP_NONE = "ยังไม่มีใบลงเวลาของงวดนี้"
+SLIP_FORM = "fac"                     # the pay form สระบุรี's ผลิต are exported on (payroll_export FORMS: workers): its export makes the month "exported"
+# what the owner may choose on an item: a day the slip says he worked with no scans (เพิ่ม เต็มวัน / ครึ่งวัน / ไม่เพิ่ม = ไม่จ่าย), a short
+# day with a leave remark (ครึ่งวัน / ไม่จ่าย / อนุมัติ). The rest are information (ดูแล้ว) or the clerk's.
+SLIP_PICKS = {"add": ("approve", "half", "unpaid"), "short_remark": ("half", "unpaid", "approve")}
+SLIP_EMP_COLS = "id,code,prefix,full_name,branch,position,status,start_date,end_date"
+MAX_PICKS = 500
+
+
+class SlipsStale(Exception):
+    """The slip items the owner saw are not the ones there now (a decision made meanwhile, a slip checked again): 409, read again."""
+
+
+def slip_meta(month: str, emps: list[dict], rules: list[dict], closings, loaded_to: Optional[str], acks: Optional[dict]) -> dict:
+    """timeslip_check.attach's meta (pure): everyone's employment span, the second-rate workers (their ขึ้นรถ remark is a truck-day
+    question), the owner's ดูแล้ว ticks and whether the month's ผลิต form was exported (payroll.exported_forms)."""
+    from app import payroll
+    done = (payroll.exported_forms(closings).get(month) or {}).get(SLIP_FORM)
+    return {"loaded_to": loaded_to,
+            "employees": {e["id"]: {"code": e.get("code") or "", "name": employees.display_name(e.get("prefix"), e.get("full_name") or ""),
+                                    "start_date": e.get("start_date"), "end_date": e.get("end_date"), "status": e.get("status") or "active",
+                                    "branch": e.get("branch") or "", "position": e.get("position") or ""} for e in emps},
+            "second_rate": sorted(r["employee_id"] for r in rules if payroll._f(r.get("rate2")) > 0),
+            "acks": dict(acks or {}), "exported": {"at": done.get("at")} if done else None}
+
+
+def slip_loaded_to(out: dict, period_end: Optional[str]) -> Optional[str]:
+    """The last day the scans are in for (pure): the latest file's period_end -- but never past the last day a สระบุรี worker has a
+    scan on (a later file of the other branch is not this branch's scans), so a slip day after it is never read as "no scans"."""
+    from app import timeslip
+    scanned = max((d["date"] for p in out.get("people") or [] if p.get("branch") == timeslip.BRANCH for d in p.get("days") or [] if d.get("shifts")),
+                  default=None)
+    ends = [x for x in (str(period_end)[:10] if period_end else None, scanned) if x]
+    return min(ends) if ends else None
+
+
+def _slip_inputs(month: str) -> Optional[tuple[list[dict], dict, dict]]:
+    """(the slips for attach, meta, the sheet {id, status, checked_at}) of a pay month; None when it has no slip sheet (before
+    timeslip.FIRST_MONTH, nothing uploaded, schema_v113.sql not run)."""
+    from app import payroll, timeslip, timeslip_check
+    if month < timeslip_check.FIRST_MONTH:
+        return None
+    got = timeslip.slips_for(month)
+    if not got.get("ready") or not got.get("sheet_id"):
+        return None
+
+    def closings():
+        try:
+            return supabase.select_all("pay_closings", {"select": payroll.SELECTS["pay_closings"], "month": f"eq.{month}", "order": "month.asc"})
+        except supabase.SupabaseError as exc:
+            if any(x in str(exc) for x in payroll.NO_TABLE):        # schema_v99.sql not run: nothing exported
+                return []
+            raise
+    emps, rules, closed, last = supabase.parallel(
+        lambda: supabase.select_all("employees", {"select": SLIP_EMP_COLS, "order": "code.asc"}),
+        lambda: supabase.select_all("employee_pay_rules", {"select": "employee_id,rate2", "rate2": "not.is.null", "order": "employee_id.asc"}),
+        closings,
+        lambda: supabase.select("attendance_uploads", {"select": "period_end", "order": "period_end.desc", "limit": "1"}))
+    meta = slip_meta(month, emps, rules, closed, str(last[0]["period_end"])[:10] if last else None, got.get("acks"))
+    return timeslip_check.from_store(got), meta, {"id": got["sheet_id"], "status": got.get("status"), "checked_at": got.get("checked_at")}
+
+
+def _lay_slips(out: dict, got: tuple[list[dict], dict, dict]) -> dict:
+    from app import timeslip_check
+    slips, meta, sheet = got
+    timeslip_check.attach(out, slips, {**meta, "loaded_to": slip_loaded_to(out, meta.get("loaded_to"))})
+    out["slip"]["sheet"] = sheet
+    return out
+
+
+def _drop_slips(out: dict) -> None:
+    """What a failed attach may have left half done."""
+    for p in out.get("people") or []:
+        p.pop("slip", None)
+        for d in p.get("days") or []:
+            d.pop("slip", None)
+    for k in ("slip", "slip_people"):
+        out.pop(k, None)
+    for k in ("slip_mismatch", "slip_open"):
+        (out.get("totals") or {}).pop(k, None)
+
+
+def attach_slips(out: dict) -> dict:
+    """get_month's ใบลงเวลา: the month's checked slips over the timetable. A failure never blanks the timetable: out["slip_error"]."""
+    try:
+        got = _slip_inputs(out["month"])
+        if got is not None:
+            _lay_slips(out, got)
+    except Exception:                                  # noqa: BLE001 -- information beside the scans: never the reason the page fails
+        logger.exception("attendance: time slips")
+        _drop_slips(out)
+        out["slip_error"] = SLIP_ERROR
+    return out
+
+
+def _slip_month(month: str) -> tuple[dict, tuple]:
+    """The month as the owner saw it (get_month's attach on _load_month), for a write: no sheet or a failed read is said, not hidden."""
+    out = _load_month(month)
+    got = _slip_inputs(month)
+    if got is None:
+        raise InvalidAttendance(SLIP_NONE)
+    return _lay_slips(out, got), got
+
+
+def _save_acks(sheet_id: int, add: dict, drop: tuple = ()) -> dict:
+    got = supabase.select("timeslip_sheets", {"select": "acks", "id": f"eq.{int(sheet_id)}", "limit": "1"})
+    acks = dict((got[0].get("acks") if got else None) or {})
+    for k in drop:
+        acks.pop(k, None)
+    acks.update(add)
+    supabase.update("timeslip_sheets", {"id": f"eq.{int(sheet_id)}"}, {"acks": acks, "updated_at": datetime.now(employees.BANGKOK).isoformat()})
+    return acks
+
+
+def _picks(value) -> list[dict]:
+    if not isinstance(value, list) or not value:
+        raise InvalidAttendance("ยังไม่ได้เลือกรายการ")
+    if len(value) > MAX_PICKS:
+        raise InvalidAttendance(f"เลือกได้ไม่เกิน {MAX_PICKS} รายการต่อครั้ง")
+    seen: dict[str, dict] = {}
+    for x in value:
+        if not isinstance(x, dict) or not str(x.get("key") or "").strip():
+            raise InvalidAttendance(SLIP_GONE)
+        seen[str(x["key"]).strip()] = x                 # the same item twice: the last choice
+    return [{**x, "key": k} for k, x in seen.items()]
+
+
+def apply_slip_items(month: str, picks, seen: str, bulk: bool = False, who: str = "") -> dict:
+    """POST /api/attendance/slips/apply (the owner only): his choices on the month's slip items. The month is worked out again and the
+    list must be the one he saw (timeslip_check.fingerprint), else SlipsStale. A pick is {key, decision} on an item with a recommendation
+    group (ยืนยันชัดเจน / ต้องดู) -- written to attendance_reviews with the item's note ("ใบลงเวลา: ..."), manual for a day the scans
+    do not have; a decision made meanwhile is never overwritten (ignore-duplicates: said as skipped) -- or {key, ack: true} on an
+    information item (ดูแล้ว, kept on the slip sheet). bulk (ยืนยันชัดเจนทั้งหมด) is refused once the month's ผลิต form was exported:
+    one by one, knowing the file must be downloaded again."""
+    from app import timeslip_check
+    _require()
+    month = parse_month(month)
+    chosen = _picks(picks)
+    out, _got = _slip_month(month)
+    block = out["slip"]
+    if timeslip_check.fingerprint(block["items"]) != str(seen or ""):
+        raise SlipsStale(SLIP_STALE)
+    if bulk and block["exported"]:
+        raise InvalidAttendance(f"{block['exported']['text']} — ยืนยันทีละรายการ")
+    items = {i["key"]: i for i in block["items"]}
+    today, now = employees.today_th(), datetime.now(employees.BANGKOK).isoformat()
+    rows, acks = [], {}
+    for x in chosen:
+        it = items.get(x["key"])
+        if not it or not it["open"]:
+            raise InvalidAttendance(SLIP_GONE)
+        if x.get("ack"):
+            if not it["ack"]:
+                raise InvalidAttendance("รายการนี้ต้องเลือกการตัดสิน ไม่ใช่ ดูแล้ว")
+            acks[it["key"]] = {"by": who or "", "at": now}
+            continue
+        decision = str(x.get("decision") or "")
+        if not it["strength"] or decision not in SLIP_PICKS.get(it["kind"], ()):
+            raise InvalidAttendance("เลือกการตัดสินให้ถูกต้อง")
+        row = clean_review({"employee_id": it["employee_id"], "work_date": it["date"], "decision": decision, "note": it["note"],
+                            "manual": bool(it["extra"] or it["kind"] == "add")}, today=today)
+        rows.append({**row, "decided_at": now})
+    written: list[dict] = []
+    for i in range(0, len(rows), 200):
+        written += supabase.insert("attendance_reviews", rows[i:i + 200], on_conflict="employee_id,work_date", ignore_duplicates=True) or []
+    done = {(r.get("employee_id"), str(r.get("work_date"))[:10]) for r in written}
+    skipped = [{"employee_id": r["employee_id"], "work_date": r["work_date"]} for r in rows if (r["employee_id"], r["work_date"]) not in done]
+    if acks:
+        _save_acks(block["sheet"]["id"], acks)
+    return {"written": len(rows) - len(skipped), "skipped": skipped, "acked": len(acks),
+            "exported": block["exported"]["text"] if block["exported"] and rows else None}
+
+
+def ack_slip_items(month: str, keys, on: bool = True, who: str = "") -> dict:
+    """POST /api/attendance/slips/ack (the owner only): ดูแล้ว on information items (or taken back), with the list's new fingerprint
+    (a tick closes an item, so the list he holds changes with it)."""
+    from app import timeslip_check
+    _require()
+    month = parse_month(month)
+    keys = [str(k).strip() for k in (keys if isinstance(keys, list) else [keys]) if str(k or "").strip()]
+    if not keys or len(keys) > MAX_PICKS:
+        raise InvalidAttendance("ยังไม่ได้เลือกรายการ")
+    out, (slips, meta, _sheet) = _slip_month(month)
+    ackable = {i["key"] for i in out["slip"]["items"] if i["ack"]}
+    if any(k not in ackable for k in keys):
+        raise InvalidAttendance(SLIP_GONE)
+    now = datetime.now(employees.BANGKOK).isoformat()
+    acks = _save_acks(out["slip"]["sheet"]["id"], {k: {"by": who or "", "at": now} for k in keys} if on else {}, () if on else tuple(keys))
+    timeslip_check.attach(out, slips, {**meta, "loaded_to": slip_loaded_to(out, meta.get("loaded_to")), "acks": acks})
+    return {"acked": len(keys) if on else 0, "fingerprint": out["slip"]["fingerprint"], "counts": out["slip"]["counts"]}
 
 
 # ------------------------------------------------------------------ each worker's own shift time (settings)

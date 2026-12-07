@@ -408,3 +408,48 @@ def test_the_line_check_shows_the_shift_alone_and_never_a_time(tmp_path):
     assert got["none"][:2] == ["LINE: บ่าย", "warn"] and "แต่ไม่มีสแกน" in got["none"][2]
     assert 'class="ln t-muted">LINE: ดึก</span>' in got["html"] and "has-ln" in got["html"]
     assert "has-ln" not in got["plain"] and 'class="ln' not in got["plain"]        # nobody mapped: the cell as before
+
+
+@node
+def test_the_slip_says_its_word_on_a_line_of_its_own_and_never_changes_the_cell(tmp_path):
+    # owner, 7 Dec 2026: the ใบลงเวลา beside the scans -- "ใบ:" only where it does not agree; a slip-only day is an extra, not a day
+    ok = day("2026-11-12", "ok", 730, slip={"kind": "ok", "status": "match", "text": "", "why": "", "rec": None})
+    away = day("2026-11-13", "ok", 730, slip={"kind": "away_scanned", "status": "info", "text": "ใบเขียน ลาป่วย", "why": "สแกนครบแต่ใบลงเวลาเขียนว่า ลาป่วย", "rec": None})
+    single = day("2026-11-14", "single", 0, [shift("07:50")], slip={"kind": "single", "status": "info", "text": "ใบ กลางวัน 07:00–19:00", "why": "สแกนขาเดียว: ใช้กฎเดิม", "rec": None})
+    grey = day("2026-11-15", "ok", 730, slip={"kind": "pending", "status": "pending", "text": "ใบ: ยังไม่ตรวจ", "why": "", "rec": None})
+    p = {**C, "employee_id": "W8", "days": [ok, away, single, grey], "counts": counts([ok, away, single, grey]),
+         "slip": {"extra": [{"date": "2026-11-16", "kind": "add", "status": "differ", "text": "เพิ่ม เต็มวัน", "why": "ไม่มีสแกน · ใบลงเวลาบอกว่าทำงาน",
+                             "rec": {"decision": "approve", "manual": True, "label": "เพิ่ม เต็มวัน"}, "key": "W8:2026-11-16:add"}]}}
+    got = js("""
+      const p = DATA.p, c = (d, date) => { const x = atCell(p, d, date); return [x.sl || "", x.slTone || "", x.st, x.l3, x.wait, x.label]; };
+      return { ok: c(p.days[0], "2026-11-12"), away: c(p.days[1], "2026-11-13"), single: c(p.days[2], "2026-11-14"), grey: c(p.days[3], "2026-11-15"),
+               extra: c(null, "2026-11-16"), none: c(null, "2026-11-17"), html: atCellHtml(p, null, "2026-11-16", {}),
+               plain: atCellHtml(DATA.c, DATA.c.days[0], "2026-10-30", {}), lines: [atSlipLine(null), atSlipLine({ status: "differ", kind: "short_remark", text: "ลาครึ่งวันไปหาหมอที่ตลาด" })] };""",
+             {"p": p}, tmp_path=tmp_path)
+    assert got["ok"][0] == "" and "ใบลงเวลา" not in got["ok"][5]                    # agrees: nothing shown
+    assert got["away"][:2] == ["ใบ: ลาป่วย", "muted"] and "ใบลงเวลา: สแกนครบแต่ใบลงเวลาเขียนว่า ลาป่วย" in got["away"][5]
+    assert got["away"][2:5] == ["norm", "12:10", False]                             # the cell itself as before: the scans decide
+    assert got["single"][0] == "ใบ: มีเวลา" and got["single"][2:5] == ["need", "ขาเดียว", True]
+    assert got["grey"][:2] == ["ใบ: ยังไม่ตรวจ", "muted"]
+    assert got["extra"][:3] == ["ใบ: เต็มวัน?", "warn", "empty"] and got["extra"][4] is False and "ใบลงเวลา: ไม่มีสแกน" in got["extra"][5]
+    assert got["none"][0] == ""
+    assert 'class="sl t-warn">ใบ: เต็มวัน?</span>' in got["html"] and "has-sl" in got["html"]
+    assert "has-sl" not in got["plain"] and 'class="sl' not in got["plain"]        # no slip: the cell as before
+    assert got["lines"] == ["", "ใบ: ลาครึ่งว…"]                                  # no vowel left hanging
+
+
+@node
+def test_a_slip_suggestion_is_marked_for_the_owner_only(tmp_path):
+    # owner, 7 Dec 2026 "me first": only he confirms a slip's suggestion -- the clerk (HR PIN) sees the slip's facts, never a button marked
+    short = day("2026-11-20", "short", 400, [shift("07:50", "14:30", 400)],
+                slip={"kind": "short_remark", "status": "differ", "text": "ป่วย", "why": "สแกนทำงาน 6:40 ชม.", "strength": "look", "key": "W2:2026-11-20:short_remark",
+                      "rec": {"decision": "unpaid", "manual": False, "label": "ไม่จ่าย"}, "facts": {"words": "กลางวัน 07:00–14:30 · หมายเหตุ ป่วย"}})
+    got = js("""
+      globalThis.el = (tag, attrs, ...kids) => { const a = attrs || {}, o = { tag, cls: a.class || "", text: a.text || "", title: a.title || "", kids: kids.filter(Boolean) };
+        o.textContent = o.text; o.classList = { add: (c) => { o.cls += " " + c; } }; o.append = (...k) => { o.kids.push(...k.filter(Boolean)); }; return o; };
+      const flat = (o) => !o || typeof o !== "object" ? [] : [o.cls + "|" + o.text + "|" + o.title, ...(o.kids || []).flatMap(flat)];
+      const see = (can) => { at.data.slip = { can_decide: can }; return { ctl: flat(atControls(DATA.p, DATA.d)).join(" ; "), facts: flat(atSlipFacts(DATA.d.slip)).join(" ; ") }; };
+      return { owner: see(true), clerk: see(false) };""", {"p": B, "d": short}, tmp_path=tmp_path)
+    assert "slipsug" in got["owner"]["ctl"] and "ใบลงเวลาเสนอ: ไม่จ่าย" in got["owner"]["ctl"] and "ใบลงเวลาเสนอ" in got["owner"]["facts"]
+    assert "slipsug" not in got["clerk"]["ctl"] and "ใบลงเวลาเสนอ" not in got["clerk"]["ctl"]
+    assert "ใบลงเวลาเสนอ" not in got["clerk"]["facts"] and "ป่วย" in got["clerk"]["facts"]

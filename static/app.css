@@ -1432,6 +1432,47 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .atc .l3 { font-weight: 650; }
 .atc.has-ln { height: 66px; }                                                  /* the LINE check's shift under the hours (owner, 3 Dec 2026) */
 .atc .ln { font-size: .72em; line-height: 1.2; min-height: 0; }
+.atc.has-sl { height: 66px; }                                                  /* the ใบลงเวลา's word under the hours (owner, 7 Dec 2026) */
+.atc.has-ln.has-sl { height: 80px; }
+.atc .sl { font-size: .72em; line-height: 1.2; min-height: 0; }
+.atc .sl.t-warn { color: var(--warn); font-weight: 600; }
+.atc .sl.t-muted { color: var(--text-2); }
+.btn.slipsug { border-style: dashed; border-color: var(--accent); }
+.badge.slipsug { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.atp-slip .badge { margin-right: 4px; }
+/* ใบลงเวลา card (static/attendance_slips.js) */
+.atslips .ats-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.atslips .ats-head h3 { margin: 0; font-size: 1rem; }
+.atslips h4 { margin: 10px 0 4px; font-size: .92rem; }
+.ats-said { margin: 6px 0; color: var(--ok); }
+.ats-group { margin: 8px 0; }
+.ats-group > summary { cursor: pointer; font-weight: 600; }
+.ats-items { margin: 4px 0; padding-left: 18px; }
+.ats-item { margin: 6px 0; }
+.ats-item.differ { list-style-type: square; }
+.ats-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+.ats-clerk { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.ats-clerk > summary { cursor: pointer; font-weight: 600; }
+.ats-roll { margin: 6px 0; }
+.ats-roll > div { margin: 2px 0; }
+.ats-slips { list-style: none; margin: 6px 0; padding: 0; }
+.ats-slip { border-top: 1px solid var(--line); padding: 4px 0; }
+.ats-sliphead { all: unset; cursor: pointer; display: block; padding: 4px 0; }
+.ats-sliphead:focus-visible { outline: 2px solid var(--accent); }
+.ats-slipview { display: grid; grid-template-columns: minmax(200px, 340px) 1fr; gap: 12px; align-items: start; margin: 6px 0 10px; }
+.ats-photo { margin: 0; position: sticky; top: calc(var(--topbar-h, 58px) + 8px); }
+.ats-photo img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.ats-days { border-collapse: collapse; font-size: .85rem; }
+.ats-days th, .ats-days td { border: 1px solid var(--line); padding: 2px 4px; text-align: center; }
+.ats-days tr.open td:first-child { box-shadow: inset 3px 0 0 var(--warn-line); }
+.ats-days tr.unread { background: var(--empty); }
+.ats-days td.unsure { background: var(--warn-soft); }
+.ats-days td.edited { color: var(--accent); }
+.ats-in { width: 5.2em; }
+.ats-days .ats-edit { display: inline-block; min-width: 2.2em; min-height: 1.4em; color: inherit; text-decoration: none; }
+.ats-days .ats-edit:hover, .ats-days .ats-edit:focus-visible { text-decoration: underline; }
+.ats-sums label.unsure { background: var(--warn-soft); padding: 0 4px; border-radius: 4px; }
+@media (max-width: 767px) { .ats-slipview { grid-template-columns: 1fr; } .ats-photo { position: static; } .ats-daywrap { overflow-x: auto; } }
 .atline { border-color: var(--warn-line); }
 .stline-table { width: 100%; border-collapse: collapse; }
 .stline-table td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
@@ -3503,3 +3544,27 @@ main:has(#advancesView:not([hidden]) .adv-check) { max-width: 1840px; }
   .adv-table tfoot td { border: 0; }
   .adv-amtbox input.adv-amt { width: 92px; }
 }
+
+/* ============ แบบฟอร์ม (#forms, forms.js), owner 7 Dec 2026: ใบลงเวลา made here for a pay month, the other forms linked ============ */
+.fm-card { display: grid; gap: 10px; }
+.fm-card h3 { margin: 0; }
+.fm-card > p { margin: 0; }
+.fm-shead { display: grid; gap: 2px; }
+.fm-month { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fm-month select { font: inherit; padding: 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); max-width: 100%; }
+.fm-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fm-blank { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fm-num { width: 64px; font: inherit; padding: 5px 8px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+.fm-quiet { color: var(--text-2); border-style: dashed; }
+.fm-pick summary { cursor: pointer; color: var(--text-2); }
+.fm-pick[open] summary { margin-bottom: 8px; }
+.fm-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 14px; margin-top: 6px; }
+.fm-person { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; font-size: 14px; cursor: pointer; }
+.fm-code { font-variant-numeric: tabular-nums; color: var(--text-2); min-width: 72px; }
+.fm-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--warn-soft); }
+.fm-pin { width: 120px; font: inherit; padding: 5px 8px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); }
+.fm-list { display: grid; }
+.fm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+.fm-row:first-child { border-top: 0; }
+.fm-row.off b { color: var(--text-2); }
+.fm-what { display: grid; gap: 2px; min-width: 0; flex: 1 1 260px; }

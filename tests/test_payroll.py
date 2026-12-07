@@ -1582,7 +1582,7 @@ def test_the_page_is_a_menu_of_its_own():
     assert not any(users.allowed([k], "/api/payroll") for k in users.MENUS if k != "payroll")             # pay rides on no other menu
     assert not any(users.allowed(["payroll"], p) for p in ("/api/employees", "/api/loans", "/api/attendance", "/api/driver-days", "/api/payables"))
     keys = [o["key"] for o in users.menu_options() if o["group"] == "พนักงาน"]
-    assert keys == ["employees", "loans", "attendance", "payroll", "documents", "advances"]
+    assert keys == ["employees", "loans", "attendance", "payroll", "documents", "advances", "forms"]       # แบบฟอร์ม (7 Dec 2026): forms only, no pay
 
 
 def test_the_endpoint_is_gated(monkeypatch):

@@ -140,7 +140,9 @@ async function openAttendance(sub = "") {
   }
   if (!(await atLoad(want.month || $("atMonth").value || ""))) {
     $("atKpis").replaceChildren(); $("atList").replaceChildren(); $("atGrid").replaceChildren(); $("atGridTools").replaceChildren();
-    $("atPanel").hidden = true; $("atSuggest").hidden = true; $("atHistory").hidden = true; return;
+    $("atPanel").hidden = true; $("atSuggest").hidden = true; $("atHistory").hidden = true;
+    if ($("atSlips")) $("atSlips").hidden = true;
+    return;
   }
   atFillFilters();
   const p = want.emp ? at.data.people.find((x) => x.employee_id === want.emp) : null;
@@ -229,13 +231,27 @@ function atRenderTop() {
   if (t.ot_minutes) $("atKpis").append(kpi("โอที (แก่งคอย)", `${atHM(t.ot_minutes)} ชม.`, "ส่วนที่ทำเกินกะ 9 ชม."));
   if (d.truck_error) $("atKpis").append(kpi("วันเด็กรถ", "—", d.truck_error, "bad"));
   if (t.line_mismatch != null) $("atKpis").append(kpi("LINE ไม่ตรง", String(t.line_mismatch), "กะใน LINE กลุ่มหัวหน้ากะ ไม่ตรงกับสแกน (ไม่เปลี่ยนค่าแรง)", t.line_mismatch ? "warn" : ""));
+  const slipTile = atSlipKpi(d);
+  if (slipTile) $("atKpis").append(slipTile);
   atRenderLine();
+  if (typeof atsRender === "function") atsRender();          // the ใบลงเวลา card (static/attendance_slips.js)
   const box = $("atSuggest");
   box.hidden = !t.suggested;
   if (t.suggested) {
     box.replaceChildren(el("p", { text: `มี ${t.suggested} วันที่เป็นสแกนขาเดียวครั้งที่ 1–${d.free_singles} ของเดือน — ข้อเสนอคือ “ค่าแรงครึ่งวัน” (ครั้งที่ ${d.free_singles + 1} เป็นต้นไปไม่มีข้อเสนอ ต้องเลือกเอง)` }),
       el("button", { class: "btn small primary", type: "button", onclick: atApplySuggestions, text: `ใช้ตามข้อเสนอทั้งหมด (${t.suggested})` }));
   }
+}
+
+// ใบลงเวลา (owner, 7 Dec 2026): what the checked slips say that the scans do not -- out of the server's d.slip, not atTally's totals
+// (atTally recounts the flags only); information beside the scans, never a hold on anything
+function atSlipKpi(d) {
+  if (d.slip_error) return kpi("ใบลงเวลา", "—", d.slip_error, "bad");
+  const s = d.slip;
+  if (!s) return null;
+  const n = s.note || {}, open = n.open || 0;
+  return kpi("ใบลงเวลา", String(open), [`ไม่ตรง ${n.mismatch || 0}`, `รอตัดสิน ${open}`, `ตรงกัน ${s.match || 0} วัน`], open ? "warn" : "ok",
+    "ใบลงเวลาที่เสมียนตรวจแล้ว เทียบกับสแกน (สแกนเป็นหลัก)");
 }
 
 function atRenderList() {
@@ -479,6 +495,9 @@ async function atTruckRefresh(p) {
   } catch (err) { showErr("atError", err.message); }
 }
 
+// who may confirm a ใบลงเวลา suggestion: the owner only (the server says so, slip.can_decide -- owner, 7 Dec 2026 "me first")
+const atSlipCan = () => !!(at.data && at.data.slip && at.data.slip.can_decide);
+
 function atControls(p, d) {
   const key = atKey(p.employee_id, d.date), cur = d.review ? d.review.decision : "";
   const buttons = AT_DECISIONS.filter(([k]) => d.flag !== "manual" || k === "approve" || k === "half").map(([k, label]) =>
@@ -486,6 +505,15 @@ function atControls(p, d) {
       title: !d.review && d.suggest === k ? "ข้อเสนอของระบบ" : null,
       onclick: () => (k === "full_penalty" ? atAskPenalty(p, d) : atDecide(p, d, k, 0)), text: label }));
   const wrap = el("div", { class: "atbtns" }, ...buttons);
+  // what the day's ใบลงเวลา suggests (owner, 7 Dec 2026): its own mark and words, apart from the half-day suggestion above (whose bulk
+  // button stays FREE_SINGLES only) -- shown to the owner only ("me first": only he confirms a slip's suggestion); the clerk sees the
+  // slip's facts in the panel, never a suggestion to press
+  const slipRec = atSlipCan() && !d.review && d.slip && d.slip.rec && d.slip.key ? d.slip.rec : null;
+  if (slipRec) {
+    const hit = buttons.find((b) => b.textContent === (AT_DECISIONS.find(([k]) => k === slipRec.decision) || [])[1]);
+    if (hit) { hit.classList.add("slipsug"); hit.title = `ใบลงเวลาเสนอ: ${slipRec.label}`; }
+    wrap.append(el("span", { class: "badge slipsug", title: d.slip.why || null, text: `ใบลงเวลาเสนอ: ${slipRec.label}` }));
+  }
   if (cur === "full_penalty") wrap.append(el("span", { class: "small", text: `หัก ${atMoney(d.review.deduct_amount)} ฿` }));
   if (key in at.pending) {
     const input = el("input", { type: "number", min: "0", step: "1", inputmode: "decimal", placeholder: "หักกี่บาท", value: at.pending[key], class: "atamount", "aria-label": "จำนวนเงินที่หัก",

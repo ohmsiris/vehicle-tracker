@@ -68,6 +68,9 @@ MENUS = {
                   "api": ["/api/documents", "/api/employees"]},
     # เบิกกลางเดือน (owner, 7 Dec 2026): who draws the mid-month advance, recorded straight away; no rate or wage is ever shown here
     "advances": {"label": "เบิกกลางเดือน", "group": "พนักงาน", "pos": 6, "nav": ["navAdvances"], "hash": "#advances", "api": ["/api/advances"]},
+    # แบบฟอร์ม (owner, 7 Dec 2026): the list of the company's forms only -- each form keeps its own menu's gate (app/forms.py); the
+    # ใบลงเวลา itself is under /api/attendance, for whoever has เวลาทำงาน
+    "forms": {"label": "แบบฟอร์ม", "group": "พนักงาน", "pos": 7, "nav": ["navForms"], "hash": "#forms", "api": ["/api/forms"]},
     "dashboard": {"label": "ภาพรวม (รถ)", "group": "รถ", "pos": 1, "nav": ["navDash"], "hash": "#dash", "api": ["/api/dashboard"]},
     "repair_board": {"label": "สถานะงานซ่อม", "group": "รถ", "pos": 2, "nav": ["navBoard"], "hash": "#board", "also": ["#truck="],
                      "api": ["/api/requests", "/api/extract", *_BILL, *_TRUCK]},
@@ -99,6 +102,16 @@ MENUS = {
               "api": ["/api/stock"]},
 }
 ALWAYS = ("/api/meta", "/api/auth/")          # every signed-in person
+# a menu that brings another page with it: แบบฟอร์ม prints the ใบลงเวลา, so whoever has เวลาทำงาน opens it too (spec, 7 Dec 2026: the forms
+# page is open to the same people as the attendance page; each form keeps its own gate, app/forms.py)
+IMPLIED = {"attendance": ("forms",)}
+
+
+def opened(menus: list[str]) -> list[str]:
+    """The menus a person works with: his own, plus what they bring (IMPLIED), in MENUS order. What is stored stays his own ticks."""
+    have = set(menus or [])
+    have |= {x for m in list(have) for x in IMPLIED.get(m, ())}
+    return [m for m in MENUS if m in have]
 
 
 class UserError(ValueError):
@@ -143,7 +156,7 @@ def allowed(menus: list[str], path: str) -> bool:
     """May someone with these menus call this /api/ path?"""
     if path.startswith(ALWAYS):
         return True
-    return any(path.startswith(p) for m in menus if m in MENUS for p in MENUS[m]["api"])
+    return any(path.startswith(p) for m in opened(menus) for p in MENUS[m]["api"])
 
 
 # Per-person pay (a payroll sheet dropped in ลงข้อมูล: every name with its wage) is only for whoever may open the employees' pay.
@@ -172,8 +185,9 @@ def me_for(user: Optional[dict]) -> dict:
         return {"role": "owner", "name": user["name"] if user else "เจ้าของ", "username": user.get("username") if user else None,
                 "menus": list(MENUS), "nav": None, "hashes": None, "home": None}
     menus = clean_menus(user.get("menus"))
+    pages = opened(menus)
     return {"role": "staff", "name": user["name"], "username": user.get("username"), "menus": menus,
-            "nav": [n for m in menus for n in MENUS[m]["nav"]], "hashes": [h for m in menus for h in [MENUS[m]["hash"], *MENUS[m].get("also", [])]],
+            "nav": [n for m in pages for n in MENUS[m]["nav"]], "hashes": [h for m in pages for h in [MENUS[m]["hash"], *MENUS[m].get("also", [])]],
             "home": MENUS[menus[0]]["hash"] if menus else None}
 
 

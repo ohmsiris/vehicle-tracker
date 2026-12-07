@@ -50,6 +50,7 @@ The build functions are pure (plain rows in, the answer out) and unit-tested; th
 guarded so that a source that fails is named in "failed" instead of blanking the page.
 """
 import calendar
+import copy
 import hashlib
 import json
 import logging
@@ -2517,16 +2518,19 @@ def unknown_length(att: dict, driver: dict, first: date, last: date) -> list[dat
                   and (x.get("flag") in ("single", "manual") or not x["minutes"]))
 
 
-def attendance_cell(att: dict, driver: Optional[dict], first: date, last: date, rate2: Optional[float]) -> dict:
+def attendance_cell(att: dict, driver: Optional[dict], first: date, last: date, rate2: Optional[float], slip: str = "") -> dict:
     """The days cell from his attendance month (owner, 28 Nov 2026): ok when every flagged day is decided, carry while some wait (those
     are not counted). A เด็กรถ's line names his driver's own days beside it, as a check. Someone with a second rate who rides with a
-    driver gets both numbers: value = all his days, split = {plant, truck} -- ค่าแรง = plant x the rate + truck x rate2."""
+    driver gets both numbers: value = all his days, split = {plant, truck} -- ค่าแรง = plant x the rate + truck x rate2. slip = his
+    ใบลงเวลา's words (slip_notes): a note only, never the state (owner, 7 Dec 2026: open slip items never hold the export)."""
     notes = [attendance_words(att)]
     if att["open"]:
         notes.append(open_words(att["open"]) + " ยังไม่นับ")
     if att.get("line"):                                      # information only (owner, 3 Dec 2026): never changes the state or the money
         from app import line_shift
         notes.append(line_shift.summary_words(att["line"]))
+    if slip:
+        notes.append(slip)
     state = "carry" if att["open"] else "ok"
     extra: dict = {}
     if driver and not driver["early"]:
@@ -2546,7 +2550,40 @@ def attendance_cell(att: dict, driver: Optional[dict], first: date, last: date, 
     return {**cell(state, att["total"], f"{num(att['total'])} วัน", " · ".join(notes)), **extra}
 
 
-RULE_FORM = "แก้กติกาคิดเงินของคนนี้"               # the pay page's rule form (static/payroll.js pwRuleBox), named in notes that send there
+def slip_notes(month: str, source, people, employees: list[dict], rules, closings, uploads) -> Optional[dict]:
+    """ใบลงเวลา on the pay page (owner, 7 Dec 2026: "note" -- open slip items never hold the export): the timetable's own
+    timeslip_check.attach over a copy of the attendance month, read for its words only -- {people: {id: "ใบลงเวลา: ตรวจแล้ว · ไม่ตรง n ·
+    รอตัดสิน n"}, open, mismatch, words}. source = _read's "timeslip" ({got: timeslip.slips_for}); None when there is nothing to say
+    or it cannot be worked out (logged, never a failure: the money does not use it)."""
+    if not isinstance(source, dict) or not isinstance(source.get("got"), dict) or not source["got"].get("sheet_id") or not people:
+        return None
+    from app import timeslip_check as tc
+    try:
+        out = {"month": month, "people": copy.deepcopy(list(people.values()))}
+        ends = [str(u.get("period_end"))[:10] for u in uploads or [] if u.get("period_end")]
+        meta = att_rules.slip_meta(month, employees or [], [r for r in rules or [] if isinstance(r, dict) and r.get("employee_id")], closings,
+                                   max(ends) if ends else None, source["got"].get("acks"))
+        meta["loaded_to"] = att_rules.slip_loaded_to(out, meta["loaded_to"])
+        tc.attach(out, tc.from_store(source["got"]), meta)
+    except Exception:                                        # noqa: BLE001 -- a note: never the reason a month cannot be read
+        logger.exception("payroll checklist: time slips")
+        return None
+    words = {}
+    for p in out["people"]:
+        block = p.get("slip")
+        if not block:
+            continue
+        if block.get("state") != "checked":
+            words[p["employee_id"]] = "ใบลงเวลา: ยังไม่ตรวจ"
+            continue
+        items = block.get("items") or []
+        words[p["employee_id"]] = tc.note_words({"slips": 1, "checked": True, "mismatch": sum(1 for i in items if i["status"] != "match"),
+                                                 "open": sum(1 for i in items if i["open"])})
+    note = out["slip"]["note"]
+    return {"people": words, "open": note["open"], "mismatch": note["mismatch"], "words": out["slip"]["note_words"]}
+
+
+RULE_FORM = "แก้กติกาคิดเงินของคนนี้"             # the pay page's rule form (static/payroll.js pwRuleBox), named in notes that send there
 TIMETABLE = "เลือกในหน้าเวลาทำงาน"                 # the timetable's วันเด็กรถ switches (app/attendance_truck.py), the other place to set them
 AUTO_FIX = "แก้ได้ที่หน้าเวลาทำงาน"
 
@@ -2793,7 +2830,7 @@ def build_person(p: dict, ctx: dict) -> dict:
             ctx["att_open"][p["id"]] = att["open"]
         helper_waits = bool(att and att["open"] and driver)
         if att and not helper_waits:
-            cells["days"] = attendance_cell(att, driver, first, last, rate2)
+            cells["days"] = attendance_cell(att, driver, first, last, rate2, ((ctx.get("slip") or {}).get("people") or {}).get(p["id"], ""))
             ctx["att_used"].add(p["id"])
             dated = [(x["day"], x["worth"], "plant") for x in att["days"] if x["worth"] > 0]
             if "split" in cells["days"]:                     # split by his driver's own days: those dates are paid at rate2
@@ -3868,6 +3905,11 @@ def build_decisions(people: list[dict], ctx: dict) -> list[dict]:
                     "detail": ", ".join(f"{_who(p)} ({money(p['rate'])} / {money(p['rate2'])})" for p in two[:6])
                               + " — วันออกรถอย่างเดียวคิดอัตราที่สอง: แยกวันได้เมื่อตั้งว่าออกรถกับคนขับคนไหน และวันทำงานมาจากหน้า เวลาทำงาน (ตัดสินครบ)"
                               f" หรือใส่วันออกรถของงวดเองที่ {RULE_FORM} หรือ{TIMETABLE}"})
+    # ใบลงเวลา (owner, 7 Dec 2026): what the checked slips say that the scans do not, still open -- one line, never a hold on the export
+    slip = ctx.get("slip") or {}
+    if slip.get("open"):
+        out.append({"title": f"ใบลงเวลา: รอคุณดู {slip['open']:,} รายการ",
+                    "detail": f"{slip.get('words') or ''} — ไม่ตรงกับสแกน ดูและยืนยันที่หน้าเวลาทำงาน (สแกนเป็นหลัก ไม่กันการส่งออก)".lstrip(" —")})
     # a single scan: settled on 28 Nov 2026 -- the owner decides each flagged day on the attendance page (build_files: attendance_review)
     # what the owner said he would bring: shown while a stand-in is still in its place
     waiting = []
@@ -4217,6 +4259,8 @@ def build(src: dict, month: str, today: date) -> dict:
                       for p in people}
     # the last day the สระบุรี scans reach: days from เวลาทำงาน are only whole when the file covers the period up to yesterday
     ctx["att_through"] = max((d for pid, ds in scans.items() if (by_id.get(pid) or {}).get("branch") == ATT_BRANCH for d in ds), default=None)
+    # ใบลงเวลา (owner, 7 Dec 2026): a note on the days cell and one decision line, never the money nor the export (slip_notes)
+    ctx["slip"] = slip_notes(month, src.get("timeslip"), ctx["attendance"], employees, src.get("rules"), src.get("closings"), src.get("uploads"))
     # every route driver's own days first: a helper's days follow his driver's. early = nothing is expected of him yet.
     ctx["route_own"] = {}
     for p in people:
@@ -4476,6 +4520,15 @@ def _read(month: str) -> dict:
             logger.exception("payroll checklist: LINE sessions")
             return {"sessions": {}, "error": True}
 
+    def slip_rows() -> dict:
+        # the checked ใบลงเวลา (app/timeslip.py): a note only -- it never fails the read (owner, 7 Dec 2026: never holds the export)
+        from app import timeslip
+        try:
+            return {"got": timeslip.slips_for(month)}
+        except Exception:                                    # noqa: BLE001
+            logger.exception("payroll checklist: time slips")
+            return {"error": True}
+
     def rules_rows() -> list:
         # the newest columns first; a schema file not run yet (v102: savings_refund_note, v99: bonus_off, v96: paid_by, v98: the owner's
         # settings) falls back to
@@ -4561,6 +4614,7 @@ def _read(month: str) -> dict:
         # the shift leaders' LINE group (app/line_shift.py): information only -- it never fails the read (a failure is said on the person's
         # LINE line, never in "failed", which holds the export back)
         ("line", "LINE กลุ่มหัวหน้ากะ", line_rows),
+        ("timeslip", "ใบลงเวลา", slip_rows),
     ]
 
     def guarded(name: str, fn: Callable[[], list]) -> Callable[[], Optional[list]]:

@@ -11,7 +11,7 @@
 const fleet = { vehicles: [], loaded: false, event: null };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FLEET_VIEWS = ["users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "documents", "document", "roster", "truck", "event", "log", "where", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
+const FLEET_VIEWS = ["users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
 
 // ------------------------------------------------------------------ routing
 function route() {
@@ -37,6 +37,7 @@ function route() {
   if (h === "attendance" || h.startsWith("attendance/")) return openAttendance(h.slice(11));
   if (h === "payroll" || h.startsWith("payroll/")) return openPayroll(h.slice(8));
   if (h === "advances" || h.startsWith("advances/")) return openAdvances(h.slice(9));      // เบิกกลางเดือน (advances.js): #advances[/YYYY-MM[/drv|fac]]
+  if (h === "forms" || h.startsWith("forms/")) return openForms(h.slice(6));                    // แบบฟอร์ม (forms.js): #forms[/YYYY-MM]
   if (h === "documents" || h.startsWith("documents/")) return openDocuments(h.slice(10));
   const dcx = /^document=(.+)$/.exec(h);
   if (dcx && UUID_RE.test(dcx[1])) return openDocument(dcx[1]);
