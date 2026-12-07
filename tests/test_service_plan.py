@@ -851,3 +851,66 @@ def test_wheel_hub_grease_comes_every_third_oil_change_on_big_trucks_only():
     assert b6["wheel_hub_grease"]["interval_km"] == 60_000 and b6["wheel_hub_grease"]["interval_months"] == 18
     assert b6["wheel_hub_grease"]["label"] == "เปลี่ยนจารบีล้อ" and "wheel_grease" in b6
     assert "wheel_hub_grease" not in {i["key"] for i in sp.effective_plan(sp.merge_groups(None)["S2"])}
+
+
+# ------------------------------------------------------------ measured km: the GPS box's nightly rows (owner, 7 Dec 2026)
+def _night(day, km):
+    return {"kind": "gps", "start_date": day.isoformat(), "end_date": day.isoformat(), "km": km, "notes": sp.GPS_NIGHTLY_NOTE}
+
+
+def _kmfirst(km=10_000):
+    return {**item(km=km, months=2.0), "cap_months": 6}
+
+
+def test_gps_km_after_a_reading_counts_every_night_and_says_which_are_missing():
+    read = date(2026, 10, 10)
+    rows = [_night(read + timedelta(days=i), 150) for i in range(1, 11)]                      # 11/10 .. 20/10
+    g = sp.gps_km_after(rows, read, date(2026, 10, 21))
+    assert g == {"km": 1500, "through": date(2026, 10, 20), "missing": 0}
+    assert sp.gps_km_after([_night(read, 200)] + rows, read, date(2026, 10, 21))["km"] == 1600    # the reading day: about half after it
+    g = sp.gps_km_after([r for r in rows if r["end_date"] != "2026-10-15"], read, date(2026, 10, 21))
+    assert g["km"] == 1350 and g["missing"] == 1
+    across = {"kind": "gps", "start_date": "2026-10-09", "end_date": "2026-10-11", "km": 300, "notes": sp.GPS_NIGHTLY_NOTE}   # 3 days over the reading
+    assert sp.gps_km_after([across], read, date(2026, 10, 12))["km"] == 150                  # 11/10 + half of the reading day
+    hand = {"kind": "gps", "start_date": "2026-10-11", "end_date": "2026-10-20", "km": 999, "notes": "จากแอป GPS"}           # typed by hand: not nightly
+    assert sp.gps_km_after([hand], read, date(2026, 10, 21)) is None
+    assert sp.gps_km_after(rows, read - timedelta(days=400), date(2026, 10, 21)) is None                    # a reading too old to build on
+
+
+def test_measured_km_can_turn_red_without_a_new_reading_but_a_missing_night_keeps_it_an_estimate():
+    read = date(2026, 10, 1)
+    odo = {"date": read, "km": 58_000}
+    last = {"date": date(2026, 9, 1), "odometer_km": 50_000, "source": "manual"}
+    full = sp.gps_km_after([_night(read + timedelta(days=i), 150) for i in range(1, 21)], read, TODAY)         # 2/10 .. 21/10: 3,000 km
+    s = sp.item_status(_kmfirst(), last, 150.0, odo, TODAY, gps_after=full)
+    assert s["km_basis"] == "gps" and s["km_since"] == 11_000 and s["state"] == "overdue" and s["due_by"] == "km"
+    holes = sp.gps_km_after([_night(read + timedelta(days=i), 150) for i in range(1, 21) if i != 5], read, TODAY)
+    s = sp.item_status(_kmfirst(), last, 150.0, odo, TODAY, gps_after=holes)
+    assert s["km_basis"] == "estimate" and s["km_since"] == 11_000 and s["state"] in ("soon", "check")      # due, but not red
+    s = sp.item_status(_kmfirst(), last, 150.0, odo, TODAY, km_trusted=False, gps_after=full)
+    assert s["state"] != "overdue"                                                             # odd km data: check first, as before
+
+
+def test_a_measured_truck_is_not_asked_to_read_its_odometer_when_the_groups_months_pass():
+    read = date(2026, 8, 1)                                                                    # read 82 days ago: not fresh
+    odo = {"date": read, "km": 50_500}
+    last = {"date": date(2026, 7, 25), "odometer_km": 50_000, "source": "manual"}
+    nights = sp.gps_km_after([_night(read + timedelta(days=i), 20) for i in range(1, 82)], read, TODAY)
+    s = sp.item_status(_kmfirst(), last, 20.0, odo, TODAY, gps_after=nights)
+    assert s["km_basis"] == "gps" and s["state"] != "check"
+    s = sp.item_status(_kmfirst(), last, 20.0, odo, TODAY)
+    assert s["state"] == "check" and s["check_reason"] == "months"                             # without the GPS: read the odometer
+
+
+def test_two_weeks_of_nightly_gps_set_the_km_per_day_over_old_readings():
+    odos = [{"kind": "odometer", "end_date": "2026-01-01", "km": 10_000}, {"kind": "odometer", "end_date": "2026-09-01", "km": 30_000}]
+    nights = [_night(TODAY - timedelta(days=i), 150) for i in range(1, 15)]
+    e = sp.estimate_km_per_day(odos + nights, TODAY)
+    assert e["source"] == "gps" and e["value"] == 150 and "วัดจริง 14 คืน" in e["note"]
+    assert sp.estimate_km_per_day(odos + nights[:13], TODAY)["source"] == "odometer"            # 13 nights: not yet
+
+
+def test_a_zero_gps_rate_does_not_replace_the_odometer_rate():
+    odos = [{"kind": "odometer", "end_date": "2026-01-01", "km": 10_000}, {"kind": "odometer", "end_date": "2026-09-01", "km": 30_000}]
+    zeros = [_night(TODAY - timedelta(days=i), 0) for i in range(1, 20)]
+    assert sp.estimate_km_per_day(odos + zeros, TODAY)["source"] == "odometer"

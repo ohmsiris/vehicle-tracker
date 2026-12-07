@@ -66,7 +66,7 @@ def truck_visit(row: dict, today: date) -> Optional[dict]:
     return {"kind": "truck", "id": row["id"], "label": label, "branch": row.get("branch"), "date": day, "days_left": left, "tone": tone(left),
             "main": oil["label"], "together": together if day else [], "maybe": maybe if day else [], "at_shop": row.get("at_shop") or None,
             "green_tick": bool(row.get("history_current_on")), "check": oil["state"] == "check", "check_reason": oil.get("check_reason"),
-            "km_left": oil.get("km_left"), "due_km": oil.get("due_km"), "km_estimated": oil.get("km_basis") != "odometer" or (row.get("odometer") or {}).get("date") != today.isoformat(),
+            "km_left": oil.get("km_left"), "due_km": oil.get("due_km"), "km_estimated": oil.get("km_basis") != "gps" and (oil.get("km_basis") != "odometer" or (row.get("odometer") or {}).get("date") != today.isoformat()),
             "odometer": row.get("odometer"), "anomaly": (row.get("odometer_anomaly") or {}).get("text"), "km_first": row.get("km_first", True)}
 
 

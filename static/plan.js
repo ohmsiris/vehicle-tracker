@@ -457,7 +457,8 @@ function truckPlanNodes(d) {
   if (!d.has_plan) {
     return [head, groupBar, el("p", { class: "muted", text: "ยังไม่ได้เลือกกลุ่ม จึงยังไม่มีตาราง — เลือกได้ที่ แผนซ่อมบำรุง › ตั้งค่าระยะ (หรือปล่อยว่างถ้ารถคันนี้ไม่ต้องทำตาราง)" }), tyreBox()];
   }
-  const odo = d.odometer ? ` · เลขไมล์ล่าสุด ${plKm(d.odometer.km)} (${beDate(d.odometer.date)})` : "";
+  const odo = (d.odometer ? ` · เลขไมล์ล่าสุด ${plKm(d.odometer.km)} (${beDate(d.odometer.date)})` : "")
+    + (d.gps_now ? ` · ตอนนี้${d.gps_now.measured ? "" : " ≈"} ${plKm(d.gps_now.km)} (GPS วัดได้ ${plKm(d.gps_now.gps_km)} ตั้งแต่จดเลขไมล์${d.gps_now.missing ? `, ขาด ${d.gps_now.missing} วัน` : " — ไม่ต้องจดเลขไมล์รอบ 17"})` : "");
   // History = the repair records themselves (bills and jobs recorded by hand): the same records as สมุดงานซ่อม, edited there.
   const history = d.history.length ? el("details", { class: "card pl-hist", open: true }, el("summary", { text: `ประวัติที่ทำแล้ว (${d.history.length})` }),
     el("p", { class: "muted small", text: "ทุกรายการอยู่ใน “สมุดงานซ่อม” ด้วย — กด “ดู / แก้ไข” เพื่อแก้วันที่ รายการ หรือลบ (ถ้ากดผิด)" }),
@@ -469,8 +470,30 @@ function truckPlanNodes(d) {
       h.event_id ? el("a", { class: "btn small", href: `#event=${h.event_id}`, text: "ดู / แก้ไข" })
         : h.kind === "tyre" ? el("span", { class: "muted small", text: "แก้ที่ส่วน ยาง" })
         : h.id ? el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: () => deleteRecord(h) }) : null))) : null;
-  const readings = d.readings.length ? el("details", { class: "card pl-hist" }, el("summary", { text: `ข้อมูลระยะทาง (${d.readings.length})` }),
-    ...d.readings.map((r) => el("div", { class: "pl-hrow" },
+  // the GPS box's nightly rows (app/cartrack.py, one a night) are summed per month here; the rest are listed one by one
+  // (a row over several days -- a box that skipped a night -- is split by day; each row can still be opened and deleted)
+  const nightly = d.readings.filter((r) => r.kind === "gps" && r.notes === "Cartrack อัตโนมัติ");
+  const months = {};
+  nightly.forEach((r) => {
+    const s = new Date(`${String(r.start_date || r.end_date).slice(0, 10)}T00:00:00Z`), e = new Date(`${String(r.end_date).slice(0, 10)}T00:00:00Z`);
+    const n = Math.max(1, Math.round((e - s) / 86400000) + 1), per = (Number(r.km) || 0) / n;
+    for (let i = 0; i < n; i++) {
+      const m = new Date(s.getTime() + i * 86400000).toISOString().slice(0, 7);
+      months[m] = months[m] || { km: 0, days: 0, rows: [] };
+      months[m].km += per; months[m].days += 1;
+      if (!months[m].rows.includes(r)) months[m].rows.push(r);
+    }
+  });
+  const others = d.readings.filter((r) => !nightly.includes(r));
+  const readings = d.readings.length ? el("details", { class: "card pl-hist" }, el("summary", { text: `ข้อมูลระยะทาง (${others.length + Object.keys(months).length})` }),
+    ...Object.entries(months).sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([m, x]) => el("details", { class: "pl-hmonth" },
+      el("summary", { class: "pl-hrow" }, el("span", { text: `${m.slice(5, 7)}/${Number(m.slice(0, 4)) + 543}` }), el("strong", { text: `GPS ${plKm(Math.round(x.km))}` }),
+        el("span", { class: "muted small", text: `Cartrack อัตโนมัติ ${x.days} วัน` })),
+      ...x.rows.map((r) => el("div", { class: "pl-hrow" },
+        el("span", { text: r.start_date && r.start_date !== r.end_date ? `${beDate(r.start_date)} – ${beDate(r.end_date)}` : beDate(r.end_date) }),
+        el("strong", { text: `GPS ${plKm(r.km)}` }), el("span", {}),
+        el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: () => deleteReading(r) }))))),
+    ...others.map((r) => el("div", { class: "pl-hrow" },
       el("span", { text: r.kind === "gps" ? `${beDate(r.start_date)} – ${beDate(r.end_date)}` : beDate(r.end_date) }),
       el("strong", { text: r.kind === "gps" ? `GPS ${plKm(r.km)}` : `เลขไมล์ ${plKm(r.km)}` }),
       el("span", { class: "muted small", text: r.notes || "" }),
@@ -565,7 +588,7 @@ function calcRow(d, i) {
   const pct = Math.round(i.progress * 100);
   const tone = i.state === "overdue" ? "bad" : i.state === "soon" || i.state === "check" ? "warn" : "ok";
   const left = (n, approx) => `${n >= 0 ? "เหลือ" : "เกิน"} ${approx ? "≈ " : ""}${baht(Math.abs(n))} กม.${approx ? " (ประมาณ)" : ""}`;
-  const approx = i.km_basis !== "odometer" || (d.odometer && d.odometer.date !== d.as_of);
+  const approx = i.km_basis !== "gps" && (i.km_basis !== "odometer" || (d.odometer && d.odometer.date !== d.as_of));     // gps = measured by the box every night
   const km = i.km_left !== null ? left(i.km_left, approx) : i.est_km_left !== null ? left(i.est_km_left, true) : null;
   const days = i.state === "check" ? plCheckText(i)
     : i.days_left === null ? null : i.days_left < 0 ? `เลยมา ${-i.days_left} วัน` : i.days_left === 0 ? "ครบวันนี้" : `อีก ${i.days_left} วัน`;

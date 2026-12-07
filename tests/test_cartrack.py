@@ -101,3 +101,42 @@ def test_the_box_check_finds_a_stuck_count_a_still_clock_and_a_truck_standing_wi
     assert [n["day"] for n in out["1"]["no_clock"]] == ["2026-12-03"] and not out["1"]["idle"]
     assert out["7"]["nights"] == 0 and out["7"]["silent"] == "2025-11-25" and not out["7"]["stuck"]
     assert {t["truck"] for t in cartrack.box_checks(rows, vehicles, date(2026, 12, 4))[:2]} == {"1", "37"}    # the ones to look at first
+
+
+def test_a_day_much_longer_than_the_trucks_usual_is_flagged():
+    from datetime import date, timedelta
+    d0 = date(2026, 11, 20)
+    kms = [150] * 14 + [0, 230, 160]                                       # a parked day is not part of "usual"; 230 vs 150 is long
+    rows, odo = [], 1000.0
+    for i, km in enumerate([0] + kms):
+        odo += km
+        rows.append(_snap("s5", (d0 + timedelta(days=i)).isoformat(), odo, 10 + i * 8))
+    out = cartrack.box_checks(rows, {"s5": {"vehicle_number": "5", "branch": "สระบุรี"}}, date(2026, 12, 7))[0]
+    assert out["usual_km"] == 150 and [(n["day"], n["km"], n["usual"]) for n in out["long"]] == [("2026-12-06", 230.0, 150)]
+
+
+def test_usual_ignores_parked_days_and_uses_30_nights():
+    from datetime import date, timedelta
+    today = date(2026, 12, 7)
+
+    def run(kms):
+        rows, odo, d0 = [], 1000.0, today - timedelta(days=len(kms))
+        for i, km in enumerate([0] + kms):
+            odo += km
+            rows.append(_snap("s5", (d0 + timedelta(days=i)).isoformat(), odo, 10 + i * 8))
+        return cartrack.box_checks(rows, {"s5": {"vehicle_number": "5", "branch": "สระบุรี"}}, today)[0]
+    out = run([0, 150] * 10 + [0, 0, 0, 0, 150, 230])         # more parked days than driving days: zeros would drag "usual" to 0
+    assert out["usual_km"] == 150 and [n["km"] for n in out["long"]] == [230.0]
+    out = run([150] * 20 + [200] * 6 + [230])                 # the last week alone would make 200 "usual"
+    assert out["usual_km"] == 150 and [n["km"] for n in out["long"]] == [230.0]
+
+
+def test_a_stuck_count_with_the_engine_running_is_not_written_as_0_km_and_a_silent_night_is_not_a_start():
+    prev = {"v": {"day": "2026-12-01", "odometer_m": 5_000_000, "engine_s": 1_000_000}}
+    snaps = [{"vehicle_id": "v", "day": "2026-12-02", "odometer_m": 5_000_000, "engine_s": 1_014_400, "cartrack_ts": "2026-12-02T10:00:00+00:00"}]
+    rows, odd = cartrack.km_rows(prev, snaps)
+    assert rows == [] and odd[0]["stuck_h"] == 4.0
+    parked = [{**snaps[0], "engine_s": 1_000_300}]                                            # 5 minutes of engine: parked, a real 0
+    assert cartrack.km_rows(prev, parked)[0][0]["km"] == 0
+    assert cartrack._silent_on({"day": "2026-12-06", "cartrack_ts": "2026-11-16T22:39:38+00:00"})
+    assert not cartrack._silent_on({"day": "2026-12-06", "cartrack_ts": "2026-12-05T22:39:38+00:00"})

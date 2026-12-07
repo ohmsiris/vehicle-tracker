@@ -799,6 +799,10 @@ button.btn.danger { color: var(--bad); }
 .pl-hist { margin-top: 10px; }
 .pl-hist summary { cursor: pointer; font-weight: 600; }
 .pl-hrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); margin-top: 7px; }
+.pl-hmonth > summary { cursor: pointer; }
+.pl-hmonth > summary::before { content: "▸"; color: var(--muted); }
+.pl-hmonth[open] > summary::before { content: "▾"; }
+.pl-hmonth > .pl-hrow { padding-left: 18px; }
 .pl-hrow .muted { flex: 1; }
 /* a top-up (เติม) in the truck's history: never resets the item; 2+ in 90 days = amber (a leak?) */
 .pl-hrow.topup strong { font-weight: 500; }
@@ -993,6 +997,7 @@ input[type=time], input[type=tel] { width: 100%; padding: 9px 12px; font: inheri
 .stgps-table td.r { text-align: right; }
 .stgps-checks { margin-top: 14px; }
 .stgps-warn { color: #9a6700; }
+.odo-gps { color: var(--ok, #1a7f37); }
 .stgps-pre { max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; }
 @media (max-width: 720px) { .strow { grid-template-columns: 1fr auto; } .strow input:first-child { grid-column: 1 / -1; } .strow.head { grid-template-columns: 1fr auto; } }
 #mgrRecList { gap: 8px; }

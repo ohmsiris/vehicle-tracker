@@ -103,17 +103,18 @@ function gpsChecks(box) {
       else if (t.silent) bits.push(el("span", { class: "error", text: `กล่องเงียบตั้งแต่ ${dm(t.silent)}` }));
       if (t.stuck.length) bits.push(el("span", { class: "error", text: `เครื่องติดแต่ไมล์ไม่ขยับ: ${t.stuck.map((n) => `${dm(n.day)} ${n.engine_h} ชม.`).join(", ")}` }));
       if (t.no_clock.length) bits.push(el("span", { class: "error", text: `ไมล์ขยับแต่ชั่วโมงเครื่องไม่เดิน: ${t.no_clock.map((n) => `${dm(n.day)} ${num(n.km)} กม.`).join(", ")}` }));
+      if (t.long && t.long.length) bits.push(el("span", { class: "stgps-warn", text: `วิ่งไกลกว่าปกติ (~${num(t.usual_km)} กม.): ${t.long.map((n) => `${dm(n.day)} ${num(n.km)} กม.`).join(", ")}` }));
       if (t.idle) bits.push(el("span", { class: "stgps-warn", text: "เครื่องติดนาน วิ่งน้อย — จอดติดเครื่อง?" }));
       return bits.length ? bits.reduce((acc, b, i) => (i ? [...acc, " · ", b] : [b]), []) : [];
     };
     fill(box, el("div", { class: "small" },
       el("strong", { text: `ตรวจกล่อง GPS ${r.nights} คืนล่าสุด` }),
-      el("span", { class: "muted", text: ` — เครื่องติด ${lim.stuck_h} ชม.ขึ้นไปแต่ไมล์ไม่ขยับ = กล่องนับไมล์ค้าง หรือรถจอดติดเครื่อง · ต่ำกว่า ${lim.idle_kmh} กม.ต่อชั่วโมงเครื่อง และเครื่องติด ${lim.idle_h} ชม./วันขึ้นไป = จอดติดเครื่องมาก` }),
+      el("span", { class: "muted", text: ` — เครื่องติด ${lim.stuck_h} ชม.ขึ้นไปแต่ไมล์ไม่ขยับ = กล่องนับไมล์ค้าง หรือรถจอดติดเครื่อง · ต่ำกว่า ${lim.idle_kmh} กม.ต่อชั่วโมงเครื่อง และเครื่องติด ${lim.idle_h} ชม./วันขึ้นไป = จอดติดเครื่องมาก · วันไหนวิ่งเกิน ${lim.long_factor} เท่าของปกติ (และเกิน ${lim.long_km} กม.) = วิ่งไกลกว่าปกติ` }),
       el("table", { class: "stgps-table" },
-        el("thead", {}, el("tr", {}, ...["รถ", "คืน", "กม./วัน", "ชม.เครื่อง/วัน", "กม./ชม.เครื่อง", ""].map((h) => el("th", { text: h })))),
+        el("thead", {}, el("tr", {}, ...["รถ", "คืน", "กม./วัน", "ปกติ กม./วัน", "ชม.เครื่อง/วัน", "กม./ชม.เครื่อง", ""].map((h) => el("th", { text: h })))),
         el("tbody", {}, ...r.trucks.map((t) => el("tr", {},
           el("td", { text: `#${t.truck} ${t.branch || ""}` }), el("td", { class: "r", text: String(t.nights) }),
-          el("td", { class: "r", text: num(t.km_day) }), el("td", { class: "r", text: num(t.engine_h_day, 1) }),
+          el("td", { class: "r", text: num(t.km_day) }), el("td", { class: "r", text: num(t.usual_km) }), el("td", { class: "r", text: num(t.engine_h_day, 1) }),
           el("td", { class: "r", text: num(t.km_per_h, 1) }), el("td", {}, ...note(t))))))));
   }).catch((err) => fill(box, el("span", { class: "error small", text: err.message })));
 }

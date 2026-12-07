@@ -862,3 +862,10 @@ def test_a_gps_night_with_the_engine_on_and_no_km_is_a_todo_for_three_days():
     out = h.todo_gps_box(g, TODAY)
     assert len(out) == 1 and out[0]["title"] == "GPS ระยะทางกับชั่วโมงเครื่องไม่ตรงกัน 1 คัน" and out[0]["detail"].startswith("#37 สระบุรี 20/11 0 กม. เครื่องติด 4 ชม.")
     assert h.todo_gps_box({"ready": False, "trucks": []}, TODAY) == []
+
+
+def test_a_truck_that_drove_far_more_than_usual_is_a_question_for_the_driver():
+    g = {"trucks": [{"truck": "5", "branch": "สระบุรี", "stuck": [], "no_clock": [], "usual_km": 150,
+                     "long": [{"day": "2026-11-20", "km": 230.0, "engine_h": 12.0, "usual": 150}]}]}
+    out = h.todo_gps_box(g, TODAY)
+    assert [i["key"] for i in out] == ["gps_far"] and out[0]["detail"].startswith("#5 สระบุรี 20/11 230 กม. (ปกติ ~150 กม.)")

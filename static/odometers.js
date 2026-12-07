@@ -50,7 +50,8 @@ function renderOdometers() {
     paint();
     return el("div", { class: `odo-row${t.odometer_broken ? " broken" : ""}` },
       el("a", { href: `#truck=${t.id}`, class: "odo-name" }, el("strong", { text: t.label }), el("span", { class: "muted small", text: ` ${t.branch || ""}` })),
-      el("span", { class: "muted small", text: t.odometer_broken ? "ไมล์เสีย — นับตามเวลา" : t.odometer ? `ล่าสุด ${baht(t.odometer.km)} · ${beDate(t.odometer.date)}` : "ยังไม่มีเลขไมล์" }),
+      el("span", { class: "muted small", text: t.odometer_broken ? "ไมล์เสีย — นับตามเวลา" : t.odometer ? `ล่าสุด ${baht(t.odometer.km)} · ${beDate(t.odometer.date)}` : "ยังไม่มีเลขไมล์" },
+        t.gps && t.gps.measured ? el("span", { class: "odo-gps", text: " · GPS วัดให้แล้ว ไม่ต้องจด" }) : null),
       input, hint);
   }));
   odoCount();

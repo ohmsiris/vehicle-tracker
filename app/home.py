@@ -479,10 +479,20 @@ def todo_gps_box(checks: dict, today: date) -> list[dict]:
             continue
         name = " ".join(x for x in (f"#{t['truck']}" if t.get("truck") else "", t.get("branch") or "") if x)
         bits.append(f"{name} " + ", ".join(f"{dm(date.fromisoformat(n['day']))} {n['km']:g} กม. เครื่องติด {n['engine_h']:g} ชม." for n in bad))
-    if not bits:
-        return []
-    return [item("gps_box", "warn", f"GPS ระยะทางกับชั่วโมงเครื่องไม่ตรงกัน {len(bits)} คัน", detail=" · ".join(bits[:3] + _more(len(bits) - 3, "คัน"))
-                 + " — กล่องนับไมล์ค้าง หรือรถจอดติดเครื่อง ถามคนขับ", link="#settings", link_label="ตั้งค่า › GPS")]
+    far = []
+    for t in (checks or {}).get("trucks") or []:
+        days = [n for n in t.get("long") or [] if (today - date.fromisoformat(n["day"])).days <= GPS_CHECK_DAYS]
+        if days:
+            name = " ".join(x for x in (f"#{t['truck']}" if t.get("truck") else "", t.get("branch") or "") if x)
+            far.append(f"{name} " + ", ".join(f"{dm(date.fromisoformat(n['day']))} {n['km']:,.0f} กม." for n in days) + f" (ปกติ ~{t.get('usual_km'):,} กม.)")
+    out = []
+    if bits:
+        out.append(item("gps_box", "warn", f"GPS ระยะทางกับชั่วโมงเครื่องไม่ตรงกัน {len(bits)} คัน", detail=" · ".join(bits[:3] + _more(len(bits) - 3, "คัน"))
+                        + " — กล่องนับไมล์ค้าง หรือรถจอดติดเครื่อง ถามคนขับ", link="#settings", link_label="ตั้งค่า › GPS"))
+    if far:
+        out.append(item("gps_far", "warn", f"รถวิ่งไกลกว่าปกติ {len(far)} คัน", detail=" · ".join(far[:3] + _more(len(far) - 3, "คัน")) + " — ถามคนขับว่าไปไหน",
+                        link="#settings", link_label="ตั้งค่า › GPS"))
+    return out
 
 
 # ------------------------------------------------------------------ the next 7 days (pure)

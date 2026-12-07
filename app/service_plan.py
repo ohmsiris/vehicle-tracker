@@ -45,6 +45,15 @@ GPS_WINDOW_DAYS = 120                # GPS periods older than this no longer des
 ODOMETER_WINDOW_DAYS = 400          # the km per day is measured over about the last year of odometer figures (bills and readings)
 MAX_KM_PER_DAY = 1000
 MIN_ODOMETER_SPAN = 30               # days between two odometer readings before they beat the GPS figure
+# MEASURED KM (owner, 7 Dec 2026: "yes"): a truck whose GPS box reports every night gets its km since the last dashboard reading from
+# the box -- the nightly rows app/cartrack.py writes (notes GPS_NIGHTLY_NOTE) -- instead of km per day x days. Every night since the
+# reading covered = "measured" (basis "gps"): it can turn red like a real reading and the 17th round does not need that truck; a
+# night missing is filled with the km per day and stays an estimate. The box counts its own km, not the dashboard's, so a real
+# reading is still asked for after GPS_READING_DAYS.
+GPS_NIGHTLY_NOTE = "Cartrack อัตโนมัติ"   # = app/cartrack.KM_NOTE
+GPS_TRUST_NIGHTS = 14                # this many nightly rows in the last GPS_RATE_DAYS: the km per day is the GPS one
+GPS_RATE_DAYS = 30
+GPS_READING_DAYS = 180               # measured km only this long after a real dashboard reading
 MAX_KM = 3_000_000
 DAYS_PER_MONTH = 30.4375
 SAME_EVENT_DAYS = 3                  # items done within this many days of the latest one count as part of that event (at least; see build_chart)
@@ -628,12 +637,55 @@ def estimate_km_per_day(readings: list[dict], today: date, default: Optional[flo
             km += r["km"]
             days += (e - s).days + 1
     gps_value = km / days if days else None
+    nightly = nightly_rate(readings, today)
+    if nightly and nightly["value"] > 0:                # a truck parked a month (or rows of 0 from a stuck box) keeps its odometer rate
+        return {"value": nightly["value"], "source": "gps", "note": f"จาก GPS วัดจริง {nightly['nights']} คืนล่าสุด"}
     if odo_value is not None and (span >= MIN_ODOMETER_SPAN or gps_value is None):
         return {"value": round(odo_value, 1), "source": "odometer", "note": f"จากเลขไมล์ {len(odo)} ครั้ง ห่างกัน {span} วัน"}
     if gps_value is not None:
         return {"value": round(gps_value, 1), "source": "gps", "note": f"จาก GPS {days} วันล่าสุด"}
     return {"value": default, "source": "default" if default else "none",
             "note": "ตามที่กลุ่มของรถคันนี้กำหนด (ยังไม่มีข้อมูลระยะทางจริง)" if default else "ยังไม่มีข้อมูลระยะทาง"}
+
+
+def _nightly_rows(readings: list[dict]) -> list[tuple[date, date, float]]:
+    out = []
+    for r in readings:
+        s, e = parse_date(r.get("start_date")), parse_date(r.get("end_date"))
+        if r.get("kind") == "gps" and r.get("notes") == GPS_NIGHTLY_NOTE and s and e and e >= s and r.get("km") is not None:
+            out.append((s, e, float(r["km"])))
+    return out
+
+
+def nightly_rate(readings: list[dict], today: date) -> Optional[dict]:
+    """{value, nights}: km per day over the GPS box's nightly rows of the last GPS_RATE_DAYS, once there are GPS_TRUST_NIGHTS of
+    them -- how the truck is driven now, measured. None before that."""
+    since = today - timedelta(days=GPS_RATE_DAYS)
+    rows = [(s, e, km) for s, e, km in _nightly_rows(readings) if s > since]
+    days = sum((e - s).days + 1 for s, e, _ in rows)
+    if days < GPS_TRUST_NIGHTS:
+        return None
+    return {"value": round(sum(km for _, _, km in rows) / days, 1), "nights": days}
+
+
+def gps_km_after(readings: list[dict], start: date, today: date) -> Optional[dict]:
+    """The km the GPS box measured on the days after `start` (the day of a dashboard reading) up to its last night: {km, through,
+    missing} -- `missing` = days in between with no nightly row (a silent box, a night the job did not run, a jump left out).
+    None when the box has no night after `start`."""
+    rows = _nightly_rows(readings)
+    through = max((e for _, e, _ in rows), default=None)
+    if not through or through <= start or (today - start).days > GPS_READING_DAYS:
+        return None
+    km, covered = 0.0, set()
+    for s, e, k in rows:
+        if e < start:
+            continue
+        span = (e - s).days + 1
+        days = [s + timedelta(days=i) for i in range(span) if s + timedelta(days=i) > start]
+        share = len(days) + (0.5 if s <= start <= e else 0)   # the reading day itself: the part driven after the reading, about half
+        km += k * share / span                           # a row reaching back over the reading day: only its share after it
+        covered.update(days)
+    return {"km": round(km), "through": through, "missing": (through - start).days - len(covered)}
 
 
 def latest_odometer(readings: list[dict], hits: list[dict]) -> Optional[dict]:
@@ -667,7 +719,8 @@ def last_done(item_key: str, records: list[dict]) -> Optional[dict]:
 
 
 def item_status(item: dict, last: Optional[dict], kmpd: Optional[float], odo_now: Optional[dict], today: date,
-                soon_days: int = SOON_DAYS, est_kmpd: Optional[float] = None, *, km_first: bool = True, km_trusted: bool = True) -> dict:
+                soon_days: int = SOON_DAYS, est_kmpd: Optional[float] = None, *, km_first: bool = True, km_trusted: bool = True,
+                gps_after: Optional[dict] = None) -> dict:
     """One item of one truck. KM FIRST (see CAP_STEP_KM): states 'overdue' (a real odometer reading is past the km, or the hard
     time limit has passed) / 'check' (time to read the odometer: the group's months have passed, or only the ESTIMATE is past the km)
     / 'soon' / 'ok' / 'unknown'. `check_reason` says which. A truck with a broken odometer (km_first False) keeps the old rule:
@@ -687,7 +740,11 @@ def item_status(item: dict, last: Optional[dict], kmpd: Optional[float], odo_now
     if odo_now and last.get("odometer_km") is not None and odo_now["date"] >= done and odo_now["km"] >= last["odometer_km"]:
         read_left = item["interval_km"] - (odo_now["km"] - last["odometer_km"])
         km_since, basis = odo_now["km"] - last["odometer_km"], "odometer"
-        if kmpd:
+        if gps_after:                                  # the box's km since the reading (MEASURED KM); a night it did not report: km per day
+            gap = gps_after["missing"] + max((today - gps_after["through"]).days - 1, 0)
+            km_since += gps_after["km"] + (kmpd or 0) * gap
+            basis = "gps" if gap == 0 else "estimate"
+        elif kmpd:
             km_since += kmpd * max((today - odo_now["date"]).days, 0)
     elif kmpd:
         km_since, basis = kmpd * days, "estimate"
@@ -711,8 +768,13 @@ def item_status(item: dict, last: Optional[dict], kmpd: Optional[float], odo_now
     # a reading of the last FRESH_READING_DAYS is current (owner, 19 Nov 2026: the drivers read the odometer once a month at most): the
     # plan never asks for another one then, it goes by that reading plus the km per day -- past the km = "ครบระยะ (ประมาณ)", due now
     fresh = bool(odo_now and (today - odo_now["date"]).days <= FRESH_READING_DAYS)
+    measured = basis == "gps"                          # the GPS counted every night since the reading: as good as reading it now
     if cap_date < today:
         state, by = "overdue", "months"
+    elif measured and out["km_left"] <= 0 and km_trusted:
+        state, by = "overdue", "km"
+        due = today - timedelta(days=math.ceil(-out["km_left"] / kmpd)) if kmpd else today
+        left = (due - today).days
     elif read_left is not None and read_left <= 0 and not km_trusted:
         state, out["check_reason"] = "check", "anomaly"          # the km data of this truck looks wrong: check the odometer, not the shop
     elif read_left is not None and read_left <= 0:
@@ -725,7 +787,7 @@ def item_status(item: dict, last: Optional[dict], kmpd: Optional[float], odo_now
         due, left = today, 0
     elif out["km_left"] is not None and out["km_left"] <= 0:
         state, out["check_reason"] = "check", "estimate"         # only the estimate says it is due: read the odometer first
-    elif check_at and check_at <= today and not fresh and not (odo_now and odo_now["date"] >= check_at and read_left is not None):
+    elif check_at and check_at <= today and not fresh and not measured and not (odo_now and odo_now["date"] >= check_at and read_left is not None):
         state, out["check_reason"] = "check", "months"           # the group's months have passed and nobody has read the odometer since
     elif left <= soon_days:
         state = "soon"
@@ -735,6 +797,16 @@ def item_status(item: dict, last: Optional[dict], kmpd: Optional[float], odo_now
         due, left = today, 0
     out.update(due_date=due.isoformat(), due_by=by, days_left=left, state=state)
     return out
+
+
+def gps_now(odo: Optional[dict], gps_after: Optional[dict], kmpd: Optional[float], today: date) -> Optional[dict]:
+    """What the truck's odometer reads about now by the GPS: the last reading + the box's km since ({km, measured, through, gps_km}).
+    measured = every night since the reading is in (then the 17th round can skip this truck)."""
+    if not odo or not gps_after:
+        return None
+    gap = gps_after["missing"] + max((today - gps_after["through"]).days - 1, 0)
+    return {"km": round(odo["km"] + gps_after["km"] + (kmpd or 0) * gap), "measured": gap == 0, "through": gps_after["through"].isoformat(),
+            "gps_km": gps_after["km"], "missing": gap}
 
 
 def _blank_status(item: dict) -> dict:
@@ -932,7 +1004,9 @@ def vehicle_plan(vehicle: dict, *, group: Optional[dict], records: list[dict], r
     measured = est["value"] if est["source"] in ("gps", "odometer") else None
     km_first = not vehicle.get("odometer_broken")
     anomaly = odometer_anomaly(odometer_points(readings, records), measured, gps_rate(readings, today)) if km_first else None
-    statuses = [item_status(it, last_done(it["key"], records), measured, odo, today, soon_days, default_kmpd, km_first=km_first, km_trusted=not anomaly)
+    gps_after = gps_km_after(readings, odo["date"], today) if odo and km_first else None
+    statuses = [item_status(it, last_done(it["key"], records), measured, odo, today, soon_days, default_kmpd, km_first=km_first, km_trusted=not anomaly,
+                            gps_after=gps_after)
                 for it in plan]
     for s in statuses:                                  # a snooze counts only for the due date it was made for
         s["snoozed_until"] = s["snooze_ended"] = None
@@ -945,6 +1019,7 @@ def vehicle_plan(vehicle: dict, *, group: Optional[dict], records: list[dict], r
     worst = next((s for s in ("overdue", "check", "soon", "ok", "unknown") if counts[s]), None)
     out = {"vehicle_id": vehicle["id"], "group": ({**group, "months": group_months(group)} if group else None), "km_per_day": est,
            "odometer": ({"date": odo["date"].isoformat(), "km": odo["km"]} if odo else None), "km_first": km_first, "odometer_anomaly": anomaly,
+           "gps_now": gps_now(odo, gps_after, measured, today),
            "items": items, "counts": counts, "worst": worst, "has_plan": bool(plan), "soon_days": soon_days}
     anchor = None
     if statuses:
@@ -1529,12 +1604,15 @@ def odometer_sheet() -> dict:
     rows = overview(today=today)["vehicles"]
     out = []
     for r in rows:
-        odo, kmpd = r.get("odometer"), (r.get("km_per_day") or {}).get("value")
+        odo, kmpd, gps = r.get("odometer"), (r.get("km_per_day") or {}).get("value"), r.get("gps_now")
         expected = None
-        if odo and kmpd:
+        if gps:
+            expected = gps["km"]
+        elif odo and kmpd:
             expected = round(odo["km"] + kmpd * max((today - date.fromisoformat(odo["date"])).days, 0))
         out.append({"id": r["id"], "label": _truck_label(r), "branch": r.get("branch"), "vehicle_class": r.get("vehicle_class"), "usage": r.get("usage"),
-                    "odometer": odo, "km_per_day": kmpd, "expected": expected, "odometer_broken": bool(r.get("odometer_broken")), "number": r.get("vehicle_number")})
+                    "odometer": odo, "km_per_day": kmpd, "expected": expected, "odometer_broken": bool(r.get("odometer_broken")), "number": r.get("vehicle_number"),
+                    "gps": gps})
     out.sort(key=lambda x: (str(x["branch"] or ""), _numkey(x["number"])))
     return {"today": today.isoformat(), "trucks": out}
 
