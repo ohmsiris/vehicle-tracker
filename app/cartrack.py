@@ -441,3 +441,76 @@ def nightly_status() -> dict:
     week = (date.fromisoformat(day) - timedelta(days=6)).isoformat()
     kms = supabase.select("km_readings", {"select": "km", "kind": "eq.gps", "notes": f"eq.{KM_NOTE}", "end_date": f"gte.{week}"})
     return {"ready": True, "last_day": day, "trucks": trucks, "km_rows_7d": len(kms), "at": f"{NIGHTLY_AT[0]:02d}:{NIGHTLY_AT[1]:02d}"}
+
+
+# ------------------------------------------------------------------ step 3: where a truck stopped (probe first)
+# Owner, 7 Dec 2026: "does he stop for long?", and trucks said to take ice somewhere else. The nightly reading has only totals; the
+# stops need Cartrack's history of one truck's day. Which path the account answers is not known yet (the docs are behind a login),
+# so probe_day() asks a handful of likely ones for one truck and one day and shows what each sends back -- nothing stored. The
+# nightly stops list is built on whichever answers.
+PROBE_PATHS = (
+    ("/vehicles/{reg}/events", "filter"),
+    ("/vehicles/events", "filter_reg"),
+    ("/trips", "filter_reg"),
+    ("/vehicles/{reg}/trips", "filter"),
+    ("/vehicles/{reg}/events", "plain"),
+)
+PROBE_ROWS = 3
+
+
+def _raw_get(path: str, params: dict) -> tuple[int, object]:
+    try:
+        r = httpx.get(f"{settings.cartrack_base}{path}", params=params, auth=(settings.cartrack_user, settings.cartrack_api_key),
+                      timeout=TIMEOUT)
+    except httpx.HTTPError as exc:
+        return 0, type(exc).__name__
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, (r.text or "")[:300]
+
+
+def _shape(body) -> dict:
+    """What a probe answer looks like, short: its keys, how many rows, the first and last few rows."""
+    rows = rows_of(body)
+    out: dict = {"top_keys": sorted(body)[:30] if isinstance(body, dict) else None, "rows": len(rows)}
+    if rows:
+        out["row_keys"] = sorted({k for r in rows[:50] for k in r})[:60]
+        out["first"] = rows[:PROBE_ROWS]
+        out["last"] = rows[-PROBE_ROWS:] if len(rows) > PROBE_ROWS else []
+    elif isinstance(body, dict):
+        out["body"] = {k: body[k] for k in list(body)[:12]}
+    else:
+        out["body"] = body
+    if isinstance(body, dict) and isinstance(body.get("meta"), dict):
+        out["meta"] = body["meta"]
+    return out
+
+
+def probe_day(vehicle_id: int, day: date) -> dict:
+    """One truck's day from Cartrack, by each likely path: status code and the shape of the answer. The owner's, nothing stored."""
+    from app import supabase
+    if not configured():
+        raise CartrackError("ยังไม่ได้ตั้งค่า Cartrack — ใส่ CARTRACK_USER และ CARTRACK_API_KEY ในการตั้งค่าของเซิร์ฟเวอร์ (Railway > Variables)")
+    vehicles = supabase.select("vehicles", {"select": "id,vehicle_number,plate_number,branch,active", "id": f"eq.{int(vehicle_id)}"})
+    if not vehicles:
+        raise CartrackError("ไม่พบรถคันนี้")
+    pairs, _, _ = match(rows_of(_get("/vehicles/status")), vehicles)
+    if not pairs:
+        raise CartrackError("รถคันนี้ไม่มีใน Cartrack")
+    row, v = pairs[0]
+    reg = plate_of(row)
+    start, end = f"{day.isoformat()} 00:00:00", f"{day.isoformat()} 23:59:59"
+    tries = []
+    for path, style in PROBE_PATHS:
+        p = path.replace("{reg}", reg)
+        if style == "filter":
+            params = {"filter[start_timestamp]": start, "filter[end_timestamp]": end}
+        elif style == "filter_reg":
+            params = {"filter[registration]": reg, "filter[start_timestamp]": start, "filter[end_timestamp]": end}
+        else:
+            params = {"start_timestamp": start, "end_timestamp": end}
+        status, body = _raw_get(p, params)
+        tries.append({"path": path, "params": sorted(params), "status": status, **_shape(body)})
+        time.sleep(1.1)  # Cartrack allows about one call a second on these
+    return {"truck": v.get("vehicle_number"), "branch": v.get("branch"), "registration": reg, "day": day.isoformat(), "tries": tries}

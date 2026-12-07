@@ -140,3 +140,10 @@ def test_a_stuck_count_with_the_engine_running_is_not_written_as_0_km_and_a_sile
     assert cartrack.km_rows(prev, parked)[0][0]["km"] == 0
     assert cartrack._silent_on({"day": "2026-12-06", "cartrack_ts": "2026-11-16T22:39:38+00:00"})
     assert not cartrack._silent_on({"day": "2026-12-06", "cartrack_ts": "2026-12-05T22:39:38+00:00"})
+
+
+def test_probe_shape_is_short():
+    from app.cartrack import _shape
+    s = _shape({"data": [{"lat": i, "lng": i} for i in range(10)], "meta": {"total": 10}})
+    assert s["rows"] == 10 and len(s["first"]) == 3 and len(s["last"]) == 3 and s["row_keys"] == ["lat", "lng"] and s["meta"] == {"total": 10}
+    assert _shape({"error": "x"})["body"] == {"error": "x"} and _shape("not json")["body"] == "not json"

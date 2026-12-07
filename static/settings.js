@@ -115,8 +115,36 @@ function gpsChecks(box) {
         el("tbody", {}, ...r.trucks.map((t) => el("tr", {},
           el("td", { text: `#${t.truck} ${t.branch || ""}` }), el("td", { class: "r", text: String(t.nights) }),
           el("td", { class: "r", text: num(t.km_day) }), el("td", { class: "r", text: num(t.usual_km) }), el("td", { class: "r", text: num(t.engine_h_day, 1) }),
-          el("td", { class: "r", text: num(t.km_per_h, 1) }), el("td", {}, ...note(t))))))));
+          el("td", { class: "r", text: num(t.km_per_h, 1) }), el("td", {}, ...note(t)))))),
+      gpsDayProbe(r.trucks.filter((t) => !t.box_off))));
   }).catch((err) => fill(box, el("span", { class: "error small", text: err.message })));
+}
+
+// One truck's day from Cartrack's trip history (/api/cartrack/probe-day): the server tries a few likely Cartrack paths and shows
+// what each sends back, so the nightly stops list (where and how long each truck stopped) can be built on the one that works.
+function gpsDayProbe(trucks) {
+  if (!trucks.length) return null;
+  const pick = el("select", { "aria-label": "รถ" }, ...trucks.map((t) => el("option", { value: String(t.vehicle_id), text: `#${t.truck} ${t.branch || ""}` })));
+  const y = new Date(Date.now() - 86400000 + 7 * 3600000).toISOString().slice(0, 10);
+  const day = el("input", { type: "date", value: y, "aria-label": "วันที่" });
+  const btn = el("button", { class: "btn small", type: "button", text: "ดึงประวัติวันนี้จาก Cartrack" });
+  const out = el("div", { class: "small stgps-probe" });
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    fill(out, el("span", { class: "muted", text: "กำลังถาม Cartrack (ราว 10 วินาที)…" }));
+    try {
+      const r = await api(`/api/cartrack/probe-day?vehicle_id=${encodeURIComponent(pick.value)}&day=${encodeURIComponent(day.value)}`);
+      fill(out,
+        el("div", { text: `#${r.truck} ${r.branch || ""} (${r.registration}) วันที่ ${r.day.slice(8, 10)}/${r.day.slice(5, 7)}/${r.day.slice(0, 4)}` }),
+        ...r.tries.map((t) => el("details", { open: t.status === 200 && t.rows ? "" : null },
+          el("summary", {}, el("strong", { text: t.path }), ` — ${t.status === 200 ? `ได้ ${t.rows} รายการ` : `ตอบ ${t.status || "ไม่ได้"}`}`),
+          el("pre", { class: "stgps-pre", text: JSON.stringify(t, null, 1) }))));
+    } catch (err) { fill(out, el("span", { class: "error", text: err.message })); }
+    btn.disabled = false;
+  });
+  return el("div", { class: "stgps-probe-box" },
+    el("div", { class: "muted", text: "ทดลองดึงประวัติการวิ่ง 1 วันของรถ 1 คัน — ดูว่า Cartrack ส่งจุดจอดมาให้หรือไม่ (ยังไม่บันทึกอะไร)" }),
+    el("div", { class: "pl-set-actions" }, pick, day, btn), out);
 }
 
 // GPS รถ (Cartrack), step one: is the key in the server's settings working, and which of Cartrack's vehicles are trucks here?
