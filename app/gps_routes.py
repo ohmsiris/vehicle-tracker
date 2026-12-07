@@ -36,8 +36,10 @@ MOVING_KM = 0.5               # a trip this long or longer moved the truck ...
 MOVING_M = 300                # ... or one whose start and end are this far apart; the rest are ignition cycles while parked
 MAX_TRIP_KM = 1000            # more in one trip is a box swapped or a reset, not driving
 LONG_STOP_MIN = 45            # a stop this long, not at one of the owner's geofences, is "long"
-# Stops come from the box's MOTION_END -> MOTION_START events, not from Cartrack's trips (7 Dec 2026, #5 on 06/12: a trip is ignition
-# on -> off, and a delivery truck keeps its engine running at the shops -- one "trip" 05:42-11:02 held every shop of the morning)
+# Stops come from the box's positions, not from Cartrack's trips (7 Dec 2026, #5 on 06/12: a trip is ignition on -> off, and a
+# delivery truck keeps its engine running at the shops -- one "trip" 05:42-11:02 held every shop of the morning)
+STILL_KMH = 3                 # this slow or slower is standing (GPS speed jitters around 0-2 when parked)
+STILL_M = 60                  # ... and within this of where it stopped (GPS jitter)
 STOP_MIN = 3                  # standing still shorter than this is traffic, not a stop
 MERGE_MIN = 2                 # two stops this close in time ...
 MERGE_M = 150                 # ... and place are one (the truck moved along the shop front)
@@ -268,52 +270,47 @@ def _geofence_near(lat, lng, trips: list[dict]) -> Optional[str]:
 
 
 def event_stops(events: list[dict], trips: list[dict]) -> Optional[list[dict]]:
-    """Pure. One truck's events of a day -> its stops as stored (cartrack_tracks.stops): from each MOTION_END to the next
-    MOTION_START, STOP_MIN or longer, two stops MERGE_MIN / MERGE_M apart taken as one; engine_on_min = the part of it the ignition
-    was on. None when the box sends no motion events at all (the stops then come from the trips, as before)."""
-    ev = []
+    """Pure. One truck's events of a day -> its stops as stored (cartrack_tracks.stops): the truck standing within STILL_M of one
+    spot, at STILL_KMH or slower, for STOP_MIN or longer -- from its positions, not from the box's MOTION_END events (#5 on 06/12 sent
+    those only around the ignition: a morning of shops came out as no stop at all). Two stops MERGE_MIN / MERGE_M apart are one;
+    engine_on_min = the part of it the ignition was on. Standing still to the end of the data is the night, not a stop (the day's
+    first and last trips cut the rest, in stops_of). None with fewer than two positions."""
+    pts = []
     for e in events:
-        at = parse_ts(e.get("event_ts"))
-        if at:
-            ev.append((at, e))
-    ev.sort(key=lambda x: x[0])
-    if not any(str(e.get("event_description") or "") in ("MOTION_START", "MOTION_END") for _, e in ev):
+        at, lat, lng = parse_ts(e.get("event_ts")), e.get("latitude"), e.get("longitude")
+        if at and _valid(lat, lng):
+            pts.append({"at": at, "ll": (float(lat), float(lng)), "v": _num(e.get("speed")), "ign": bool(e.get("ignition")),
+                        "place": e.get("position_description") or None})
+    pts.sort(key=lambda p: p["at"])
+    if len(pts) < 2:
         return None
+    still = lambda p: p["v"] is None or p["v"] <= STILL_KMH
     raw, i = [], 0
-    while i < len(ev):
-        at, e = ev[i]
-        if e.get("event_description") != "MOTION_END":
+    while i < len(pts):
+        a = pts[i]
+        if not still(a):
             i += 1
             continue
-        j = next((k for k in range(i + 1, len(ev)) if ev[k][1].get("event_description") == "MOTION_START"), None)
-        if j is None:
-            break                                             # stood still to the end of the day: the night, not a stop
-        end = ev[j][0]
-        on = 0.0                                              # ignition on, from each event's state to the next one
-        for k in range(i, j):
-            if ev[k][1].get("ignition"):
-                on += (ev[k + 1][0] - ev[k][0]).total_seconds()
-        lat, lng = e.get("latitude"), e.get("longitude")
-        raw.append({"start": at, "end": end, "on": on, "lat": float(lat) if _valid(lat, lng) else None,
-                    "lng": float(lng) if _valid(lat, lng) else None, "place": e.get("position_description") or None})
-        i = j
+        j = i
+        while j + 1 < len(pts) and still(pts[j + 1]) and haversine(a["ll"], pts[j + 1]["ll"]) <= STILL_M:
+            j += 1
+        if j + 1 >= len(pts):
+            break                                             # still standing when the data ends: the night
+        on = sum((pts[k + 1]["at"] - pts[k]["at"]).total_seconds() for k in range(i, j + 1) if pts[k]["ign"])
+        raw.append({"start": a["at"], "end": pts[j + 1]["at"], "on": on, "lat": a["ll"][0], "lng": a["ll"][1],
+                    "place": next((pts[k]["place"] for k in range(i, j + 1) if pts[k]["place"]), None)})
+        i = j + 1
     merged: list[dict] = []
     for r in raw:
         p = merged[-1] if merged else None
-        if p and (r["start"] - p["end"]).total_seconds() <= MERGE_MIN * 60 and None not in (p["lat"], r["lat"]) \
-                and haversine((p["lat"], p["lng"]), (r["lat"], r["lng"])) <= MERGE_M:
+        if p and (r["start"] - p["end"]).total_seconds() <= MERGE_MIN * 60 and haversine((p["lat"], p["lng"]), (r["lat"], r["lng"])) <= MERGE_M:
             p["on"] += r["on"] + (r["start"] - p["end"]).total_seconds()   # it rolled along the shop front: the engine was on
             p["end"] = r["end"]
             continue
         merged.append(dict(r))
-    out = []
-    for r in merged:
-        if (r["end"] - r["start"]).total_seconds() < STOP_MIN * 60:
-            continue
-        out.append({"start_ts": th_iso(r["start"]), "end_ts": th_iso(r["end"]), "lat": r["lat"], "lng": r["lng"], "place": r["place"],
-                    "geofence": _geofence_near(r["lat"], r["lng"], trips) if r["lat"] is not None else None,
-                    "engine_on_min": int(round(r["on"] / 60))})
-    return out
+    return [{"start_ts": th_iso(r["start"]), "end_ts": th_iso(r["end"]), "lat": r["lat"], "lng": r["lng"], "place": r["place"],
+             "geofence": _geofence_near(r["lat"], r["lng"], trips), "engine_on_min": int(round(r["on"] / 60))}
+            for r in merged if (r["end"] - r["start"]).total_seconds() >= STOP_MIN * 60]
 
 
 def finish_stops(raw: list[dict], cells: Optional[set]) -> list[dict]:
@@ -388,8 +385,12 @@ def stops_of(trips: list[dict], cells: Optional[set] = None, stored: Optional[li
     first = ts[moving_idx[0]] if moving_idx else None
     last = ts[moving_idx[-1]] if moving_idx else None
     edges = {"first_out": th_iso(first["start_ts"]) if first else None, "last_in": th_iso(last.get("end_ts") or last["start_ts"]) if last else None}
-    if stored is not None:                                   # the stops from the box's motion events (event_stops)
-        return {"stops": finish_stops(stored, cells), **edges}
+    if stored is not None:                                   # the stops from the box's positions (event_stops)
+        lo = parse_ts(edges["first_out"]) - timedelta(minutes=1) if first else None
+        hi = parse_ts(edges["last_in"]) + timedelta(minutes=1) if last else None
+        kept = [r for r in stored if lo is None or (parse_ts(r.get("start_ts")) and parse_ts(r["start_ts"]) >= lo
+                                                    and parse_ts(r.get("end_ts")) and parse_ts(r["end_ts"]) <= hi)]
+        return {"stops": finish_stops(kept, cells), **edges}
     stops = []
     for a, b in zip(moving_idx, moving_idx[1:]):
         prev, nxt = ts[a], ts[b]

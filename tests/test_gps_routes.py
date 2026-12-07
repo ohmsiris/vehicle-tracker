@@ -284,32 +284,35 @@ def test_trip_km_stays_km_when_the_box_sends_no_odometer():
     assert g.trip_km({"trip_distance": 30000, "start_odometer": 1000, "end_odometer": 31000}) == 30
 
 
-def _ev(hm, desc, ign=True, at=(14.6, 100.9), place="ร้าน"):
-    return {"event_ts": f"2026-12-06 {hm}:00+07", "event_description": desc, "ignition": ign, "latitude": at[0], "longitude": at[1],
-            "position_description": place}
+def _ev(hm, v, ign=True, at=(14.6, 100.9), place="ร้าน"):
+    return {"event_ts": f"2026-12-06 {hm}+07" if hm.count(":") == 2 else f"2026-12-06 {hm}:00+07", "speed": v, "ignition": ign,
+            "latitude": at[0], "longitude": at[1], "position_description": place}
 
 
-def test_stops_come_from_the_motion_events_engine_running_or_not():
+def test_stops_come_from_the_positions_engine_running_or_not():
     plant = (14.5376, 100.9469)
-    shop, far = (14.60, 100.90), (14.70, 100.80)
+    shop, far, road = (14.60, 100.90), (14.70, 100.80), (14.65, 100.85)
     trips = [{"start_ts": "2026-12-06T05:00:00+07:00", "end_ts": "2026-12-06T11:00:00+07:00", "km": 80,
               "start_lat": plant[0], "start_lng": plant[1], "start_geofence": "โรงน้ำแข็งสระบุรีวารีเทพ",
               "end_lat": plant[0], "end_lng": plant[1], "end_geofence": "โรงน้ำแข็งสระบุรีวารีเทพ"}]
-    ev = [_ev("04:50", "IGNITION_ON", at=plant), _ev("05:00", "MOTION_START", at=plant),
-          _ev("06:00", "MOTION_END", at=shop), _ev("06:10", "MOTION_START", at=shop),          # 10 min at a shop, engine running
-          _ev("06:30", "MOTION_END", at=far), _ev("06:31", "MOTION_START", at=far),            # a red light: not a stop
-          _ev("07:00", "MOTION_END", at=far), _ev("07:20", "IGNITION_OFF", False, at=far),
-          _ev("08:00", "IGNITION_ON", at=far), _ev("08:05", "MOTION_START", at=far),           # 65 min, engine on 25 of them
-          _ev("08:30", "MOTION_END", at=far), _ev("08:31", "MOTION_START", at=(far[0] + 0.0005, far[1])),
-          _ev("08:32", "MOTION_END", at=(far[0] + 0.0005, far[1])), _ev("08:40", "MOTION_START", at=far),  # moved along the shop front: one stop
-          _ev("11:00", "MOTION_END", at=plant)]                                                 # back for the night: not a stop
+    ev = [_ev("04:50", 0, at=plant), _ev("05:00", 30, at=plant), _ev("05:30", 40, at=road),
+          _ev("06:00", 0, at=shop), _ev("06:05", 1, at=(shop[0] + 0.0002, shop[1])), _ev("06:10", 25, at=road),   # 10 min, engine on
+          _ev("06:30", 0, at=road), _ev("06:31", 30, at=far),                                                     # a red light
+          _ev("07:00", 0, at=far), _ev("07:20", 0, False, at=far), _ev("08:00", 0, at=far), _ev("08:05", 20, at=road),  # 65 min, on 25
+          _ev("08:30", 0, at=shop), _ev("08:31", 8, at=(shop[0] + 0.0008, shop[1])),
+          _ev("08:32", 0, at=(shop[0] + 0.0008, shop[1])), _ev("08:40", 30, at=road),                           # along the shop front: one
+          _ev("11:00", 0, at=plant), _ev("12:00", 0, at=plant)]                                                   # back for the night
     st = g.event_stops(ev, trips)
+    assert (st[0]["start_ts"][11:16], st[0]["end_ts"][11:16]) == ("04:50", "05:00")          # waiting at the plant: cut by stops_of
+    assert g.finish_stops(st[:1], None)[0]["home"]
+    st = st[1:]
     assert [(s["start_ts"][11:16], s["end_ts"][11:16], s["engine_on_min"]) for s in st] == [("06:00", "06:10", 10), ("07:00", "08:05", 25), ("08:30", "08:40", 10)]
     assert st[0]["place"] == "ร้าน" and st[0]["geofence"] is None
     fin = g.finish_stops(st, None)
     assert [s["n"] for s in fin] == [1, 2, 3] and fin[1]["minutes"] == 65 and fin[1]["long"] and not fin[0]["long"]
-    at_plant = g.event_stops([_ev("06:00", "MOTION_END", at=plant), _ev("07:00", "MOTION_START", at=plant)], trips)
+    at_plant = g.event_stops([_ev("06:00", 0, at=plant), _ev("07:00", 20, at=road)], trips)
     assert at_plant[0]["geofence"].startswith("โรงน้ำแข็ง") and g.finish_stops(at_plant, None)[0]["home"]
-    assert g.event_stops([_ev("06:00", "IGNITION_ON")], trips) is None                        # no motion events: the trips decide
-    out = g.stops_of(trips, None, st)
+    assert g.event_stops([_ev("06:00", 0)], trips) is None
+    night = g.event_stops(ev, trips) + [{"start_ts": "2026-12-06T11:05:00+07:00", "end_ts": "2026-12-06T23:00:00+07:00", "lat": plant[0], "lng": plant[1]}]
+    out = g.stops_of(trips, None, night)                    # the time at the plant after the last trip back is not a stop
     assert len(out["stops"]) == 3 and out["first_out"] == "2026-12-06T05:00:00+07:00"
