@@ -448,12 +448,15 @@ def nightly_status() -> dict:
 # stops need Cartrack's history of one truck's day. Which path the account answers is not known yet (the docs are behind a login),
 # so probe_day() asks a handful of likely ones for one truck and one day and shows what each sends back -- nothing stored. The
 # nightly stops list is built on whichever answers.
+# Round 1 (7 Dec 2026, #5 on 06/12): /vehicles/{reg}/events with plain start_timestamp/end_timestamp answers -- 2,455 events that day
+# (IGNITION_ON/OFF, MOTION_START/END, positions with an address), 10 a page; the filter[...] form and /vehicles/{reg}/trips do not.
+# Round 2: how to get bigger pages, and whether /trips (it wants the plain timestamps too) gives the trips ready-made.
 PROBE_PATHS = (
-    ("/vehicles/{reg}/events", "filter"),
-    ("/vehicles/events", "filter_reg"),
-    ("/trips", "filter_reg"),
-    ("/vehicles/{reg}/trips", "filter"),
-    ("/vehicles/{reg}/events", "plain"),
+    ("/trips", {"registration": "{reg}"}),
+    ("/vehicles/{reg}/trips", {}),
+    ("/vehicles/{reg}/events", {"limit": "1000"}),
+    ("/vehicles/{reg}/events", {"per_page": "1000"}),
+    ("/vehicles/{reg}/events", {"page[size]": "1000"}),
 )
 PROBE_ROWS = 3
 
@@ -504,14 +507,9 @@ def probe_day(vehicle_id: str, day: date) -> dict:
     reg = plate_of(row)
     start, end = f"{day.isoformat()} 00:00:00", f"{day.isoformat()} 23:59:59"
     tries = []
-    for path, style in PROBE_PATHS:
+    for path, extra in PROBE_PATHS:
         p = path.replace("{reg}", reg)
-        if style == "filter":
-            params = {"filter[start_timestamp]": start, "filter[end_timestamp]": end}
-        elif style == "filter_reg":
-            params = {"filter[registration]": reg, "filter[start_timestamp]": start, "filter[end_timestamp]": end}
-        else:
-            params = {"start_timestamp": start, "end_timestamp": end}
+        params = {"start_timestamp": start, "end_timestamp": end, **{k: v.replace("{reg}", reg) for k, v in extra.items()}}
         status, body = _raw_get(p, params)
         tries.append({"path": path, "params": sorted(params), "status": status, **_shape(body)})
         time.sleep(1.1)  # Cartrack allows about one call a second on these
