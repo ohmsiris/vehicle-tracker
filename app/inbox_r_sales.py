@@ -200,7 +200,7 @@ def _batch(branch: str, month: str, ms: list[dict], cp_entries: list[dict], file
         amt = round(amt, 2)
         if not amt:
             continue                                   # tanks lent (ยืมถัง...): 0 baht, kept in sales_lines only
-        if acc_sales.is_route(branch, cust):
+        if acc_sales.is_route(branch, cust, month):
             role, acct, flag = "info", None, "ยอดรถสาย — นับในยอดขายสายรถแล้ว (ใบสรุปคนขับ / ยอดขายรายวัน) ไม่นับซ้ำ"
         elif kk and acc_sales._cp_channel(cust):
             role, acct, flag = "info", None, "CP/CPF — ลงตามใบกำกับภาษีแทน (แถวด้านล่าง)"

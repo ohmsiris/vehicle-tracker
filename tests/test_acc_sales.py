@@ -27,6 +27,12 @@ def test_route_customers_are_not_booked():
     assert acc_sales.is_route("สระบุรี", "58.เมืองสระบุรี-เฉลิมพระเกียรติ")
     assert not acc_sales.is_route("สระบุรี", "บริษัท ซีพี ออลล์ จํากัด (มหาช")
     assert not acc_sales.is_route("แก่งคอย", "58.เมืองสระบุรี")
+    # truck #35 delivers Royal Copenhagen on invoice: in the route's money from 11/2569, not again from the program (owner, 7 Dec 2026)
+    assert acc_sales.is_route("สระบุรี", "บริษัท โรยัลโคเปนเฮเกน (ประ", "2026-11")
+    assert not acc_sales.is_route("สระบุรี", "บริษัท โรยัลโคเปนเฮเกน (ประ", "2026-10")
+    rows = [{"branch": "สระบุรี", "month": "2026-11", "customer": "บริษัท โรยัลโคเปนเฮเกน (ประ", "internal": False, "amount": 600.0},
+            {"branch": "สระบุรี", "month": "2026-11", "customer": "ร้านเอ", "internal": False, "amount": 100.0}]
+    assert [e["party"] for e in acc_sales.build("สระบุรี", rows, ("2026-11", "2026-11"))] == ["ร้านเอ"]
     rows = [{"date": "2026-06-10", "product": "ซอง", "customer": c, "qty": 1, "unit": "กส", "weight": 20, "price": 100, "amount": 100}
             for c in ("58.เมืองสระบุรี-เฉลิมพระเกียรติ", "ร้านหนึ่ง")]
     out = acc_sales.build("สระบุรี", acc_sales.lines("สระบุรี", rows), ("2026-06", "2026-06"))

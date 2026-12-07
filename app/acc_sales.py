@@ -31,13 +31,21 @@ def is_internal(branch: str, customer: str) -> bool:
 
 
 ROUTE = re.compile(r"^\s*\d+\s*\.")
+# Program customers a route truck delivers: they are in the route's daily money (the driver's commission is on them) and booked from
+# there (acc_route_sales), so not again from the program (owner, 7 Dec 2026: "can you remove that"). (name in the program, from month):
+# Royal Copenhagen = truck #35's invoice customer (sale_route_customers 627); proven on the phone sheets from 11/2569 -- the HQ
+# months before are the owner's call.
+ROUTE_DELIVERED = {"สระบุรี": [("โรยัลโคเปนเฮเกน", "2026-11")]}
 
 
-def is_route(branch: str, customer: str) -> bool:
+def is_route(branch: str, customer: str, month: str = "") -> bool:
     """Saraburi May-Jul 2026: the route trucks' sales were also keyed into the program as "customers" named after the route
     ("58.เมืองสระบุรี-เฉลิมพระเกียรติ"). Those sales are already in the books from the drivers' payroll (driver_sales; from 2026-11 from ยอดขายรายวัน, app/acc_route_sales.py)
-    -- not booked twice."""
-    return branch == "สระบุรี" and bool(ROUTE.match(customer or ""))
+    -- not booked twice. Same for a customer a route truck delivers (ROUTE_DELIVERED), from its month."""
+    if branch != "สระบุรี":
+        return False
+    c = (customer or "").replace(" ", "")
+    return bool(ROUTE.match(customer or "")) or any(k in c and (not month or month >= since) for k, since in ROUTE_DELIVERED.get(branch, ()))
 
 
 def lines(branch: str, rows: list[dict]) -> list[dict]:
@@ -59,7 +67,7 @@ def build(branch: str, sales: list[dict], months: tuple[str, str], skip_cp: bool
     """sales = lines(); only company months first..last (inclusive) are booked."""
     agg: dict = {}
     for s in sales:
-        if (s["amount"] and months[0] <= s["month"] <= months[1] and not is_route(branch, s["customer"])
+        if (s["amount"] and months[0] <= s["month"] <= months[1] and not is_route(branch, s["customer"], s["month"])
                 and not (skip_cp and branch == "แก่งคอย" and _cp_channel(s["customer"]))):
             k = (s["month"], s["customer"], s["internal"])
             agg[k] = round(agg.get(k, 0.0) + s["amount"], 2)
