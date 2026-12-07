@@ -343,6 +343,7 @@ function gpLivePopup(t) {
 // the markers are kept between refreshes (moved, re-coloured, popup refreshed) so an open popup stays open
 function gpLiveMarkers(trucks) {
   if (!gp.map) return;
+  gpUseLayer("live");                 // the map may have come after the first gpUseLayer call (Leaflet still loading then)
   const L = window.L, seen = new Set();
   for (const t of trucks) {
     seen.add(t.vehicle_id);
@@ -528,6 +529,7 @@ function gpStopPopup(p, i) {
 
 function gpDayMap(d) {
   if (!gp.map) return;
+  gpUseLayer("day");
   const L = window.L, layer = gp.dayLayer;
   layer.clearLayers();
   gp.stopMarkers = [];
