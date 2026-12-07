@@ -2756,6 +2756,98 @@ def api_cash_fuel_line_delete(line_id: int, x_app_token: str = Header(default=""
     return _fuel_call(cash_fuel.delete_line, line_id)
 
 
+# --------------------------------------------------------------------------------------------- เบิกกลางเดือน (app/advances.py, owner 7 Dec 2026)
+def _adv_call(fn, *args, **kwargs):
+    from app import advances
+    if not supabase.configured():
+        raise HTTPException(503, "ระบบยังไม่พร้อม")
+    try:
+        return fn(*args, **kwargs)
+    except advances.AdvanceNotReady as exc:
+        raise HTTPException(503, str(exc))
+    except advances.AdvanceDenied as exc:
+        raise HTTPException(403, str(exc))
+    except advances.AdvanceError as exc:
+        raise HTTPException(400, str(exc))
+    except supabase.SupabaseError:
+        logger.exception("advances")
+        raise HTTPException(502, "บันทึก / โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+
+
+def _viewer_is_owner(supplied: str) -> bool:
+    """The owner (access code, or a sign-in with the owner role) -- the only one who sees the earned figure and may allow an advance."""
+    return _is_owner(supplied) or (supplied.startswith("u_") and users.is_owner_user(users.session_user(supplied)))
+
+
+@app.get("/api/advances")
+def api_advances(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The month's two sheets (drivers, FOH), made the first time the month is opened."""
+    from app import advances, mgr
+    _check_token(x_app_token, token)
+    return _adv_call(advances.month_view, month, mgr.today_th(), _viewer_is_owner(x_app_token or token))
+
+
+@app.patch("/api/advances/rows/{row_id}")
+def api_advance_row(row_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import advances, mgr
+    _check_token(x_app_token, token)
+    supplied = x_app_token or token
+    return _adv_call(advances.update_row, row_id, body, _who(supplied), mgr.today_th(), _viewer_is_owner(supplied))
+
+
+@app.post("/api/advances/{sheet_id}/confirm")
+def api_advance_confirm(sheet_id: int, unread_ok: int = Query(default=0), x_app_token: str = Header(default=""),
+                        token: str = Query(default="")) -> dict:
+    from app import advances, mgr
+    _check_token(x_app_token, token)
+    supplied = x_app_token or token
+    return _adv_call(advances.confirm, sheet_id, _who(supplied), mgr.today_th(), _viewer_is_owner(supplied), bool(unread_ok))
+
+
+@app.post("/api/advances/{sheet_id}/reopen")
+def api_advance_reopen(sheet_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """แก้ไขอีกครั้ง: the owner only."""
+    from app import advances, mgr
+    _check_owner(x_app_token, token)
+    return _adv_call(advances.reopen, sheet_id, mgr.today_th(), True)
+
+
+@app.get("/api/advances/{sheet_id}/form.xlsx")
+def api_advance_form(sheet_id: int, filled: int = 0, x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
+    """The printable paper: blank (filled=0) or with the amounts (filled=1)."""
+    from urllib.parse import quote
+
+    from app import advances, mgr
+    _check_token(x_app_token, token)
+    data, name = _adv_call(advances.form_file, sheet_id, bool(filled), mgr.today_th())
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=advance.xlsx; filename*=UTF-8''{quote(name)}"})
+
+
+@app.post("/api/advances/{sheet_id}/scan")
+def api_advance_scan(sheet_id: int, files: list[UploadFile] = File(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The scan of the filled-in paper (photos or PDF): stored, then read twice by Claude in the background (poll GET until it is done)."""
+    from app import advances
+    _check_token(x_app_token, token)
+    return _adv_call(advances.add_scan, sheet_id, _read_uploads(files, advances.MAX_FILES), _who(x_app_token or token))
+
+
+@app.post("/api/advances/{sheet_id}/reread")
+def api_advance_reread(sheet_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """อ่านใหม่: the pages of the scan no read got through (failed, or the read died with the server), read again in the background."""
+    from app import advances
+    _check_token(x_app_token, token)
+    return _adv_call(advances.reread, sheet_id, _who(x_app_token or token))
+
+
+@app.get("/api/advances/{sheet_id}/scan/{n}")
+def api_advance_scan_page(sheet_id: int, n: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
+    from app import advances
+    _check_token(x_app_token, token)
+    data = _adv_call(advances.scan_image, sheet_id, n)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
 # --------------------------------------------------------------------------------------------- เจ้าหนี้ร้านค้า (13 Nov 2026)
 def _pay_call(fn, *args, **kwargs):
     from app import payables

@@ -139,6 +139,9 @@ function pwGoHref(ref, month) {
       break;
     case "cash-fuel": href = m ? `#cash-fuel/${m}` : "#cash-fuel"; label = "น้ำมันเงินสด"; break;
     case "accounts-in": href = "#accounts-in"; label = ref.say ? `${ref.say} (กล่องรับไฟล์)` : "กล่องรับไฟล์"; break;
+    case "advances":                  // เบิกล่วงหน้า from a confirmed sheet of หน้าเบิกกลางเดือน (owner, 7 Dec 2026): that month, that form
+      if (m && (ref.form === "drv" || ref.form === "fac")) { href = `#advances/${m}/${ref.form}`; label = "หน้าเบิกกลางเดือน"; }
+      break;
     default: return null;
   }
   return href && PW_LINK_RE.test(href) ? { href, label } : null;

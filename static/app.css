@@ -3401,3 +3401,96 @@ textarea.skcopy { width: 100%; font: inherit; }
 #buDialog input[type=number]::-webkit-outer-spin-button, #buDialog input[type=number]::-webkit-inner-spin-button,
 #stockKeyView input[type=number]::-webkit-outer-spin-button, #stockKeyView input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 #buDialog input[type=number], #stockKeyView input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+
+/* ============ เบิกกลางเดือน (#advances, advances.js), owner 7 Dec 2026: two sheets a month, rows saved as typed, the scan beside the rows ============ */
+.adv-top { display: grid; gap: 12px; }
+.adv-month { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.adv-mlabel { font-size: 17px; }
+.adv-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.adv-tab { font: inherit; text-align: left; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 14px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+.adv-tab:hover { border-color: var(--accent); }
+.adv-tab.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: var(--ring); }
+.adv-tab b { flex: 1 1 100%; }
+.adv-tab.on b { color: var(--accent); }
+.adv-tabsum { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.adv-card { display: grid; gap: 10px; }
+.adv-card.adv-over { outline: 2px dashed var(--accent); outline-offset: 3px; background: var(--accent-soft); }
+.adv-shead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.adv-shead h3 { margin: 0; }
+.adv-card > p { margin: 0; }
+.adv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.adv-actions .grow { flex: 1; }
+.adv-quiet { color: var(--text-2); border-style: dashed; }
+.adv-why { max-width: 460px; }
+.adv-upmsg:empty { display: none; }
+.adv-upmsg { flex-basis: 100%; text-align: right; color: var(--accent); }
+.adv-reading { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-size: 14px; }
+.adv-spin { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 3px solid var(--line-strong); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+.adv-readres p { margin: 0; }
+.adv-unmatched { margin-top: 6px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--warn-soft); border: 1px solid var(--warn-line); font-size: 14px; }
+.adv-unmatched ul { margin: 6px 0 0; padding-left: 20px; }
+.adv-filter { margin: 0 0 6px; }
+
+/* the check layout: the scan on the left, the rows on the right (one column on a narrower screen) */
+.adv-check { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 14px; align-items: start; }
+.adv-right { min-width: 0; }
+.adv-scan { position: sticky; top: 66px; max-height: calc(100vh - 80px); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 6px; }
+.adv-scanbar { display: flex; align-items: center; gap: 4px; padding: 2px 2px 6px; position: sticky; top: -6px; background: var(--surface); z-index: 1; }
+.adv-page { margin: 0 0 10px; }
+.adv-page figcaption { padding: 0 2px 4px; }
+.adv-img { display: block; width: 100%; border-radius: 8px; background: #fff; }
+main:has(#advancesView:not([hidden]) .adv-check) { max-width: 1840px; }
+@media (max-width: 1100px) { .adv-check { grid-template-columns: 1fr; } .adv-scan { position: static; max-height: 60vh; } }
+
+/* the rows */
+.adv-wrap { overflow-x: auto; }
+.adv-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.adv-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
+.adv-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.adv-table .adv-c-n { width: 3em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.adv-table .adv-c-amt { width: 1%; white-space: nowrap; text-align: right; }
+.adv-table tfoot td { border-bottom: 0; border-top: 2px solid var(--line-strong); font-weight: 700; font-variant-numeric: tabular-nums; }
+.adv-table tfoot .adv-foot-label { text-align: right; }
+.adv-code { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.adv-amtbox { display: inline-flex; align-items: center; gap: 8px; }
+.adv-amtbox input.adv-amt { width: 110px; flex: none; text-align: right; font: inherit; font-variant-numeric: tabular-nums; padding: 5px 8px; }
+.adv-amt:disabled { background: var(--surface-2); color: var(--muted); }
+.adv-amt.flagged { border-color: var(--bad); background: var(--flag-bg); }
+.adv-tick { width: 20px; height: 20px; cursor: pointer; }
+.adv-err { white-space: normal; text-align: right; max-width: 220px; margin-left: auto; margin-top: 2px; }
+.adv-row.adv-saving .adv-amt { border-color: var(--accent); }
+.adv-row.adv-no td.adv-c-name b { color: var(--text-2); font-weight: 600; }
+.adv-row.adv-unsure td { background: var(--flag-bg); }
+.adv-notes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.adv-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--text-2); }
+.adv-chip.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+.adv-chip.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+.adv-chip.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.adv-chip.muted { color: var(--muted); }
+.adv-allow { cursor: pointer; border-style: dashed; border-color: var(--accent); color: var(--accent); }
+.adv-allow input { width: 14px; height: 14px; }
+.adv-notebtn { font: inherit; font-size: 12px; border: 0; background: none; color: var(--muted); padding: 2px 4px; cursor: pointer; }
+.adv-notebtn:hover { color: var(--accent); text-decoration: underline; }
+.adv-notes .btn.small { padding: 2px 10px; font-size: 12px; }
+
+/* a phone: each person is a small card -- name and amount on top, Scan No. under the name, the notes below */
+@media (max-width: 700px) {
+  .adv-tabs { grid-template-columns: 1fr; }
+  .adv-actions .grow { display: none; }
+  .adv-table thead { display: none; }
+  .adv-table, .adv-table tbody, .adv-table tfoot { display: block; }
+  .adv-table tr { display: grid; grid-template-columns: 2em minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+  .adv-table tr[hidden] { display: none; }
+  .adv-table td { padding: 0; border: 0; width: auto !important; }
+  .adv-table .adv-c-n { grid-column: 1; grid-row: 1; }
+  .adv-table .adv-c-name { grid-column: 2; grid-row: 1; }
+  .adv-table .adv-c-code { grid-column: 2; grid-row: 2; }
+  .adv-table .adv-c-dept { display: none; }
+  .adv-table .adv-c-amt { grid-column: 3; grid-row: 1 / span 2; }
+  .adv-table .adv-c-notes { grid-column: 1 / -1; }
+  .adv-table .adv-c-notes:has(.adv-notes:empty) { display: none; }
+  .adv-table tfoot tr { display: flex; justify-content: space-between; border-top: 2px solid var(--line-strong); border-bottom: 0; }
+  .adv-table tfoot td { border: 0; }
+  .adv-amtbox input.adv-amt { width: 92px; }
+}

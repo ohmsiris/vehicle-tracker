@@ -66,6 +66,8 @@ MENUS = {
     "payroll": {"label": "คำนวณเงินเดือน", "group": "พนักงาน", "pos": 4, "nav": ["navPayroll"], "hash": "#payroll", "api": ["/api/payroll"]},
     "documents": {"label": "ใบเตือน / บันทึกข้อความ", "group": "พนักงาน", "pos": 5, "nav": ["navDocs"], "hash": "#documents", "also": ["#document="],
                   "api": ["/api/documents", "/api/employees"]},
+    # เบิกกลางเดือน (owner, 7 Dec 2026): who draws the mid-month advance, recorded straight away; no rate or wage is ever shown here
+    "advances": {"label": "เบิกกลางเดือน", "group": "พนักงาน", "pos": 6, "nav": ["navAdvances"], "hash": "#advances", "api": ["/api/advances"]},
     "dashboard": {"label": "ภาพรวม (รถ)", "group": "รถ", "pos": 1, "nav": ["navDash"], "hash": "#dash", "api": ["/api/dashboard"]},
     "repair_board": {"label": "สถานะงานซ่อม", "group": "รถ", "pos": 2, "nav": ["navBoard"], "hash": "#board", "also": ["#truck="],
                      "api": ["/api/requests", "/api/extract", *_BILL, *_TRUCK]},
