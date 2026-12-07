@@ -465,6 +465,26 @@ def todo_stale_data(sales_through: Optional[date], meters: dict, today: date, sa
     return out
 
 
+# ------------------------------------------------------------------ GPS boxes that do not add up (pure)
+GPS_CHECK_DAYS = 3          # a stuck night older than this is old news: the ตั้งค่า card still lists the week
+
+
+def todo_gps_box(checks: dict, today: date) -> list[dict]:
+    """checks = cartrack.load_box_checks(): a truck whose engine ran an hour or more on a night its GPS km did not move (the box's
+    count stuck, or the truck stood with the engine on), or whose km moved with the engine clock still, in the last GPS_CHECK_DAYS."""
+    bits = []
+    for t in (checks or {}).get("trucks") or []:
+        bad = [n for n in (t.get("stuck") or []) + (t.get("no_clock") or []) if (today - date.fromisoformat(n["day"])).days <= GPS_CHECK_DAYS]
+        if not bad:
+            continue
+        name = " ".join(x for x in (f"#{t['truck']}" if t.get("truck") else "", t.get("branch") or "") if x)
+        bits.append(f"{name} " + ", ".join(f"{dm(date.fromisoformat(n['day']))} {n['km']:g} กม. เครื่องติด {n['engine_h']:g} ชม." for n in bad))
+    if not bits:
+        return []
+    return [item("gps_box", "warn", f"GPS ระยะทางกับชั่วโมงเครื่องไม่ตรงกัน {len(bits)} คัน", detail=" · ".join(bits[:3] + _more(len(bits) - 3, "คัน"))
+                 + " — กล่องนับไมล์ค้าง หรือรถจอดติดเครื่อง ถามคนขับ", link="#settings", link_label="ตั้งค่า › GPS")]
+
+
 # ------------------------------------------------------------------ the next 7 days (pure)
 def todo_next7(tickets: list[dict], rules: list[dict], made: set, plan_rows: list[dict], machines: list[dict], today: date) -> list[dict]:
     """What is coming: the owner's dated tickets, the routine jobs not on the board yet, and the oil-change visits of trucks and
@@ -784,6 +804,11 @@ def _src_vehicles(today: date, fresh: bool) -> dict:
     return {v["id"]: v for v in rows if v.get("branch") != TEST_BRANCH}
 
 
+def _src_gps(today: date, fresh: bool) -> dict:
+    from app import cartrack
+    return _cached("gps", SLOW_SECONDS, lambda: cartrack.load_box_checks(today), fresh)
+
+
 def _src_tickets(today: date, fresh: bool) -> list[dict]:
     return supabase.select_all("mgr_tickets", {"select": "id,seq,title,urgent,status,due_date,recurring_id,request_id,request_kind",
                                                "status": "in.(todo,doing,waiting)", "order": "seq.asc"})
@@ -927,7 +952,7 @@ def _src_books(today: date, fresh: bool) -> dict:
 HOME_SOURCES: dict[str, Callable[[date, bool], object]] = {
     "requests": _src_requests, "vehicles": _src_vehicles, "tickets": _src_tickets, "routine": _src_routine, "sheets": _src_sheets,
     "route_days": _src_route_days, "tax": _src_tax, "repair_bills": _src_repair_bills, "licences": _src_licences, "plan": _src_plan,
-    "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books}
+    "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books, "gps": _src_gps}
 TREND_SOURCES: dict[str, Callable[[date, bool], object]] = {"route_days": _src_route_days, "books": _src_books}
 
 
@@ -991,6 +1016,7 @@ def build_home(src: dict, today: date, now: datetime) -> dict:
         ("open_long", ("rows",), todo_open_long),
         ("sales_sheets", ("sheets", "vehicles"), lambda s, veh: todo_sales_sheets(s["days"], s["routes"], veh, now)),
         ("machines", ("machines",), todo_machines),
+        ("gps_box", ("gps",), lambda g: todo_gps_box(g, today)),
         ("stale_data", (), lambda: todo_stale_data(sales_through, meters, today, sales_part)),
         ("next7", ("tickets", "routine", "plan", "machines"), lambda t, r, pl, m: todo_next7(t, r["rules"], r["made"], pl, m, today)),
     ]

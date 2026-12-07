@@ -80,3 +80,24 @@ def test_a_chassis_number_is_never_read_as_a_plate():
     pairs, _, _ = cartrack.match(rows, [{"id": 1, "plate_number": "10-3745", "vehicle_number": "9"}])
     assert pairs == []
     assert cartrack.odometer_m({"odometer": 54053700}) == 54053700 and cartrack.odometer_m({"odometer": None}) is None
+
+
+def _snap(vid, day, km, h, seen=None):
+    return {"vehicle_id": vid, "day": day, "odometer_m": int(km * 1000), "engine_s": int(h * 3600), "cartrack_ts": (seen or day) + "T15:00:00+00:00"}
+
+
+def test_the_box_check_finds_a_stuck_count_a_still_clock_and_a_truck_standing_with_the_engine_on():
+    from datetime import date
+    days = ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]
+    rows = ([_snap("s37", d, 1000 + k, 100 + h) for d, k, h in zip(days, (0, 0, 0, 53.5), (0, 1.3, 5.3, 6.8))]         # 1-2 Dec: engine on, 0 km
+            + [_snap("s5", d, 5000 + 150 * i, 50 + 11.5 * i) for i, d in enumerate(days)]                             # 13 km an engine hour, 11.5 h a day
+            + [_snap("k1", d, 9000 + 250 * i, 20 + (7 * i if i < 3 else 14)) for i, d in enumerate(days)]               # 3 Dec: 250 km, clock still
+            + [_snap("k7", d, 700, 30, seen="2025-11-25") for d in days])                                              # a dead box: not judged
+    vehicles = {"s37": {"vehicle_number": "37", "branch": "สระบุรี"}, "s5": {"vehicle_number": "5", "branch": "สระบุรี"},
+                "k1": {"vehicle_number": "1", "branch": "แก่งคอย"}, "k7": {"vehicle_number": "7", "branch": "แก่งคอย"}}
+    out = {t["truck"]: t for t in cartrack.box_checks(rows, vehicles, date(2026, 12, 4))}
+    assert [n["day"] for n in out["37"]["stuck"]] == ["2026-12-01", "2026-12-02"] and out["37"]["stuck"][1] == {"day": "2026-12-02", "km": 0.0, "engine_h": 4.0}
+    assert out["5"]["idle"] and out["5"]["km_per_h"] == 13.0 and out["5"]["engine_h_day"] == 11.5 and not out["5"]["stuck"]
+    assert [n["day"] for n in out["1"]["no_clock"]] == ["2026-12-03"] and not out["1"]["idle"]
+    assert out["7"]["nights"] == 0 and out["7"]["silent"] == "2025-11-25" and not out["7"]["stuck"]
+    assert {t["truck"] for t in cartrack.box_checks(rows, vehicles, date(2026, 12, 4))[:2]} == {"1", "37"}    # the ones to look at first

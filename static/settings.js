@@ -80,9 +80,42 @@ function silentLine(trucks) {
   const cut = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
   const dmy = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
   const quiet = trucks.filter((x) => x.seen && String(x.seen).slice(0, 10) < cut);
+  const off = quiet.filter((x) => x.box_off), dead = quiet.filter((x) => !x.box_off);
   if (!quiet.length) return null;
-  return el("div", { class: "error" }, `กล่อง GPS ไม่ส่งข้อมูลเกิน 3 วัน ${quiet.length} คัน (ไม่นับระยะทาง ให้ตรวจกล่อง): `,
-    quiet.map((x) => `#${x.truck} ${x.branch || ""} ล่าสุด ${dmy(String(x.seen))}`).join(", "));
+  return el("div", {},
+    dead.length ? el("div", { class: "error" }, `กล่อง GPS ไม่ส่งข้อมูลเกิน 3 วัน ${dead.length} คัน (ไม่นับระยะทาง ให้ตรวจกล่อง): `,
+      dead.map((x) => `#${x.truck} ${x.branch || ""} ล่าสุด ${dmy(String(x.seen))}`).join(", ")) : null,
+    off.length ? el("div", { class: "muted" }, off.map((x) => `#${x.truck} ${x.branch || ""}: ${x.box_off}`).join(" · ")) : null);
+}
+
+// The box check (app/cartrack.py box_checks): the last 7 nights of every GPS truck from what the nightly reading stored -- km and
+// engine hours a day, km per engine hour; a night the engine ran with no km (count stuck, or standing with the engine on) in red.
+// Shown when the card opens: Cartrack is not asked.
+function gpsChecks(box) {
+  const dm = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}`;
+  const num = (v, d = 0) => (v == null ? "-" : Number(v).toLocaleString(undefined, { maximumFractionDigits: d }));
+  api("/api/cartrack/box-checks").then((r) => {
+    if (!r.ready || !(r.trucks || []).length) { fill(box, null); return; }
+    const lim = r.limits || {};
+    const note = (t) => {
+      const bits = [];
+      if (t.box_off) bits.push(el("span", { class: "muted", text: t.box_off }));
+      else if (t.silent) bits.push(el("span", { class: "error", text: `กล่องเงียบตั้งแต่ ${dm(t.silent)}` }));
+      if (t.stuck.length) bits.push(el("span", { class: "error", text: `เครื่องติดแต่ไมล์ไม่ขยับ: ${t.stuck.map((n) => `${dm(n.day)} ${n.engine_h} ชม.`).join(", ")}` }));
+      if (t.no_clock.length) bits.push(el("span", { class: "error", text: `ไมล์ขยับแต่ชั่วโมงเครื่องไม่เดิน: ${t.no_clock.map((n) => `${dm(n.day)} ${num(n.km)} กม.`).join(", ")}` }));
+      if (t.idle) bits.push(el("span", { class: "stgps-warn", text: "เครื่องติดนาน วิ่งน้อย — จอดติดเครื่อง?" }));
+      return bits.length ? bits.reduce((acc, b, i) => (i ? [...acc, " · ", b] : [b]), []) : [];
+    };
+    fill(box, el("div", { class: "small" },
+      el("strong", { text: `ตรวจกล่อง GPS ${r.nights} คืนล่าสุด` }),
+      el("span", { class: "muted", text: ` — เครื่องติด ${lim.stuck_h} ชม.ขึ้นไปแต่ไมล์ไม่ขยับ = กล่องนับไมล์ค้าง หรือรถจอดติดเครื่อง · ต่ำกว่า ${lim.idle_kmh} กม.ต่อชั่วโมงเครื่อง และเครื่องติด ${lim.idle_h} ชม./วันขึ้นไป = จอดติดเครื่องมาก` }),
+      el("table", { class: "stgps-table" },
+        el("thead", {}, el("tr", {}, ...["รถ", "คืน", "กม./วัน", "ชม.เครื่อง/วัน", "กม./ชม.เครื่อง", ""].map((h) => el("th", { text: h })))),
+        el("tbody", {}, ...r.trucks.map((t) => el("tr", {},
+          el("td", { text: `#${t.truck} ${t.branch || ""}` }), el("td", { class: "r", text: String(t.nights) }),
+          el("td", { class: "r", text: num(t.km_day) }), el("td", { class: "r", text: num(t.engine_h_day, 1) }),
+          el("td", { class: "r", text: num(t.km_per_h, 1) }), el("td", {}, ...note(t))))))));
+  }).catch((err) => fill(box, el("span", { class: "error small", text: err.message })));
 }
 
 // GPS รถ (Cartrack), step one: is the key in the server's settings working, and which of Cartrack's vehicles are trucks here?
@@ -127,9 +160,11 @@ function gpsCard() {
     } catch (err) { fill(out, el("span", { class: "error", text: err.message })); }
     btn.disabled = false;
   });
+  const checks = el("div", { class: "stgps-checks" });
+  gpsChecks(checks);
   return el("section", { class: "card stshop" },
     el("div", { class: "muted small", text: "ชื่อผู้ใช้และ API key ของ Cartrack ใส่ไว้ในการตั้งค่าของเซิร์ฟเวอร์เท่านั้น (CARTRACK_USER, CARTRACK_API_KEY) ไม่ต้องพิมพ์ที่นี่ — ปุ่มนี้ถามครั้งเดียว ไม่บันทึกอะไร" }),
-    el("div", { class: "pl-set-actions" }, btn), out);
+    el("div", { class: "pl-set-actions" }, btn), out, checks);
 }
 
 // "ลองพิมพ์ชื่อในบิล": which shop a vendor text becomes, and by which word -- to check a word before trusting it

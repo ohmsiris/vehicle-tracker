@@ -632,6 +632,8 @@ def sources(**over):
         "payables": {"owed": 253958.89, "shops": 4, "over60": 109331.0},
         "feeds": {"meters_sbr": date(2026, 11, 9), "meters_kk": date(2026, 11, 2), "program_sbr": date(2026, 11, 7), "program_kk": date(2026, 11, 3),
                   "elec_bills": "2026-10", "payroll": "2026-10", "failed": []},
+        "gps": {"ready": True, "trucks": [{"truck": "37", "branch": "สระบุรี", "stuck": [{"day": "2026-11-20", "km": 0.0, "engine_h": 4.0}],
+                                           "no_clock": []}]},
         "books": books}
     return {**src, **over}
 
@@ -642,10 +644,10 @@ def test_the_home_answer_has_the_contracts_shape_and_the_todo_order():
     assert out["as_of"] == "2026-11-21" and out["time"] == "07:42" and out["failed"] == []
     assert [i["key"] for i in out["todo"]["items"]] == [
         "repair_danger", "licence_expired", "at_shop_long",                                                     # bad
-        "oil_due", "my_overdue", "licence_soon", "awaiting_bill", "open_long", "sales_sheets", "machines", "stale_data", "stale_data",      # warn
+        "oil_due", "my_overdue", "licence_soon", "awaiting_bill", "open_long", "sales_sheets", "machines", "gps_box", "stale_data", "stale_data",      # warn
         "next7"]                                                                                                # info
-    assert (out["todo"]["bad"], out["todo"]["warn"]) == (3, 9)
-    assert [i["level"] for i in out["todo"]["items"]] == ["bad"] * 3 + ["warn"] * 9 + ["info"]
+    assert (out["todo"]["bad"], out["todo"]["warn"]) == (3, 10)
+    assert [i["level"] for i in out["todo"]["items"]] == ["bad"] * 3 + ["warn"] * 10 + ["info"]
     assert [t["key"] for t in out["tiles"]] == ["route_sales", "kk_invoice", "phone_sales", "at_shop", "repair_mtd", "payables"]
     assert out["tiles"][3]["suffix"] == "จาก 5 คัน"                                               # the active fleet; the retired truck is not in it
     assert out["profit"]["month"] == "2026-09" and out["profit"]["total"] == 400
@@ -852,3 +854,11 @@ def test_both_home_endpoints_are_the_owners_alone(monkeypatch):
     assert c.get("/api/home?fresh=true", headers={"X-App-Token": "secret"}).json() == {"as_of": "2026-11-21"}
     assert c.get("/api/home/trends?fresh=true", headers={"X-App-Token": "secret"}).json() == {"sales_daily": {"ready": False}}
     assert asked[-2:] == [("home", True), ("trends", True)]
+
+
+def test_a_gps_night_with_the_engine_on_and_no_km_is_a_todo_for_three_days():
+    g = {"trucks": [{"truck": "37", "branch": "สระบุรี", "stuck": [{"day": "2026-11-20", "km": 0.0, "engine_h": 4.0}], "no_clock": []},
+                    {"truck": "5", "branch": "สระบุรี", "stuck": [{"day": "2026-11-15", "km": 0.0, "engine_h": 2.0}], "no_clock": []}]}
+    out = h.todo_gps_box(g, TODAY)
+    assert len(out) == 1 and out[0]["title"] == "GPS ระยะทางกับชั่วโมงเครื่องไม่ตรงกัน 1 คัน" and out[0]["detail"].startswith("#37 สระบุรี 20/11 0 กม. เครื่องติด 4 ชม.")
+    assert h.todo_gps_box({"ready": False, "trucks": []}, TODAY) == []

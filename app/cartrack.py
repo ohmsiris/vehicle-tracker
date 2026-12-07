@@ -32,6 +32,13 @@ MAX_KM_PER_DAY = 1000          # as app/service_plan.py: more in a day is a box 
 # A box that has sent nothing for this many days is not a truck parked: it is unplugged or dead (on 30 Nov 2026 KK #7 had last
 # reported 25/11/2025 and KK #9 10/05/2025), so its unchanged count is not written as 0 km.
 SILENT_DAYS = 3
+# Boxes known to be off on purpose: still silent (no km), but not "check the box" (owner, 7 Dec 2026: KK #7 and #9 "are still in use
+# there was a problem with the gps draining battery").
+BOX_OFF = {("แก่งคอย", "7"): "ถอดกล่อง GPS — กินแบตเตอรี่", ("แก่งคอย", "9"): "ถอดกล่อง GPS — กินแบตเตอรี่"}
+
+
+def box_off(v: dict) -> Optional[str]:
+    return BOX_OFF.get((str(v.get("branch") or ""), str(v.get("vehicle_number") or "")))
 
 
 class CartrackError(Exception):
@@ -148,7 +155,7 @@ def summarize(body, vehicles: list[dict]) -> dict:
         plate, name, v = plate_of(r), name_of(r), by_row.get(id(r))
         if v:
             matched.append({"plate": plate or name, "name": name, "truck": v.get("vehicle_number"), "branch": v.get("branch"),
-                            "seen": r.get("event_ts") or None})
+                            "seen": r.get("event_ts") or None, "box_off": box_off(v)})
             if not sample:
                 sample = r
         else:
@@ -230,6 +237,87 @@ def km_rows(prev: dict, snaps: list[dict]) -> tuple[list[dict], list[dict]]:
         rows.append({"vehicle_id": s["vehicle_id"], "kind": "gps", "start_date": (d0 + timedelta(days=1)).isoformat(),
                      "end_date": d1.isoformat(), "km": int(round(km)), "notes": KM_NOTE})
     return rows, odd
+
+
+# ------------------------------------------------------------------ the box check (owner, 7 Dec 2026: "yes")
+# Each night already stores the box's engine clock ("clock", seconds -- KK #1 38M s = 10,500 h) next to its km count, so a night can
+# be checked against itself: the engine ran an hour or more but the km did not move = the box's count is stuck (or the truck stood
+# with the engine running all that time) -- SRB #37 on 1-2 Dec 2026: 0 km, engine 1.3 h and 4.0 h; km moved but the engine clock
+# did not = the clock is not wired. Over the week, few km per engine hour on a truck that runs many hours = a lot of standing with
+# the engine on (SRB #5: 11 h a day at 13 km per engine hour) -- shown, not judged: the owner asks the driver.
+CHECK_NIGHTS = 7
+STUCK_ENGINE_H = 1.0          # engine hours in a night with under 1 km moved
+NO_CLOCK_KM = 20              # km in a night with the engine clock (almost) still
+IDLE_KMH = 15                 # km per engine hour below this ...
+IDLE_MIN_H = 5                # ... on a truck whose engine runs this many hours a day on average
+
+
+def box_checks(rows: list[dict], vehicles: dict, today: date) -> list[dict]:
+    """Pure. rows = cartrack_odometer rows (vehicle_id, day, odometer_m, engine_s, cartrack_ts) of the last CHECK_DAYS+1 days,
+    vehicles = {id: vehicle}. One entry per truck, the trucks with something to look at first: its nights (two readings a day apart,
+    the box reporting), km and engine hours a day, km per engine hour, and the nights that do not add up."""
+    by: dict = {}
+    for r in rows:
+        by.setdefault(r["vehicle_id"], []).append(r)
+    out = []
+    for vid, rs in by.items():
+        rs.sort(key=lambda r: str(r["day"]))
+        last = rs[-1]
+        try:
+            seen = date.fromisoformat(str(last.get("cartrack_ts") or "")[:10])
+        except ValueError:
+            seen = None
+        nights, stuck, no_clock = [], [], []
+        for a, b in zip(rs, rs[1:]):
+            d0, d1 = date.fromisoformat(str(a["day"])[:10]), date.fromisoformat(str(b["day"])[:10])
+            if (d1 - d0).days != 1 or (today - d1).days > CHECK_NIGHTS:
+                continue
+            try:
+                seen_b = date.fromisoformat(str(b.get("cartrack_ts") or "")[:10])
+            except ValueError:
+                seen_b = None
+            if seen_b and (d1 - seen_b).days > SILENT_DAYS:
+                continue                                            # a dead box: the silent list says so already
+            if a.get("odometer_m") is None or b.get("odometer_m") is None or a.get("engine_s") is None or b.get("engine_s") is None:
+                continue
+            km = (int(b["odometer_m"]) - int(a["odometer_m"])) / 1000
+            h = (int(b["engine_s"]) - int(a["engine_s"])) / 3600
+            if km < 0 or h < 0 or km > MAX_KM_PER_DAY or h > 24:
+                continue                                            # a box swapped or reset: km_rows leaves it out too
+            n = {"day": d1.isoformat(), "km": round(km, 1), "engine_h": round(h, 1)}
+            nights.append(n)
+            if km < 1 and h >= STUCK_ENGINE_H:
+                stuck.append(n)
+            elif km >= NO_CLOCK_KM and h < 0.1:
+                no_clock.append(n)
+        v = vehicles.get(vid) or {}
+        km_t, h_t = sum(n["km"] for n in nights), sum(n["engine_h"] for n in nights)
+        kmh = round(km_t / h_t, 1) if h_t >= 1 else None
+        h_day = round(h_t / len(nights), 1) if nights else None
+        idle = bool(kmh is not None and kmh < IDLE_KMH and h_day is not None and h_day >= IDLE_MIN_H)
+        silent = seen.isoformat() if seen and (today - seen).days > SILENT_DAYS else None
+        out.append({"vehicle_id": vid, "truck": v.get("vehicle_number"), "plate": v.get("plate_number"), "branch": v.get("branch"),
+                    "nights": len(nights), "km_day": round(km_t / len(nights)) if nights else None, "engine_h_day": h_day, "km_per_h": kmh,
+                    "stuck": stuck, "no_clock": no_clock, "idle": idle, "silent": silent, "box_off": box_off(v)})
+    out.sort(key=lambda x: (not (x["stuck"] or x["no_clock"]), not x["idle"], x["silent"] is None, str(x["branch"] or ""),
+                            int(x["truck"]) if str(x["truck"] or "").isdigit() else 999))
+    return out
+
+
+def load_box_checks(today: Optional[date] = None) -> dict:
+    """box_checks() over what the nightly readings stored -- the database only, Cartrack is not asked."""
+    from app import supabase
+    if not has_v97():
+        return {"ready": False, "trucks": []}
+    today = today or thai_now().date()
+    since = (today - timedelta(days=CHECK_NIGHTS + 1)).isoformat()
+    rows = supabase.select_all("cartrack_odometer", {"select": "vehicle_id,day,odometer_m,engine_s,cartrack_ts", "day": f"gte.{since}",
+                                                     "order": "day.asc"})
+    ids = sorted({r["vehicle_id"] for r in rows})
+    vehicles = {v["id"]: v for v in supabase.select_all("vehicles", {"select": "id,vehicle_number,plate_number,branch",
+                                                                      "id": f"in.({','.join(ids)})", "order": "id.asc"})} if ids else {}
+    return {"ready": True, "nights": CHECK_NIGHTS, "trucks": box_checks(rows, vehicles, today),
+            "limits": {"stuck_h": STUCK_ENGINE_H, "idle_kmh": IDLE_KMH, "idle_h": IDLE_MIN_H}}
 
 
 _probe = {"at": 0.0, "ok": False}
