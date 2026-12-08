@@ -163,7 +163,8 @@ def test_earned_all_reads_route_and_attendance_and_skips_hq(monkeypatch):
                                        {"id": 2, "employee_id": "id-SB-PD999", "day": "2026-12-05", "money": 1000, "qty": {}}],   # another truck typed further
                  "employee_rates": [{"id": 1, "employee_id": "id-SB-PD001", "daily_rate": 120, "effective_from": "2020-01-01"},
                                     {"id": 2, "employee_id": "id-SB-FR001", "daily_rate": 400, "effective_from": "2020-01-01"},
-                                    {"id": 3, "employee_id": "id-SB-FR007", "daily_rate": 500, "effective_from": "2020-01-01"}]})
+                                    {"id": 3, "employee_id": "id-SB-FR007", "daily_rate": 500, "effective_from": "2020-01-01"}],
+                 "attendance_punches": [{"employee_id": "id-SB-FR001", "punched_at": "2026-12-06T20:01:00"}]})
     monkeypatch.setattr(adv, "_sb", lambda: db)
     att = {"people": [{"employee_id": "id-SB-FR001", "expected": 720, "days": [{"date": f"2026-12-0{i}", "flag": "ok", "minutes": 720} for i in range(1, 7)]}]}
     import app.attendance as attendance
@@ -495,8 +496,8 @@ def db(monkeypatch):
                                         {"id": 2, "employee_id": None, "code": "SB-FR028", "month": "2026-10"}],
                 "pay_closing_lines": [], "advance_sheets": [], "advance_rows": []})
     monkeypatch.setattr(adv, "_sb", lambda: d)
-    monkeypatch.setattr(adv, "_earned_all", lambda month, today, people, emps, rules: {"id-SB-PD001": (12345.0, TODAY, TODAY),
-                                                                                       "id-SB-FR001": (1200.0, TODAY, TODAY)})
+    monkeypatch.setattr(adv, "_earned_all", lambda month, today, people, emps, rules, **k: {"id-SB-PD001": (12345.0, TODAY, TODAY),
+                                                                                            "id-SB-FR001": (1200.0, TODAY, TODAY)})
     adv.forget()
     yield d
     adv.forget()
@@ -504,7 +505,7 @@ def db(monkeypatch):
 
 def test_first_look_makes_both_sheets_with_the_right_people(db):
     got = adv.month_view(MONTH, TODAY, owner=False)
-    assert got["label"] == "ธันวาคม 2569" and got["owner"] is False and set(got["forms"]) == {"drv", "fac"}
+    assert got["label"] == "ธันวาคม 2569" and got["owner"] is False and set(got["forms"]) == {"drv", "fac", "kk"}
     drv, fac = got["forms"]["drv"], got["forms"]["fac"]
     assert [r["code"] for r in drv["rows"]] == ["SB-PD001", "SB-PD052", "SB-PD053"]
     assert [(r["eligible"], r["amount"], r["source"]) for r in drv["rows"]] == [(True, 3000, "auto"), (False, None, "manual"), (False, None, "manual")]
@@ -520,7 +521,12 @@ def test_first_look_makes_both_sheets_with_the_right_people(db):
     assert not any("earned" in r for f in got["forms"].values() for r in f["rows"])
     owner = adv.month_view(MONTH, TODAY, owner=True)
     assert {r["code"]: r["earned"] for r in owner["forms"]["fac"]["rows"]}["SB-FR001"] == 1200.0
-    assert len(db.t["advance_sheets"]) == 2 and len(db.t["advance_rows"]) == 7                           # the second look made nothing new
+    # แก่งคอย's sheet (owner, 8 Dec 2026): SB-KK001 has no start date and no pay record -- listed, not ticked
+    kk = got["forms"]["kk"]
+    assert (kk["title"], kk["tab"], kk["branch"], kk["as_is"]) == ("รายการเบิกกลางเดือน : แก่งคอย", "แก่งคอย", "แก่งคอย", True)
+    assert [(r["code"], r["eligible"], r["amount"], r["reason"]) for r in kk["rows"]] == [("SB-KK001", False, None, adv.NO_START)]
+    assert next(s for s in db.t["advance_sheets"] if s["form"] == "kk")["branch"] == "แก่งคอย"
+    assert len(db.t["advance_sheets"]) == 3 and len(db.t["advance_rows"]) == 8                           # the second look made nothing new
 
 
 def pay_sheets(db, monkeypatch):
@@ -542,7 +548,7 @@ def test_the_drivers_sheet_is_never_confirmed_and_counts_as_it_stands(db, monkey
     got = adv.update_row(tawai["id"], {"amount": 8000}, "เมย์", TODAY, owner=False)
     assert got["amount"] == 8000 and "earned" not in got
     # a draft, and it is what the pay page takes for the drivers (owner, 7 Dec 2026: "they dont have to confirm")
-    assert pay_sheets(db, monkeypatch) == {"drv": {"id-SB-PD001": 8000, "id-SB-PD052": 2000, "id-SB-PD053": None}}
+    assert pay_sheets(db, monkeypatch) == {"drv": {"id-SB-PD001": 8000, "id-SB-PD052": 2000, "id-SB-PD053": None}, "kk": {"id-SB-KK001": None}}
     from app import payroll
     forgot = []
     monkeypatch.setattr(payroll, "forget", lambda: forgot.append(1))
@@ -554,7 +560,7 @@ def test_the_drivers_sheet_is_never_confirmed_and_counts_as_it_stands(db, monkey
     assert (sheet["status"], sheet.get("confirmed_by"), sheet.get("confirmed_at")) == ("draft", None, None) and forgot == []
     # she fixes it through the month: still open, and the pay page follows at once
     assert adv.update_row(tawai["id"], {"amount": None}, "เมย์", TODAY, owner=False)["amount"] is None
-    assert pay_sheets(db, monkeypatch) == {"drv": {"id-SB-PD001": None, "id-SB-PD052": 2000, "id-SB-PD053": None}}
+    assert pay_sheets(db, monkeypatch) == {"drv": {"id-SB-PD001": None, "id-SB-PD052": 2000, "id-SB-PD053": None}, "kk": {"id-SB-KK001": None}}
 
 
 def test_edit_confirm_reopen_and_what_the_pay_page_gets(db, monkeypatch):
@@ -574,12 +580,12 @@ def test_edit_confirm_reopen_and_what_the_pay_page_gets(db, monkeypatch):
     assert adv.confirmed_amounts(MONTH, "สระบุรี", "fac") == want
     assert adv.confirmed_amounts(MONTH, "สระบุรี", "drv") is None                                        # the drivers' sheet is never confirmed
     got = pay_sheets(db, monkeypatch)
-    assert got["fac"] == want and set(got) == {"fac", "drv"}
+    assert got["fac"] == want and set(got) == {"fac", "drv", "kk"}
     with pytest.raises(adv.AdvanceDenied):
         adv.reopen(fac["id"], TODAY, owner=False)
     assert adv.reopen(fac["id"], TODAY, owner=True)["status"] == "draft"
     assert adv.confirmed_amounts(MONTH, "สระบุรี", "fac") is None
-    assert set(pay_sheets(db, monkeypatch)) == {"drv"}                                                    # reopened: no source again
+    assert set(pay_sheets(db, monkeypatch)) == {"drv", "kk"}                                              # reopened: no source again
 
 
 def test_a_confirmed_sheet_keeps_its_rows_when_people_change(db):
@@ -879,7 +885,7 @@ def test_form_file_has_no_wage_and_a_thai_name(db, monkeypatch):
 def test_without_schema_v112_the_page_says_what_to_run(monkeypatch):
     d = FakeDB({"employees": [], "employee_pay_rules": [], "employee_pay_months": []}, missing=("advance_sheets", "advance_rows", "pay_closing_lines"))
     monkeypatch.setattr(adv, "_sb", lambda: d)
-    monkeypatch.setattr(adv, "_earned_all", lambda *a: {})
+    monkeypatch.setattr(adv, "_earned_all", lambda *a, **k: {})
     adv.forget()
     with pytest.raises(adv.AdvanceNotReady, match="schema_v112.sql"):
         adv.month_view(MONTH, TODAY, owner=False)
@@ -914,3 +920,264 @@ def test_endpoints_owner_flag_and_owner_only_reopen(monkeypatch):
     assert r.status_code == 400 and r.json()["detail"] == "ยังเบิกไม่ได้: x"
     assert c.post("/api/advances/1/reopen", headers={"X-App-Token": "u_clerk"}).status_code == 403
     assert c.get("/api/advances", headers={"X-App-Token": "wrong"}).status_code == 403
+
+
+# --------------------------------------------------------------------------------------------- แก่งคอย's sheet (owner, 8 Dec 2026)
+def kk(code, name=None, **kw):
+    return emp(code, name, branch="แก่งคอย", **kw)
+
+
+KK_EMPLOYEES = [kk("SB-KK001", "สายัณต์", position="ผลิต"),                       # no start date, on HQ's แก่งคอย sheet of 10/2026: may draw
+                kk("SB-KK002", "สอง", position="ล้างกระสอบ"),                     # no start date, no pay record anywhere: not yet
+                kk("SB-KK003", "สาม", position="ผลิต", start_date="2026-11-30"),  # started inside the pay month: not yet
+                kk("SB-KK004", "สี่", position="พนักงานขับรถสาย", start_date="2019-05-01"),
+                kk("SB-KK005", "ห้า", status="resigned", end_date="2026-12-10"),  # leaving inside it: listed, not ticked (before the 15th)
+                kk("SB-KK006", "หก", status="resigned", end_date="2026-11-20")]   # gone before it: not listed
+KK_PAY = [{"id": 11, "employee_id": None, "code": "SB-KK001", "month": "2026-10", "grp": "kk"},     # HQ's kk sheet, matched by code
+          {"id": 12, "employee_id": "id-SB-KK005", "code": "SB-KK005", "month": "2026-10", "grp": "kk"}]
+
+
+def test_kaeng_khoi_people_are_all_on_the_kk_list_by_the_same_rule():
+    rules = {"id-SB-KK004": {"pay_group": "KK-DRV"}}
+    got = adv.roster(EMPLOYEES[:-1] + KK_EMPLOYEES, rules, MONTH, adv.paid_months(KK_PAY, [], KK_EMPLOYEES))
+    assert [p["code"] for p in got["kk"]] == ["SB-KK001", "SB-KK002", "SB-KK003", "SB-KK004", "SB-KK005"]
+    by = {p["code"]: p for p in got["kk"]}
+    assert by["SB-KK001"]["eligible"] and by["SB-KK001"]["reason"] is None                  # no start date: HQ's kk sheet says he was paid
+    assert (by["SB-KK002"]["eligible"], by["SB-KK002"]["reason"]) == (False, adv.NO_START)
+    assert (by["SB-KK003"]["eligible"], by["SB-KK003"]["reason"]) == (False, "ยังไม่ได้รับเงินเดือนครั้งแรก · เริ่ม 30/11/2026")
+    assert by["SB-KK004"]["eligible"] and by["SB-KK005"]["leaving"] == date(2026, 12, 10)
+    # สระบุรี's lists as before: nobody of แก่งคอย on them
+    assert [p["code"] for p in got["drv"]] == ["SB-PD001", "SB-PD052", "SB-PD053"]
+    assert [p["code"] for p in got["fac"]] == ["SB-FR001", "SB-FR007", "SB-FR020", "SB-FR028"]
+    assert adv.listed(kk("A"), START, END) is False and adv.listed(kk("A"), START, END, (adv.BRANCH, adv.KK))
+    assert adv.FORM_BRANCH["kk"] == "แก่งคอย" and "kk" in adv.AS_IS
+
+
+def test_kk_new_eligible_people_start_ticked_at_3000():
+    people = adv.roster(KK_EMPLOYEES, {}, MONTH, adv.paid_months(KK_PAY, [], KK_EMPLOYEES))["kk"]
+    add, drop, change = adv.sync_plan([], people, "kk", MONTH)
+    got = {r["code"]: (r["amount"], r["source"]) for r in add}
+    assert got == {"SB-KK001": (3000, "auto"), "SB-KK002": (None, "manual"), "SB-KK003": (None, "manual"),
+                   "SB-KK004": (3000, "auto"), "SB-KK005": (None, "manual")}                   # SB-KK005 leaves on 10/12, before the advance day
+    assert drop == [] and change == []
+
+
+@pytest.fixture
+def kkdb(db):
+    db.t["employees"] = EMPLOYEES + KK_EMPLOYEES
+    db.t["employee_pay_months"] += KK_PAY
+    adv.forget()
+    return db
+
+
+def test_the_kk_sheet_is_made_ticked_never_confirmed_and_counts_as_it_stands(kkdb, monkeypatch):
+    got = adv.month_view(MONTH, TODAY, owner=False)
+    sheet = got["forms"]["kk"]
+    assert (sheet["title"], sheet["status"], sheet["as_is"], sheet["warn_note"]) == ("รายการเบิกกลางเดือน : แก่งคอย", "draft", True, None)
+    by = {r["code"]: r for r in sheet["rows"]}
+    assert [(c, by[c]["amount"], by[c]["source"], by[c]["eligible"]) for c in by] == [
+        ("SB-KK001", 3000, "auto", True), ("SB-KK002", None, "manual", False), ("SB-KK003", None, "manual", False),
+        ("SB-KK004", 3000, "auto", True), ("SB-KK005", None, "manual", True)]
+    assert by["SB-KK002"]["reason"] == adv.NO_START and (sheet["count"], sheet["total"]) == (2, 6000)
+    with pytest.raises(adv.AdvanceError, match="ใบแก่งคอยไม่ต้องยืนยัน"):
+        adv.confirm(sheet["id"], "เจ้าของ", TODAY, owner=True)
+    # she unticks someone who did not draw, and gives another more; an ineligible one only with the owner's allowed
+    adv.update_row(by["SB-KK004"]["id"], {"amount": None}, "เมย์", TODAY, owner=False)
+    adv.update_row(by["SB-KK005"]["id"], {"amount": 2000}, "เมย์", TODAY, owner=False)
+    with pytest.raises(adv.AdvanceError, match="ยังเบิกไม่ได้"):
+        adv.update_row(by["SB-KK002"]["id"], {"amount": 3000}, "เมย์", TODAY, owner=False)
+    with pytest.raises(adv.AdvanceDenied):
+        adv.update_row(by["SB-KK002"]["id"], {"allowed": True}, "เมย์", TODAY, owner=False)
+    adv.update_row(by["SB-KK002"]["id"], {"allowed": True, "amount": 1000}, "เจ้าของ", TODAY, owner=True)
+    assert pay_sheets(kkdb, monkeypatch)["kk"] == {"id-SB-KK001": 3000, "id-SB-KK002": 1000, "id-SB-KK003": None, "id-SB-KK004": None,
+                                                   "id-SB-KK005": 2000}
+    # สระบุรี's sheets as before
+    assert [r["code"] for r in got["forms"]["drv"]["rows"]] == ["SB-PD001", "SB-PD052", "SB-PD053"]
+    assert [r["code"] for r in got["forms"]["fac"]["rows"]] == ["SB-FR001", "SB-FR007", "SB-FR020", "SB-FR028"]
+
+
+def test_the_kk_paper_prints_with_its_ticks(kkdb, monkeypatch):
+    from app import advances_xlsx as real
+    seen = {}
+    fake = types.ModuleType("app.advances_xlsx")
+    fake.to_xlsx = lambda sheet, filled: (seen.update(sheet=sheet, filled=filled), b"xlsx")[1]
+    monkeypatch.setitem(sys.modules, "app.advances_xlsx", fake)
+    import app
+    monkeypatch.setattr(app, "advances_xlsx", fake, raising=False)
+    sheet = adv.month_view(MONTH, TODAY, owner=True)["forms"]["kk"]
+    data, name = adv.form_file(sheet["id"], False, TODAY)
+    assert name == "เบิกกลางเดือน แก่งคอย ธันวาคม 2569.xlsx" and seen["sheet"]["form"] == "kk"
+    rows, total = real.lines(seen["sheet"], False)                    # like the drivers': the ticks print even on the "blank" paper
+    assert [r["amount"] for r in rows] == [3000, None, None, 3000, None] and total == 6000
+    assert real.heading("kk") == "รายการเบิกกลางเดือน : แก่งคอย" and real.COLS["kk"] == real.COLS["drv"]
+
+
+def test_before_schema_v115_the_kk_tab_says_what_to_run_and_saraburi_works(kkdb):
+    plain = kkdb.insert
+
+    def insert(table, rows, on_conflict=None, ignore_duplicates=False):
+        if table == "advance_sheets" and any(r.get("form") == "kk" for r in rows):
+            raise supabase.SupabaseError('insert advance_sheets failed: HTTP 400 {"code":"23514","message":"new row for relation '
+                                         '\\"advance_sheets\\" violates check constraint \\"advance_sheets_form_check\\""}')
+        return plain(table, rows, on_conflict, ignore_duplicates)
+    kkdb.insert = insert
+    got = adv.month_view(MONTH, TODAY, owner=False)
+    assert got["forms"]["kk"]["missing"] == "ใบแก่งคอยยังใช้ไม่ได้ — ต้องรัน schema_v115.sql ใน Supabase ก่อน" and got["forms"]["kk"]["rows"] == []
+    assert [r["amount"] for r in got["forms"]["drv"]["rows"]] == [3000, None, None]
+    assert {s["form"] for s in kkdb.t["advance_sheets"]} == {"drv", "fac"}
+    # any other failure is not hidden
+    kkdb.insert = lambda *a, **k: (_ for _ in ()).throw(supabase.SupabaseError("insert advance_sheets failed: HTTP 503"))
+    kkdb.t["advance_sheets"] = []
+    adv.forget()
+    with pytest.raises(supabase.SupabaseError):
+        adv.month_view(MONTH, TODAY, owner=False)
+
+
+def test_kaeng_khoi_gets_no_warning_from_a_guess_only_route_drivers_from_their_days(monkeypatch):
+    rates = [{"id": i, "employee_id": f"id-{c}", "daily_rate": 400, "effective_from": "2020-01-01"}
+             for i, c in enumerate(["SB-KK001", "SB-KK004", "SB-FR001"], start=1)]
+    route = [{"id": i, "employee_id": "id-SB-KK004", "day": f"2026-12-0{d}", "money": 0, "qty": {"zong": 1}} for i, d in enumerate(range(1, 8), start=1)]
+    route += [{"id": 50, "employee_id": "id-SB-PD001", "day": "2026-12-07", "money": 1000, "qty": {}}]
+    db = FakeDB({"route_driver_days": route, "employee_rates": rates, "attendance_punches": [{"employee_id": "x", "punched_at": "2026-12-07T08:00:00"}]})
+    monkeypatch.setattr(adv, "_sb", lambda: db)
+    import app.attendance as attendance
+    # even if a แก่งคอย person were in the attendance month (he is not: เวลาทำงาน is สระบุรี only), he is never judged from it
+    days = [{"date": f"2026-12-0{i}", "flag": "ok", "minutes": 720} for i in range(1, 8)]
+    monkeypatch.setattr(attendance, "_load_month", lambda month: {"people": [{"employee_id": "id-SB-KK001", "expected": 720, "days": days},
+                                                                             {"employee_id": "id-SB-FR001", "expected": 720, "days": days}]})
+    emps = KK_EMPLOYEES + [emp("SB-FR001"), emp("SB-PD001", position="พนักงานขับรถสาย")]
+    paid = {e["id"]: {"2026-10"} for e in emps}
+    people = [p for f in adv.FORMS for p in adv.roster(emps, {}, MONTH, paid)[f]]
+    notes: dict = {}
+    got = adv._earned_all(MONTH, TODAY, people, emps, {}, notes=notes)
+    assert "id-SB-KK001" not in got and "id-SB-KK002" not in got                 # no fingerprint data at แก่งคอย: no figure, no warning
+    assert got["id-SB-KK004"][0] == 7 * 400 and got["id-SB-KK004"][1] == date(2026, 12, 7)   # a route driver of แก่งคอย: his own days
+    assert got["id-SB-FR001"][0] == 7 * 400
+    assert notes["att"] == {"id-SB-FR001"} and notes["att_through"] == date(2026, 12, 7)
+    # a แก่งคอย route driver with no day typed yet is judged against แก่งคอย's trucks only -- none typed: nothing to judge
+    db.t["route_driver_days"] = [r for r in route if r["employee_id"] != "id-SB-KK004"]
+    got = adv._earned_all(MONTH, TODAY, people, emps, {})
+    assert got["id-SB-KK004"][1] is None
+    assert adv.warning(got["id-SB-KK004"][0], None, TODAY, START, date(2026, 12, 15), opens=START) == (None, None)
+
+
+# --------------------------------------------------------------------------------------------- the warnings wait for the scans (owner, 8 Dec 2026)
+def test_the_7_day_rule():
+    first, pay = START, date(2026, 12, 15)
+    assert not adv.covers(None, START) and not adv.covers(date(2026, 11, 25), START)
+    assert not adv.covers(date(2026, 12, 1), START) and adv.covers(date(2026, 12, 2), START)      # 26/11 .. 02/12 = 7 days
+    assert adv.warning(0, date(2026, 11, 26), TODAY, first, pay, opens=START) == (None, None)      # one (empty) day: no projection
+    assert adv.warning(500, date(2026, 12, 1), TODAY, first, pay, opens=START) == (None, None)     # 6 days: still noise
+    assert adv.warning(500, date(2026, 12, 2), TODAY, first, pay, opens=START)[0] is True          # 7 days: judged
+    assert adv.warning(2000, date(2026, 12, 2), TODAY, first, pay, opens=START) == (False, None)
+    # someone who started late is judged on his own days once the month's data covers 7 days
+    late = date(2026, 12, 10)
+    assert adv.warning(1200, date(2026, 12, 12), date(2026, 12, 12), late, pay, opens=START)[0] is True
+    assert adv.held_note(None, START) == adv.NO_SCANS and adv.held_note(date(2026, 11, 25), START) == adv.NO_SCANS
+    assert adv.held_note(date(2026, 11, 30), START) == "สแกนลายนิ้วมือมีถึง 30/11/2026 — คำเตือนค่าแรงจะขึ้นเมื่ออัปโหลดสแกนถึงอย่างน้อย 7 วันของงวด"
+    assert adv.held_note(date(2026, 12, 2), START) is None
+
+
+def scan_db(monkeypatch, punches, route=()):
+    """The page over a little database: สระบุรี's people of EMPLOYEES at 300 a day, the attendance month as _load_month gives it -- with
+    the 26th made a day of the month by a night shift's scan late on the 25th (the real file of 25/11/2026), as the builder does."""
+    d = FakeDB({"employees": EMPLOYEES, "employee_pay_rules": [{"employee_id": "id-SB-PD001", "pay_group": "DRV-D"}],
+                "employee_pay_months": [{"id": 1, "employee_id": "id-SB-FR001", "code": "SB-FR001", "month": "2026-10"},
+                                        {"id": 2, "employee_id": "id-SB-FR020", "code": "SB-FR020", "month": "2026-10"}],
+                "pay_closing_lines": [], "advance_sheets": [], "advance_rows": [], "route_driver_days": list(route),
+                "employee_rates": [{"id": i, "employee_id": e["id"], "daily_rate": 300, "effective_from": "2020-01-01"} for i, e in enumerate(EMPLOYEES, 1)],
+                "attendance_punches": [{"employee_id": "id-SB-FR001", "punched_at": p} for p in punches]})
+    monkeypatch.setattr(adv, "_sb", lambda: d)
+    import app.attendance as attendance
+    last = max([adv._d(p) for p in punches] + [date(2026, 11, 26)])
+    upto = [START + timedelta(days=i) for i in range((last - START).days + 1)]
+    month = {"people": [{"employee_id": "id-SB-FR001", "expected": 720, "days": [{"date": x.isoformat(), "flag": "single", "minutes": 0} for x in upto[:1]]
+                         + [{"date": x.isoformat(), "flag": "ok", "minutes": 720} for x in upto[1:]]}]}
+    monkeypatch.setattr(attendance, "_load_month", lambda m: month)
+    adv.forget()
+    return d
+
+
+def test_no_scan_of_the_month_yet_means_no_warning_for_anyone(monkeypatch):
+    # owner, 8 Dec 2026 "why are there warnings still": the last scan was 25/11 23:59; the month looked one day in (the 26th of the night
+    # shift), so every row was projected from that one day -- "คาดว่าค่าแรงถึงวันที่ 15/12/2026 ไม่ถึง 3,000 (จากข้อมูลถึง 26/11/2026)"
+    scan_db(monkeypatch, ["2026-11-25T23:59:00"])
+    got = adv.month_view(MONTH, date(2026, 12, 8), owner=True)
+    rows = [r for f in ("drv", "fac") for r in got["forms"][f]["rows"]]
+    assert not any(r["warn"] for r in rows) and not any(r["warn_text"] for r in rows)
+    assert got["forms"]["fac"]["warn_note"] == got["forms"]["drv"]["warn_note"] == adv.NO_SCANS          # หน้าโรง drivers are judged by scans too
+    assert got["forms"]["kk"]["warn_note"] is None
+    adv.forget()
+
+
+def test_the_warnings_come_once_the_scans_cover_7_days(monkeypatch):
+    # 26/11 .. 30/11 in: 5 days -- still held, said with how far they go
+    scan_db(monkeypatch, ["2026-11-25T23:59:00", "2026-11-30T17:00:00"])
+    got = adv.month_view(MONTH, date(2026, 12, 8), owner=True)
+    assert not any(r["warn"] for f in got["forms"].values() for r in f["rows"])
+    assert got["forms"]["fac"]["warn_note"] == "สแกนลายนิ้วมือมีถึง 30/11/2026 — คำเตือนค่าแรงจะขึ้นเมื่ออัปโหลดสแกนถึงอย่างน้อย 7 วันของงวด"
+    # to 03/12: 8 days -- judged. จรูญ came (8 days x 300 = 2,400 -- the 26th's single scan waits for a decision: he came -- 6,000 by
+    # the 15th), แตงโม never came (0), no line any more
+    scan_db(monkeypatch, ["2026-12-03T17:00:00"])
+    got = adv.month_view(MONTH, date(2026, 12, 8), owner=True)
+    by = {r["code"]: r for r in got["forms"]["fac"]["rows"]}
+    assert by["SB-FR001"]["warn"] is False and by["SB-FR001"]["earned"] == 2400
+    assert by["SB-FR020"]["warn"] is True and by["SB-FR020"]["warn_text"] == "คาดว่าค่าแรงถึงวันที่ 15/12/2026 ไม่ถึง 3,000 (จากข้อมูลถึง 03/12/2026)"
+    assert by["SB-FR007"]["warn"] is None                                                               # HQ-paid: never worked out
+    assert got["forms"]["fac"]["warn_note"] is None
+    adv.forget()
+
+
+def test_a_route_driver_is_not_judged_on_fewer_than_7_of_his_days(monkeypatch):
+    # ทวาย's days typed to 28/11 only (3 days, nothing sold): no warning yet -- typed to 02/12 (7 days, still nothing sold): judged now,
+    # 7 x 300 = 2,100, on pace for 6,000 by the 15th: no warning. At 100 a day the same 7 days are on pace for 2,000: warned
+    few = [{"id": i, "employee_id": "id-SB-PD001", "day": f"2026-11-{d}", "money": 0, "qty": {}} for i, d in enumerate((26, 27, 28), start=1)]
+    scan_db(monkeypatch, ["2026-12-05T17:00:00"], route=few)
+    got = adv.month_view(MONTH, date(2026, 12, 8), owner=True)
+    assert got["forms"]["drv"]["rows"][0]["code"] == "SB-PD001" and got["forms"]["drv"]["rows"][0]["warn"] is None
+    more = few + [{"id": 9 + i, "employee_id": "id-SB-PD001", "day": d, "money": 0, "qty": {}} for i, d in
+                  enumerate(("2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"))]
+    d = scan_db(monkeypatch, ["2026-12-05T17:00:00"], route=more)
+    got = adv.month_view(MONTH, date(2026, 12, 8), owner=True)
+    assert got["forms"]["drv"]["rows"][0]["warn"] is False                     # judged, 7 days x 300 = 2,100: 6,000 by the 15th
+    for r in d.t["employee_rates"]:
+        if r["employee_id"] == "id-SB-PD001":
+            r["daily_rate"] = 100
+    adv.forget()
+    row = adv.month_view(MONTH, date(2026, 12, 8), owner=True)["forms"]["drv"]["rows"][0]
+    assert row["warn"] is True and row["warn_text"] == "คาดว่าค่าแรงถึงวันที่ 15/12/2026 ไม่ถึง 3,000 (จากข้อมูลถึง 02/12/2026)"
+    adv.forget()
+
+
+def test_someone_leaving_in_the_first_days_of_the_month_is_still_judged():
+    # his last day is 30/11 (5 days in); the 7 days are counted on how far the data goes, not on his own cut-off day -- before, he was
+    # never judged however far the scans went. His days are in to his last one: judged on what he has, not carried on to the 15th
+    first, pay, out = START, date(2026, 12, 15), date(2026, 11, 30)
+    assert adv.warning(0.0, date(2026, 12, 7), out, first, pay, opens=START, ends=out) == (
+        True, "ค่าแรงถึงวันที่ 30/11/2026 (วันสุดท้าย) ไม่ถึง 3,000")                                    # came 0 days
+    assert adv.warning(3000, date(2026, 12, 7), out, first, pay, opens=START, ends=out) == (False, None)
+    assert adv.warning(1500, date(2026, 12, 7), out, first, pay, opens=START, ends=out)[0] is True        # not 1,500 x 20/5 = 6,000
+    assert adv.warning(0.0, date(2026, 12, 1), out, first, pay, opens=START, ends=out) == (None, None)  # the scans: 6 days, still held
+    # a route driver whose own days stop at his last day (28/11): judged once his branch's trucks are typed 7 days in
+    route_out = date(2026, 11, 28)
+    assert adv.warning(900, route_out, route_out, first, pay, opens=START, ends=route_out) == (None, None)
+    assert adv.warning(900, route_out, route_out, first, pay, opens=START, ends=route_out, reach=date(2026, 12, 4)) == (
+        True, "ค่าแรงถึงวันที่ 28/11/2026 (วันสุดท้าย) ไม่ถึง 3,000")
+    # leaving on 10/12, scans in to 05/12 (10 days, 1,500): his pace is carried to his last day (15 days: 2,250), not to the 15th (3,000)
+    assert adv.warning(1500, date(2026, 12, 5), date(2026, 12, 8), first, pay, opens=START, ends=date(2026, 12, 10)) == (
+        True, "คาดว่าค่าแรงถึงวันที่ 15/12/2026 ไม่ถึง 3,000 (จากข้อมูลถึง 05/12/2026)")
+    assert adv.warning(1500, date(2026, 12, 5), date(2026, 12, 8), first, pay, opens=START) == (False, None)
+    # a last day after the advance day changes nothing
+    assert adv.warning(500, date(2026, 12, 2), TODAY, first, pay, opens=START, ends=date(2026, 12, 20))[0] is True
+
+
+def test_a_leaver_of_the_first_days_warns_on_the_page(monkeypatch):
+    # the reviewed case: แตงโม leaves 30/11 and came 0 days, the scans are in to 07/12, today 08/12
+    d = scan_db(monkeypatch, ["2026-12-07T17:00:00"])
+    d.t["employees"] = [{**e, "end_date": "2026-11-30"} if e["code"] == "SB-FR020" else e for e in d.t["employees"]]
+    adv.forget()
+    got = adv.month_view(MONTH, date(2026, 12, 8), owner=True)
+    row = next(r for r in got["forms"]["fac"]["rows"] if r["code"] == "SB-FR020")
+    assert row["leaving_text"] == "ลาออก 30/11/2026"
+    assert row["warn"] is True and row["warn_text"] == "ค่าแรงถึงวันที่ 30/11/2026 (วันสุดท้าย) ไม่ถึง 3,000"
+    adv.forget()

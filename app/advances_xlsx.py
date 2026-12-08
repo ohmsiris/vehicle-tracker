@@ -5,10 +5,11 @@ The same paper the office has always used (7_เบิกกลางเดื�
 row a person in Scan No. order, a few blank numbered rows for someone missing, and a รวม row. Two forms:
 * FOH ("fac"): ลำดับ | Scan No. | รายชื่อ | แผนก | จำนวนเงิน | ลงชื่อ | ส่วนกลาง | ความผิด | อุปกรณ์/อื่น ๆ
 * Drivers ("drv"): ลำดับ | Scan No. | รายชื่อ | แผนก | "รายการเบิก + หัก" over เบิก ล่วงหน้า | ลงชื่อ | ส่วนกลาง | Passport | ความผิด | อุปกรณ์/อื่น ๆ
+* แก่งคอย ("kk", owner 8 Dec 2026): the drivers' layout -- everyone there is ticked for him like the drivers, so its amounts always print.
 ส่วนกลาง / Passport / ความผิด / อุปกรณ์ stay blank: they are written at month end on the signed copy.
 
-filled=True prints the amounts and the total. filled=False is the blank FOH form the staff write their amounts on; the drivers' paper
-always carries the amounts (3,000 for each ticked row, as the paper always had). Someone who cannot draw yet (eligible false, not allowed
+filled=True prints the amounts and the total. filled=False is the blank FOH form the staff write their amounts on; the drivers' (and
+แก่งคอย's) paper always carries the amounts (3,000 for each ticked row, as the paper always had). Someone who cannot draw yet (eligible false, not allowed
 by the owner) gets "ยังเบิกไม่ได้" in small grey in the amount cell, so nobody writes there; the reason itself is not printed (the paper
 goes round the staff). A4 portrait, one page wide, the heading and column titles repeated on every page, no page footer.
 
@@ -27,8 +28,9 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 COMPANY = "บริษัท สระบุรีวารีเทพ จำกัด"
-TITLES = {"drv": "พนักงานขับรถ", "fac": "ช่าง / ออฟฟิศ / ฝ่ายผลิต"}
-TAB = {"drv": "พนักงานขับรถ", "fac": "ช่าง ออฟฟิศ ฝ่ายผลิต"}          # a sheet tab cannot hold "/"
+TITLES = {"drv": "พนักงานขับรถ", "fac": "ช่าง / ออฟฟิศ / ฝ่ายผลิต", "kk": "แก่งคอย"}
+TAB = {"drv": "พนักงานขับรถ", "fac": "ช่าง ออฟฟิศ ฝ่ายผลิต", "kk": "แก่งคอย"}          # a sheet tab cannot hold "/"
+AS_IS = ("drv", "kk")                             # ticked for everyone, never confirmed: the amounts always print (app/advances.py AS_IS)
 TH_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
 BLOCKED = "ยังเบิกไม่ได้"
 
@@ -51,6 +53,7 @@ COLS = {
             ("amount", "เบิก\nล่วงหน้า", 9.5), ("sign", "ลงชื่อ", 8.5), ("central", "ส่วนกลาง", 8.5), ("passport", "Passport", 8.5),
             ("fault", "ความผิด", 8.5), ("other", "อุปกรณ์/\nอื่น ๆ", 8.5)],
 }
+COLS["kk"] = COLS["drv"]                          # แก่งคอย's paper: the drivers' columns (Passport among them)
 GROUP = "รายการเบิก + หัก"                          # the drivers' heading over เบิก ล่วงหน้า .. อุปกรณ์
 
 
@@ -106,7 +109,7 @@ def lines(sheet: dict, filled: bool) -> tuple[list[dict], float | None]:
     always shows its amounts; the FOH one only when filled. A blocked row never prints an amount, and the total is the sum of what is
     printed (so the paper adds up)."""
     form = _form(sheet)
-    show = filled or form == "drv"
+    show = filled or form in AS_IS
     out, total = [], 0.0
     for i, r in enumerate([r for r in (sheet or {}).get("rows") or [] if isinstance(r, dict)], start=1):
         b = blocked(r)
@@ -164,7 +167,7 @@ def to_xlsx(sheet: dict, filled: bool = False) -> bytes:
 
     # the column titles
     head_top = r
-    if form == "drv":
+    if form in AS_IS:                                       # the drivers' two-row heading (แก่งคอย's too)
         a = at["amount"]
         for k, th, _ in cols:
             if k in ("no", "code", "name", "dept"):

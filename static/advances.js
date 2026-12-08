@@ -1,6 +1,6 @@
 "use strict";
 
-// เบิกกลางเดือน (#advances[/YYYY-MM[/drv|fac]]), owner, 7 Dec 2026: the mid-month pay advance of the Saraburi branch, recorded straight
+// เบิกกลางเดือน (#advances[/YYYY-MM[/drv|fac|kk]]), owner, 7 Dec 2026: the mid-month pay advance of the Saraburi branch, recorded straight
 // away by the bookkeeper instead of on paper only. Two sheets a pay month (26th - 25th, named by the 25th; paid on the 15th), like the paper:
 //   * พนักงานขับรถ (drv): everyone who may draw starts ticked at the flat 3,000 -- she unticks who did not draw, or types another amount;
 //   * ช่าง / ออฟฟิศ / ฝ่ายผลิต (fac): starts empty -- print the blank form, staff write their amounts and sign, upload the scan, the
@@ -8,10 +8,14 @@
 // Who may draw is the server's (app/advances.py): one salary received first (owner chose "1 salary + warn"); a warning when the wage
 // earned so far is under 3,000 -- the bookkeeper sees only the warning, never a rate or a wage; the owner also sees the figure (in a
 // tooltip) and may allow an ineligible row. A confirmed sheet is read-only and is what the pay page counts; only the owner reopens it.
+// แก่งคอย (kk, owner 8 Dec 2026: "everyone is forced to เบิก unless theyre ineligible"): a third tab, the whole branch on one list, worked
+// like the drivers' -- ticked at 3,000 for everyone who may draw, never confirmed, counts for pay as it stands (advAsIs). Before
+// schema_v115.sql the server sends it as "missing" (what to run) and the สระบุรี tabs work as before.
+// A sheet's warn_note: one muted line when the wage warnings wait for the fingerprint scans (fewer than 7 days of the month in).
 // Every change is saved at once (PATCH per row; typing waits a moment). Up / Down / Enter move between the amount boxes like Excel.
 
 const adv_ = { month: null, tab: "drv", data: null, seq: 0, only: false, urls: {}, poll: 0, timers: new Map(), inflight: 0, zoom: 1, uploading: null };
-const ADV_FORMS = [["drv", "พนักงานขับรถ"], ["fac", "ช่าง / ออฟฟิศ / ฝ่ายผลิต"]];
+const ADV_FORMS = [["drv", "พนักงานขับรถ"], ["fac", "ช่าง / ออฟฟิศ / ฝ่ายผลิต"], ["kk", "แก่งคอย"]];
 const ADV_FLAT = 3000;                 // the drivers' tick = the flat 3,000 (owner, 7 Dec 2026)
 const ADV_MAX = 50000;                 // the server refuses more than this (and anything that is not whole baht)
 const ADV_POLL_MS = 4000;
@@ -30,6 +34,7 @@ function advAt(at, time = false) {
 const advFormName = (k) => (ADV_FORMS.find((f) => f[0] === k) || [k, k])[1];
 const advSheet = () => (adv_.data && adv_.data.forms ? adv_.data.forms[adv_.tab] : null);
 const advLocked = (s) => s.status === "confirmed";
+const advAsIs = (s) => !!s && (s.form === "drv" || s.form === "kk");     // ticked for everyone who may draw, never confirmed (drivers, แก่งคอย)
 const advReading = (s) => !!(s && s.read && s.read.state === "reading");
 const advCan = (r) => !r.gone && !!(r.eligible || r.allowed);       // may be given an amount (never on a sheet he is no longer on)
 const advHas = (r) => r.amount != null && Number(r.amount) > 0;       // is drawing
@@ -57,7 +62,7 @@ async function openAdvances(sub = "") {
   showErr("advError", "");
   const [m, f] = String(sub || "").split("/");
   adv_.month = /^\d{4}-\d{2}$/.test(m || "") ? m : null;            // none: the pay month holding today (the server picks)
-  if (f === "drv" || f === "fac") adv_.tab = f;
+  if (ADV_FORMS.some(([k]) => k === f)) adv_.tab = f;
   advFlushAll();                                                     // a box still waiting to save goes now
   advStopPoll();
   const seq = ++adv_.seq;
@@ -96,9 +101,10 @@ function advRender() {
       return el("button", { type: "button", role: "tab", class: `adv-tab${k === adv_.tab ? " on" : ""}`, "aria-selected": String(k === adv_.tab), onclick: () => advSetTab(k) },
         el("b", { text: label }),
         el("span", { class: "small adv-tabsum", id: `advTabSum_${k}` }),
-        advLocked(s) ? el("span", { class: "badge ok", text: "ยืนยันแล้ว" })
+        s.missing ? el("span", { class: "badge warn", text: "ยังใช้ไม่ได้" })
+          : advLocked(s) ? el("span", { class: "badge ok", text: "ยืนยันแล้ว" })
           : advReading(s) ? el("span", { class: "badge warn", text: "กำลังอ่านสแกน" })
-          : k === "drv" ? el("span", { class: "badge ok", text: "ใช้คิดเงินเดือนแล้ว" }) : el("span", { class: "badge", text: "ร่าง" }));
+          : advAsIs(s) ? el("span", { class: "badge ok", text: "ใช้คิดเงินเดือนแล้ว" }) : el("span", { class: "badge", text: "ร่าง" }));
     })));
   fill($("advBody"), top, advSheetCard(advSheet()));
   advPaintTotals();
@@ -106,9 +112,15 @@ function advRender() {
 }
 
 function advSheetCard(s) {
-  const locked = advLocked(s), drv = s.form === "drv";
+  // a sheet the server could not make yet (แก่งคอย before schema_v115.sql): what to run, nothing else
+  if (s.missing) {
+    return el("section", { class: "card adv-card" },
+      el("div", { class: "adv-shead" }, el("h3", { text: s.title || `รายการเบิกกลางเดือน : ${advFormName(s.form)}` })),
+      el("p", { class: "error", text: s.missing }));
+  }
+  const locked = advLocked(s), drv = advAsIs(s);
   const hasScan = (s.scans || []).length > 0;
-  // the drivers' sheet is never confirmed: it counts for pay as it stands, fixed through the month (owner, 7 Dec 2026)
+  // the drivers' (and แก่งคอย's) sheet is never confirmed: it counts for pay as it stands, fixed through the month (owner, 7 / 8 Dec 2026)
   const status = locked
     ? el("span", { class: "badge ok", text: `ยืนยันแล้ว${s.confirmed_by ? ` โดย ${s.confirmed_by}` : ""}${s.confirmed_at ? ` ${advAt(s.confirmed_at)}` : ""}` })
     : drv ? el("span", { class: "badge ok", text: "ใช้คิดเงินเดือนตามที่ติ๊กไว้ — แก้ได้จนถึงสิ้นเดือน" })
@@ -116,11 +128,12 @@ function advSheetCard(s) {
   const hint = locked
     ? el("p", { class: "muted small", text: "ยืนยันแล้ว — แก้ไม่ได้ ใช้ยอดนี้ในหน้าคำนวณเงินเดือน" + (adv_.data.owner ? " · กด “แก้ไขอีกครั้ง” ถ้าต้องแก้" : " · ถ้าต้องแก้ ให้เจ้าของเปิดแก้ไข") })
     : drv
-      ? el("p", { class: "muted small", text: `ติ๊ก = เบิก ${advN(ADV_FLAT)} บาท · ระบบติ๊กให้ทุกคนที่เบิกได้แล้ว — เอาติ๊กออกถ้าไม่เบิก หรือพิมพ์ยอดถ้าไม่เท่า ${advN(ADV_FLAT)} · พิมพ์ใบให้คนขับลงชื่อ ไม่ต้องกดยืนยัน · ↑ ↓ Enter เลื่อนช่องเหมือน Excel` })
+      ? el("p", { class: "muted small", text: `ติ๊ก = เบิก ${advN(ADV_FLAT)} บาท · ระบบติ๊กให้ทุกคนที่เบิกได้แล้ว — เอาติ๊กออกถ้าไม่เบิก หรือพิมพ์ยอดถ้าไม่เท่า ${advN(ADV_FLAT)} · พิมพ์ใบให้${s.form === "drv" ? "คนขับ" : "พนักงาน"}ลงชื่อ ไม่ต้องกดยืนยัน · ↑ ↓ Enter เลื่อนช่องเหมือน Excel` })
       : el("p", { class: "muted small", text: "พิมพ์ใบเปล่า → ให้พนักงานเขียนยอดและลงชื่อ → สแกนหรือถ่ายรูปแล้วอัปโหลด → ตรวจกับสแกนทีละแถว → ยืนยันรายการ · หรือพิมพ์ยอดเองได้เลย" });
   const card = el("section", { class: "card adv-card" },
     el("div", { class: "adv-shead" }, el("h3", { text: s.title || `รายการเบิกกลางเดือน : ${advFormName(s.form)}` }), status),
     hint,
+    s.warn_note ? el("p", { class: "muted small adv-held", text: s.warn_note }) : null,
     advActions(s),
     advReadBox(s),
     hasScan ? el("div", { class: "adv-check" }, advScanPane(s), el("div", { class: "adv-right" }, advFilter(s), advTable(s)))
@@ -131,7 +144,7 @@ function advSheetCard(s) {
 
 // ------------------------------------------------------------------ buttons: print, upload, confirm, reopen
 function advActions(s) {
-  const locked = advLocked(s), drv = s.form === "drv", owner = !!adv_.data.owner;
+  const locked = advLocked(s), drv = advAsIs(s), owner = !!adv_.data.owner;
   const blank = !drv && !locked && !(s.scans || []).length && !s.rows.some((r) => r.amount != null);
   const print = el("button", { class: "btn", type: "button", text: "พิมพ์ใบเบิก (Excel)",
     title: blank ? "ใบเปล่า ให้พนักงานเขียนยอดเอง" : "ใบเบิกพร้อมยอดที่บันทึกไว้",
@@ -143,7 +156,7 @@ function advActions(s) {
     input.addEventListener("change", () => { const files = [...input.files]; input.value = ""; advUpload(s, files); });
     upload = el("span", { class: "adv-up" }, input,
       el("button", { class: drv ? "btn small adv-quiet" : "btn", type: "button", text: "อัปโหลดสแกน", disabled: advReading(s) || !!adv_.uploading,
-        title: drv ? "ไม่ต้องสแกนใบคนขับ — ใช้ได้ถ้าอยากเก็บไว้ตรวจ" : "รูปถ่ายหรือ PDF ของใบเบิกที่เขียนแล้ว (หลายรูปได้) — ระบบอ่านแต่ละหน้า 2 รอบ",
+        title: drv ? `ไม่ต้องสแกนใบ${s.form === "drv" ? "คนขับ" : "นี้"} — ใช้ได้ถ้าอยากเก็บไว้ตรวจ` : "รูปถ่ายหรือ PDF ของใบเบิกที่เขียนแล้ว (หลายรูปได้) — ระบบอ่านแต่ละหน้า 2 รอบ",
         onclick: () => input.click() }));
   }
   const why = el("span", { class: "warn-text small adv-why", id: "advWhy" });
@@ -383,7 +396,7 @@ function advApplyFilter() {
 
 // ------------------------------------------------------------------ the rows
 function advTable(s) {
-  const drv = s.form === "drv";
+  const drv = advAsIs(s);
   if (!s.rows.length) return el("p", { class: "muted", text: "ยังไม่มีรายชื่อในใบนี้" });
   const body = el("tbody", {}, ...s.rows.map((r, i) => advRow(s, r, i)));
   const table = el("table", { class: `adv-table${drv ? " adv-drv" : ""}` },
@@ -399,7 +412,7 @@ function advTable(s) {
 }
 
 function advRow(s, r, i) {
-  const drv = s.form === "drv", locked = advLocked(s), owner = !!adv_.data.owner;
+  const drv = advAsIs(s), locked = advLocked(s), owner = !!adv_.data.owner;
   const tr = el("tr", { class: "adv-row", "data-id": String(r.id) });
   const amt = el("input", { type: "text", inputmode: "numeric", class: "adv-amt", autocomplete: "off", "aria-label": `ยอดเบิก ${r.name || r.code || ""}` });
   const tick = drv ? el("input", { type: "checkbox", class: "adv-tick", "aria-label": `เบิก ${advN(ADV_FLAT)} บาท ${r.name || ""}`, title: `ติ๊ก = เบิก ${advN(ADV_FLAT)} บาท` }) : null;
@@ -552,17 +565,17 @@ function advPaintTotals() {
   if (!d || !d.forms) return;
   ADV_FORMS.forEach(([k]) => {
     const s = d.forms[k], n = $(`advTabSum_${k}`);
-    if (!s || !n) return;
+    if (!s || !n || s.missing) return;
     const list = s.rows.filter(advHas);
     n.textContent = `${list.length} คน · รวม ${advN(list.reduce((a, r) => a + Number(r.amount), 0))} บาท`;
   });
   const s = advSheet();
-  if (!s) return;
+  if (!s || s.missing) return;
   const list = s.rows.filter(advHas), total = list.reduce((a, r) => a + Number(r.amount), 0);
   if ($("advFootTotal")) $("advFootTotal").textContent = advN(total);
   if ($("advFootCount")) $("advFootCount").textContent = `${list.length} คนเบิก จาก ${s.rows.length} คน`;
   const btn = $("advConfirm"), why = $("advWhy");
-  let w = advLocked(s) ? "" : advBlocker(s);         // the drivers' sheet has no confirm, but what is wrong on it is still said
+  let w = advLocked(s) ? "" : advBlocker(s);         // the drivers' and แก่งคอย's sheets have no confirm, but what is wrong on them is still said
   if (!btn && w) w = w.replace("ยังกดไม่ได้: ", "ต้องแก้: ");
   if (btn) btn.disabled = !!w || !!adv_.uploading;
   if (why) why.textContent = w;

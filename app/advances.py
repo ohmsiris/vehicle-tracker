@@ -1,7 +1,7 @@
 """
-เบิกกลางเดือน: the mid-month pay advance of สระบุรี, recorded by the bookkeeper straight away (owner, 7 Dec 2026).
+เบิกกลางเดือน: the mid-month pay advance of สระบุรี (owner, 7 Dec 2026) and แก่งคอย (8 Dec 2026), recorded by the bookkeeper straight away.
 
-The paper has two parts and so has the page: drivers (form drv, "รายการเบิกกลางเดือน : พนักงานขับรถ") and everyone else (form fac,
+สระบุรี's paper has two parts and so has the page: drivers (form drv, "รายการเบิกกลางเดือน : พนักงานขับรถ") and everyone else (form fac,
 "รายการเบิกกลางเดือน : ช่าง / ออฟฟิศ / ฝ่ายผลิต") -- payroll_money.form_of() decides who is on which, the same rule the pay forms use.
 The pay month runs 26th - 25th and is named by its 25th; the advance is paid on the 15th of it (advance_day). It is normally 3,000 baht,
 but people write other amounts too (8,000 seen).
@@ -22,6 +22,20 @@ but people write other amounts too (8,000 seen).
   it through the month; a CONFIRMED FOH sheet counts. Such a sheet is the source of that form's เบิกล่วงหน้า on the pay page (app/payroll.py
   reads it itself: advance_sheets / counts_for_pay).
 * People draw whole thousands, 1,000 2,000 3,000 (owner, 7 Dec 2026): a scanned amount that is not is marked to check.
+* แก่งคอย (owner, 8 Dec 2026: "ใบเบิกกลางเดือน can you set one up for kaeng khoi where everyone is forced to เบิก unless theyre
+  ineligible"): a third sheet, form kk, "รายการเบิกกลางเดือน : แก่งคอย" -- every แก่งคอย person on one list (payroll_money.form_of "kk",
+  the one pay form of แก่งคอย). It works like the drivers' sheet: everyone eligible starts ticked at 3,000 (source auto), it is never
+  confirmed and counts for pay as it stands; the bookkeeper may still untick someone or change an amount (things happen). The same
+  eligibility rule -- almost no แก่งคอย row has a start date, so his pay records decide (HQ's แก่งคอย sheet is employee_pay_months grp kk,
+  matched by code like the others). No scan to read: the paper is printed with its ticks, like the drivers'. Its warning: แก่งคอย has no
+  fingerprint scans (เวลาทำงาน is สระบุรี only), so only a route driver of ยอดขายรายวัน can be warned -- nobody else is guessed at.
+  advance_sheets.form takes 'kk' only after schema_v115.sql: until then the สระบุรี sheets work as before and the แก่งคอย tab says what to run.
+* Nothing is projected from too little (owner, 8 Dec 2026: "why are there warnings still" -- no scan of the month was in yet, but a night
+  shift's scan late on the 25th made the 26th a day of the month, and everyone was projected from that one empty day): how far the
+  fingerprint scans reach is the last real scan, and no warning is worked out until the data covers MIN_COVER_DAYS days of the pay month
+  -- the scans for สระบุรี's staff, his own ยอดขายรายวัน days for a route driver. Until then: no warning, and one line on the sheet says why.
+  Someone leaving inside the first days is not left out by this: the 7 days are counted on how far the data goes, and once his days are
+  in to his last day he is judged on what he has earned (warning).
 
 Tables: advance_sheets / advance_rows (schema_v112.sql). The rules are pure functions (tested in tests/test_advances.py); the loaders
 below them read and write through app/supabase.py.
@@ -41,14 +55,19 @@ from app.accounting import period_bounds, period_of
 logger = logging.getLogger("vehicle_tracker.advances")
 
 NEEDS = "schema_v112.sql"
+NEEDS_KK = "schema_v115.sql"                     # advance_sheets.form takes 'kk' (แก่งคอย's sheet, owner 8 Dec 2026)
 BRANCH = "สระบุรี"
-FORMS = ("drv", "fac")
-TITLES = {"drv": "รายการเบิกกลางเดือน : พนักงานขับรถ", "fac": "รายการเบิกกลางเดือน : ช่าง / ออฟฟิศ / ฝ่ายผลิต"}
-TABS = {"drv": "พนักงานขับรถ", "fac": "ช่าง / ออฟฟิศ / ฝ่ายผลิต"}
-FILE_TABS = {"drv": "พนักงานขับรถ", "fac": "ช่าง ออฟฟิศ ฝ่ายผลิต"}       # no "/" in a file name
+KK = "แก่งคอย"
+FORMS = ("drv", "fac", "kk")
+FORM_BRANCH = {"drv": BRANCH, "fac": BRANCH, "kk": KK}
+AS_IS = ("drv", "kk")                            # never confirmed, counts for pay as it stands: everyone eligible starts ticked at 3,000
+TITLES = {"drv": "รายการเบิกกลางเดือน : พนักงานขับรถ", "fac": "รายการเบิกกลางเดือน : ช่าง / ออฟฟิศ / ฝ่ายผลิต", "kk": "รายการเบิกกลางเดือน : แก่งคอย"}
+TABS = {"drv": "พนักงานขับรถ", "fac": "ช่าง / ออฟฟิศ / ฝ่ายผลิต", "kk": "แก่งคอย"}
+FILE_TABS = {"drv": "พนักงานขับรถ", "fac": "ช่าง ออฟฟิศ ฝ่ายผลิต", "kk": "แก่งคอย"}       # no "/" in a file name
 ADVANCE_DAY = 15                                 # the advance is paid on the 15th of the pay month
-DEFAULT_AMOUNT = 3000                            # the usual advance (drivers start at it)
+DEFAULT_AMOUNT = 3000                            # the usual advance (drivers and แก่งคอย start at it)
 WARN_BELOW = 3000                                # earned so far under this: the warning
+MIN_COVER_DAYS = 7                               # no projection until the data covers this many days of the pay month (owner, 8 Dec 2026)
 MAX_AMOUNT = 50000
 FIRST_MONTH = "2026-12"                          # the page starts with this pay month (owner, 7 Dec 2026): no sheets are made for earlier ones
 TH_MONTHS = ["", "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
@@ -57,6 +76,10 @@ NOT_YET = "ยังไม่ได้รับเงินเดือนคร
 NO_START = "ไม่มีวันเริ่มงาน และยังไม่เคยได้รับเงินเดือน"
 GONE = "ไม่อยู่ในรายชื่อของใบนี้แล้ว"                  # not on this form's list any more (gone, or now on the other form)
 WARN_TEXT = "ค่าแรงถึงวันนี้ยังไม่ถึง 3,000"
+NO_SCANS = f"ยังไม่มีไฟล์สแกนลายนิ้วมือของงวดนี้ — คำเตือนค่าแรงจะขึ้นเมื่ออัปโหลดสแกนถึงอย่างน้อย {MIN_COVER_DAYS} วัน"
+FEW_SCANS = "สแกนลายนิ้วมือมีถึง {upto} — คำเตือนค่าแรงจะขึ้นเมื่ออัปโหลดสแกนถึงอย่างน้อย " + f"{MIN_COVER_DAYS} วันของงวด"
+KK_NOT_READY = f"ใบแก่งคอยยังใช้ไม่ได้ — ต้องรัน {NEEDS_KK} ใน Supabase ก่อน"
+CHECK_FAILED = "23514"                           # PostgreSQL: a CHECK refused the row (advance_sheets.form 'kk' before schema_v115.sql)
 READ_STALE_SECONDS = 20 * 60                     # a read still "reading" after this long died with the server: shown as an error
 SYSTEM_WHO = ("ระบบ", "อ่านจากสแกน")               # updated_by of a row the page itself wrote (made by the list, set by a read)
 NO_TABLE = ("PGRST205", "42P01", "HTTP 404")
@@ -71,7 +94,7 @@ class AdvanceDenied(AdvanceError):
 
 
 class AdvanceNotReady(AdvanceError):
-    """schema_v112.sql has not been run (HTTP 503)."""
+    """schema_v112.sql has not been run (HTTP 503). (schema_v115.sql not run only holds แก่งคอย's sheet back: month_view, not_ready.)"""
 
 
 # --------------------------------------------------------------------------------------------- dates (pure)
@@ -139,10 +162,11 @@ def end_of(e: dict) -> Optional[date]:
     return _d(e.get("end_date"))
 
 
-def listed(e: dict, start: date, end: date) -> bool:
-    """On this pay month's sheet: not gone before the 26th that opens it, not starting after its 25th. Someone resigned with no last day
-    written is gone (no date to keep him by). Nobody else is left out -- HQ-paid staff included (owner, 7 Dec 2026)."""
-    if e.get("branch") != BRANCH:
+def listed(e: dict, start: date, end: date, branches: tuple = (BRANCH,)) -> bool:
+    """On this pay month's sheet: of a branch with a sheet (branches), not gone before the 26th that opens it, not starting after its 25th.
+    Someone resigned with no last day written is gone (no date to keep him by). Nobody else is left out -- HQ-paid staff included (owner,
+    7 Dec 2026)."""
+    if e.get("branch") not in branches:
         return False
     ed, sd = end_of(e), _d(e.get("start_date"))
     if e.get("status") != "active" and not ed:
@@ -201,15 +225,17 @@ def code_key(code) -> tuple:
 
 
 def roster(employees: list[dict], rules: dict, month: str, paid: dict) -> dict:
-    """{drv: [person], fac: [person]} of a pay month, by code. paid = {employee id: the pay months he has a pay record of}. Each person:
-    {employee_id, code, name, dept, eligible, reason, leaving, hq}. แก่งคอย's form (kk) and other branches are not here."""
+    """{drv: [person], fac: [person], kk: [person]} of a pay month, by code. paid = {employee id: the pay months he has a pay record of}.
+    Each person: {employee_id, code, name, dept, eligible, reason, leaving, hq}. Every แก่งคอย person is on kk (owner, 8 Dec 2026); a
+    person is on a form only when it is his branch's."""
     start, end = period_bounds(month)
     out: dict = {f: [] for f in FORMS}
+    branches = tuple(dict.fromkeys(FORM_BRANCH.values()))
     for e in employees:
-        if not listed(e, start, end):
+        if not listed(e, start, end, branches):
             continue
         f = form_of(e, rules.get(e["id"]))
-        if f not in out:
+        if f not in out or FORM_BRANCH[f] != e.get("branch"):
             continue
         ok, why = eligibility(e, month, paid.get(e["id"]))
         out[f].append({"employee_id": e["id"], "code": e.get("code") or "", "name": e.get("full_name") or "", "dept": e.get("position") or "",
@@ -276,14 +302,28 @@ def earned_attendance(person: Optional[dict], rates: list[dict], first: date, st
     return round(total, 2)
 
 
+def covers(through: Optional[date], opens: date) -> bool:
+    """Does data in to `through` cover enough of the pay month that opens on `opens` to judge on (MIN_COVER_DAYS)? A pace taken from a
+    day or two is noise (owner, 8 Dec 2026: "why are there warnings still")."""
+    return through is not None and (through - opens).days + 1 >= MIN_COVER_DAYS
+
+
 def warning(earned: Optional[float], through: Optional[date] = None, stop: Optional[date] = None, first: Optional[date] = None,
-            pay_day: Optional[date] = None) -> tuple[Optional[bool], Optional[str]]:
+            pay_day: Optional[date] = None, opens: Optional[date] = None, ends: Optional[date] = None,
+            reach: Optional[date] = None) -> tuple[Optional[bool], Optional[str]]:
     """(warn, words). None, None when nothing could be worked out.
     With first and pay_day (the page): the question is whether he will have earned 3,000 by the advance day, judged on the days that are
     in for HIM -- his figure over first..through, carried on at the same pace to the advance day. ยอดขายรายวัน is typed days late (owner,
     7 Dec 2026: every route driver was flagged because their days were only in to 30/11), and on the 7th nobody has earned 3,000 yet:
     neither is a reason to warn. Someone who really stopped coming still is (his pace is low). Projected words say how far his data goes.
-    Without them (older callers): the figure as it stands."""
+    opens (the 26th that opens the pay month; the page gives it): nothing is judged until his data covers MIN_COVER_DAYS days of the pay
+    month (covers) -- None, None (owner, 8 Dec 2026). That is measured on how far the data reaches (through, or reach when the source goes
+    further than his own days: his branch's ยอดขายรายวัน), never on a day cut at his own last day -- cut there, someone leaving in the
+    first 6 days of the pay month was never judged, however far the scans went.
+    ends (his own last day, when one is written): when it is before the advance day and his days are in to it, his figure is complete --
+    judged as it stands (he earns nothing after it); before that, his pace is carried on to his last day, not to the advance day. A
+    projection still needs MIN_COVER_DAYS of HIS days (a route driver's truck is typed days late). Without first and pay_day (older
+    callers): the figure as it stands."""
     if earned is None:
         return None, None
     if first is None or pay_day is None:
@@ -293,11 +333,18 @@ def warning(earned: Optional[float], through: Optional[date] = None, stop: Optio
         return True, WARN_TEXT + (f" (ข้อมูลถึง {dmy(through)})" if late else "")
     if through is None:                                # nothing is in for him yet: nothing to judge
         return None, None
-    upto = min(through, pay_day)
-    if upto < first:
+    if opens is not None and not covers(min(max(through, reach or through), pay_day), opens):
+        return None, None
+    if ends is not None and ends < pay_day and through >= ends:
+        # he leaves before the advance day and his days are in to his last one: what he has earned is all he will have by then
+        if earned >= WARN_BELOW:
+            return False, None
+        return True, f"ค่าแรงถึงวันที่ {dmy(ends)} (วันสุดท้าย) ไม่ถึง 3,000"
+    upto = min(through, stop or pay_day, pay_day)
+    if upto < first or (opens is not None and not covers(min(through, pay_day), opens)):
         return None, None
     covered = (upto - first).days + 1
-    whole = (pay_day - first).days + 1
+    whole = (min(pay_day, ends or pay_day) - first).days + 1      # a leaver's pace is carried on to his last day, no further
     projected = earned * whole / covered
     if projected >= WARN_BELOW:
         return False, None
@@ -423,15 +470,17 @@ def retry_pages(sheet: dict) -> list[int]:
     return [p["n"] for p in scan_pages(sheet.get("scans") or []) if p["n"] not in done]
 
 
-def public_sheet(sheet: dict, rows: list[dict], infos: dict, owner: bool) -> dict:
-    """SHEET of the API. infos = the people of THIS sheet's form (form_infos): a row of anyone else is gone."""
+def public_sheet(sheet: dict, rows: list[dict], infos: dict, owner: bool, note: Optional[str] = None) -> dict:
+    """SHEET of the API. infos = the people of THIS sheet's form (form_infos): a row of anyone else is gone. note = one line for the
+    whole sheet (why no wage warning can be worked out yet: form_note), or None."""
     count, total = sheet_totals(rows)
     read = read_state(sheet.get("read"))
     if read is not None:                             # what อ่านใหม่ would read (nothing while a read runs)
         read["retry"] = [] if read["state"] == "reading" else retry_pages(sheet)
     ordered = sorted(rows, key=lambda r: (code_key(r.get("code")), r.get("name") or "", r["id"]))
     return {"id": sheet["id"], "form": sheet["form"], "month": sheet.get("month"), "label": label(sheet["month"]) if sheet.get("month") else None,
-            "title": TITLES[sheet["form"]], "tab": TABS[sheet["form"]], "status": sheet.get("status") or "draft",
+            "title": TITLES[sheet["form"]], "tab": TABS[sheet["form"]], "branch": FORM_BRANCH[sheet["form"]], "as_is": sheet["form"] in AS_IS,
+            "status": sheet.get("status") or "draft", "warn_note": note,
             "confirmed_by": sheet.get("confirmed_by"), "confirmed_at": sheet.get("confirmed_at"), "count": count, "total": total,
             "scans": [{"n": p["n"], "name": p["name"], "pages": p["pages"]} for p in scan_pages(sheet.get("scans") or [])],
             "read": read,
@@ -440,8 +489,8 @@ def public_sheet(sheet: dict, rows: list[dict], infos: dict, owner: bool) -> dic
 
 def sync_plan(existing: list[dict], people: list[dict], form: str, month: str) -> tuple[list[dict], list[int], list[tuple[int, dict]]]:
     """A draft sheet against today's list: (rows to add, row ids to drop, (row id, changes) for a code / name / แผนก that changed).
-    New eligible drivers start at 3,000 (source auto) -- not one whose last day is before the advance day: he is listed (ลาออก) but
-    starts empty. Everyone else starts empty. A row whose person is gone is dropped only when it has no amount, or only the 3,000 the
+    On the drivers' and แก่งคอย's sheets (AS_IS) a new eligible person starts at 3,000 (source auto) -- not one whose last day is before
+    the advance day: he is listed (ลาออก) but starts empty. Everyone else starts empty. A row whose person is gone is dropped only when it has no amount, or only the 3,000 the
     page put there itself (source auto: nobody ever touched it -- a driver moved to the FOH list must not keep it, owner 7 Dec 2026); a
     row with an amount someone gave is never removed silently."""
     have = {r.get("employee_id"): r for r in existing if r.get("employee_id")}
@@ -451,7 +500,7 @@ def sync_plan(existing: list[dict], people: list[dict], form: str, month: str) -
     for p in people:
         r = have.get(p["employee_id"])
         if r is None:
-            auto = form == "drv" and p["eligible"] and (p.get("leaving") is None or p["leaving"] >= pay_day)
+            auto = form in AS_IS and p["eligible"] and (p.get("leaving") is None or p["leaving"] >= pay_day)
             add.append({"employee_id": p["employee_id"], "code": p["code"], "name": p["name"], "dept": p["dept"],
                         "amount": DEFAULT_AMOUNT if auto else None, "source": "auto" if auto else "manual", "updated_by": SYSTEM_WHO[0]})
             continue
@@ -657,6 +706,7 @@ def _now() -> str:
 _ctx_cache: dict = {}
 _ctx_lock = threading.Lock()
 CTX_SECONDS = 60
+FAILED = object()                                # a read that failed (told apart from "nothing there")
 
 
 def forget() -> None:
@@ -686,13 +736,21 @@ def _closing_lines(month: str) -> list:
         raise
 
 
-def _earned_all(month: str, today: date, people: list[dict], employees: list[dict], rules: dict) -> dict:
-    """{employee id: (earned, through, stop, first)} for everyone listed who is paid by us. Route drivers from ยอดขายรายวัน, everyone else from
-    เวลาทำงาน. A source that cannot be read leaves its people without a figure (no warning) -- never a guess. Before the pay month has
-    started there is nothing to look at."""
+def _earned_all(month: str, today: date, people: list[dict], employees: list[dict], rules: dict, notes: Optional[dict] = None) -> dict:
+    """{employee id: (earned, through, stop, first, reach, ends)} for everyone listed who is paid by us -- through: how far his days are
+    in (never cut at his last day); stop: the last day looked at; reach: how far the source itself goes (the scans; his branch's
+    ยอดขายรายวัน for a route driver); ends: his own last day when one is written (warning). Route drivers (either branch) from ยอดขายรายวัน,
+    สระบุรี's other staff from เวลาทำงาน; แก่งคอย's other staff have no day data mid-month (no fingerprint scans there): no figure, no
+    warning -- never a guess (owner, 8 Dec 2026). A source that cannot be read leaves its people without a figure (no warning). Before
+    the pay month has started there is nothing to look at.
+    notes (filled in when given): att = the ids judged by เวลาทำงาน, att_through = the date of the last real fingerprint scan of the pay
+    month (None: no scan of it yet), att_known = that could be read -- what the page says when the warnings wait for the scans
+    (form_note)."""
     from app import payroll
     start, _end = period_bounds(month)
     stop = warn_stop(month, today)
+    if notes is not None:
+        notes.update(att=set(), att_through=None, att_known=False)
     if stop < start:
         return {}
     sb = _sb()
@@ -709,6 +767,14 @@ def _earned_all(month: str, today: date, people: list[dict], employees: list[dic
         from app import attendance
         return attendance._load_month(month)              # the attendance page's own month: the owner's decisions, the LINE reading
 
+    def last_scan():
+        # how far the uploaded scans really reach: the last punch of the pay month itself. Not the last day of _load_month -- a night
+        # shift's scan late on the 25th (the last file) is a day of the 26th there, and the month looked one day in when no scan of it
+        # was (owner, 8 Dec 2026: every row warned)
+        got = sb.select("attendance_punches", {"select": "punched_at", "punched_at": f"gte.{start.isoformat()}T00:00:00",
+                                               "order": "punched_at.desc", "limit": "1"})
+        return _d(got[0]["punched_at"]) if got else None
+
     def rate_rows():
         return sb.select_all("employee_rates", {"select": "employee_id,daily_rate,effective_from", "order": "effective_from.asc,id.asc"})
 
@@ -721,18 +787,33 @@ def _earned_all(month: str, today: date, people: list[dict], employees: list[dic
                 return None
         return run
 
-    route, att, rates = sb.parallel(safe(route_rows), safe(att_month), safe(rate_rows))
+    def scan_end():
+        try:
+            return last_scan()
+        except Exception:                               # noqa: BLE001 -- not known how far they go: nobody judged by them, nothing said
+            logger.exception("advances: how far the scans go")
+            return FAILED
+
+    route, att, scanned, rates = sb.parallel(safe(route_rows), safe(att_month), scan_end, safe(rate_rows))
+    if att is None or scanned is FAILED:
+        att = scanned = None                            # nothing to count from: nobody judged by เวลาทำงาน, and no line about the scans
+    elif notes is not None:
+        notes.update(att_through=scanned, att_known=True)
     if rates is None:
         return {}
     rate_by: dict = {}
     for r in rates:
         rate_by.setdefault(r["employee_id"], []).append(r)
     route_by: dict = {}
+    through_of: dict = {}                               # {branch: the last day typed in ยอดขายรายวัน for any route driver of it}
     for r in route or []:
         route_by.setdefault(r["employee_id"], []).append(r)
-    route_through = max((_d(r["day"]) for r in route or [] if _d(r.get("day"))), default=None)
+        day = _d(r.get("day"))
+        if day:
+            b = (by_id.get(r["employee_id"]) or {}).get("branch")
+            through_of[b] = max(day, through_of.get(b) or day)
+    route_through = max(through_of.values(), default=None)
     att_by = {p["employee_id"]: p for p in (att or {}).get("people") or []}
-    att_through = max((_d(d.get("date")) for p in att_by.values() for d in p.get("days") or [] if _d(d.get("date"))), default=None)
     out = {}
     for p in mine:
         e = by_id.get(p["employee_id"]) or {}
@@ -746,22 +827,49 @@ def _earned_all(month: str, today: date, people: list[dict], employees: list[dic
                 continue
             mine_rows = route_by.get(p["employee_id"], [])
             # how far HIS days are typed in (ยอดขายรายวัน is typed truck by truck, days late): his last row; none of his yet = as far as
-            # anyone's go (he has not driven since the others' days were typed)
-            through = max((_d(r["day"]) for r in mine_rows if _d(r.get("day"))), default=None) or route_through
+            # his branch's go (he has not driven since the others' days were typed) -- สระบุรี's and แก่งคอย's trucks are typed apart
+            # (8 Dec 2026), so one branch's days say nothing of the other's; an unknown branch = anyone's, as before
+            through = (max((_d(r["day"]) for r in mine_rows if _d(r.get("day"))), default=None)
+                       or (through_of.get(e.get("branch")) if e.get("branch") else route_through))
+            reach = max(filter(None, (through, through_of.get(e.get("branch")) if e.get("branch") else route_through)), default=None)
             got = earned_route(mine_rows, rate_by.get(p["employee_id"], []), rule, first, last)
+        elif e.get("branch") != payroll.ATT_BRANCH:
+            continue                                    # แก่งคอย: no fingerprint scans -- no warning, never a guess (owner, 8 Dec 2026)
         else:
             # เวลาทำงาน is the only day data of สระบุรี's other staff mid-month: when the scans uploaded do not reach his first day (no
             # file of this month yet) there is nothing to go on -- no warning. When they do and he has no day there, he has not come (0).
-            if att is None or not att_through or att_through < first:
+            if notes is not None:
+                notes["att"].add(p["employee_id"])
+            if att is None or not scanned or scanned < first:
                 continue
-            got, through = earned_attendance(att_by.get(p["employee_id"]), rate_by.get(p["employee_id"], []), first, last), att_through
+            got, through = earned_attendance(att_by.get(p["employee_id"]), rate_by.get(p["employee_id"], []), first, last), scanned
+            reach = scanned
         if got is not None:
-            out[p["employee_id"]] = (got, through, last, first)
+            out[p["employee_id"]] = (got, through, last, first, reach, end_of(e))
     return out
 
 
+def held_note(att_through: Optional[date], opens: date) -> Optional[str]:
+    """The sheet's one line when the wage warnings of the people judged by เวลาทำงาน wait for the scans (owner, 8 Dec 2026): none of the
+    pay month in yet, or fewer than MIN_COVER_DAYS days of it. None once they cover enough."""
+    if att_through is None or att_through < opens:
+        return NO_SCANS
+    if not covers(att_through, opens):
+        return FEW_SCANS.format(upto=dmy(att_through))
+    return None
+
+
+def form_note(ctx: dict, form: str) -> Optional[str]:
+    """The held line (held_note) on a sheet that has someone judged by เวลาทำงาน; None on the others (แก่งคอย: no scans to wait for)."""
+    held = ctx.get("held") or {}
+    if not held.get("text"):
+        return None
+    return held["text"] if any(p["employee_id"] in held["ids"] for p in ctx["lists"].get(form) or []) else None
+
+
 def context(month: str, today: date) -> dict:
-    """{form: [person]} of the month with each person's live facts, and {employee id: info}. Kept CTX_SECONDS (the page PATCHes often)."""
+    """{form: [person]} of the month with each person's live facts, {employee id: info}, and held (the warnings that wait for the scans:
+    {text, ids}). Kept CTX_SECONDS (the page PATCHes often)."""
     key = (month, today.isoformat())
     with _ctx_lock:
         hit = _ctx_cache.get(key)
@@ -770,17 +878,25 @@ def context(month: str, today: date) -> dict:
     base = _load_people(month)
     lists = roster(base["employees"], base["rules"], month, base["paid"])
     everyone = [p for f in FORMS for p in lists[f]]
-    earned = _earned_all(month, today, everyone, base["employees"], base["rules"])
+    notes: dict = {}
+    earned = _earned_all(month, today, everyone, base["employees"], base["rules"], notes=notes)
+    opens, _end = period_bounds(month)
     infos = {}
     for p in everyone:
         got = earned.get(p["employee_id"])
-        # (earned, how far his days are in, the last day looked at, his first day): judged at the advance day (warning)
-        first = got[3] if got and len(got) > 3 else None
-        warn, text = (warning(got[0], min(got[1], got[2]) if got[1] and got[2] else got[1], got[2], first, advance_day(month) if first else None)
+        # (earned, how far his days are in, the last day looked at, his first day, how far the source goes, his own last day): judged at
+        # the advance day once the data covers MIN_COVER_DAYS days of the pay month; a leaver whose days are in to his last one on what
+        # he has (warning). through goes in uncut: cut at his last day, a leaver of the first 6 days was never judged
+        earned_, through, stop, first, reach, ends = (tuple(got) + (None,) * 6)[:6] if got else (None,) * 6
+        warn, text = (warning(earned_, through, stop, first, advance_day(month) if first else None, opens=opens, ends=ends, reach=reach)
                       if got and not p["hq"] else (None, None))
         infos[p["employee_id"]] = {"eligible": p["eligible"], "reason": p["reason"], "leaving": p["leaving"], "warn": warn, "warn_text": text,
                                    "earned": got[0] if got and not p["hq"] else None}
-    out = {"lists": lists, "infos": infos}
+    # the line about the scans: only when someone here is judged by them, and it is known how far they go (before the pay month opens
+    # nobody is)
+    held = {"text": held_note(notes.get("att_through"), opens) if notes.get("att") and notes.get("att_known") else None,
+            "ids": notes.get("att") or set()}
+    out = {"lists": lists, "infos": infos, "held": held}
     with _ctx_lock:
         if len(_ctx_cache) > 20:
             _ctx_cache.clear()
@@ -799,16 +915,42 @@ def _rows(sheet_id: int) -> list[dict]:
     return _sb().select_all("advance_rows", {"select": "*", "sheet_id": f"eq.{int(sheet_id)}", "order": "id.asc"})
 
 
+def _month_sheets(month: str) -> dict:
+    """{form: sheet} of a month, each of its own form's branch (FORM_BRANCH)."""
+    got = _sb().select("advance_sheets", {"select": "*", "month": f"eq.{month}"})
+    return {s["form"]: s for s in got or [] if FORM_BRANCH.get(s.get("form")) == s.get("branch")}
+
+
 def _ensure_sheets(month: str) -> dict:
-    """{form: sheet} of a month, made the first time it is opened (a second page opening it at the same moment is harmless)."""
+    """{form: sheet} of a month, made the first time it is opened (a second page opening it at the same moment is harmless). สระบุรี's
+    two together; แก่งคอย's on its own, because advance_sheets.form refuses 'kk' until schema_v115.sql is run: then it is simply not
+    there (month_view says what to run) and สระบุรี's sheets work as before."""
     sb = _sb()
-    have = {s["form"]: s for s in sb.select("advance_sheets", {"select": "*", "month": f"eq.{month}", "branch": f"eq.{BRANCH}"})}
+    have = _month_sheets(month)
     missing = [f for f in FORMS if f not in have]
-    if missing:
-        sb.insert("advance_sheets", [{"month": month, "branch": BRANCH, "form": f} for f in missing], on_conflict="month,branch,form",
-                  ignore_duplicates=True)
-        have = {s["form"]: s for s in sb.select("advance_sheets", {"select": "*", "month": f"eq.{month}", "branch": f"eq.{BRANCH}"})}
-    return have
+    if not missing:
+        return have
+    for branch in dict.fromkeys(FORM_BRANCH[f] for f in missing):
+        mine = [f for f in missing if FORM_BRANCH[f] == branch]
+        try:
+            sb.insert("advance_sheets", [{"month": month, "branch": branch, "form": f} for f in mine], on_conflict="month,branch,form",
+                      ignore_duplicates=True)
+        except sb.SupabaseError as exc:
+            if branch == BRANCH or CHECK_FAILED not in str(exc):
+                raise
+            logger.warning("advances: แก่งคอย's sheet waits for %s (%s)", NEEDS_KK, str(exc)[:200])
+    return _month_sheets(month)
+
+
+def not_ready(form: str, month: str) -> dict:
+    """The SHEET of a form whose sheet could not be made (แก่งคอย before schema_v115.sql): no rows, and what to run."""
+    return {"id": None, "form": form, "month": month, "label": label(month), "title": TITLES[form], "tab": TABS[form], "branch": FORM_BRANCH[form],
+            "as_is": form in AS_IS, "status": "draft", "warn_note": None, "confirmed_by": None, "confirmed_at": None, "count": 0, "total": 0.0,
+            "scans": [], "read": None, "rows": [], "missing": KK_NOT_READY}
+
+
+def _public(sheet: dict, rows: list[dict], ctx: dict, owner: bool) -> dict:
+    return public_sheet(sheet, rows, form_infos(ctx, sheet["form"]), owner, form_note(ctx, sheet["form"]))
 
 
 def _sync(sheet: dict, people: list[dict]) -> list[dict]:
@@ -831,21 +973,27 @@ def _sync(sheet: dict, people: list[dict]) -> list[dict]:
 
 @_guard
 def month_view(month: str, today: date, owner: bool) -> dict:
-    """GET /api/advances: the month's two sheets (made on first look), each with its rows and their live facts."""
+    """GET /api/advances: the month's sheets -- สระบุรี's two, แก่งคอย's one -- made on first look, each with its rows and their live
+    facts. A sheet that cannot be made yet (แก่งคอย before schema_v115.sql) comes as not_ready."""
     month = check_month(month, today)
     ctx = context(month, today)
     sheets = _ensure_sheets(month)
     forms = {}
     for f in FORMS:
+        if f not in sheets:
+            if f == "kk":
+                forms[f] = not_ready(f, month)
+                continue
+            raise AdvanceError("สร้างใบเบิกไม่สำเร็จ — ลองใหม่")
         rows = _sync(sheets[f], ctx["lists"][f])
-        forms[f] = public_sheet(sheets[f], rows, form_infos(ctx, f), owner)
+        forms[f] = _public(sheets[f], rows, ctx, owner)
     return {**month_frame(month, today), "owner": owner, "forms": forms}
 
 
 @_guard
 def sheet_view(sheet_id: int, today: date, owner: bool) -> dict:
     sheet = _sheet(sheet_id)
-    return public_sheet(sheet, _rows(sheet_id), form_infos(context(sheet["month"], today), sheet["form"]), owner)
+    return _public(sheet, _rows(sheet_id), context(sheet["month"], today), owner)
 
 
 def _row(row_id: int) -> dict:
@@ -914,7 +1062,7 @@ def update_row(row_id: int, body: dict, who: str, today: date, owner: bool) -> d
         except Exception:                               # noqa: BLE001 -- the refusal below is said either way
             logger.exception("advances: putting row %s back after the sheet was confirmed", row_id)
         raise AdvanceError(CONFIRMED)
-    _pay_page_forget()                                  # the drivers' sheet counts as it stands: the pay page follows her at once
+    _pay_page_forget()                                  # the drivers' and แก่งคอย's sheets count as they stand: the pay page follows her at once
     return public_row(got[0], info, owner)
 
 
@@ -960,8 +1108,11 @@ def confirm(sheet_id: int, who: str, today: date, owner: bool, unread_ok: bool =
     sheet = _sheet(sheet_id)
     if sheet.get("form") == "drv":                      # the drivers' sheet counts as it stands (owner, 7 Dec 2026: "they dont have to confirm")
         raise AdvanceError("ใบคนขับไม่ต้องยืนยัน — ใช้คิดเงินเดือนตามที่ติ๊กไว้ แก้ได้จนถึงสิ้นเดือน")
+    if sheet.get("form") == "kk":                       # so does แก่งคอย's (owner, 8 Dec 2026: like the drivers')
+        raise AdvanceError("ใบแก่งคอยไม่ต้องยืนยัน — ใช้คิดเงินเดือนตามที่ติ๊กไว้ แก้ได้จนถึงสิ้นเดือน")
     rows = _rows(sheet_id)
-    infos = form_infos(context(sheet["month"], today), sheet["form"])
+    ctx = context(sheet["month"], today)
+    infos = form_infos(ctx, sheet["form"])
     why = confirm_problems(sheet, rows, infos, unread_ok)
     if why:
         raise AdvanceError(why)
@@ -969,7 +1120,7 @@ def confirm(sheet_id: int, who: str, today: date, owner: bool, unread_ok: bool =
                        {"status": "confirmed", "confirmed_by": who, "confirmed_at": _now(), "updated_at": _now()})
     if got:
         _pay_page_forget()
-    return public_sheet(got[0] if got else _sheet(sheet_id), rows, infos, owner)
+    return public_sheet(got[0] if got else _sheet(sheet_id), rows, infos, owner, form_note(ctx, sheet["form"]))
 
 
 def _pay_page_forget() -> None:
@@ -987,7 +1138,7 @@ def reopen(sheet_id: int, today: date, owner: bool) -> dict:
     got = _sb().update("advance_sheets", {"id": f"eq.{int(sheet_id)}"}, {"status": "draft", "confirmed_by": None, "confirmed_at": None, "updated_at": _now()})
     if got:
         _pay_page_forget()
-    return public_sheet(got[0] if got else sheet, _rows(sheet_id), form_infos(context(sheet["month"], today), sheet["form"]), owner)
+    return _public(got[0] if got else sheet, _rows(sheet_id), context(sheet["month"], today), owner)
 
 
 @_guard

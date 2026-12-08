@@ -139,8 +139,8 @@ function pwGoHref(ref, month) {
       break;
     case "cash-fuel": href = m ? `#cash-fuel/${m}` : "#cash-fuel"; label = "น้ำมันเงินสด"; break;
     case "accounts-in": href = "#accounts-in"; label = ref.say ? `${ref.say} (กล่องรับไฟล์)` : "กล่องรับไฟล์"; break;
-    case "advances":                  // เบิกล่วงหน้า from a confirmed sheet of หน้าเบิกกลางเดือน (owner, 7 Dec 2026): that month, that form
-      if (m && (ref.form === "drv" || ref.form === "fac")) { href = `#advances/${m}/${ref.form}`; label = "หน้าเบิกกลางเดือน"; }
+    case "advances":                  // เบิกล่วงหน้า from a sheet of หน้าเบิกกลางเดือน (owner, 7 / 8 Dec 2026): that month, that form
+      if (m && (ref.form === "drv" || ref.form === "fac" || ref.form === "kk")) { href = `#advances/${m}/${ref.form}`; label = "หน้าเบิกกลางเดือน"; }
       break;
     default: return null;
   }

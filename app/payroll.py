@@ -172,9 +172,10 @@ KINDS = [
     ("trip", "ค่าเที่ยว", "เที่ยว", "แก่งคอย: ใบลงเวลารายคนของ พขร. (เทียบกับบันทึกการทำงาน และตารางเที่ยว) · คนอื่น บันทึกการทำงาน", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
     ("nobonus", "งดเบี้ยขยัน", "งดเบี้ย", "เจ้าของงดรายคน: ติ๊ก งดเบี้ยขยันงวดนี้ ใน แก้กติกาคิดเงินของคนนี้ (คนขับเท่านั้น) · ไม่ติ๊ก = ไม่งด", None, None, ""),
     ("savings", "สะสม", "สะสม", "ใบสรุปเงินเดือน HQ ล่าสุด (เจ้าของยืนยัน 27/11/2026: หักตามใบ HQ) · หรือยอดที่ตั้งไว้ในกติกาของคนนี้", None, None, ""),
-    # เบิกล่วงหน้า (owner, 7 Dec 2026): สระบุรี's sheets on หน้าเบิกกลางเดือน first -- the drivers' as it stands, the FOH one once confirmed;
-    # the drop box's list cross-checks them (and is the source of a form with no such sheet, and of แก่งคอย)
-    ("advance", "เบิกล่วงหน้า", "เบิก", "หน้าเบิกกลางเดือน ของสระบุรี (ใบคนขับตามที่ติ๊กไว้ · ใบช่าง / ออฟฟิศ / ฝ่ายผลิตเมื่อยืนยันแล้ว) · ใบเบิกกลางเดือน"
+    # เบิกล่วงหน้า (owner, 7 Dec 2026): the sheets on หน้าเบิกกลางเดือน first -- สระบุรี's drivers' as it stands, its FOH one once confirmed,
+    # แก่งคอย's as it stands (owner, 8 Dec 2026); the drop box's list cross-checks them (and is the source of a form with no such sheet)
+    ("advance", "เบิกล่วงหน้า", "เบิก", "หน้าเบิกกลางเดือน ของสระบุรี (ใบคนขับตามที่ติ๊กไว้ · ใบช่าง / ออฟฟิศ / ฝ่ายผลิตเมื่อยืนยันแล้ว) และแก่งคอย"
+     " (ตามที่ติ๊กไว้) · ใบเบิกกลางเดือน"
      "ในกล่องรับไฟล์ (อ่านรายคน) ใช้ตรวจเทียบ และใช้แทนเมื่อยังไม่มีใบในหน้าเบิกกลางเดือน · ถ้ายังไม่มีทั้งสองอย่าง ใช้ยอดจากใบ HQ ล่าสุดแทน",
      "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
     ("loan", "เงินกู้ / ทำบัตร", "กู้", "เงินกู้ในระบบ (ตารางผ่อนของเดือนนี้)", "#loans", "เงินกู้", ""),
@@ -273,7 +274,7 @@ SELECTS = {
     "employee_documents": "id,employee_id,doc_date,status,penalty:content->penalty_amount,offence:content->offence_date",
     # เบิกกลางเดือน (schema_v112.sql, owner 7 Dec 2026): the sheets of the month and who is on them, with the amount (and whether it is
     # still to be checked) only
-    "advance_sheets": "id,form,status,confirmed_by,confirmed_at",
+    "advance_sheets": "id,branch,form,status,confirmed_by,confirmed_at",
     "advance_rows": "sheet_id,employee_id,code,name,amount,unsure",
 }
 
@@ -1895,13 +1896,15 @@ def advance_cell(p: dict, ctx: dict, prev: Optional[dict]) -> tuple[Optional[dic
 
 
 # เบิกกลางเดือน (owner, 7 Dec 2026): the bookkeeper records who draws on her own page (app/advances.py, schema_v112.sql), one sheet per
-# สระบุรี form. The drivers' sheet counts as it stands (it is never confirmed: every driver is ticked for him and she fixes it through the
-# month); the FOH sheet once CONFIRMED (counts_for_pay). Such a sheet is that form's source of เบิกล่วงหน้า: on it with an amount = that
-# amount, on it without one = 0 ไม่ได้เบิก; a row still to check (unsure) is amber. The drop box's list of the form is then only a
-# cross-check (a different amount is said, amber -- never added). No such sheet (none yet, a FOH draft, one the owner reopened, the table
-# not there): exactly as before. แก่งคอย has no such page.
-SHEET_BRANCH = "สระบุรี"
-SHEET_FORMS = {"drv": "พนักงานขับรถ", "fac": "ช่าง / ออฟฟิศ / ฝ่ายผลิต"}
+# pay form: สระบุรี's drv and fac, and แก่งคอย's one kk (owner, 8 Dec 2026, schema_v115.sql). The drivers' and แก่งคอย's sheets count as
+# they stand (never confirmed: everyone eligible is ticked for him and she fixes it through the month); the FOH sheet once CONFIRMED
+# (counts_for_pay). Such a sheet is that form's source of เบิกล่วงหน้า: on it with an amount = that amount, on it without one = 0
+# ไม่ได้เบิก; a row still to check (unsure) is amber. The drop box's list of the person's branch is then only a cross-check (a different
+# amount is said, amber -- never added). No such sheet (none yet, a FOH draft, one the owner reopened, the table not there): exactly as
+# before. A sheet speaks only for the people of its own branch (SHEET_BRANCHES).
+SHEET_FORMS = {"drv": "พนักงานขับรถ", "fac": "ช่าง / ออฟฟิศ / ฝ่ายผลิต", "kk": "แก่งคอย"}
+SHEET_BRANCHES = {"drv": "สระบุรี", "fac": "สระบุรี", "kk": "แก่งคอย"}            # the branch of each form's sheet (advance_sheets.branch)
+SHEET_AS_IS = ("drv", "kk")                                                     # count as they stand, never confirmed
 SHEET_SAID = "ตามหน้าเบิกกลางเดือน"
 SHEET_LABEL = "หน้าเบิกกลางเดือน"
 
@@ -1948,24 +1951,30 @@ def box_amount(p: dict, adv: dict) -> Optional[tuple[float, str]]:
     return None
 
 
+def branch_sheets(p: dict, ctx: dict) -> dict:
+    """{form: sheet} of the เบิกกลางเดือน sheets that count of this person's own branch (a sheet never speaks for another branch's people)."""
+    return {f: s for f, s in (ctx.get("adv_sheets") or {}).items() if SHEET_BRANCHES.get(f) == p.get("branch")}
+
+
 def sheet_of(p: dict, ctx: dict, form: str) -> Optional[tuple[str, dict]]:
-    """(form, sheet) of the เบิกกลางเดือน sheet that has this person, else None. His own form's sheet first: someone whose form changed
-    while the page's draft was open may still have a row on the other sheet, and his own is the one that counts. The OTHER form's sheet
-    counts only when it is confirmed: a row left on the drivers' draft (its 3,000 put there by the page, never checked) is not his."""
-    sheets = ctx.get("adv_sheets") or {}
-    if p.get("branch") != SHEET_BRANCH or not sheets:
+    """(form, sheet) of the เบิกกลางเดือน sheet of his branch that has this person, else None. His own form's sheet first: someone whose
+    form changed while the page's draft was open may still have a row on the other sheet, and his own is the one that counts. The OTHER
+    form's sheet counts only when it is confirmed: a row left on the drivers' draft (its 3,000 put there by the page, never checked) is
+    not his."""
+    sheets = branch_sheets(p, ctx)
+    if not sheets:
         return None
     order = sorted(sheets.items(), key=lambda x: x[0] != form)
     return next(((f, s) for f, s in order if p["id"] in s["amounts"] and (f == form or s.get("status") == "confirmed")), None)
 
 
 def sheet_cell(p: dict, ctx: dict, prev: Optional[dict], form: str) -> tuple[Optional[dict], str]:
-    """(the เบิกล่วงหน้า cell a confirmed เบิกกลางเดือน sheet gives this person, else None; a note for someone of a confirmed form who
-    is on no sheet of it). None, "": no confirmed sheet of สระบุรี has anything to say -- the drop box decides as before. A person is
-    looked up on both of the branch's sheets, his own form's first (sheet_of); off = his own form's sheet is confirmed and he is on
-    neither (taken on after it was built): the drop box still decides, and the note says so."""
-    sheets = ctx.get("adv_sheets") or {}
-    if p.get("branch") != SHEET_BRANCH or not sheets:
+    """(the เบิกล่วงหน้า cell a เบิกกลางเดือน sheet that counts gives this person, else None; a note for someone of a form whose sheet
+    counts who is on no sheet of it). None, "": no sheet of his branch has anything to say -- the drop box decides as before. A person is
+    looked up on his branch's sheets, his own form's first (sheet_of); off = his own form's sheet counts and he is on none (taken on after
+    it was built): the drop box still decides, and the note says so."""
+    sheets = branch_sheets(p, ctx)
+    if not sheets:
         return None, ""
     hit = sheet_of(p, ctx, form)
     if hit is None:
@@ -1988,16 +1997,21 @@ def sheet_cell(p: dict, ctx: dict, prev: Optional[dict], form: str) -> tuple[Opt
 
 
 def sheet_source(sheets: Optional[dict]) -> str:
-    """The เบิกล่วงหน้า kind's source words for the sheets that count: "" when there are none."""
-    parts = [f"{SHEET_FORMS[f]} {sheet_state(f, s)} {s['people']:,} คน {money(s['total'])}"
-             for f, s in sorted((sheets or {}).items(), key=lambda x: list(SHEET_FORMS).index(x[0]))]
-    return f"{SHEET_LABEL} — {SHEET_BRANCH}: " + ", ".join(parts) if parts else ""
+    """The เบิกล่วงหน้า kind's source words for the sheets that count, branch by branch: "" when there are none. A branch with one
+    sheet named as the branch (แก่งคอย) is said once."""
+    parts = []
+    for b in BRANCHES:
+        mine = [(f, s) for f, s in sorted((sheets or {}).items(), key=lambda x: list(SHEET_FORMS).index(x[0])) if SHEET_BRANCHES[f] == b]
+        said = ", ".join(f"{SHEET_FORMS[f]} {sheet_state(f, s)} {s['people']:,} คน {money(s['total'])}" for f, s in mine)
+        if said:
+            parts.append(said if len(mine) == 1 and SHEET_FORMS[mine[0][0]] == b else f"{b}: {said}")
+    return f"{SHEET_LABEL} — " + " · ".join(parts) if parts else ""
 
 
 def sheet_state(form: str, sheet: dict) -> str:
-    """How a sheet that counts is said, by its form: the drivers' one as ticked (it is never confirmed), the FOH one confirmed (it counts
-    only then)."""
-    return "(ตามที่ติ๊กไว้)" if form == "drv" else "(ยืนยันแล้ว)"
+    """How a sheet that counts is said, by its form: the drivers' and แก่งคอย's as ticked (never confirmed), the FOH one confirmed (it
+    counts only then)."""
+    return "(ตามที่ติ๊กไว้)" if form in SHEET_AS_IS else "(ยืนยันแล้ว)"
 
 
 def deduct_view(p: dict, ctx: dict) -> Optional[dict]:
@@ -2158,8 +2172,9 @@ def advance_line(adv: dict, pages: Optional[dict], sheets: Optional[dict] = None
     says so); nothing = bad. A list that cannot be confirmed complete is a warn as well. pages = {branch: pages booked} of the older
     way (the scripts' acc_docs), which still counts for a branch with no file in the drop box. A branch that is set aside is not
     waited for: what it has is said after its "พักไว้ก่อน", and asks for nothing.
-    sheets = the confirmed เบิกกลางเดือน sheets of สระบุรี (sheet_amounts; owner, 7 Dec 2026): both forms confirmed = ok whatever the
-    drop box has (its list is then only a cross-check); one of them = said, and the other is still waited for as before."""
+    sheets = the เบิกกลางเดือน sheets that count (sheet_amounts; owner, 7 Dec 2026), each said under its own branch: every form of the
+    branch there = ok whatever the drop box has (its list is then only a cross-check); some of them = said, and the others are still
+    waited for as before. สระบุรี has two forms, แก่งคอย one (owner, 8 Dec 2026)."""
     have, lack, aside, tones = [], [], [], []
     for b in BRANCHES:
         got, n = adv["branches"].get(b), (pages or {}).get(b)
@@ -2171,9 +2186,10 @@ def advance_line(adv: dict, pages: Optional[dict], sheets: Optional[dict] = None
                 words += ("" if got["booked"] else " · ยังไม่ได้กดลงบัญชีในกล่องรับไฟล์") + ("" if got["complete"] else f" · ยังยืนยันไม่ได้ว่าครบ ({got['why'][0]})")
         elif n:
             words, tone = f"{n} หน้า", "ok"
-        if b == SHEET_BRANCH and sheets:
-            done = [f"{SHEET_FORMS[f]} {sheet_state(f, sheets[f])} {sheets[f]['people']:,} คน {money(sheets[f]['total'])} บาท" for f in SHEET_FORMS if f in sheets]
-            left = [SHEET_FORMS[f] for f in SHEET_FORMS if f not in sheets]
+        forms = [f for f in SHEET_FORMS if SHEET_BRANCHES[f] == b]
+        if any(f in (sheets or {}) for f in forms):
+            done = [f"{SHEET_FORMS[f]} {sheet_state(f, sheets[f])} {sheets[f]['people']:,} คน {money(sheets[f]['total'])} บาท" for f in forms if f in sheets]
+            left = [SHEET_FORMS[f] for f in forms if f not in sheets]
             said = f"ใช้{SHEET_LABEL}: " + ", ".join(done)
             if not left:                                     # the drop box's list is only a cross-check now
                 words, tone = said + (f" · กล่องรับไฟล์{'ลงบัญชีแล้ว' if got['booked'] else 'อ่านแล้ว'} {got['people']:,} คน {money(got['total'])} บาท (ใช้ตรวจเทียบ)"
@@ -2963,7 +2979,7 @@ def build_person(p: dict, ctx: dict) -> dict:
     # the page has, whatever his days come from. The fine on its ใบเตือน (the letter's offence date) is the same fine, counted once.
     att_fines, att_same = letter_of((seen_att or {}).get("fines", []), fines)
     # เบิกล่วงหน้า from the month's own lists (never for a month HQ already worked out): the cell, or why the lists cannot settle him
-    # ... unless a confirmed เบิกกลางเดือน sheet of สระบุรี has him (owner, 7 Dec 2026): then that sheet, the drop box only cross-checks
+    # ... unless a เบิกกลางเดือน sheet of his branch that counts has him (owner, 7 / 8 Dec 2026): then that sheet, the drop box only cross-checks
     from app import payroll_money as pm                      # (late: payroll_money reads this module)
     my_form = pm.form_of(group, p.get("code"), p.get("position") or "", p.get("branch") or "")
     on_sheet, off_sheet = (None, "") if own else sheet_cell(p, ctx, prev, my_form)
@@ -3074,7 +3090,7 @@ def bonus_off(rule: Optional[dict], month: str) -> Optional[str]:
 #   {to: "loan", id} / {to: "loans", emp}          one loan / every loan of his
 #   {to: "document", id, say} / {to: "documents", emp}   one ใบเตือน / every paper of his
 #   {to: "cash-fuel"} / {to: "accounts-in", say?}  the month's cash fuel / the drop box
-#   {to: "advances", form}                         หน้าเบิกกลางเดือน of this month, on that form's sheet (drv | fac)
+#   {to: "advances", form}                         หน้าเบิกกลางเดือน of this month, on that form's sheet (drv | fac | kk)
 # static/payroll.js pwGoHref turns a ref into the page's hash.
 RULE_FIELDS = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso", "sso_source",
                "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_on", "truck_days", "bonus_off",
@@ -3134,7 +3150,7 @@ def person_go(p: dict, rule: Optional[dict], ctx: dict, *, route: bool, att_used
     for key in ("ot", "trip"):
         add(key, *(table or [drop]))
     lines = ctx["advance"]["by_person"].get(pid) or []
-    if adv_form:                                             # his เบิกล่วงหน้า came from a confirmed sheet: fixed there (owner reopens it)
+    if adv_form:                                             # his เบิกล่วงหน้า came from a sheet that counts: fixed there
         add("advance", {"to": "advances", "form": adv_form})
     add("advance", *(check_refs(lines, "ใบเบิกกลางเดือน") or [drop, pay if hq else None]))
     rows = (dv or {}).get("rows") or []
@@ -4223,7 +4239,7 @@ def build(src: dict, month: str, today: date) -> dict:
            "refund_by": refund_by, "tail_failed": "pay_tail" in src and src["pay_tail"] is None,
            # the mid-month advance lists read from the drop box: who drew what (None = that read failed; a caller that never asked has none)
            "advance": advance_view(src.get("advance_files", []), employees),
-           # the confirmed เบิกกลางเดือน sheets of สระบุรี (sheet_amounts; owner, 7 Dec 2026): {} = none, or schema_v112.sql not run, or a
+           # the เบิกกลางเดือน sheets that count (sheet_amounts; owner, 7 / 8 Dec 2026): {} = none, or schema_v112.sql not run, or a
            # caller that never asked; None = that read failed (named in "failed", which holds the export)
            "adv_sheets": None if "advance_sheets" in src and src["advance_sheets"] is None
                          else src["advance_sheets"] if isinstance(src.get("advance_sheets"), dict) else {},
@@ -4476,20 +4492,20 @@ def has_v93() -> bool:
 
 def counts_for_pay(head: dict) -> bool:
     """A เบิกกลางเดือน sheet the pay page uses: the drivers' sheet as it stands -- every driver is ticked for him, the bookkeeper fixes it
-    through the month and does not confirm it (owner, 7 Dec 2026: "they dont have to confirm") -- the FOH sheet only once confirmed (its
-    amounts come from a scan she checks first)."""
-    return head.get("form") == "drv" or head.get("status") == "confirmed"
+    through the month and does not confirm it (owner, 7 Dec 2026: "they dont have to confirm") -- and แก่งคอย's the same way (owner,
+    8 Dec 2026); the FOH sheet only once confirmed (its amounts come from a scan she checks first)."""
+    return head.get("form") in SHEET_AS_IS or head.get("status") == "confirmed"
 
 
 def advance_sheets(month: str):
-    """The เบิกกลางเดือน sheets of สระบุรี the pay page uses for a pay month (counts_for_pay), as sheet_amounts gives them ({} = none).
-    A FOH draft, or a FOH sheet the owner reopened, is no source. ABSENT: schema_v112.sql not run yet (no table) -- nothing changes.
-    Read here, with the columns named, rather than through app/advances.py: the pay page needs the amounts only."""
+    """The เบิกกลางเดือน sheets the pay page uses for a pay month (counts_for_pay), each of its own form's branch, as sheet_amounts gives
+    them ({} = none). A FOH draft, or a FOH sheet the owner reopened, is no source. ABSENT: schema_v112.sql not run yet (no table) --
+    nothing changes. Read here, with the columns named, rather than through app/advances.py: the pay page needs the amounts only."""
     from app import supabase
     try:
-        heads = supabase.select_all("advance_sheets", {"select": SELECTS["advance_sheets"], "month": f"eq.{month}", "branch": f"eq.{SHEET_BRANCH}",
-                                                       "order": "id.asc"})
-        heads = [h for h in heads or [] if h.get("form") in SHEET_FORMS and counts_for_pay(h)]
+        heads = supabase.select_all("advance_sheets", {"select": SELECTS["advance_sheets"], "month": f"eq.{month}",
+                                                       "branch": f"in.({','.join(dict.fromkeys(SHEET_BRANCHES.values()))})", "order": "id.asc"})
+        heads = [h for h in heads or [] if h.get("form") in SHEET_FORMS and h.get("branch") == SHEET_BRANCHES[h["form"]] and counts_for_pay(h)]
         rows = supabase.select_all("advance_rows", {"select": SELECTS["advance_rows"], "sheet_id": f"in.({','.join(str(h['id']) for h in heads)})",
                                                     "order": "sheet_id.asc,id.asc"}) if heads else []
     except supabase.SupabaseError as exc:
@@ -4598,7 +4614,7 @@ def _read(month: str) -> dict:
         # the scans of the month that were read, with their pages: the mid-month advance lists are among them (advance_lists)
         ("advance_files", "ใบเบิกกลางเดือน", lambda: supabase.select_all("inbox_files", {"select": SELECTS["advance_files"], "month": f"eq.{month}", "kind": "eq.scan",
                                                                                      "status": f"in.({','.join(ADVANCE_READ)})", "order": "uploaded_at.desc,id.asc"})),
-        # the confirmed เบิกกลางเดือน sheets of สระบุรี (owner, 7 Dec 2026): no table yet = ABSENT (as before)
+        # the เบิกกลางเดือน sheets that count, สระบุรี's and แก่งคอย's (owner, 7 / 8 Dec 2026): no table yet = ABSENT (as before)
         ("advance_sheets", SHEET_LABEL, lambda: advance_sheets(month)),
         ("penalties", "ใบเตือน", lambda: supabase.select_all("employee_documents", {"select": SELECTS["employee_documents"], "doc_type": "eq.warning", "doc_date": f"gte.{s}",
                                                                                    "and": f"(doc_date.lte.{e})", "order": "doc_date.asc,id.asc"})),

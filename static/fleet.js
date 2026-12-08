@@ -36,7 +36,7 @@ function route() {
   if (h === "loans" || h.startsWith("loans/")) return openLoans(h.slice(6));
   if (h === "attendance" || h.startsWith("attendance/")) return openAttendance(h.slice(11));
   if (h === "payroll" || h.startsWith("payroll/")) return openPayroll(h.slice(8));
-  if (h === "advances" || h.startsWith("advances/")) return openAdvances(h.slice(9));      // เบิกกลางเดือน (advances.js): #advances[/YYYY-MM[/drv|fac]]
+  if (h === "advances" || h.startsWith("advances/")) return openAdvances(h.slice(9));      // เบิกกลางเดือน (advances.js): #advances[/YYYY-MM[/drv|fac|kk]]
   if (h === "forms" || h.startsWith("forms/")) return openForms(h.slice(6));                    // แบบฟอร์ม (forms.js): #forms[/YYYY-MM]
   if (h === "documents" || h.startsWith("documents/")) return openDocuments(h.slice(10));
   const dcx = /^document=(.+)$/.exec(h);

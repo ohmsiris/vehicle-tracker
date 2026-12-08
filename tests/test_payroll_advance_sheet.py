@@ -32,7 +32,7 @@ def cells(out):
 # --------------------------------------------------------------------------------------------- the rows, pure
 def test_the_sheets_rows_become_amounts_per_person():
     heads = [{"id": 7, "form": "fac", "confirmed_by": "บัญชี", "confirmed_at": "2026-11-15T03:00:00+00:00"},
-             {"id": 8, "form": "kk", "confirmed_by": "x", "confirmed_at": None}]                      # no such form on the page: nothing
+             {"id": 8, "form": "xx", "confirmed_by": "x", "confirmed_at": None}]                      # no such form on the page: nothing
     rows = [{"sheet_id": 7, "employee_id": "A", "amount": 3000}, {"sheet_id": 7, "employee_id": "B", "amount": None},
             {"sheet_id": 7, "employee_id": "C", "amount": "8000.00"}, {"sheet_id": 7, "employee_id": "D", "amount": 0},
             {"sheet_id": 7, "employee_id": None, "amount": 3000},                                     # the person was deleted: in the total only
@@ -210,7 +210,7 @@ def loader(monkeypatch, heads, rows):
 
 def head(i, form, status):
     confirmed = status == "confirmed"
-    return {"id": i, "form": form, "status": status, "confirmed_by": "บัญชี" if confirmed else None,
+    return {"id": i, "branch": pw.SHEET_BRANCHES.get(form, "สระบุรี"), "form": form, "status": status, "confirmed_by": "บัญชี" if confirmed else None,
             "confirmed_at": "2026-11-15T03:00:00+00:00" if confirmed else None}
 
 
@@ -226,8 +226,8 @@ def test_the_loader_reads_the_branchs_sheets_and_keeps_those_that_count(monkeypa
     assert s["advance_sheets"]["fac"]["amounts"] == {"SB-FR001": 3000} and s["advance_sheets"]["drv"]["amounts"] == {"SB-PD001": 2000}
     asked = {t: p for t, p in seen if t.startswith("advance_")}
     # every sheet of the month and branch, whatever its status: which count is decided here (counts_for_pay), not by the database
-    assert asked["advance_sheets"] == {"select": "id,form,status,confirmed_by,confirmed_at", "month": "eq.2026-11", "branch": "eq.สระบุรี",
-                                       "order": "id.asc"}
+    assert asked["advance_sheets"] == {"select": "id,branch,form,status,confirmed_by,confirmed_at", "month": "eq.2026-11",
+                                       "branch": "in.(สระบุรี,แก่งคอย)", "order": "id.asc"}
     assert asked["advance_rows"] == {"select": "sheet_id,employee_id,code,name,amount,unsure", "sheet_id": "in.(4,5)", "order": "sheet_id.asc,id.asc"}
     c = {p["code"]: p["cells"]["advance"] for p in pw.build(s, MONTH, TODAY)["people"]}
     assert (c["SB-FR001"]["value"], c["SB-FR001"]["note"]) == (3000, FAC)
@@ -257,7 +257,8 @@ def test_the_loader_uses_a_drivers_draft_and_never_a_foh_draft(monkeypatch):
 
 
 def test_the_loader_asks_no_rows_when_no_sheet_counts(monkeypatch):
-    for heads in ([], [head(4, "fac", "draft")], [head(4, "fac", "draft"), head(6, "kk", "confirmed")]):
+    for heads in ([], [head(4, "fac", "draft")], [head(4, "fac", "draft"), head(6, "xx", "confirmed")],
+                  [{**head(5, "drv", "draft"), "branch": "แก่งคอย"}]):                  # a sheet of a form not of its branch: never
         seen = loader(monkeypatch, heads, ROWS)
         assert pw._read(MONTH)["advance_sheets"] == {} and not any(t == "advance_rows" for t, _ in seen)
 
@@ -279,10 +280,81 @@ def test_the_loader_before_the_schema_and_when_it_fails(monkeypatch):
             if table == "advance_rows":
                 raise boom
             if table == "advance_sheets":
-                return [{"id": 1, "form": "drv", "confirmed_by": "", "confirmed_at": None}]
+                return [{"id": 1, "branch": "สระบุรี", "form": "drv", "confirmed_by": "", "confirmed_at": None}]
             return [emp("SB-FR001")] if table == "employees" else []
         monkeypatch.setattr(supabase, "select_all", down)
         s = pw._read(MONTH)
         assert s["failed"] == ["หน้าเบิกกลางเดือน"] and s["advance_sheets"] is None        # named: it holds the export, like any source
         out = pw.build(s, MONTH, TODAY)
         assert out["failed"] == ["หน้าเบิกกลางเดือน"] and one(out, "SB-FR001")["cells"]["advance"]["state"] == "miss"
+
+
+# --------------------------------------------------------------------------------------------- แก่งคอย's sheet (owner, 8 Dec 2026)
+KK = "ตามหน้าเบิกกลางเดือน (แก่งคอย)"
+KK_TITLE = "บันทึกการทำงาน+เบิกกลางเดือน (แก่งคอย)"
+
+
+def kk_sheets(kk, fac=None, drv=None):
+    """sheets(), with แก่งคอย's sheet: like the drivers', never confirmed and counting as it stands."""
+    out = sheets(fac=fac, drv=drv)
+    out.update(pw.sheet_amounts([{"id": 9, "form": "kk", "status": "draft", "confirmed_by": None, "confirmed_at": None}],
+                                [{"sheet_id": 9, "employee_id": pid, "amount": a, "unsure": False} for pid, a in kk.items()]))
+    return out
+
+
+def test_kk_sheet_gives_the_advance_of_kaeng_khoi_as_it_stands():
+    people = [emp("SB-KK001", branch="แก่งคอย"), emp("SB-KK002", branch="แก่งคอย"), emp("SB-KK003", branch="แก่งคอย"), emp("SB-FR001")]
+    s = src(employees=people, rules=[rule(p["id"], "KK-PROD" if "KK" in p["id"] else "DAY") for p in people], rates=[rate(p["id"]) for p in people],
+            pay_prev=[prev(p["id"], {"advance": 3000}) for p in people],
+            advance_sheets=kk_sheets({"SB-KK001": 3000, "SB-KK002": None, "SB-FR001": 9000}))
+    out = pw.build(s, MONTH, TODAY)
+    c = cells(out)
+    assert c["SB-KK001"] == {"state": "ok", "value": 3000, "text": "3,000", "note": KK}
+    assert c["SB-KK002"] == {"state": "ok", "value": 0, "text": "0", "note": f"{KK} — ไม่ได้เบิก · เดือนก่อน 3,000"}          # unticked: 0
+    # on no row of it (taken on after it was built): as before, and said
+    assert c["SB-KK003"]["value"] == 3000 and c["SB-KK003"]["note"].endswith("ไม่มีชื่อในหน้าเบิกกลางเดือน (แก่งคอย)")
+    # a สระบุรี person is never paid from แก่งคอย's sheet (even with a row there): as before
+    assert "หน้าเบิกกลางเดือน" not in c["SB-FR001"]["note"] and c["SB-FR001"]["value"] == 3000
+    assert one(out, "SB-KK001")["go"]["advance"][0] == {"to": "advances", "form": "kk"}
+    assert one(out, "SB-KK001")["money"]["items"]["advance"]["src"] == "หน้าเบิกกลางเดือน (ใบแก่งคอย)"
+    assert kind(out, "advance")["source"] == "หน้าเบิกกลางเดือน — แก่งคอย (ตามที่ติ๊กไว้) 2 คน 12,000"          # the sheet's own count and total
+    f = file(out, "advance_list")
+    # แก่งคอย's part is done by its one sheet; สระบุรี (no sheet, no drop-box file here) as before
+    assert (f["state"], f["summary"]) == ("warn", "แก่งคอย ใช้หน้าเบิกกลางเดือน: แก่งคอย (ตามที่ติ๊กไว้) 2 คน 12,000 บาท · ยังไม่มี: สระบุรี")
+
+
+def test_kk_sheet_beside_saraburis_sheets_changes_nothing_for_saraburi():
+    people = [emp("SB-FR001"), emp("SB-PD001", position="พนักงานขับรถ"), emp("SB-KK001", branch="แก่งคอย")]
+    base = src(employees=people, rules=[rule("SB-FR001"), rule("SB-PD001", "DRV-F"), rule("SB-KK001", "KK-PROD")], rates=[rate(p["id"]) for p in people],
+               pay_prev=[prev(p["id"], {"advance": 3000}) for p in people], advance_sheets=sheets(fac={"SB-FR001": 2000}, drv={"SB-PD001": 3000}))
+    before = cells(pw.build(base, MONTH, TODAY))
+    after_out = pw.build({**base, "advance_sheets": kk_sheets({"SB-KK001": 3000}, fac={"SB-FR001": 2000}, drv={"SB-PD001": 3000})}, MONTH, TODAY)
+    after = cells(after_out)
+    assert after["SB-FR001"] == before["SB-FR001"] == {"state": "ok", "value": 2000, "text": "2,000", "note": f"{FAC} · เดือนก่อน 3,000"}
+    assert after["SB-PD001"] == before["SB-PD001"] == {"state": "ok", "value": 3000, "text": "3,000", "note": DRV}
+    assert after["SB-KK001"] == {"state": "ok", "value": 3000, "text": "3,000", "note": KK} != before["SB-KK001"]
+    assert kind(after_out, "advance")["source"] == ("หน้าเบิกกลางเดือน — สระบุรี: พนักงานขับรถ (ตามที่ติ๊กไว้) 1 คน 3,000, ช่าง / ออฟฟิศ / ฝ่ายผลิต"
+                                                   " (ยืนยันแล้ว) 1 คน 2,000 · แก่งคอย (ตามที่ติ๊กไว้) 1 คน 3,000")
+    f = file(after_out, "advance_list")
+    assert f["state"] == "ok" and f["summary"] == ("สระบุรี ใช้หน้าเบิกกลางเดือน: พนักงานขับรถ (ตามที่ติ๊กไว้) 1 คน 3,000 บาท, ช่าง / ออฟฟิศ / ฝ่ายผลิต (ยืนยันแล้ว)"
+                                                   " 1 คน 2,000 บาท · แก่งคอย ใช้หน้าเบิกกลางเดือน: แก่งคอย (ตามที่ติ๊กไว้) 1 คน 3,000 บาท")
+
+
+def test_kk_sheet_is_cross_checked_by_kaeng_khois_own_paper_in_the_drop_box():
+    people = [emp("SB-KK001", branch="แก่งคอย"), emp("SB-KK002", branch="แก่งคอย")]
+    paper = box([page(6, [drew("SB-KK001 นายสายัณต์ พวนกิ่ง", 2000), drew("SB-KK002 นายสอง", 3000)], KK_TITLE, total=5000)], fid="k1", branch="แก่งคอย")
+    s = advance_src(None, people, [], advance_files=[paper], advance_sheets=kk_sheets({"SB-KK001": 3000, "SB-KK002": 3000}))
+    c = cells(pw.build(s, MONTH, TODAY))
+    assert c["SB-KK002"] == {"state": "ok", "value": 3000, "text": "3,000", "note": KK}                       # the same on both
+    assert c["SB-KK001"]["state"] == "carry" and c["SB-KK001"]["value"] == 3000                              # the sheet's, never both
+    assert "เขียน 2,000 ไม่ตรงกัน — ต้องตรวจ" in c["SB-KK001"]["note"]
+
+
+def test_the_loader_takes_kaeng_khois_sheet_as_it_stands(monkeypatch):
+    heads = [head(4, "fac", "draft"), head(5, "drv", "draft"), head(6, "kk", "draft")]
+    rows = ROWS + [{"sheet_id": 6, "employee_id": "SB-KK001", "code": "SB-KK001", "name": "z", "amount": 3000}]
+    assert pw.counts_for_pay({"form": "kk", "status": "draft"}) and pw.counts_for_pay({"form": "kk"})
+    seen = loader(monkeypatch, heads, rows)
+    s = pw._read(MONTH)
+    assert set(s["advance_sheets"]) == {"drv", "kk"} and s["advance_sheets"]["kk"]["amounts"] == {"SB-KK001": 3000}
+    assert next(p for t, p in seen if t == "advance_rows")["sheet_id"] == "in.(5,6)"

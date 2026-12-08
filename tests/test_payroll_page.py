@@ -80,7 +80,7 @@ def test_a_cell_from_a_confirmed_advance_sheet_links_to_that_sheet(tmp_path):
     refs = [{"to": "advances", "form": "fac"}, {"to": "advances", "form": "drv"}, {"to": "advances", "form": "kk"}, {"to": "advances"}]
     got = run("DATA.refs.map((r) => pwGoHref(r, '2026-12')).concat([pwGoHref(DATA.refs[0], '')])", {"refs": refs}, tmp_path)
     assert got == [{"href": "#advances/2026-12/fac", "label": "หน้าเบิกกลางเดือน"}, {"href": "#advances/2026-12/drv", "label": "หน้าเบิกกลางเดือน"},
-                   None, None, None]
+                   {"href": "#advances/2026-12/kk", "label": "หน้าเบิกกลางเดือน"}, None, None]
 
 
 def test_the_servers_refs_round_trip_to_links(tmp_path):

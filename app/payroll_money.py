@@ -648,8 +648,8 @@ def person_money(p: dict, rule: Optional[dict], ctx: dict) -> dict:
     items["refund"] = refund_item(cells, decision, bf)
     for key in ("advance", "common", "penalty", "other", "sso"):
         items[key] = deduct_item(key, cells)
-    if p.get("_adv_sheet") and items["advance"]["state"] != "na":      # from สระบุรี's sheet on หน้าเบิกกลางเดือน, not the drop box (owner, 7 Dec 2026)
-        items["advance"]["src"] = f"{pw.SHEET_LABEL} ({'ใบคนขับ' if p['_adv_sheet'] == 'drv' else 'ยืนยันแล้ว'})"
+    if p.get("_adv_sheet") and items["advance"]["state"] != "na":      # from a sheet on หน้าเบิกกลางเดือน, not the drop box (owner, 7 / 8 Dec 2026)
+        items["advance"]["src"] = f"{pw.SHEET_LABEL} ({ {'drv': 'ใบคนขับ', 'kk': 'ใบแก่งคอย'}.get(p['_adv_sheet'], 'ยืนยันแล้ว') })"
     items["savings"] = deduct_item("savings", cells)
     if decision and not decision.get("late") and items["refund"]["state"] != "na":
         # a month that pays the savings back -- in this payroll or outside it (คืนแล้ว) -- takes none (design 29 Nov 2026; owner to
