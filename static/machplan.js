@@ -50,13 +50,39 @@ async function openMachineryData() {
   }
   mpn.data = data;
   for (const j of data.jobs || []) mpn.names[j.key] = j.name;
+  openMachineryRender();
+}
+
+function openMachineryRender() {
+  const data = mpn.data;
   $("mcNeedsV33").hidden = !!data.ready || needsV9();
   const empty = el("p", { class: "muted empty", text: needsV9() ? "" : "ยังไม่มีเครื่อง — กด “+ เพิ่มเครื่อง”" });
-  const tube = data.machines.filter((m) => m.kind !== "บ่อซอง");
-  const song = data.machines.filter((m) => m.kind === "บ่อซอง");
+  const branch = mcBranchPick(data.machines);
+  const shown = branch ? data.machines.filter((m) => (m.branch || "") === branch) : data.machines;
+  const tube = shown.filter((m) => m.kind !== "บ่อซอง");
+  const song = shown.filter((m) => m.kind === "บ่อซอง");
   fill($("mcCardsTube"), ...(tube.length ? machinesByBranch(tube) : [empty]));
   fill($("mcCardsSong"), ...(song.length ? machinesByBranch(song) : [el("p", { class: "muted empty", text: "ไม่มีเครื่องบ่อซอง" })]));
-  fill($("mcMatrix"), data.ready ? machineMatrix(data) : null);
+  fill($("mcMatrix"), data.ready ? machineMatrix({ ...data, machines: shown }) : null);
+}
+
+// the branch switch above the cards (owner, 8 Dec 2026): ทั้งหมด / สระบุรี / แก่งคอย, remembered on this device. Returns the branch
+// picked ("" = all) and draws the buttons; one branch only -> no switch.
+const MC_BRANCH_KEY = "mcBranch";
+function mcBranchPick(machines) {
+  const order = state.branches || [];
+  const rank = (b) => (order.indexOf(b) < 0 ? order.length : order.indexOf(b));
+  const names = [...new Set(machines.map((m) => m.branch || ""))].filter(Boolean).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "th"));
+  let pick = "";
+  try { pick = localStorage.getItem(MC_BRANCH_KEY) || ""; } catch (_) { /* private mode */ }
+  if (!names.includes(pick)) pick = "";
+  const seg = $("mcBranchSeg");
+  seg.hidden = names.length < 2;
+  fill(seg, ...[["", "ทั้งหมด"], ...names.map((b) => [b, b])].map(([v, label]) => el("button", {
+    type: "button", class: `segbtn${pick === v ? " active" : ""}`, role: "tab", "aria-selected": String(pick === v),
+    onclick: () => { try { localStorage.setItem(MC_BRANCH_KEY, v); } catch (_) { /* private mode */ } if (mpn.data) openMachineryRender(); },
+    text: label })));
+  return pick;
 }
 
 // the cards under one heading per branch (สระบุรี first, then แก่งคอย -- the settings' branch order), once there is more than one branch

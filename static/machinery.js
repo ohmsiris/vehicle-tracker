@@ -224,7 +224,9 @@ async function openMachinePage(id) {
   if (id === "new") {
     mc.current = null;
     mc.editing = true;
-    mc.draft = { branch: (state.branches || [])[0] || "", kind: "เครื่อง", number: "", tube_type: "", make: "", model: "", capacity_tons: "", notes: "", active: true, name: "" };
+    let picked = "";
+    try { picked = localStorage.getItem("mcBranch") || ""; } catch (_) { /* private mode */ }      // the overview's branch switch (machplan.js)
+    mc.draft = { branch: (state.branches || []).includes(picked) ? picked : (state.branches || [])[0] || "", kind: "เครื่อง", number: "", tube_type: "", make: "", model: "", capacity_tons: "", notes: "", active: true, name: "" };
     await renderMachinePage();
     return;
   }
