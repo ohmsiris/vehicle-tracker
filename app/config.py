@@ -47,6 +47,10 @@ class Settings:
     cartrack_user: str = ""
     cartrack_api_key: str = ""
     cartrack_base: str = "https://fleetapi-th.cartrack.com/rest"
+    # เส้นทางรถ (GPS) on Google Maps (owner, 07/12/2026): a Google Maps Platform browser key, restricted in Google's console to this
+    # site's address. It is a browser key (the page sends it to Google), handed only to the owner by /api/gps/map-config. Empty = the
+    # page keeps the OpenStreetMap map.
+    google_maps_key: str = ""
 
 
 def load_settings() -> Settings:
@@ -63,6 +67,7 @@ def load_settings() -> Settings:
         cartrack_user=_env("CARTRACK_USER"),
         cartrack_api_key=_env("CARTRACK_API_KEY"),
         cartrack_base=_env("CARTRACK_BASE", "https://fleetapi-th.cartrack.com/rest").rstrip("/"),
+        google_maps_key=_env("GOOGLE_MAPS_KEY"),
     )
 
 

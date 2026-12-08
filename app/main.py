@@ -2373,6 +2373,14 @@ def api_gps_status(x_app_token: str = Header(default=""), token: str = Query(def
     return gps_routes.status()
 
 
+@app.get("/api/gps/map-config")
+def api_gps_map_config(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Which map the GPS page draws on (owner, 07/12/2026: Google Maps): the Google Maps browser key from GOOGLE_MAPS_KEY, or ""
+    when there is none (the page then keeps OpenStreetMap). Nothing else is asked. The owner's alone."""
+    _check_owner(x_app_token, token)
+    return {"google_key": settings.google_maps_key or ""}
+
+
 @app.post("/api/cartrack/reading")
 def api_cartrack_reading(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """Takes today's Cartrack odometer reading now (the app also does it every night at 23:30) and writes the km since each truck's

@@ -135,6 +135,14 @@ function gpsStoreLine(box) {
   }).catch((err) => fill(box, err.status === 404 ? null : el("span", { text: `ประวัติเส้นทาง: ${err.message}` })));
 }
 
+// Which map the GPS page draws on (owner, 07/12/2026): Google Maps once GOOGLE_MAPS_KEY is in the server's settings, else
+// OpenStreetMap. Only whether there is a key is shown, never the key. /api/gps/map-config; a server without the route shows nothing.
+function gpsMapLine(box) {
+  api("/api/gps/map-config")
+    .then((r) => { box.textContent = r && r.google_key ? "แผนที่: Google Maps" : "แผนที่: OpenStreetMap (ยังไม่ได้ใส่ GOOGLE_MAPS_KEY ใน Railway)"; })
+    .catch(() => box.remove());
+}
+
 // GPS รถ (Cartrack), step one: is the key in the server's settings working, and which of Cartrack's vehicles are trucks here?
 // The key itself is never typed or shown here: it lives in the server's settings (CARTRACK_USER, CARTRACK_API_KEY). The owner's
 // Cartrack user sees every branch of HQ, so the other vehicles are only counted. /api/cartrack/check (app/cartrack.py), owner only.
@@ -181,9 +189,11 @@ function gpsCard() {
   gpsChecks(checks);
   const store = el("div", { class: "muted small stgps-store" });
   gpsStoreLine(store);
+  const mapLine = el("div", { class: "muted small" });
+  gpsMapLine(mapLine);
   return el("section", { class: "card stshop" },
     el("div", { class: "muted small", text: "ชื่อผู้ใช้และ API key ของ Cartrack ใส่ไว้ในการตั้งค่าของเซิร์ฟเวอร์เท่านั้น (CARTRACK_USER, CARTRACK_API_KEY) ไม่ต้องพิมพ์ที่นี่ — ปุ่มนี้ถามครั้งเดียว ไม่บันทึกอะไร" }),
-    store, el("div", { class: "pl-set-actions" }, btn), out, checks);
+    store, mapLine, el("div", { class: "pl-set-actions" }, btn), out, checks);
 }
 
 // "ลองพิมพ์ชื่อในบิล": which shop a vendor text becomes, and by which word -- to check a word before trusting it

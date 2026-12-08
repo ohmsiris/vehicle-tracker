@@ -270,6 +270,25 @@ def test_the_gps_endpoints_are_the_owners_alone(monkeypatch):
     assert c.get("/api/cartrack/probe-day?vehicle_id=x", headers={"X-App-Token": "secret"}).status_code in (404, 405)
 
 
+def test_the_map_config_hands_the_google_key_to_the_owner_alone(monkeypatch):
+    from app import main
+    object.__setattr__(main.settings, "app_token", "secret")
+    saved = main.settings.google_maps_key
+    everything = list(users.MENUS)
+    monkeypatch.setattr(users, "session_user", lambda t: {"id": 1, "name": "บัญชี", "username": "acc1", "menus": everything} if t == "u_all" else None)
+    c = TestClient(main.app)
+    try:
+        object.__setattr__(main.settings, "google_maps_key", "AIza-test-key")
+        assert c.get("/api/gps/map-config", headers={"X-App-Token": "u_all"}).status_code == 403
+        assert c.get("/api/gps/map-config").status_code == 403
+        assert c.get("/api/gps/map-config?token=wrong").status_code == 403
+        assert c.get("/api/gps/map-config", headers={"X-App-Token": "secret"}).json() == {"google_key": "AIza-test-key"}
+        object.__setattr__(main.settings, "google_maps_key", "")
+        assert c.get("/api/gps/map-config", headers={"X-App-Token": "secret"}).json() == {"google_key": ""}
+    finally:
+        object.__setattr__(main.settings, "google_maps_key", saved)
+
+
 def test_another_hq_vehicle_sharing_the_province_piece_of_our_plate_is_not_ours():
     regs = {"สบ 84-4607": {"id": "v9", "cartrack_id": 50}}
     other = {**RAW, "trip_id": 7, "vehicle_id": 51, "registration": "สบ 84-1234"}

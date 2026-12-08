@@ -6,8 +6,11 @@
 // link -- to see a long stop, or a stop off the usual way, without phoning the driver.
 // Data: /api/gps/live, /api/gps/day (the server's gps routes, owner only like /api/cartrack/*). Owner only here too: the page has no
 // entry in app/users.py PAGES, so a staff sign-in never gets the menu (applyMe hides navGps) nor the hash (staffMayOpen).
-// The map is Leaflet, loaded from unpkg only the first time this page opens (most visits to the app never need it); when it cannot
-// load, the lists still show. Times are read from Cartrack's "+07" strings as Thai time, whatever the browser's own time zone.
+// The map is Google Maps when the server has a key (GOOGLE_MAPS_KEY, owner 07/12/2026: "can we do google maps now?"; handed out by
+// /api/gps/map-config), else Leaflet + OpenStreetMap; a refused or unreachable Google key falls back to Leaflet for the rest of the
+// visit. Either is loaded only the first time this page opens (most visits to the app never need it); when neither can load, the
+// lists still show. Street View stays an outside link (gpSv), on both maps.
+// Times are read from Cartrack's "+07" strings as Thai time, whatever the browser's own time zone.
 // Loaded BEFORE app.js: nothing here runs at load time.
 
 const GP_LEAFLET_JS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
@@ -15,6 +18,23 @@ const GP_LEAFLET_JS_SRI = "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=";
 const GP_LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
 const GP_LEAFLET_CSS_SRI = "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=";
 const GP_TILES = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+const GP_GOOGLE_JS = "https://maps.googleapis.com/maps/api/js";
+const GP_GOOGLE_FAIL = "โหลด Google Maps ไม่สำเร็จ (คีย์ไม่ถูกต้องหรือยังไม่ได้เปิดใช้) — ใช้แผนที่ OpenStreetMap แทน";
+// Google's road map in the dark theme (styles work without a Map ID; the satellite photos have no theme)
+const GP_GOOGLE_DARK = [
+  { elementType: "geometry", stylers: [{ color: "#1d2330" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#a9b1c1" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#141923" }] },
+  { featureType: "administrative", elementType: "geometry.stroke", stylers: [{ color: "#3a4252" }] },
+  { featureType: "poi", elementType: "geometry", stylers: [{ color: "#232a38" }] },
+  { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#1f3029" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#353d4d" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#1a1f2a" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#4a5263" }] },
+  { featureType: "transit", elementType: "geometry", stylers: [{ color: "#2a3140" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0f1726" }] },
+  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#5d6b84" }] },
+];
 const GP_HOME = [14.53, 100.91];          // Saraburi: where the map starts before any truck is drawn
 const GP_REFRESH_MS = 30000;              // ตอนนี้ re-asks every 30 s (the server keeps Cartrack's answer ~15 s, so open pages stay under its rate limit)
 const GP_USUAL_MIN_DAYS = 7;              // fewer stored days than this: the server cannot say what is "off the usual route" yet
@@ -23,7 +43,9 @@ const gp = {
   tab: "live", vid: "", day: "",
   live: null, liveSeq: 0, liveFitted: false, timer: null,
   dayData: null, daySeq: 0, stopMarkers: [],
-  map: null, mapP: null, leafletP: null, liveLayer: null, dayLayer: null, liveMarkers: new Map(),
+  // map: the engine object (gpLeafletEngine / gpGoogleEngine) once drawn; engineP: "google" | "leaflet", asked once per visit
+  map: null, mapP: null, leafletP: null, googleP: null, engineP: null, googleKey: "", googleFailed: false,
+  liveLayer: null, dayLayer: null, liveMarkers: new Map(),
   wired: false,
 };
 
@@ -155,38 +177,309 @@ function gpMapFail(why) {
   msg.textContent = `โหลดแผนที่ไม่สำเร็จ (${why}) — ยังดูรายการด้านล่างได้ ลองเปิดหน้านี้ใหม่อีกครั้ง`;
 }
 
-// one map for both tabs, made the first time the page is visible (Leaflet measures its box when it is made)
+// Google Maps JavaScript API, loaded on first use with the key from the server. Resolves with google.maps; rejects when the script
+// cannot be had, is incomplete, takes over 20 s, or Google refuses the key before it is ready. Never retried in the same visit.
+function gpLoadGoogle(key) {
+  if (gp.googleP) return gp.googleP;
+  gp.googleP = new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(stop);
+      if (err) reject(err); else resolve(window.google.maps);
+    };
+    const stop = setTimeout(() => done(new Error("ช้าเกินไป")), 20000);
+    // Google calls this global when the key is refused (wrong key, API not enabled, address not allowed) -- often only after the
+    // map is drawn, so gpGoogleFailed also swaps a drawn Google map for the OpenStreetMap one
+    window.gm_authFailure = () => { done(new Error("คีย์ถูกปฏิเสธ")); gpGoogleFailed(); };
+    window.gpGoogleReady = () => {
+      const gm = window.google && window.google.maps;
+      // loading=async: the classes used here are asked for by name where Google offers importLibrary
+      const libs = gm && typeof gm.importLibrary === "function" ? Promise.all([gm.importLibrary("maps"), gm.importLibrary("core")]) : Promise.resolve();
+      libs.then(() => done(gm && gm.Map && gm.OverlayView && gm.InfoWindow && gm.Polyline && gm.LatLngBounds && gm.event ? null : new Error("ไฟล์แผนที่ไม่สมบูรณ์")),
+        (err) => done(err));
+    };
+    gpReferrerOrigin();
+    const s = el("script", { src: `${GP_GOOGLE_JS}?key=${encodeURIComponent(key)}&v=weekly&language=th&region=TH&loading=async&callback=gpGoogleReady`, async: true });
+    s.referrerPolicy = "strict-origin";
+    s.addEventListener("error", () => done(new Error("ต่อ maps.googleapis.com ไม่ได้")));
+    document.head.append(s);
+  });
+  return gp.googleP;
+}
+
+// The key is limited in Google's console to this site's address, which Google reads from the Referer header -- but the app sends
+// Referrer-Policy: no-referrer (app/main.py) so that a ?token= link never leaks to another site. strict-origin sends the site's
+// origin alone (https://host, never a path or a ?token=) and nothing at all to a plain-http address, so that reason still holds;
+// Google's script and every request it makes need it, hence the whole page from here on rather than the one <script>.
+function gpReferrerOrigin() {
+  if (document.querySelector('meta[name="referrer"][content="strict-origin"]')) return;
+  document.head.append(el("meta", { name: "referrer", content: "strict-origin" }));
+}
+
+// "google" when the server has a Google key, else "leaflet" (also for an older server without the route, or no answer)
+function gpPickEngine() {
+  if (!gp.engineP) {
+    gp.engineP = api("/api/gps/map-config")
+      .then((r) => { gp.googleKey = String((r && r.google_key) || ""); return gp.googleKey ? "google" : "leaflet"; })
+      .catch(() => "leaflet");
+  }
+  return gp.engineP;
+}
+
+function gpMapNote(text) {
+  let p = $("gpMapNote");
+  if (!p) { p = el("p", { id: "gpMapNote", class: "gp-note warn", role: "status" }); $("gpMapBox").prepend(p); }
+  p.textContent = text;
+}
+
+// a clean map box (a half-made or dropped Google map leaves its own children and inline styles behind)
+function gpFreshBox() {
+  const old = $("gpMap"), fresh = old.cloneNode(false);
+  fresh.removeAttribute("style");
+  old.replaceWith(fresh);
+  return fresh;
+}
+
+// Google could not be used: OpenStreetMap for the rest of the visit, and a drawn Google map is replaced and drawn again
+function gpGoogleFailed() {
+  if (gp.googleFailed) return;
+  gp.googleFailed = true;
+  gp.engineP = Promise.resolve("leaflet");
+  gpMapNote(GP_GOOGLE_FAIL);
+  if (!gp.map || gp.map.kind !== "google") return;              // still loading: gpMapReady falls back by itself
+  gp.map.destroy();
+  gp.map = null; gp.mapP = null; gp.liveLayer = null; gp.dayLayer = null;
+  gp.liveMarkers.clear(); gp.stopMarkers = []; gp.liveFitted = false;
+  if (!$("gpsView").hidden) gpMapReady().then(gpMapDraw);
+}
+
+function gpMapShowBox() {
+  $("gpMap").hidden = false;
+  $("gpMapMsg").hidden = true;
+  $("gpLegend").hidden = false;
+}
+
+// ------------------------------------------------------------------ the map engines
+// The page draws through one small object (gp.map), the same calls on either map:
+//   group() / show(g, on) / clear(g)             things drawn together (ตอนนี้'s trucks; รายวัน's lines and stops)
+//   line(g, pts, {color, weight, opacity})       a line through [[lat, lng], ...]; not clickable
+//   marker(g, at, look) / update(mk, at, look) / remove(g, mk)
+//                                                a labelled HTML marker; look = {node, title, z, rise, popup, onOpen}: node is the
+//                                                label (.gp-pin / .gp-stop), popup a DOM node, z the stacking offset, rise = on top
+//                                                while hovered, onOpen runs whenever its popup opens
+//   pos(mk) -> [lat, lng] / open(mk)             where it is; open its popup
+//   fit(pts, pad, maxZoom) / view(at, zoom) / zoom() / resize() / destroy()
+function gpLeafletEngine(L, box) {
+  const map = L.map(box, { zoomControl: true }).setView(GP_HOME, 10);
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
+  // The app's pages send no Referer at all (Referrer-Policy: no-referrer in app/main.py, so the ?token= link never leaks);
+  // OpenStreetMap's tile servers refuse tile requests with no Referer, so the tiles alone send the site's origin -- never a path.
+  L.tileLayer(GP_TILES, { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors", referrerPolicy: "strict-origin" }).addTo(map);
+  // the wheel scrolls the page past the map until the map is clicked: the lists below it must stay reachable with the wheel
+  map.scrollWheelZoom.disable();
+  map.on("click focus", () => map.scrollWheelZoom.enable());
+  map.on("mouseout blur", () => map.scrollWheelZoom.disable());
+  // Leaflet only watches the window: the sidebar folding open/closed widens the map box without a window resize
+  const ro = window.ResizeObserver ? new ResizeObserver(() => map.invalidateSize()) : null;
+  if (ro) ro.observe(box);
+  const icon = (node) => L.divIcon({ className: "gp-pinwrap", iconSize: [0, 0], html: node });
+  return {
+    kind: "leaflet",
+    group: () => L.layerGroup(),
+    show(g, on) {
+      if (on && !map.hasLayer(g)) g.addTo(map);
+      else if (!on && map.hasLayer(g)) map.removeLayer(g);
+    },
+    clear(g) { g.clearLayers(); },
+    line(g, pts, o) { L.polyline(pts, { color: o.color, opacity: o.opacity, weight: o.weight, lineCap: "round", lineJoin: "round", interactive: false }).addTo(g); },
+    marker(g, at, o) {
+      const mk = L.marker(at, { icon: icon(o.node), title: o.title || "", riseOnHover: !!o.rise, zIndexOffset: o.z || 0 }).bindPopup(o.popup);
+      if (o.onOpen) mk.on("popupopen", o.onOpen);
+      return mk.addTo(g);
+    },
+    update(mk, at, o) { mk.setLatLng(at); mk.setIcon(icon(o.node)); mk.setZIndexOffset(o.z || 0); mk.setPopupContent(o.popup); },
+    remove(g, mk) { g.removeLayer(mk); },
+    pos(mk) { const p = mk.getLatLng(); return [p.lat, p.lng]; },
+    open(mk) { mk.openPopup(); },
+    fit(pts, pad, maxZoom) { map.fitBounds(L.latLngBounds(pts), { padding: [pad, pad], maxZoom }); },
+    view(at, zoom) { map.setView(at, zoom); },
+    zoom: () => map.getZoom(),
+    resize() { map.invalidateSize(); },
+    destroy() { if (ro) ro.disconnect(); map.remove(); },
+  };
+}
+
+// Google Maps, with no Map ID to create: the labels are an OverlayView of our own (not AdvancedMarkerElement, which needs a Map ID,
+// nor the retired google.maps.Marker), the popups one InfoWindow whose content is always a DOM node built with el().
+function gpGoogleEngine(gm, box) {
+  const dark = () => document.documentElement.dataset.theme === "dark";
+  const map = new gm.Map(box, {
+    center: { lat: GP_HOME[0], lng: GP_HOME[1] }, zoom: 10,
+    mapTypeControl: true,                  // แผนที่ / ดาวเทียม
+    streetViewControl: false,              // Street View stays the outside link in the lists and popups
+    fullscreenControl: true, zoomControl: true, clickableIcons: false,
+    // the wheel scrolls the page (Ctrl + wheel zooms): the lists below the map must stay reachable with the wheel
+    gestureHandling: "cooperative",
+    styles: dark() ? GP_GOOGLE_DARK : null,
+  });
+  // the theme button (app.js initTheme) flips data-theme on <html>: the road map follows it
+  const themeWatch = window.MutationObserver ? new MutationObserver(() => map.setOptions({ styles: dark() ? GP_GOOGLE_DARK : null })) : null;
+  if (themeWatch) themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  // one popup at a time, and a click on the map closes it -- as Leaflet's does
+  const iw = new gm.InfoWindow({ pixelOffset: new gm.Size(0, -12) });
+  let openMk = null;
+  const close = () => { if (openMk) { openMk = null; iw.close(); } };
+  iw.addListener("closeclick", () => { openMk = null; });
+  map.addListener("click", close);
+  const ll = (p) => new gm.LatLng(p[0], p[1]);
+  const openIt = (mk) => {
+    openMk = mk;
+    iw.setContent(mk.gpPopup);
+    iw.setPosition(mk.gpAt);
+    iw.open({ map, shouldFocus: false });
+    if (mk.gpOnOpen) mk.gpOnOpen();
+  };
+  let lineZ = 0;
+
+  // A label of size 0 at its point (the .gp-pin / .gp-stop inside is centred on it by app.css), in the pane that takes clicks.
+  // Stacked like Leaflet's markers: lower on the screen is in front, plus the marker's own offset, plus 250 while hovered (rise).
+  // Its own fields are gp* so they never meet MVCObject's own get/set keys.
+  class GpLabel extends gm.OverlayView {
+    constructor(at, look) {
+      super();
+      this.gpAt = ll(at);
+      this.gpY = 0;
+      this.gpUp = false;
+      this.gpWrap = el("div", { class: "gp-pinwrap gp-gpin", tabindex: "0", role: "button" });
+      this.gpWrap.addEventListener("click", (e) => { e.stopPropagation(); openIt(this); });
+      this.gpWrap.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); openIt(this); } });
+      this.gpWrap.addEventListener("mouseenter", () => { this.gpUp = true; this.gpStack(); });
+      this.gpWrap.addEventListener("mouseleave", () => { this.gpUp = false; this.gpStack(); });
+      if (typeof gm.OverlayView.preventMapHitsAndGesturesFrom === "function") gm.OverlayView.preventMapHitsAndGesturesFrom(this.gpWrap);
+      this.gpLook(look);
+    }
+    gpLook(o) {
+      this.gpZ = o.z || 0;
+      this.gpRise = !!o.rise;
+      this.gpPopup = o.popup;
+      this.gpOnOpen = o.onOpen || null;
+      this.gpWrap.title = o.title || "";
+      this.gpWrap.replaceChildren(o.node);
+      if (openMk === this) iw.setContent(o.popup);           // an open popup is refreshed in place, as Leaflet's setPopupContent
+      this.gpStack();
+    }
+    gpMove(at) {
+      this.gpAt = ll(at);
+      if (openMk === this) iw.setPosition(this.gpAt);
+      this.draw();
+    }
+    gpStack() { this.gpWrap.style.zIndex = String(Math.round(this.gpY) + this.gpZ + (this.gpUp && this.gpRise ? 250 : 0)); }
+    onAdd() { this.getPanes().overlayMouseTarget.append(this.gpWrap); }
+    draw() {
+      const proj = this.getProjection();
+      const px = proj && proj.fromLatLngToDivPixel(this.gpAt);
+      if (!px) return;
+      this.gpY = px.y;
+      this.gpWrap.style.left = `${px.x}px`;
+      this.gpWrap.style.top = `${px.y}px`;
+      this.gpStack();
+    }
+    onRemove() {
+      this.gpWrap.remove();
+      if (openMk === this) close();
+    }
+  }
+
+  return {
+    kind: "google",
+    group: () => ({ items: new Set(), on: false }),
+    show(g, on) {
+      if (g.on === on) return;
+      g.on = on;
+      for (const it of g.items) it.setMap(on ? map : null);
+    },
+    clear(g) {
+      for (const it of g.items) it.setMap(null);
+      g.items.clear();
+    },
+    line(g, pts, o) {
+      g.items.add(new gm.Polyline({ path: pts.map((p) => ({ lat: p[0], lng: p[1] })), strokeColor: o.color, strokeOpacity: o.opacity, strokeWeight: o.weight,
+        clickable: false, zIndex: ++lineZ, map: g.on ? map : null }));
+    },
+    marker(g, at, o) {
+      const mk = new GpLabel(at, o);
+      g.items.add(mk);
+      if (g.on) mk.setMap(map);
+      return mk;
+    },
+    update(mk, at, o) { mk.gpMove(at); mk.gpLook(o); },
+    remove(g, mk) { g.items.delete(mk); mk.setMap(null); },
+    pos: (mk) => [mk.gpAt.lat(), mk.gpAt.lng()],
+    open(mk) { openIt(mk); },
+    // fitBounds has no maxZoom: the box is first widened to at least half of what the map shows at maxZoom, so Google never zooms
+    // in past it (a degree of latitude is drawn at least as tall as one of longitude, so the longitude scale is the safe minimum)
+    fit(pts, pad, maxZoom) {
+      let s = 90, n = -90, w = 180, e = -180;
+      for (const [a, b] of pts) { s = Math.min(s, a); n = Math.max(n, a); w = Math.min(w, b); e = Math.max(e, b); }
+      const px = Math.max(64, Math.min(box.clientWidth || 600, box.clientHeight || 520) - 2 * pad);
+      const min = ((px * 360) / (256 * 2 ** (maxZoom + 1))) * 1.02;
+      if (n - s < min) { const c = (n + s) / 2; s = c - min / 2; n = c + min / 2; }
+      if (e - w < min) { const c = (e + w) / 2; w = c - min / 2; e = c + min / 2; }
+      map.fitBounds(new gm.LatLngBounds({ lat: s, lng: w }, { lat: n, lng: e }), pad);
+    },
+    view(at, zoom) { map.setCenter(ll(at)); map.setZoom(zoom); },
+    zoom: () => Number(map.getZoom()) || 10,
+    resize() { /* Google watches its own box */ },
+    destroy() {
+      close();
+      if (themeWatch) themeWatch.disconnect();
+      gm.event.clearInstanceListeners(map);
+      if (box.isConnected) gpFreshBox();
+    },
+  };
+}
+
+function gpMakeLeaflet() {
+  return gpLoadLeaflet().then((L) => { gpMapShowBox(); return gpLeafletEngine(L, $("gpMap")); });
+}
+
+function gpMakeGoogle() {
+  return gpLoadGoogle(gp.googleKey).then((gm) => {
+    if (gp.googleFailed) throw new Error("Google Maps");
+    gpMapShowBox();
+    try { return gpGoogleEngine(gm, $("gpMap")); } catch (err) { gpFreshBox(); throw err; }
+  });
+}
+
+// one map for both tabs, made the first time the page is visible (both maps measure their box when they are made)
 function gpMapReady() {
-  if (gp.map) { gp.map.invalidateSize(); return Promise.resolve(gp.map); }
+  if (gp.map) { gp.map.resize(); return Promise.resolve(gp.map); }
   if (gp.mapP) return gp.mapP;
-  gp.mapP = gpLoadLeaflet().then((L) => {
-    $("gpMap").hidden = false;
-    $("gpMapMsg").hidden = true;
-    $("gpLegend").hidden = false;
-    const map = L.map("gpMap", { zoomControl: true }).setView(GP_HOME, 10);
-    map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
-    // The app's pages send no Referer at all (Referrer-Policy: no-referrer in app/main.py, so the ?token= link never leaks);
-    // OpenStreetMap's tile servers refuse tile requests with no Referer, so the tiles alone send the site's origin -- never a path.
-    L.tileLayer(GP_TILES, { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors", referrerPolicy: "strict-origin" }).addTo(map);
-    // the wheel scrolls the page past the map until the map is clicked: the lists below it must stay reachable with the wheel
-    map.scrollWheelZoom.disable();
-    map.on("click focus", () => map.scrollWheelZoom.enable());
-    map.on("mouseout blur", () => map.scrollWheelZoom.disable());
-    gp.liveLayer = L.layerGroup();
-    gp.dayLayer = L.layerGroup();
-    gp.map = map;
-    // Leaflet only watches the window: the sidebar folding open/closed widens the map box without a window resize
-    if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize()).observe($("gpMap"));
-    return map;
-  }).catch((err) => { gp.mapP = null; gpMapFail(err.message); return null; });
+  gp.mapP = gpPickEngine()
+    .then((kind) => (kind === "google" ? gpMakeGoogle().catch(() => { gpGoogleFailed(); return gpMakeLeaflet(); }) : gpMakeLeaflet()))
+    .then((map) => {
+      gp.liveLayer = map.group();
+      gp.dayLayer = map.group();
+      gp.map = map;
+      return map;
+    })
+    .catch((err) => { gp.mapP = null; gpMapFail(err.message); return null; });
   return gp.mapP;
+}
+
+// whatever data is in hand, on a map that has just become ready
+function gpMapDraw(map) {
+  if (!map || $("gpsView").hidden) return;
+  if (gp.tab === "live" && gp.live) { gpUseLayer("live"); gpRenderLive(); }
+  else if (gp.tab === "day" && gp.dayData && gp.dayData.vehicle_id === gp.vid && gp.dayData.day === gp.day) { gpUseLayer("day"); gpDayMap(gp.dayData); }
 }
 
 function gpUseLayer(which) {
   if (!gp.map) return;
-  const on = which === "live" ? gp.liveLayer : gp.dayLayer, off = which === "live" ? gp.dayLayer : gp.liveLayer;
-  if (gp.map.hasLayer(off)) gp.map.removeLayer(off);
-  if (!gp.map.hasLayer(on)) on.addTo(gp.map);
+  gp.map.show(which === "live" ? gp.dayLayer : gp.liveLayer, false);
+  gp.map.show(which === "live" ? gp.liveLayer : gp.dayLayer, true);
 }
 
 function gpShowMap() {
@@ -233,13 +526,9 @@ async function openGps(arg) {
   } else gp.tab = "live";
   gpPaintTabs();
   showErr("gpError", "");
-  // the lists never wait for the map (a slow or blocked unpkg.com would leave the page blank): whatever data is in hand is drawn
-  // on the map once it is ready
-  gpMapReady().then((map) => {
-    if (!map || $("gpsView").hidden) return;
-    if (gp.tab === "live" && gp.live) { gpUseLayer("live"); gpRenderLive(); }
-    else if (gp.tab === "day" && gp.dayData && gp.dayData.vehicle_id === gp.vid && gp.dayData.day === gp.day) { gpUseLayer("day"); gpDayMap(gp.dayData); }
-  });
+  // the lists never wait for the map (a slow or blocked unpkg.com / Google would leave the page blank): whatever data is in hand is
+  // drawn on the map once it is ready
+  gpMapReady().then(gpMapDraw);
   if (gp.tab === "live") { gp.liveFitted = false; return gpLoadLive(true); }
   return gpLoadDay();
 }
@@ -324,9 +613,10 @@ function gpLiveRow(t) {
     el("td", { class: "gp-c-acts" }, gpDayBtn(t), " ", gpSv(t.lat, t.lng)));
 }
 
-function gpPinIcon(t) {
-  const st = gpState(t);
-  return window.L.divIcon({ className: "gp-pinwrap", iconSize: [0, 0], html: el("span", { class: `gp-pin ${st.key}`, text: String(t.truck || "?") }) });
+// a truck's marker: its number in its state's colour, on top when moving, then when the engine runs
+function gpPinLook(t) {
+  return { node: el("span", { class: `gp-pin ${gpState(t).key}`, text: String(t.truck || "?") }), title: gpTruckName(t), rise: true,
+    z: t.moving ? 600 : t.ignition ? 300 : 0, popup: gpLivePopup(t) };
 }
 
 function gpLivePopup(t) {
@@ -343,36 +633,27 @@ function gpLivePopup(t) {
 // the markers are kept between refreshes (moved, re-coloured, popup refreshed) so an open popup stays open
 function gpLiveMarkers(trucks) {
   if (!gp.map) return;
-  gpUseLayer("live");                 // the map may have come after the first gpUseLayer call (Leaflet still loading then)
-  const L = window.L, seen = new Set();
+  gpUseLayer("live");                 // the map may have come after the first gpUseLayer call (the map still loading then)
+  const map = gp.map, seen = new Set();
   for (const t of trucks) {
     seen.add(t.vehicle_id);
     const at = [gpNum(t.lat), gpNum(t.lng)];
-    const z = t.moving ? 600 : t.ignition ? 300 : 0;
-    let mk = gp.liveMarkers.get(t.vehicle_id);
-    if (!mk) {
-      mk = L.marker(at, { icon: gpPinIcon(t), title: gpTruckName(t), riseOnHover: true, zIndexOffset: z }).bindPopup(gpLivePopup(t));
-      gp.liveMarkers.set(t.vehicle_id, mk);
-      mk.addTo(gp.liveLayer);
-    } else {
-      mk.setLatLng(at);
-      mk.setIcon(gpPinIcon(t));
-      mk.setZIndexOffset(z);
-      mk.setPopupContent(gpLivePopup(t));
-    }
+    const mk = gp.liveMarkers.get(t.vehicle_id);
+    if (mk) map.update(mk, at, gpPinLook(t));
+    else gp.liveMarkers.set(t.vehicle_id, map.marker(gp.liveLayer, at, gpPinLook(t)));
   }
-  for (const [vid, mk] of gp.liveMarkers) if (!seen.has(vid)) { gp.liveLayer.removeLayer(mk); gp.liveMarkers.delete(vid); }
+  for (const [vid, mk] of gp.liveMarkers) if (!seen.has(vid)) { map.remove(gp.liveLayer, mk); gp.liveMarkers.delete(vid); }
   if (!gp.liveFitted && trucks.length) {
     gp.liveFitted = true;
-    gp.map.fitBounds(L.latLngBounds(trucks.map((t) => [gpNum(t.lat), gpNum(t.lng)])), { padding: [30, 30], maxZoom: 13 });
+    map.fit(trucks.map((t) => [gpNum(t.lat), gpNum(t.lng)]), 30, 13);
   }
 }
 
 function gpFocusTruck(vid) {
   const mk = gp.liveMarkers.get(vid);
   if (!gp.map || !mk) return;
-  gp.map.setView(mk.getLatLng(), Math.max(gp.map.getZoom(), 14));
-  mk.openPopup();
+  gp.map.view(gp.map.pos(mk), Math.max(gp.map.zoom(), 14));
+  gp.map.open(mk);
   gpShowMap();
 }
 
@@ -414,7 +695,7 @@ function gpPaintDayBar() {
 async function gpLoadDay() {
   gpStopTimer();
   gpUseLayer("day");
-  if (gp.dayLayer) gp.dayLayer.clearLayers();
+  if (gp.map) gp.map.clear(gp.dayLayer);
   gp.stopMarkers = [];
   $("gpNotes").replaceChildren();
   gpPaintDayBar();
@@ -530,37 +811,34 @@ function gpStopPopup(p, i) {
 function gpDayMap(d) {
   if (!gp.map) return;
   gpUseLayer("day");
-  const L = window.L, layer = gp.dayLayer;
-  layer.clearLayers();
+  const map = gp.map, layer = gp.dayLayer;
+  map.clear(layer);
   gp.stopMarkers = [];
   const usualColor = gpCssVar("--gp-usual", "#5b6270"), usualOp = Number(gpCssVar("--gp-usual-op", "0.12")) || 0.12;
   for (const line of d.usual || []) {
     const pts = gpDecode(line);
-    if (pts.length > 1) L.polyline(pts, { color: usualColor, opacity: usualOp, weight: 8, lineCap: "round", lineJoin: "round", interactive: false }).addTo(layer);
+    if (pts.length > 1) map.line(layer, pts, { color: usualColor, opacity: usualOp, weight: 8 });
   }
   const track = gpDecode(d.track);
   if (track.length > 1) {
     // a light casing under the line keeps it readable over any road colour, in both themes
-    L.polyline(track, { color: gpCssVar("--gp-casing", "#ffffff"), opacity: 0.85, weight: 7, interactive: false }).addTo(layer);
-    L.polyline(track, { color: gpCssVar("--gp-track", "#2f5bea"), opacity: 0.95, weight: 4, interactive: false }).addTo(layer);
+    map.line(layer, track, { color: gpCssVar("--gp-casing", "#ffffff"), opacity: 0.85, weight: 7 });
+    map.line(layer, track, { color: gpCssVar("--gp-track", "#2f5bea"), opacity: 0.95, weight: 4 });
   }
   const stopPts = [];
   (d.stops || []).forEach((p, i) => {
     const lat = gpNum(p.lat), lng = gpNum(p.lng);
     if (lat == null || lng == null || (lat === 0 && lng === 0)) { gp.stopMarkers[i] = null; return; }
     stopPts.push([lat, lng]);
-    const mk = L.marker([lat, lng], { icon: L.divIcon({ className: "gp-pinwrap", iconSize: [0, 0], html: el("span", { class: gpStopClass(p), text: String(p.n || i + 1) }) }),
-      zIndexOffset: p.long ? 500 : p.off_route ? 400 : p.home ? 0 : 200, title: `จุดจอดที่ ${p.n || i + 1}` }).bindPopup(gpStopPopup(p, i));
-    mk.on("popupopen", () => gpMarkStop(i));
-    mk.addTo(layer);
-    gp.stopMarkers[i] = mk;
+    gp.stopMarkers[i] = map.marker(layer, [lat, lng], { node: el("span", { class: gpStopClass(p), text: String(p.n || i + 1) }),
+      z: p.long ? 500 : p.off_route ? 400 : p.home ? 0 : 200, title: `จุดจอดที่ ${p.n || i + 1}`, popup: gpStopPopup(p, i), onOpen: () => gpMarkStop(i) });
   });
   const fitTo = track.length > 1 ? track : stopPts;
-  if (fitTo.length) { gp.map.fitBounds(L.latLngBounds(fitTo), { padding: [28, 28], maxZoom: 16 }); return; }
+  if (fitTo.length) { map.fit(fitTo, 28, 16); return; }
   // nothing driven that day: where the truck is now, else the home view
   const t = ((gp.live && gp.live.trucks) || []).find((x) => x.vehicle_id === d.vehicle_id);
-  if (t && gpNum(t.lat) != null && gpNum(t.lng) != null) gp.map.setView([gpNum(t.lat), gpNum(t.lng)], 13);
-  else gp.map.setView(GP_HOME, 10);
+  if (t && gpNum(t.lat) != null && gpNum(t.lng) != null) map.view([gpNum(t.lat), gpNum(t.lng)], 13);
+  else map.view(GP_HOME, 10);
 }
 
 function gpMarkStop(i) {
@@ -573,7 +851,7 @@ function gpFocusStop(i) {
   gpMarkStop(i);
   const mk = gp.stopMarkers[i];
   if (!gp.map || !mk) return;
-  gp.map.setView(mk.getLatLng(), Math.max(gp.map.getZoom(), 15));
-  mk.openPopup();
+  gp.map.view(gp.map.pos(mk), Math.max(gp.map.zoom(), 15));
+  gp.map.open(mk);
   gpShowMap();
 }

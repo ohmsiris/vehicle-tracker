@@ -1026,6 +1026,14 @@ input[type=time], input[type=tel] { width: 100%; padding: 9px 12px; font: inheri
 .gp-map .leaflet-bar a:hover { background: var(--surface-2); }
 .gp-map .leaflet-control-attribution { background: var(--surface); color: var(--muted); opacity: .85; }
 .gp-map .leaflet-control-attribution a { color: var(--accent); }
+/* the same map on Google Maps (gps.js gpGoogleEngine): each label is its own element of size 0 at the point, the .gp-pin / .gp-stop
+   inside centred on it by the .gp-pinwrap rule below; the one popup follows the theme like Leaflet's */
+.gp-map .gm-style { font-family: inherit; }
+.gp-gpin { position: absolute; width: 0; height: 0; outline: none; }
+.gp-gpin:focus-visible > * { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gp-map .gm-style .gm-style-iw-c { background: var(--surface); color: var(--text); box-shadow: var(--shadow-md); }
+.gp-map .gm-style .gm-style-iw-tc::after { background: var(--surface); }
+.gp-map .gm-style .gm-ui-hover-effect > span { background-color: var(--muted) !important; }
 .gp-mapmsg { margin: 0 0 10px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--bad-soft); }
 .gp-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
 .gp-key { display: inline-flex; align-items: center; gap: 6px; }
