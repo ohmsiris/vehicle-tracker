@@ -40,6 +40,9 @@ def test_running_rate_is_assumed_until_two_readings_a_week_apart_exist():
     assert mp.machine_rate(M, [])["per_day"] == 24
     assert mp.machine_rate(SONG, [])["per_day"] == pytest.approx(24 * 6 / 7)
     assert mp.machine_rate({**M, "hours_per_day": 20, "days_per_week": 6}, [])["per_day"] == pytest.approx(20 * 6 / 7)
+    idle = mp.machine_rate({**SONG, "hours_per_day": 0}, [])                  # พักใช้งาน: 0 hours a day, never due by hours
+    assert idle["per_day"] == 0 and idle["assumed"] == "พักใช้งาน (0 ชม./วัน)"
+    assert mp.interval_days({"months": 12, "hours": 4000}, 0.0) == pytest.approx(12 * mp.DAYS_PER_MONTH)
     close = [{"read_on": "2026-10-01", "hours": 1000}, {"read_on": "2026-10-04", "hours": 1072}]
     assert mp.machine_rate(M, close)["source"] == "สมมติ"                      # only 3 days apart
     real = [{"read_on": "2026-10-01", "hours": 1000}, {"read_on": "2026-10-11", "hours": 1200}]

@@ -749,6 +749,7 @@ a.rlink:hover, a.rlink:focus-visible { border-color: var(--accent); box-shadow: 
 .mchead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 22px 0 8px; }
 .mchead h3 { margin: 0; }
 .mcgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.mcgrid .mc-branch { grid-column: 1 / -1; font-weight: 600; color: var(--muted, #6b7280); margin-top: 4px; }
 a.mccard { display: grid; gap: 4px; text-decoration: none; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow-sm); transition: box-shadow .15s, border-color .15s; }
 a.mccard:hover, a.mccard:focus-visible { border-color: var(--accent); box-shadow: var(--shadow-md); outline: none; }
 .mc-name { font-size: 18px; font-weight: 700; }

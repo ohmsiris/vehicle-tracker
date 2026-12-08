@@ -272,7 +272,8 @@ async function renderMachinePage() {
     const c = mc.current;
     cards.push(tkCard("ข้อมูลเครื่อง", kvAll("สาขา", c.branch), kvAll("ประเภท", c.kind), kvAll("เลขเครื่อง", c.number), kvAll("ชนิดหลอด", c.tube_type), kvAll("ยี่ห้อ", c.make), kvAll("รุ่น", c.model),
       kvAll("ขนาด", c.capacity_tons ? `${c.capacity_tons} ตัน` : ""), kvAll("สถานะ", c.active === false ? "เลิกใช้แล้ว" : "ใช้งานอยู่"),
-      kvAll("เดินเครื่อง", c.hours_per_day || c.days_per_week ? `${c.hours_per_day || 24} ชม./วัน × ${c.days_per_week || (c.kind === "บ่อซอง" ? 6 : 7)} วัน/สัปดาห์` : ""),
+      kvAll("เดินเครื่อง", Number(c.hours_per_day) === 0 && c.hours_per_day !== null && c.hours_per_day !== "" ? "พักใช้งาน (0 ชม./วัน)"
+        : c.hours_per_day || c.days_per_week ? `${c.hours_per_day || 24} ชม./วัน × ${c.days_per_week || (c.kind === "บ่อซอง" ? 6 : 7)} วัน/สัปดาห์` : ""),
       kvAll("โอเวอร์ฮอล", c.never_overhauled ? "ไม่เคยโอเวอร์ฮอล" : "")));
     if (c.notes) cards.push(tkCard("หมายเหตุ", el("p", { class: "tk-notes", text: c.notes })));
   }

@@ -54,9 +54,19 @@ async function openMachineryData() {
   const empty = el("p", { class: "muted empty", text: needsV9() ? "" : "ยังไม่มีเครื่อง — กด “+ เพิ่มเครื่อง”" });
   const tube = data.machines.filter((m) => m.kind !== "บ่อซอง");
   const song = data.machines.filter((m) => m.kind === "บ่อซอง");
-  fill($("mcCardsTube"), ...(tube.length ? tube.map(machineOverviewCard) : [empty]));
-  fill($("mcCardsSong"), ...(song.length ? song.map(machineOverviewCard) : [el("p", { class: "muted empty", text: "ไม่มีเครื่องบ่อซอง" })]));
+  fill($("mcCardsTube"), ...(tube.length ? machinesByBranch(tube) : [empty]));
+  fill($("mcCardsSong"), ...(song.length ? machinesByBranch(song) : [el("p", { class: "muted empty", text: "ไม่มีเครื่องบ่อซอง" })]));
   fill($("mcMatrix"), data.ready ? machineMatrix(data) : null);
+}
+
+// the cards under one heading per branch (สระบุรี first, then แก่งคอย -- the settings' branch order), once there is more than one branch
+function machinesByBranch(list) {
+  const order = state.branches || [];
+  const rank = (b) => (order.indexOf(b) < 0 ? order.length : order.indexOf(b));
+  const names = [...new Set(list.map((m) => m.branch || ""))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "th"));
+  if (names.length < 2) return list.map(machineOverviewCard);
+  return names.flatMap((b) => [el("div", { class: "mc-branch", text: b || "ไม่ระบุสาขา" }),
+    ...list.filter((m) => (m.branch || "") === b).map(machineOverviewCard)]);
 }
 
 const jobCountChip = (n, label, cls) => (n ? el("span", { class: `badge ${cls}`.trim(), text: `${label} ${n}` }) : null);

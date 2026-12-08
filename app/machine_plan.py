@@ -162,10 +162,12 @@ def machine_rate(machine: dict, readings: list[dict]) -> dict:
             if last_h > h:
                 return {"per_day": (last_h - h) / (last_d - d).days, "source": "มิเตอร์", "span_days": (last_d - d).days, "readings": len(older) + 1}
     hpd, dpw = DEFAULT_RUN.get(machine.get("kind") or "เครื่อง", (24.0, 7.0))
-    if machine.get("hours_per_day"):
+    if machine.get("hours_per_day") is not None:             # 0 = พักใช้งาน (a standby compressor, แก่งคอย บ่อ 1 เครื่อง 1): never due by hours
         hpd = float(machine["hours_per_day"])
     if machine.get("days_per_week"):
         dpw = float(machine["days_per_week"])
+    if hpd <= 0:
+        return {"per_day": 0.0, "source": "สมมติ", "assumed": "พักใช้งาน (0 ชม./วัน)"}
     return {"per_day": hpd * dpw / 7.0, "source": "สมมติ", "assumed": f"{hpd:g} ชม. × {dpw:g} วัน/สัปดาห์"}
 
 
