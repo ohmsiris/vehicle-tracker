@@ -23,8 +23,9 @@ PLATE_RE = re.compile(r"^(\d?[ก-ฮ]{1,3}\d{1,4})\s+([ก-ฮ]{2,})$")
 
 
 def normalise(text: str) -> str:
-    """Put the floating sara-am right: 'นÎ้ามัน' -> 'น้ำมัน', 'ทÎาความ' -> 'ทำความ'."""
-    text = text.replace("Î", "ํ")
+    """Put the floating sara-am right: 'นÎ้ามัน' -> 'น้ำมัน', 'ทÎาความ' -> 'ทำความ'; and the mai tri the font maps to 'Ë': 'ปัËม' -> 'ปั๊ม'
+    (10 Dec 2026: 73 lines had been saved as ปลัËก / ปัËม / คลิËป -- the only two such characters in all ten reports)."""
+    text = text.replace("Î", "ํ").replace("Ë", "๊")
     text = re.sub("ํ([่-๋])า", r"\1ำ", text)
     return text.replace("ํา", "ำ")
 

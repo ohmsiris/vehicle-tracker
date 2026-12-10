@@ -64,6 +64,11 @@ def test_the_floating_sara_am_is_put_right():
     assert dh.normalise("นÎ้ามันเครื่อง") == "น้ำมันเครื่อง" and dh.normalise("ทÎาความสะอาด") == "ทำความสะอาด" and dh.normalise("จÎานวน") == "จำนวน"
 
 
+def test_the_mai_tri_the_font_prints_as_E_umlaut_is_put_right():
+    assert dh.normalise("ปะเก็นปลัËกถ่ายน้ำมันเครื่อง") == "ปะเก็นปลั๊กถ่ายน้ำมันเครื่อง"
+    assert dh.normalise("แป๊ปปัËมเพาเวอร์") == "แป๊ปปั๊มเพาเวอร์" and dh.normalise("คลิËปรัดท่อ") == "คลิ๊ปรัดท่อ"
+
+
 def test_a_report_is_read_into_visits_and_lines_and_a_visit_continued_on_the_next_page_is_one_visit():
     r = dh.parse_report_text(SAMPLE)
     assert (r["plate"], r["province"], r["vin"], r["engine_no"]) == ("1ฒบ6257", "กท", "MP1TFR86JFT028171", "NK0306") and r["unparsed"] == []

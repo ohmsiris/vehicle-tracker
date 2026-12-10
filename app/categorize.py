@@ -94,6 +94,12 @@ OUTPUT_SCHEMA = {
 }
 
 
+def max_tokens_for(n: int) -> int:
+    """Room for the answer: each line is {"line", "is", "category"}, about 30-40 tokens. A flat 1500 cut off the JSON at ~52 lines
+    (10 Dec 2026, #6's dealer report: "Unterminated string" twice, so a 98-line visit was saved with no categories)."""
+    return 500 + 60 * n
+
+
 def categorize(items: list[dict]) -> list[Optional[str]]:
     """
     items: [{"description": str, "unit": str | None}, ...]
@@ -125,7 +131,7 @@ def categorize(items: list[dict]) -> list[Optional[str]]:
         try:
             response = get_client().messages.create(
                 model=MODEL,
-                max_tokens=1500,
+                max_tokens=max_tokens_for(len(items)),
                 thinking={"type": "disabled"},
                 system=SYSTEM_PROMPT,
                 messages=[{"role": "user", "content": prompt}],

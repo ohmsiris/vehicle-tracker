@@ -362,6 +362,12 @@ def test_categorize_raises_after_exhausting_attempts(monkeypatch):
     assert msgs.calls == MAX_ATTEMPTS
 
 
+def test_categorize_leaves_room_for_a_full_chunk():
+    from app.categorize import MAX_ITEMS, max_tokens_for
+    assert max_tokens_for(MAX_ITEMS) >= 40 * MAX_ITEMS     # ~30-40 tokens per answered line; 1500 flat cut 52 lines off
+    assert max_tokens_for(52) > 1500
+
+
 def test_categorize_empty_makes_no_call(monkeypatch):
     from app.categorize import categorize
     msgs = _fake_client(monkeypatch, [])
