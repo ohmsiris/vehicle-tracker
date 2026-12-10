@@ -1950,7 +1950,8 @@ def reminder_preview(*, today: Optional[date] = None) -> dict:
 
 
 def never_done(rows: list[dict], items: list[str]) -> list[dict]:
-    """The items a truck has NEVER had, for the trucks whose history is complete (the green tick): there, "no record" means it was never
-    done, not that the bill is missing. Shown grey beside the reminders; not counted in them."""
-    return [{"vehicle_id": r["id"], "item_key": it["key"], "label": it["label"]} for r in rows
-            if r.get("has_plan") and r.get("history_current_on") for it in r["items"] if it["state"] == "unknown" and it["key"] in items]
+    """The items a truck has no record of. `sure` is True on the trucks whose history is complete (the green tick): there, "no record"
+    means it was never done, not that the bill is missing. Shown grey beside the reminders; not counted in them. The unsure ones only
+    go into a job card's "ถึงรอบบำรุง" dialog (owner, 10 Dec 2026: #6 1ฒถ 2090 had no tick, so its never-recorded items were missing)."""
+    return [{"vehicle_id": r["id"], "item_key": it["key"], "label": it["label"], "sure": bool(r.get("history_current_on"))} for r in rows
+            if r.get("has_plan") for it in r["items"] if it["state"] == "unknown" and it["key"] in items]

@@ -193,7 +193,8 @@ async function loadDueStrip() {
   }
   for (const n of r.never || []) {
     if (board.dueOf.has(n.vehicle_id)) board.dueOf.get(n.vehicle_id).never.push(n);
-    if (byTruck.has(n.vehicle_id)) byTruck.get(n.vehicle_id).never.push(n);
+    // the small cards only carry what is surely never done (green tick); "no record" on a truck without the tick may be a missing bill
+    if (byTruck.has(n.vehicle_id) && n.sure !== false) byTruck.get(n.vehicle_id).never.push(n);
   }
   // the same order as แผนซ่อมบำรุง (owner, 19 Nov 2026): engine oil first, the most overdue on top; trucks with other items after
   const isOil = (i) => i.item_key === "engine_oil";
@@ -233,14 +234,16 @@ function openDueDialog(r) {
   fill($("dueTable").tBodies[0], ...d.items.map((i) => row(i.label, dueText(i), i.stage === "soon" ? "warn" : "urgent")));
   // never recorded: often just no history yet, so folded away under the due ones
   $("dueNeverBox").hidden = !d.never.length;
-  $("dueNeverBox").querySelector("summary").textContent = `ไม่เคยมีบันทึก (${d.never.length})`;
-  fill($("dueNeverTable").tBodies[0], ...d.never.map((n) => row(n.label, "ไม่เคยมีบันทึก", "never")));
+  // without the green tick the history may be missing bills, so "no record" is not "never done" (owner, 10 Dec 2026: #6 showed none)
+  const sure = d.never.every((n) => n.sure !== false);
+  $("dueNeverBox").querySelector("summary").textContent = sure ? `ไม่เคยมีบันทึก (${d.never.length})` : `ไม่มีบันทึก (${d.never.length}) · ประวัติรถคันนี้ยังไม่ครบ อาจแค่ไม่มีบิล`;
+  fill($("dueNeverTable").tBodies[0], ...d.never.map((n) => row(n.label, n.sure === false ? "ไม่มีบันทึก" : "ไม่เคยมีบันทึก", "never")));
   // "add all": the due items first; once they are all in the job, the never-recorded ones (owner, 19 Nov 2026: #48 had both due items
   // in its job, so the button went grey with 11 never-recorded items still listed)
   const dueLeft = d.items.filter((i) => !inJob(r, i.label)).map((i) => i.label);
   const neverLeft = d.never.filter((n) => !inJob(r, n.label)).map((n) => n.label);
   dueAddList = dueLeft.length ? dueLeft : neverLeft;
-  $("dueAddAll").textContent = dueLeft.length ? `เพิ่มที่ถึงรอบทั้งหมด (${dueLeft.length})` : neverLeft.length ? `เพิ่มที่ไม่เคยมีบันทึกทั้งหมด (${neverLeft.length})` : "ครบแล้วทุกรายการ ✓";
+  $("dueAddAll").textContent = dueLeft.length ? `เพิ่มที่ถึงรอบทั้งหมด (${dueLeft.length})` : neverLeft.length ? `เพิ่มที่${sure ? "ไม่เคยมีบันทึก" : "ไม่มีบันทึก"}ทั้งหมด (${neverLeft.length})` : "ครบแล้วทุกรายการ ✓";
   $("dueAddAll").disabled = !dueAddList.length;
   if (!dueLeft.length && neverLeft.length) $("dueNeverBox").open = true;
   $("dueError").hidden = true;
