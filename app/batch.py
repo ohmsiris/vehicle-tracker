@@ -21,7 +21,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from app import shops
-from app.extraction import HEADER_CONFIDENCE_FIELDS
+from app.extraction import DISCOUNT, HEADER_CONFIDENCE_FIELDS
 from app.linetext import strip_type_word
 from app.roster import clean_vehicle_number, lookup_vehicle, normalize_plate
 
@@ -41,7 +41,24 @@ assert set(HEADER_TO_EVENT_FLAG) == set(HEADER_CONFIDENCE_FIELDS), "extraction.p
 # Categories that say little about WHAT the visit was for, so they don't
 # decide the event's job_type (a bill that's mostly labor is still about
 # whichever system the parts were for).
-NON_DESCRIPTIVE_CATEGORIES = {"ค่าแรง", "อื่นๆ"}
+NON_DESCRIPTIVE_CATEGORIES = {"ค่าแรง", "อื่นๆ", "ส่วนลด"}
+
+# ส่วนลด (owner, 10 Dec 2026: "an auto detected discount section ... so it prevents the actual readings from being negative just in case
+# the AI model messes up"): a line worded as a discount is a ส่วนลด line and its amount is negative; any OTHER line the reader made
+# negative is a misreading -- its amount is turned positive and marked to check, never saved as a minus.
+DISCOUNT_WORDS = re.compile(r"ส่วนลด|ลดราคา|คูปอง|discount|coupon|rebate", re.I)
+
+
+def discount_line(description: str, category: Optional[str], cost: float, flags: set) -> tuple[Optional[str], float]:
+    """(category, cost) of one read line: discount wording or category -> ส่วนลด with a negative amount; else never negative (flagged)."""
+    if category == DISCOUNT or DISCOUNT_WORDS.search(description or ""):
+        if category != DISCOUNT:
+            flags.add("category")                       # decided from the wording: shown as one to look at
+        return DISCOUNT, -abs(cost) if cost else cost
+    if cost and cost < 0:
+        flags.add("cost")
+        return category, abs(cost)
+    return category, cost
 
 MAX_PLAUSIBLE_MILEAGE = 3_000_000
 DATE_LOOKBACK_DAYS = 3 * 365
@@ -199,15 +216,17 @@ def build_draft(
             if "[illegible]" in (item.get("description") or ""):
                 line_flags.add("description")
             description, type_word = strip_type_word(item.get("description", ""))       # the sheet's "อะไหล่" / "ค่าแรง" column is the line's type, not part of its name
+            category = item.get("category") if not (type_word == "ค่าแรง" and not item.get("category")) else "ค่าแรง"
+            category, cost = discount_line(description, category, cost, line_flags)
             line_items.append(
                 {
                     "file_index": f["index"],
                     "line_number": len(line_items) + 1,
                     "description": description,
-                    "category": item.get("category") if not (type_word == "ค่าแรง" and not item.get("category")) else "ค่าแรง",
+                    "category": category,
                     "quantity": qty if qty else None,
                     "unit": (item.get("unit") or "").strip() or None,
-                    "unit_cost": round(cost / qty, 2) if qty and cost else None,
+                    "unit_cost": round(cost / qty, 2) if qty and cost and qty > 0 else None,
                     "line_total": cost if cost else None,
                     "low_confidence_fields": sorted(line_flags),
                 }

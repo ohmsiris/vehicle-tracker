@@ -6,7 +6,7 @@ model read "brake" but it's actually oil): the category picked at
 extraction time belongs to the OLD wording, so it gets re-decided from the
 corrected text instead of making the reviewer re-pick it by hand.
 
-Same 16 categories and the same close-call rules the extraction prompt uses
+Same 17 categories and the same close-call rules the extraction prompt uses
 (imported from there, so the two can't drift apart). A cheaper, faster model
 than extraction -- there's no handwriting to read here, just short text.
 """
@@ -32,7 +32,7 @@ MAX_ATTEMPTS = 2
 CATEGORY_EN = [
     "Engine", "Transmission", "Clutch", "Drivetrain", "Suspension", "Steering", "Brakes",
     "Wheels & Tires", "Electrical", "Cooling", "Fuel System", "Air Conditioning",
-    "Body & Chassis", "Filters & Fluids", "Labor", "Other",
+    "Body & Chassis", "Filters & Fluids", "Labor", "Other", "Discount",
 ]
 assert len(CATEGORY_EN) == len(CATEGORIES)
 EN_TO_TH = dict(zip(CATEGORY_EN, CATEGORIES))
@@ -107,6 +107,12 @@ def categorize(items: list[dict]) -> list[Optional[str]]:
     """
     if not items:
         return []
+    from app.batch import DISCOUNT_WORDS                     # ส่วนลด (owner, 10 Dec 2026): decided by its wording, not by the model
+    fixed = {i: "ส่วนลด" for i, it in enumerate(items) if DISCOUNT_WORDS.search(it.get("description") or "")}
+    if fixed:
+        rest = [it for i, it in enumerate(items) if i not in fixed]
+        got = iter(categorize(rest) if rest else [])
+        return [fixed[i] if i in fixed else next(got) for i in range(len(items))]
     lines = []
     for i, it in enumerate(items, start=1):
         text = (it.get("description") or "").strip()[:MAX_DESCRIPTION_CHARS]

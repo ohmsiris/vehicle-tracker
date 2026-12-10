@@ -77,7 +77,9 @@ CATEGORIES = [
     "ไส้กรองและของเหลว",  # Filters & Fluids / consumables
     "ค่าแรง",            # Labor
     "อื่นๆ",             # Other (catch-all)
+    "ส่วนลด",            # Discount -- the ONLY category whose line is negative (owner, 10 Dec 2026)
 ]
+DISCOUNT = "ส่วนลด"
 
 EXTRACTION_SCHEMA = {
     "type": "object",
@@ -289,7 +291,7 @@ EXTRACTION_SCHEMA = {
                     },
                     "cost": {
                         "type": "number",
-                        "description": "Cost of this individual line item in Thai Baht. Use 0 if not itemized or not legible.",
+                        "description": "Cost of this individual line item in Thai Baht. Use 0 if not itemized or not legible. Never negative, EXCEPT a discount line (category 'ส่วนลด'), which is always negative, e.g. -5000.",
                     },
                     "category": {
                         "type": "string",
@@ -311,7 +313,10 @@ EXTRACTION_SCHEMA = {
                             "part named, e.g. ค่าแรง, ค่าบริการ, ค่าตรวจเช็ค) go under "
                             "'ค่าแรง' (Labor), even if the labor was for a specific "
                             "system -- parts and labor should be tracked separately.\n"
-                            "4. Only use 'อื่นๆ' (Other) if nothing else genuinely fits."
+                            "4. A discount, coupon or rebate line (ส่วนลด, ลดราคา, คูปอง, "
+                            "Discount, Coupon, Cash Coupon) goes under 'ส่วนลด' (Discount), "
+                            "and only such a line has a negative amount.\n"
+                            "5. Only use 'อื่นๆ' (Other) if nothing else genuinely fits."
                         ),
                     },
                     "low_confidence_fields": {

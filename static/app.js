@@ -483,6 +483,11 @@ function renderTotalsBox() {
   );
 }
 
+// ส่วนลด (owner, 10 Dec 2026): a line worded as a discount goes to the ส่วนลด category by itself and its amount is made negative; it is
+// the only line that may be below 0 (the server refuses a minus anywhere else -- a misread amount is never saved as a discount).
+const DISCOUNT = "ส่วนลด";
+const DISCOUNT_RE = /ส่วนลด|ลดราคา|คูปอง|discount|coupon|rebate/i;
+
 // `hooks` lets another page (the bill editor on the truck history) reuse this exact row with its own
 // totals and numbering; the review page uses the defaults.
 function lineRow(it, hooks = { changed: () => linesChanged(), renumber: () => renumber() }) {
@@ -515,6 +520,25 @@ function lineRow(it, hooks = { changed: () => linesChanged(), renumber: () => re
   f("unit_cost").addEventListener("input", () => { if (num(f("quantity").value) > 0) setIfFinite(f("line_total"), num(f("quantity").value) * num(f("unit_cost").value)); hooks.changed(); });
   f("line_total").addEventListener("input", () => { if (num(f("quantity").value) > 0) setIfFinite(f("unit_cost"), num(f("line_total").value) / num(f("quantity").value)); hooks.changed(); });
   tr.addEventListener("input", () => { tr.dataset.edited = "1"; });      // any touch: the AI-uncertainty flags no longer apply to this line
+  // a discount: its category from its wording (unless picked by hand), its money negative
+  const discount = (notify) => {
+    if (cat.value !== DISCOUNT && tr.dataset.catManual !== "1" && DISCOUNT_RE.test(f("description").value) && state.categories.includes(DISCOUNT)) {
+      cat.value = DISCOUNT;
+      cat.classList.add("auto");
+    }
+    if (cat.value !== DISCOUNT) return;
+    let flipped = false;
+    for (const k of ["line_total", "unit_cost"]) {
+      const v = num(f(k).value);
+      if (v > 0) { f(k).value = String(-v); flipped = true; }
+    }
+    if (flipped && notify) hooks.changed();
+  };
+  f("description").addEventListener("change", () => discount(true));
+  cat.addEventListener("change", () => discount(true));
+  f("line_total").addEventListener("change", () => discount(true));
+  f("unit_cost").addEventListener("change", () => discount(true));
+  discount(false);
   queueMicrotask(() => hooks.renumber());
   return tr;
 }

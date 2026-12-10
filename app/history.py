@@ -61,7 +61,7 @@ def preview(lines: list[dict]) -> str:
     cost, named first, labour last, e.g. "น้ำมันเครื่อง, กรองเครื่อง, จาระบี +3".
     A stand-in until events carry a written summary of their own.
     """
-    named = [l for l in lines if (l.get("description") or "").strip()]
+    named = [l for l in lines if (l.get("description") or "").strip() and l.get("category") != "ส่วนลด"]   # a discount never names the job
     if not named:
         return ""
     parts = sorted((l for l in named if l.get("category") not in NON_DESCRIPTIVE), key=lambda l: -(float(l.get("line_total") or 0)))

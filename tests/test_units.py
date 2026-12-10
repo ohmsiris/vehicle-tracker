@@ -519,3 +519,28 @@ def test_no_picture_emoji_on_the_page_or_the_tyre_bill_card():
     pictures = re.compile("[\U0001F000-\U0001FAFF]")
     assert not pictures.findall((ROOT / "static" / "index.html").read_text(encoding="utf-8"))
     assert "💡" not in (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+
+
+def test_discount_lines_are_found_and_negative_and_no_other_line_is():
+    from app.batch import discount_line
+    f = set()
+    assert discount_line("ส่วนลดคูปองเงินสด / Cash Coupon", "อื่นๆ", 5000, f) == ("ส่วนลด", -5000) and f == {"category"}
+    f = set()
+    assert discount_line("Discount", "ส่วนลด", -300, f) == ("ส่วนลด", -300) and f == set()
+    f = set()
+    assert discount_line("ผ้าเบรก", "เบรก", -1200, f) == ("เบรก", 1200) and f == {"cost"}     # a minus the reader made up: positive, to check
+    f = set()
+    assert discount_line("ผ้าเบรก", "เบรก", 1200, f) == ("เบรก", 1200) and f == set()
+
+
+def test_categorize_decides_discount_wording_without_the_model(monkeypatch):
+    from app import categorize as c
+    calls = []
+
+    def fake(items):
+        calls.append([i["description"] for i in items])
+        return ["เบรก"] * len(items)
+    real = c.categorize
+    monkeypatch.setattr(c, "categorize", lambda items: real(items) if any(c_ in (i.get("description") or "") for i in items for c_ in ("ส่วนลด", "Coupon")) else fake(items))
+    out = c.categorize([{"description": "ผ้าเบรก"}, {"description": "ส่วนลดคูปอง"}, {"description": "Cash Coupon"}])
+    assert out == ["เบรก", "ส่วนลด", "ส่วนลด"] and calls == [["ผ้าเบรก"]]

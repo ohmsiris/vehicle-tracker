@@ -145,11 +145,19 @@ def test_manual_entry_needs_no_files(fake):
     assert sent["line_items"][0]["attachment_id"] is None
 
 
-def test_a_discount_line_may_be_negative_but_not_the_bill(fake):
+def test_only_a_discount_line_may_be_negative(fake):
     p = payload()                                           # owner, 10 Dec 2026: "ส่วนลดคูปองเงินสด / Cash Coupon" -5,000 on a bill
-    p["line_items"].append({"description": "ส่วนลดคูปองเงินสด / Cash Coupon", "category": "อื่นๆ", "line_total": -5000})
+    p["line_items"].append({"description": "ส่วนลดคูปองเงินสด / Cash Coupon", "category": "ส่วนลด", "line_total": -5000})
     events.save_event(p, FILES)
     assert len(fake.rpcs) == 1
+    p = payload()                                           # a minus anywhere else (an AI misreading) is refused, never saved
+    p["line_items"].append({"description": "ส่วนลดคูปองเงินสด", "category": "อื่นๆ", "line_total": -5000})
+    with pytest.raises(events.InvalidEvent, match="ส่วนลด"):
+        events.save_event(p, FILES)
+    p = payload()                                           # and a ส่วนลด line that is positive is refused too
+    p["line_items"].append({"description": "ส่วนลด", "category": "ส่วนลด", "line_total": 5000})
+    with pytest.raises(events.InvalidEvent, match="ติดลบ"):
+        events.save_event(p, FILES)
     p = payload()
     p["event"]["total_cost"] = -1
     with pytest.raises(events.InvalidEvent, match="ติดลบ"):

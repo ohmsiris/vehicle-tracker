@@ -43,7 +43,8 @@ insert into categories (name, name_en, sort_order) values
     ('ตัวถังและโครงรถ',      'Body & Chassis',       13),
     ('ไส้กรองและของเหลว',    'Filters & Fluids',     14),
     ('ค่าแรง',               'Labor',                15),
-    ('อื่นๆ',                'Other',                16);
+    ('อื่นๆ',                'Other',                16),
+    ('ส่วนลด',               'Discount',             17);
 
 -- ---------------------------------------------------------------------------
 -- vehicles: the fleet roster. Plate + province together identify a truck

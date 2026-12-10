@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from app import history, shops, supabase
-from app.extraction import CATEGORIES
+from app.extraction import CATEGORIES, DISCOUNT
 from app.files import UnsupportedFile, prepare_file
 from app.linetext import strip_type_word
 
@@ -64,8 +64,7 @@ def _parse_date(raw) -> date:
 
 
 def _num(raw, what: str, *, integer: bool = False, negative: bool = False) -> Optional[float]:
-    """negative: a line's own total may be below 0 -- a discount line such as "ส่วนลดคูปองเงินสด -5,000" (owner, 10 Dec 2026); the bill's
-    total never may."""
+    """negative: may be below 0 (a ส่วนลด line's money: _line_money decides); the bill's total never may."""
     if raw in (None, ""):
         return None
     try:
@@ -75,6 +74,20 @@ def _num(raw, what: str, *, integer: bool = False, negative: bool = False) -> Op
     if n < 0 and not negative:
         raise InvalidEvent(f"{what} ติดลบไม่ได้")
     return int(n) if integer else n
+
+
+def _line_money(ln: dict) -> None:
+    """A line's price and total: never below 0, except a ส่วนลด line, which is never above 0 (owner, 10 Dec 2026: "so it prevents the
+    actual readings from being negative just in case AI model messes up") -- a minus on any other line is refused, not saved."""
+    discount = ln.get("category") == DISCOUNT
+    for key, what in (("unit_cost", "ราคา/หน่วย"), ("line_total", "ราคารวมของรายการ")):
+        n = _num(ln.get(key), what, negative=True)
+        if n is None:
+            continue
+        if discount and n > 0:
+            raise InvalidEvent(f"รายการส่วนลด “{(ln.get('description') or '').strip()[:40]}” ต้องเป็นยอดติดลบ (ใส่ - ข้างหน้า)")
+        if not discount and n < 0:
+            raise InvalidEvent(f"{what}ของ “{(ln.get('description') or '').strip()[:40]}” ติดลบไม่ได้ — ถ้าเป็นส่วนลด เลือกหมวด “{DISCOUNT}”")
 
 
 def _validate(payload: dict, n_files: int) -> None:
@@ -123,8 +136,7 @@ def _validate(payload: dict, n_files: int) -> None:
         if fi is not None and not (isinstance(fi, int) and 0 <= fi < len(atts) and atts[fi]["type"] == "bill"):
             raise InvalidEvent("รายการอ้างอิงไฟล์บิลที่ไม่มีอยู่")
         _num(ln.get("quantity"), "จำนวน")
-        _num(ln.get("unit_cost"), "ราคา/หน่วย")
-        _num(ln.get("line_total"), "ราคารวมของรายการ", negative=True)
+        _line_money(ln)
 
 
 def save_event(payload: dict, files: list[tuple[str, bytes]], *, allow_duplicates: bool = False) -> dict:
@@ -289,8 +301,7 @@ def _validate_edit(payload: dict) -> None:
             except ValueError:
                 raise InvalidEvent("รายการอ้างอิงไฟล์ที่ไม่ถูกต้อง")
         _num(ln.get("quantity"), "จำนวน")
-        _num(ln.get("unit_cost"), "ราคา/หน่วย")
-        _num(ln.get("line_total"), "ราคารวมของรายการ", negative=True)
+        _line_money(ln)
         if ln.get("fluid_action") not in (None, "", "topup", "change"):
             raise InvalidEvent("เติม / เปลี่ยนใหม่ ของรายการไม่ถูกต้อง")
 
