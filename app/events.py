@@ -63,14 +63,16 @@ def _parse_date(raw) -> date:
     return d
 
 
-def _num(raw, what: str, *, integer: bool = False) -> Optional[float]:
+def _num(raw, what: str, *, integer: bool = False, negative: bool = False) -> Optional[float]:
+    """negative: a line's own total may be below 0 -- a discount line such as "ส่วนลดคูปองเงินสด -5,000" (owner, 10 Dec 2026); the bill's
+    total never may."""
     if raw in (None, ""):
         return None
     try:
         n = float(raw)
     except (TypeError, ValueError):
         raise InvalidEvent(f"{what} ไม่ถูกต้อง")
-    if n < 0:
+    if n < 0 and not negative:
         raise InvalidEvent(f"{what} ติดลบไม่ได้")
     return int(n) if integer else n
 
@@ -122,7 +124,7 @@ def _validate(payload: dict, n_files: int) -> None:
             raise InvalidEvent("รายการอ้างอิงไฟล์บิลที่ไม่มีอยู่")
         _num(ln.get("quantity"), "จำนวน")
         _num(ln.get("unit_cost"), "ราคา/หน่วย")
-        _num(ln.get("line_total"), "ราคารวมของรายการ")
+        _num(ln.get("line_total"), "ราคารวมของรายการ", negative=True)
 
 
 def save_event(payload: dict, files: list[tuple[str, bytes]], *, allow_duplicates: bool = False) -> dict:
@@ -288,7 +290,7 @@ def _validate_edit(payload: dict) -> None:
                 raise InvalidEvent("รายการอ้างอิงไฟล์ที่ไม่ถูกต้อง")
         _num(ln.get("quantity"), "จำนวน")
         _num(ln.get("unit_cost"), "ราคา/หน่วย")
-        _num(ln.get("line_total"), "ราคารวมของรายการ")
+        _num(ln.get("line_total"), "ราคารวมของรายการ", negative=True)
         if ln.get("fluid_action") not in (None, "", "topup", "change"):
             raise InvalidEvent("เติม / เปลี่ยนใหม่ ของรายการไม่ถูกต้อง")
 

@@ -145,6 +145,21 @@ def test_manual_entry_needs_no_files(fake):
     assert sent["line_items"][0]["attachment_id"] is None
 
 
+def test_a_discount_line_may_be_negative_but_not_the_bill(fake):
+    p = payload()                                           # owner, 10 Dec 2026: "ส่วนลดคูปองเงินสด / Cash Coupon" -5,000 on a bill
+    p["line_items"].append({"description": "ส่วนลดคูปองเงินสด / Cash Coupon", "category": "อื่นๆ", "line_total": -5000})
+    events.save_event(p, FILES)
+    assert len(fake.rpcs) == 1
+    p = payload()
+    p["event"]["total_cost"] = -1
+    with pytest.raises(events.InvalidEvent, match="ติดลบ"):
+        events.save_event(p, FILES)
+    p = payload()
+    p["line_items"][0]["quantity"] = -2
+    with pytest.raises(events.InvalidEvent, match="ติดลบ"):
+        events.save_event(p, FILES)
+
+
 @pytest.mark.parametrize("mutate, fragment", [
     (lambda p: p.update(vehicle_id="nope"), "เลือกรถ"),
     (lambda p: p.update(source="weird"), "ประเภทรายการ"),
