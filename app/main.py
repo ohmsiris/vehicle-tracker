@@ -2373,6 +2373,48 @@ def api_gps_status(x_app_token: str = Header(default=""), token: str = Query(def
     return gps_routes.status()
 
 
+@app.get("/api/gps/place")
+def api_gps_place(q: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ค้นหาจุด (owner, 10 Dec 2026): coordinates, a Google Maps link (a short one is followed) or a place name -> the point, or the
+    places to choose from. The owner's alone."""
+    _check_owner(x_app_token, token)
+    from app import gps_near
+    try:
+        return gps_near.resolve(q)
+    except gps_near.NearError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/gps/near")
+def api_gps_near(lat: float, lng: float, days: int = 30, radius: int = 500, road: int = 1,
+                 x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Whose stored route passes closest to a point (the last 30 / 60 / 90 days): how close, on how many days, at about what time, and
+    the road detour (OSRM). From the stored days only -- Cartrack is not asked. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import gps_near
+    try:
+        return gps_near.near(lat, lng, days, radius, bool(road))
+    except gps_near.NearError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/gps/near-now")
+def api_gps_near_now(lat: float, lng: float, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Which truck is closest to a point right now (Cartrack's live positions; road distance and time by OSRM). The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import cartrack, gps_near
+    try:
+        return gps_near.near_now(lat, lng)
+    except gps_near.NearError as exc:
+        raise HTTPException(422, str(exc))
+    except cartrack.CartrackError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @app.get("/api/gps/map-config")
 def api_gps_map_config(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """Which map the GPS page draws on (owner, 07/12/2026: Google Maps): the Google Maps browser key from GOOGLE_MAPS_KEY, or ""

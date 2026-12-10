@@ -43,9 +43,12 @@ const gp = {
   tab: "live", vid: "", day: "",
   live: null, liveSeq: 0, liveFitted: false, timer: null,
   dayData: null, daySeq: 0, stopMarkers: [],
+  // ค้นหาจุด: the point, the answer (whose route passes closest), who is closest now, the truck picked in the list and its day's track
+  near: { lat: null, lng: null, days: 30, radius: 500, label: "", pending: null, data: null, seq: 0, now: null, nowSeq: 0, sel: null, selTrack: null,
+    selSeq: 0, placeSeq: 0, cand: null, pins: [], fitted: false },
   // map: the engine object (gpLeafletEngine / gpGoogleEngine) once drawn; engineP: "google" | "leaflet", asked once per visit
   map: null, mapP: null, leafletP: null, googleP: null, engineP: null, googleKey: "", googleFailed: false,
-  liveLayer: null, dayLayer: null, liveMarkers: new Map(),
+  liveLayer: null, dayLayer: null, nearLayer: null, nearTrackLayer: null, liveMarkers: new Map(),
   wired: false,
 };
 
@@ -250,7 +253,7 @@ function gpGoogleFailed() {
   gpMapNote(GP_GOOGLE_FAIL);
   if (!gp.map || gp.map.kind !== "google") return;              // still loading: gpMapReady falls back by itself
   gp.map.destroy();
-  gp.map = null; gp.mapP = null; gp.liveLayer = null; gp.dayLayer = null;
+  gp.map = null; gp.mapP = null; gp.liveLayer = null; gp.dayLayer = null; gp.nearLayer = null; gp.nearTrackLayer = null; gp.near.fitted = false; gp.near.pins = [];
   gp.liveMarkers.clear(); gp.stopMarkers = []; gp.liveFitted = false;
   if (!$("gpsView").hidden) gpMapReady().then(gpMapDraw);
 }
@@ -271,6 +274,7 @@ function gpMapShowBox() {
 //                                                while hovered, onOpen runs whenever its popup opens
 //   pos(mk) -> [lat, lng] / open(mk)             where it is; open its popup
 //   fit(pts, pad, maxZoom) / view(at, zoom) / zoom() / resize() / destroy()
+//   click(cb)                                    cb([lat, lng]) on a click on the map itself (ค้นหาจุด picks its point this way)
 function gpLeafletEngine(L, box) {
   const map = L.map(box, { zoomControl: true }).setView(GP_HOME, 10);
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
@@ -305,6 +309,7 @@ function gpLeafletEngine(L, box) {
     open(mk) { mk.openPopup(); },
     fit(pts, pad, maxZoom) { map.fitBounds(L.latLngBounds(pts), { padding: [pad, pad], maxZoom }); },
     view(at, zoom) { map.setView(at, zoom); },
+    click(cb) { map.on("click", (e) => cb([e.latlng.lat, e.latlng.lng])); },
     zoom: () => map.getZoom(),
     resize() { map.invalidateSize(); },
     destroy() { if (ro) ro.disconnect(); map.remove(); },
@@ -430,6 +435,7 @@ function gpGoogleEngine(gm, box) {
       map.fitBounds(new gm.LatLngBounds({ lat: s, lng: w }, { lat: n, lng: e }), pad);
     },
     view(at, zoom) { map.setCenter(ll(at)); map.setZoom(zoom); },
+    click(cb) { map.addListener("click", (e) => { if (e && e.latLng) cb([e.latLng.lat(), e.latLng.lng()]); }); },
     zoom: () => Number(map.getZoom()) || 10,
     resize() { /* Google watches its own box */ },
     destroy() {
@@ -462,6 +468,9 @@ function gpMapReady() {
     .then((map) => {
       gp.liveLayer = map.group();
       gp.dayLayer = map.group();
+      gp.nearLayer = map.group();
+      gp.nearTrackLayer = map.group();                      // the picked truck's day: redrawn without touching the pins (an open popup stays open)
+      map.click(gpNearClick);
       gp.map = map;
       return map;
     })
@@ -474,12 +483,14 @@ function gpMapDraw(map) {
   if (!map || $("gpsView").hidden) return;
   if (gp.tab === "live" && gp.live) { gpUseLayer("live"); gpRenderLive(); }
   else if (gp.tab === "day" && gp.dayData && gp.dayData.vehicle_id === gp.vid && gp.dayData.day === gp.day) { gpUseLayer("day"); gpDayMap(gp.dayData); }
+  else if (gp.tab === "near") { gpUseLayer("near"); gpNearMap(); }
 }
 
 function gpUseLayer(which) {
   if (!gp.map) return;
-  gp.map.show(which === "live" ? gp.dayLayer : gp.liveLayer, false);
-  gp.map.show(which === "live" ? gp.liveLayer : gp.dayLayer, true);
+  const layers = { live: [gp.liveLayer], day: [gp.dayLayer], near: [gp.nearTrackLayer, gp.nearLayer] };
+  for (const [k, gs] of Object.entries(layers)) if (k !== which) for (const g of gs) if (g) gp.map.show(g, false);
+  for (const g of layers[which] || []) if (g) gp.map.show(g, true);
 }
 
 function gpShowMap() {
@@ -498,6 +509,7 @@ function gpWire() {
     gpPaintTabs();
     gpLoadDay();
   });
+  $("gpTabNear").addEventListener("click", () => goHash(gp.near.lat != null ? gpNearLink(gp.near.lat, gp.near.lng) : "#gps=near"));
   // leaving the page (any other address) stops the 30-second refresh; coming back to the browser tab refreshes at once
   window.addEventListener("hashchange", () => { if (!/^#gps(=|$)/.test(location.hash)) gpStopTimer(); });
   document.addEventListener("visibilitychange", () => {
@@ -506,19 +518,23 @@ function gpWire() {
 }
 
 function gpPaintTabs() {
-  for (const [id, tab] of [["gpTabLive", "live"], ["gpTabDay", "day"]]) {
+  for (const [id, tab] of [["gpTabLive", "live"], ["gpTabDay", "day"], ["gpTabNear", "near"]]) {
     $(id).classList.toggle("active", gp.tab === tab);
     $(id).setAttribute("aria-selected", String(gp.tab === tab));
   }
 }
 
-// #gps -> ตอนนี้; #gps=<vehicle_id>/<YYYY-MM-DD> -> that truck's day (today when the date is missing)
+// #gps -> ตอนนี้; #gps=<vehicle_id>/<YYYY-MM-DD> -> that truck's day (today when the date is missing);
+// #gps=near[/<lat>,<lng>[/<days>/<radius m>]] -> ค้นหาจุด
 async function openGps(arg) {
   if (typeof isStaff === "function" && isStaff()) return;          // owner only (route() has already sent staff home)
   gpWire();
   showView("gps");
   const m = /^([^/]+)(?:\/(.*))?$/.exec(arg || "");
-  if (m && UUID_RE.test(m[1])) {
+  if (m && m[1] === "near") {
+    gp.tab = "near";
+    gpNearFromHash(m[2] || "");
+  } else if (m && UUID_RE.test(m[1])) {
     gp.tab = "day";
     gp.vid = m[1];
     const today = gpToday();
@@ -530,6 +546,7 @@ async function openGps(arg) {
   // drawn on the map once it is ready
   gpMapReady().then(gpMapDraw);
   if (gp.tab === "live") { gp.liveFitted = false; return gpLoadLive(true); }
+  if (gp.tab === "near") return gpLoadNear();
   return gpLoadDay();
 }
 
@@ -854,4 +871,368 @@ function gpFocusStop(i) {
   gp.map.view(gp.map.pos(mk), Math.max(gp.map.zoom(), 15));
   gp.map.open(mk);
   gpShowMap();
+}
+
+// ------------------------------------------------------------------ ค้นหาจุด (owner, 10/12/2026)
+// "search for a specific location ... and IceBox projects who's the closest, just in case there's a new customer, temp shop needs ice":
+// the point from coordinates / a Google Maps link / a place name (/api/gps/place) / a click on the map / the phone's own position;
+// then whose stored route passes closest (/api/gps/near: on how many days, about when, the road detour) and, on request, who is
+// closest right now (/api/gps/near-now, by road). The point, the days and the radius live in the address, so a search can be kept.
+const GP_NEAR_DAYS = [30, 60, 90];
+const GP_NEAR_RADII = [300, 500, 1000, 2000];
+const GP_WEEKDAYS = ["จ", "อ", "พ", "พฤ", "ศ", "ส", "อา"];
+
+const gpM = (m) => (m == null || !Number.isFinite(Number(m)) ? "-" : Number(m) < 1000 ? `${Math.round(Number(m))} ม.`
+  : `${(Number(m) / 1000).toLocaleString("th-TH", { maximumFractionDigits: 1 })} กม.`);
+const gpLL = (lat, lng) => `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+function gpNearLink(lat, lng, days = gp.near.days, radius = gp.near.radius) { return `#gps=near/${gpLL(lat, lng)}/${days}/${radius}`; }
+// go to a point (and its name); the same point again just searches again
+function gpNearGo(lat, lng, label) {
+  gp.near.pending = { ll: gpLL(lat, lng), label: label || "" };
+  gp.near.cand = null;
+  const link = gpNearLink(lat, lng);
+  if (location.hash === link) { gp.near.label = label || ""; gp.near.pending = null; gpLoadNear(); } else goHash(link);
+}
+// a place lookup / the phone's position still wanted: nothing newer asked since, and still on ค้นหาจุด
+const gpNearStill = (seq) => seq === gp.near.placeSeq && gp.tab === "near" && !$("gpsView").hidden;
+
+function gpNearFromHash(rest) {
+  const [ll, days, radius] = String(rest || "").split("/");
+  const m = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(ll || "");
+  const lat = m ? Number(m[1]) : null, lng = m ? Number(m[2]) : null;
+  if (lat != null && (lat !== gp.near.lat || lng !== gp.near.lng)) {
+    // the name searched for / the candidate picked / "ตำแหน่งของฉัน" was set just before the address changed: keep it for that point
+    const p = gp.near.pending;
+    gp.near.label = p && p.ll === gpLL(lat, lng) ? p.label : "";
+    gp.near.fitted = false;
+  }
+  gp.near.pending = null;
+  gp.near.lat = m ? lat : null;
+  gp.near.lng = m ? lng : null;
+  if (GP_NEAR_DAYS.includes(Number(days))) gp.near.days = Number(days);
+  if (GP_NEAR_RADII.includes(Number(radius))) gp.near.radius = Number(radius);
+}
+
+// a click on the map, on ค้นหาจุด only: a pin there with "ค้นหาที่จุดนี้" -- not a search at once (a click that only woke the wheel
+// zoom or closed a popup must not throw the answer away; review, 10 Dec 2026)
+let gpCandMk = null;
+function gpNearClick(at) {
+  if (gp.tab !== "near" || $("gpsView").hidden || !gp.map) return;
+  gp.near.placeSeq++;
+  gp.near.cand = at;
+  gpNearCand(true);
+}
+function gpNearCand(open) {
+  const map = gp.map, at = gp.near.cand;
+  if (gpCandMk) { try { map.remove(gp.nearLayer, gpCandMk); } catch (e) { /* the layer was cleared */ } gpCandMk = null; }
+  if (!map || !at) return;
+  const go = el("button", { class: "btn primary small", type: "button", text: "ค้นหาที่จุดนี้", onclick: () => gpNearGo(at[0], at[1], "") });
+  gpCandMk = map.marker(gp.nearLayer, at, { node: el("span", { class: "gp-target cand" }), title: "จุดที่กด", z: 950,
+    popup: el("div", { class: "gp-pop" }, el("div", { class: "muted", text: gpLL(at[0], at[1]) }), el("div", { class: "gp-pop-acts" }, go, gpSv(at[0], at[1]))) });
+  if (open) map.open(gpCandMk);
+}
+
+function gpPaintNearBar() {
+  const q = el("input", { id: "gpNearQ", type: "text", class: "gp-nearq", autocomplete: "off", "aria-label": "จุดที่จะค้นหา",
+    placeholder: "วางพิกัด เช่น 14.5898, 101.0001 · ลิงก์ Google Maps · หรือชื่อสถานที่",
+    value: gp.near.label || (gp.near.lat != null ? gpLL(gp.near.lat, gp.near.lng).replace(",", ", ") : "") });
+  const go = el("button", { class: "btn primary small", type: "submit", text: "ค้นหา" });
+  const me = navigator.geolocation ? el("button", { class: "btn small", type: "button", text: "ตำแหน่งของฉัน", title: "ใช้ตำแหน่งของโทรศัพท์/เครื่องนี้ตอนนี้",
+    onclick: gpNearMyPlace }) : null;
+  const days = el("select", { "aria-label": "ย้อนหลัง", class: "gp-nearsel" },
+    ...GP_NEAR_DAYS.map((d) => el("option", { value: String(d), text: `${d} วันล่าสุด`, selected: d === gp.near.days })));
+  const radius = el("select", { "aria-label": "รัศมี", class: "gp-nearsel" },
+    ...GP_NEAR_RADII.map((r) => el("option", { value: String(r), text: `ผ่านในรัศมี ${gpM(r)}`, selected: r === gp.near.radius })));
+  const again = () => { if (gp.near.lat != null) goHash(gpNearLink(gp.near.lat, gp.near.lng, Number(days.value), Number(radius.value))); else { gp.near.days = Number(days.value); gp.near.radius = Number(radius.value); } };
+  days.addEventListener("change", again);
+  radius.addEventListener("change", again);
+  const form = el("form", { class: "gp-barrow gp-nearbar" }, q, go, me, days, radius);
+  form.addEventListener("submit", (e) => { e.preventDefault(); gpNearSearch(q.value); });
+  fill($("gpBar"), form, el("div", { id: "gpNearPick", class: "gp-nearpick", hidden: true }),
+    el("div", { class: "muted small gp-nearhint", text: "หรือกดบนแผนที่ตรงจุดที่ต้องการ — ระบบจะบอกว่ารถคันไหนวิ่งผ่านจุดนั้นบ่อยที่สุด ราวกี่โมง และต้องอ้อมกี่กิโล" }));
+}
+
+function gpNearLegend() {
+  fill($("gpLegend"),
+    el("span", { class: "gp-key" }, el("span", { class: "gp-target" }), "จุดที่ค้นหา"),
+    el("span", { class: "gp-key" }, el("span", { class: "gp-npin" }, "5"), "จุดที่เส้นทางของรถผ่านใกล้ที่สุด"),
+    el("span", { class: "gp-key" }, el("span", { class: "gp-line today" }), "เส้นทางของรถที่เลือก (วันล่าสุดที่ผ่าน)"),
+    el("span", { class: "gp-key" }, el("span", { class: "gp-line ring" }), `รัศมี ${gpM(gp.near.radius)}`));
+}
+
+async function gpNearSearch(text) {
+  const t = String(text || "").trim();
+  const seq = ++gp.near.placeSeq;
+  const pick = $("gpNearPick");
+  if (pick) { pick.hidden = true; pick.replaceChildren(); }
+  if (!t) { if (gp.near.lat != null) gpLoadNear(); return; }
+  showErr("gpError", "");
+  if (pick) { pick.hidden = false; fill(pick, el("span", { class: "muted small", text: "กำลังหาจุด…" })); }
+  let r;
+  try {
+    r = await api(`/api/gps/place?q=${encodeURIComponent(t)}`);
+  } catch (err) {
+    if (!gpNearStill(seq)) return;
+    if (pick) { pick.hidden = true; pick.replaceChildren(); }
+    showErr("gpError", err.message);
+    return;
+  }
+  if (!gpNearStill(seq)) return;
+  if (r.point) {
+    if (pick) { pick.hidden = true; pick.replaceChildren(); }
+    gpNearGo(r.point.lat, r.point.lng, r.how === "search" && r.candidates && r.candidates[0] ? r.candidates[0].label : "");
+    return;
+  }
+  // several places with that name: choose one (OpenStreetMap's names are thin in Thailand -- a pasted Google Maps link is surer)
+  fill(pick, el("div", { class: "muted small", text: `พบ ${r.candidates.length} แห่ง — เลือกจุดที่ใช่ (ถ้าไม่มี วางลิงก์ Google Maps แทน)` }),
+    ...r.candidates.map((c) => el("button", { class: "gp-cand", type: "button", text: c.label || gpLL(c.lat, c.lng),
+      onclick: () => { pick.hidden = true; gpNearGo(c.lat, c.lng, c.label || ""); } })));
+}
+
+function gpNearMyPlace() {
+  showErr("gpError", "");
+  const seq = ++gp.near.placeSeq;
+  navigator.geolocation.getCurrentPosition(
+    (p) => { if (gpNearStill(seq)) gpNearGo(p.coords.latitude, p.coords.longitude, "ตำแหน่งของฉัน"); },
+    (err) => { if (gpNearStill(seq)) showErr("gpError", err && err.code === 1 ? "เครื่องนี้ไม่อนุญาตให้ใช้ตำแหน่ง — เปิดสิทธิ์ตำแหน่งให้เบราว์เซอร์ หรือวางพิกัดแทน" : "หาตำแหน่งของเครื่องนี้ไม่ได้"); },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+}
+
+async function gpLoadNear() {
+  gpStopTimer();
+  gpUseLayer("near");
+  gpPaintNearBar();
+  gpNearLegend();
+  $("gpNotes").replaceChildren();
+  const n = gp.near;
+  n.data = null; n.now = null; n.sel = null; n.selTrack = null; n.cand = null;
+  n.nowSeq++; n.selSeq++;
+  const mine = ++n.seq;                                   // also when the point is cleared: an answer still coming is then stale
+  if (n.lat == null) {
+    if (gp.map) { gp.map.clear(gp.nearLayer); gp.map.clear(gp.nearTrackLayer); }
+    fill($("gpBody"), el("p", { class: "card muted", text: "วางพิกัด ลิงก์ Google Maps หรือชื่อสถานที่ด้านบน หรือกดบนแผนที่ตรงจุดที่ต้องการ แล้วระบบจะบอกว่ารถคันไหนวิ่งผ่านใกล้ที่สุด" }));
+    return;
+  }
+  gpNearMap();
+  fill($("gpBody"), gpLoading("กำลังเทียบกับเส้นทางที่เก็บไว้… (ครั้งแรกอาจใช้เวลาราว 10 วินาที)"));
+  let r;
+  try {
+    r = await api(`/api/gps/near?lat=${n.lat}&lng=${n.lng}&days=${n.days}&radius=${n.radius}`);
+  } catch (err) {
+    if (mine !== n.seq || gp.tab !== "near" || $("gpsView").hidden) return;
+    showErr("gpError", `ค้นหาไม่สำเร็จ: ${err.message}`);
+    fill($("gpBody"));
+    return;
+  }
+  if (mine !== n.seq || gp.tab !== "near") return;
+  showErr("gpError", "");
+  n.data = r;
+  gpRenderNear();
+}
+
+function gpRenderNear() {
+  const r = gp.near.data;
+  const trucks = r.trucks || [];
+  const passing = trucks.filter((t) => t.pass_days > 0);
+  fill($("gpNotes"),
+    r.road === false ? el("p", { class: "gp-note warn", text: "คิดระยะทางถนนไม่ได้ตอนนี้ (บริการแผนที่ไม่ตอบ) — แสดงระยะเส้นตรงอย่างเดียว" }) : null,
+    r.off_road_m != null && r.off_road_m > 150 ? el("p", { class: "gp-note warn", text: `จุดนี้ห่างจากถนนที่ใกล้ที่สุดราว ${gpM(r.off_road_m)} — ระยะทางถนนนับจากถนนเส้นนั้น` }) : null,
+    el("p", { class: "gp-note muted", text: `เทียบกับเส้นทางที่เก็บไว้ ${gpDMY(r.since)} – ${gpDMY(r.until)} · นับเฉพาะรถที่มีกล่อง GPS (${r.gps_trucks} คัน) · เวลาที่ผ่านเป็นค่าประมาณ` }));
+  gpNearMap();
+  const head = el("div", { class: "gp-near-head" },
+    el("h3", { class: "gp-tl-title", text: passing.length ? `รถที่วิ่งผ่านในรัศมี ${gpM(r.radius)} — ${passing.length} คัน` : `ไม่มีรถวิ่งผ่านในรัศมี ${gpM(r.radius)}` }),
+    !passing.length && trucks.length ? el("div", { class: "muted small", text: "รถที่เส้นทางเข้าใกล้ที่สุดอยู่ด้านล่าง — ลองขยายรัศมี" }) : null);
+  const table = trucks.length ? el("div", { class: "tablewrap" }, el("table", { class: "gp-near" },
+    el("thead", {}, el("tr", {}, ...["รถ", "ผ่านจุดนี้", "ใกล้สุด", "อ้อมทางถนน (ไป-กลับ)", "ผ่านราวเวลา", "จอดแถวนี้", ""].map((h) => el("th", { text: h })))),
+    el("tbody", {}, ...trucks.map((t, i) => gpNearRow(t, i))))) : el("p", { class: "muted", text: "ไม่มีรถคันไหนวิ่งเข้าใกล้จุดนี้ในระยะ 5 กม." });
+  fill($("gpBody"), el("div", { class: "card gp-tablecard gp-nearcard" }, head, table), gpNowCard());
+}
+
+function gpNearRoad(t) {
+  const g = t.road;
+  if (!g) return [el("span", { class: "muted", text: "-" })];
+  if (g.on_route) return [el("span", { class: "gp-onroute", text: "อยู่บนเส้นทาง" })];
+  return [el("b", { text: `+${gpM(g.detour_m)}` }), el("span", { class: "muted", text: ` · ${g.detour_min} นาที` }),
+    el("div", { class: "muted small", text: `ไป ${gpM(g.to_m)} · กลับ ${gpM(g.back_m)}` })];
+}
+
+function gpNearRow(t, i) {
+  const pick = () => gpNearSelect(i);
+  const week = (t.weekdays || []).map((n, k) => `${GP_WEEKDAYS[k]} ${n}`).join(" · ");
+  const times = (t.times || []).length ? (t.times || []).map((x) => el("div", {}, el("b", { text: `ราว ${x.at}` }),
+    el("span", { class: "muted small", text: ` ${x.from}–${x.to} · ${x.days} วัน` })))
+    : [el("span", { class: "muted", text: t.pass_days ? "ไม่ทราบเวลา" : "-" })];
+  return el("tr", { class: `gp-nrow${t.pass_days ? "" : " far"}${gp.near.sel === i ? " active" : ""}`, id: `gpNear${i}`, tabindex: "0",
+    title: "แสดงเส้นทางของคันนี้บนแผนที่", onclick: pick, onkeydown: (e) => { if (e.key === "Enter") pick(); } },
+    el("td", { class: "gp-n-truck" }, el("strong", { text: gpTruckName(t) }), el("div", { class: "muted small", text: t.plate || "" })),
+    el("td", { class: "gp-n-pass", title: t.pass_days ? `วันที่ผ่าน: ${week}` : "" },
+      t.pass_days ? el("b", { text: `${t.pass_days} จาก ${t.days_driven} วัน` }) : el("span", { class: "muted", text: "ไม่ผ่านในรัศมี" }),
+      t.pass_days ? el("div", { class: "muted small", text: `ที่วิ่ง · ล่าสุด ${gpDM(t.last_pass)}` }) : null),
+    el("td", { class: "gp-n-m r" }, el("b", { text: gpM(t.closest_m) }),
+      t.typical_m != null && t.pass_days > 1 ? el("div", { class: "muted small", text: `ปกติ ~${gpM(t.typical_m)}` }) : null),
+    el("td", { class: `gp-n-road${t.road ? "" : " empty"}` }, ...gpNearRoad(t)),
+    el("td", { class: `gp-n-time${(t.times || []).length || t.pass_days ? "" : " empty"}` }, ...times),
+    el("td", { class: `gp-n-stop small${t.stops_near ? "" : " empty"}` }, ...(t.stops_near ? [el("span", { class: "gp-mlabel muted", text: "จอดแถวนี้ " }),
+      `${t.stops_near.days} วัน ราว ${t.stops_near.at} (${t.stops_near.minutes} นาที)`] : [el("span", { class: "muted", text: "-" })])),
+    el("td", { class: "gp-n-acts" }, el("button", { class: "btn small", type: "button", text: "ดูวันนั้น", title: `เส้นทางและจุดจอดของคันนี้วันที่ ${gpDMY(t.example_day)}`,
+      onclick: (e) => { e.stopPropagation(); goHash(gpDayLink(t.vehicle_id, t.example_day)); } })));
+}
+
+// a truck picked in the list: its day (the last day it passed) drawn on the map, the row marked
+async function gpNearSelect(i) {
+  const n = gp.near, t = n.data && n.data.trucks[i];
+  if (!t) return;
+  n.sel = i;
+  n.selTrack = null;
+  document.querySelectorAll("#gpBody .gp-nrow.active").forEach((r) => r.classList.remove("active"));
+  const row = $(`gpNear${i}`);
+  if (row) row.classList.add("active");
+  const mine = ++n.selSeq;
+  gpNearPins();
+  gpNearTrack(false);
+  gpShowMap();
+  try {
+    const d = await api(`/api/gps/day?vehicle_id=${encodeURIComponent(t.vehicle_id)}&day=${encodeURIComponent(t.example_day)}`);
+    if (mine !== n.selSeq || gp.tab !== "near") return;
+    n.selTrack = gpDecode(d.track);
+    gpNearTrack(true);
+  } catch (err) {
+    if (mine === n.selSeq) showErr("gpError", `โหลดเส้นทางของ ${gpTruckName(t)} ไม่สำเร็จ: ${err.message}`);
+  }
+}
+
+function gpNearRing(lat, lng, m) {
+  const pts = [], dLat = m / 110574, dLng = m / (111320 * Math.cos((lat * Math.PI) / 180));
+  for (let k = 0; k <= 48; k++) { const a = (k / 48) * 2 * Math.PI; pts.push([lat + dLat * Math.sin(a), lng + dLng * Math.cos(a)]); }
+  return pts;
+}
+
+function gpNearPopup(t) {
+  return el("div", { class: "gp-pop" },
+    el("strong", { text: gpTruckName(t) }),
+    el("div", { text: t.pass_days ? `ผ่าน ${t.pass_days} จาก ${t.days_driven} วันที่วิ่ง` : "ไม่ผ่านในรัศมี" }),
+    el("div", { class: "muted", text: `ใกล้สุด ${gpM(t.closest_m)}${(t.times || []).length ? ` · ราว ${t.times.map((x) => x.at).join(", ")}` : ""}` }),
+    el("div", { class: "gp-pop-acts" }, el("button", { class: "btn small", type: "button", text: "ดูวันนั้น",
+      onclick: () => goHash(gpDayLink(t.vehicle_id, t.example_day)) }), gpSv(t.point[0], t.point[1])));
+}
+
+// a truck's pin: its number, filled when it is the one picked
+function gpNearPinLook(t, i) {
+  const n = gp.near;
+  return { node: el("span", { class: `gp-npin${t.pass_days ? "" : " far"}${i === n.sel ? " sel" : ""}`, text: String(t.truck || "?") }),
+    title: gpTruckName(t), rise: true, z: i === n.sel ? 700 : t.pass_days ? 400 : 0, popup: gpNearPopup(t),
+    onOpen: () => { if (gp.near.sel !== i) gpNearSelect(i); } };
+}
+
+// the pins restyled in place (an open popup stays open: its marker is not removed)
+function gpNearPins() {
+  const n = gp.near, trucks = (n.data && n.data.trucks) || [];
+  if (!gp.map) return;
+  for (const [i, mk] of n.pins.entries()) {
+    const t = trucks[i];
+    if (mk && t) gp.map.update(mk, [gpNum(t.point[0]), gpNum(t.point[1])], gpNearPinLook(t, i));
+  }
+}
+
+// the picked truck's day and its line to the point, in their own layer
+function gpNearTrack(fit) {
+  if (!gp.map || gp.tab !== "near" || !gp.nearTrackLayer) return;
+  const map = gp.map, layer = gp.nearTrackLayer, n = gp.near;
+  map.clear(layer);
+  if (n.lat == null) return;
+  const t = n.sel != null && n.data ? n.data.trucks[n.sel] : null;
+  if (n.selTrack && n.selTrack.length > 1) {
+    map.line(layer, n.selTrack, { color: gpCssVar("--gp-casing", "#ffffff"), opacity: 0.85, weight: 7 });
+    map.line(layer, n.selTrack, { color: gpCssVar("--gp-track", "#2f5bea"), opacity: 0.95, weight: 4 });
+  }
+  if (t && gpNum(t.point[0]) != null) map.line(layer, [[gpNum(t.point[0]), gpNum(t.point[1])], [n.lat, n.lng]], { color: gpCssVar("--gp-ring", "#e8590c"), opacity: 0.9, weight: 3 });
+  if (fit && n.selTrack && n.selTrack.length > 1) map.fit([...n.selTrack, [n.lat, n.lng]], 28, 16);
+}
+
+function gpNearMap() {
+  if (!gp.map || gp.tab !== "near") return;
+  gpUseLayer("near");
+  const map = gp.map, layer = gp.nearLayer, n = gp.near;
+  map.clear(layer);
+  gpCandMk = null;
+  n.pins = [];
+  if (n.lat == null) { gpNearTrack(false); gpNearCand(false); return; }
+  const at = [n.lat, n.lng];
+  const ring = gpNearRing(n.lat, n.lng, n.radius);
+  map.line(layer, ring, { color: gpCssVar("--gp-ring", "#e8590c"), opacity: 0.7, weight: 2 });
+  const trucks = (n.data && n.data.trucks) || [];
+  const pts = [at, ...ring];
+  trucks.forEach((t, i) => {
+    if (!(t.pass_days > 0 || i < 5 || i === n.sel)) return;
+    const p = [gpNum(t.point[0]), gpNum(t.point[1])];
+    if (p[0] == null || p[1] == null) return;
+    pts.push(p);
+    map.line(layer, [p, at], { color: gpCssVar("--gp-ring", "#e8590c"), opacity: 0.35, weight: 1 });
+    n.pins[i] = map.marker(layer, p, gpNearPinLook(t, i));
+  });
+  for (const t of (n.now && n.now.trucks) || []) {
+    const p = [gpNum(t.lat), gpNum(t.lng)];
+    if (p[0] == null || p[1] == null || t.silent || t.box_off) continue;
+    map.marker(layer, p, { ...gpPinLook(t), z: 800 });
+  }
+  map.marker(layer, at, { node: el("span", { class: "gp-target" }), title: "จุดที่ค้นหา", z: 900,
+    popup: el("div", { class: "gp-pop" }, el("strong", { text: "จุดที่ค้นหา" }), n.label ? el("div", { class: "muted", text: n.label }) : null,
+      el("div", { class: "muted", text: gpLL(n.lat, n.lng) }), el("div", { class: "gp-pop-acts" }, gpSv(n.lat, n.lng))) });
+  gpNearTrack(false);
+  gpNearCand(false);
+  if (!n.fitted) {
+    n.fitted = !!n.data;
+    map.fit(pts, 30, 15);
+  }
+}
+
+// ---- who is closest right now (asked on request: it is a Cartrack call and a routing call)
+function gpNowCard() {
+  const n = gp.near;
+  const btn = el("button", { class: "btn small", type: "button", text: n.now ? "อัปเดต" : "ดูว่าตอนนี้รถคันไหนใกล้ที่สุด", onclick: gpLoadNow });
+  const body = n.now ? gpNowTable(n.now) : el("p", { class: "muted small", text: "ตำแหน่งรถตอนนี้ เทียบระยะทางถนนและเวลาขับมาถึงจุดนี้ — สำหรับงานด่วน" });
+  return el("div", { class: "card gp-tablecard gp-nearcard", id: "gpNowCard" },
+    el("div", { class: "gp-near-head gp-now-head" }, el("h3", { class: "gp-tl-title", text: "รถที่ใกล้ที่สุดตอนนี้" }), el("span", { class: "grow" }), btn), body);
+}
+
+async function gpLoadNow() {
+  const n = gp.near;
+  if (n.lat == null) return;
+  const mine = ++n.nowSeq;
+  const card = $("gpNowCard");
+  if (card) card.replaceWith(el("div", { class: "card gp-tablecard gp-nearcard", id: "gpNowCard" }, el("p", { class: "muted", text: "กำลังถามตำแหน่งรถตอนนี้…" })));
+  let r;
+  try {
+    r = await api(`/api/gps/near-now?lat=${n.lat}&lng=${n.lng}`);
+  } catch (err) {
+    if (mine !== n.nowSeq || gp.tab !== "near") return;
+    showErr("gpError", `ถามตำแหน่งรถตอนนี้ไม่สำเร็จ: ${err.message}`);
+    const c = $("gpNowCard");
+    if (c) c.replaceWith(gpNowCard());
+    return;
+  }
+  if (mine !== n.nowSeq || gp.tab !== "near") return;
+  n.now = r;
+  const c = $("gpNowCard");
+  if (c) c.replaceWith(gpNowCard());
+  gpNearMap();
+}
+
+function gpNowTable(r) {
+  const trucks = r.trucks || [];
+  if (!trucks.length) return el("p", { class: "muted", text: "ยังไม่มีรถที่ GPS ส่งตำแหน่งมา" });
+  return el("div", {},
+    r.road === false ? el("p", { class: "gp-note warn", text: "คิดระยะทางถนนไม่ได้ตอนนี้ — เรียงตามระยะเส้นตรง" }) : null,
+    el("div", { class: "tablewrap" }, el("table", { class: "gp-near gp-now" },
+      el("thead", {}, el("tr", {}, ...["รถ", "สถานะ", "ทางถนน", "เส้นตรง", "อยู่ที่", "รายงานล่าสุด"].map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...trucks.map((t) => {
+        const st = gpState(t);
+        return el("tr", { class: `gp-nrow${st.key === "nobox" ? " far" : ""}` },
+          el("td", { class: "gp-n-truck" }, el("strong", { text: gpTruckName(t) }), el("div", { class: "muted small", text: t.plate || "" })),
+          el("td", { class: "gp-n-state" }, el("span", { class: `gp-dot ${st.key}` }), ` ${st.text}`),
+          el("td", { class: "gp-n-road" }, ...(t.road ? [el("b", { text: gpM(t.road.m) }), el("span", { class: "muted", text: ` · ขับ ~${t.road.min} นาที` })] : [el("span", { class: "muted", text: "-" })])),
+          el("td", { class: "gp-n-m r", text: gpM(t.straight_m) }),
+          el("td", { class: "gp-n-addr small", text: t.address || "-" }),
+          el("td", { class: "gp-n-seen small", text: gpAgo(t.event_ts) }));
+      })))));
 }

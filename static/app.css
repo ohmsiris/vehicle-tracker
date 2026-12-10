@@ -1005,6 +1005,8 @@ input[type=time], input[type=tel] { width: 100%; padding: 9px 12px; font: inheri
 /* ============ เส้นทางรถ (GPS) (#gps, gps.js), owner 7 Dec 2026: the map of every truck now, and one truck's day over its usual route ============ */
 :root { --gp-track: #2f5bea; --gp-casing: #ffffff; --gp-usual: #4b5261; --gp-usual-op: .12; --gp-on-fill: #ffffff; --gp-off-ring: #f08c00; --gp-idle: #c27c0e; }
 [data-theme="dark"] { --gp-track: #7aa2ff; --gp-casing: #0b1020; --gp-usual: #d7dbe4; --gp-usual-op: .16; --gp-on-fill: #0b1020; --gp-off-ring: #ffa94d; --gp-idle: #e0a23c; }
+:root { --gp-ring: #e8590c; }
+[data-theme="dark"] { --gp-ring: #ff8a4c; }
 .gp-bar { padding: 12px 16px; }
 .gp-barrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .gp-daybar .gp-pick { width: auto; min-width: 220px; max-width: 100%; }
@@ -1079,6 +1081,57 @@ table.gp-live .r { text-align: right; white-space: nowrap; font-variant-numeric:
 table.gp-live .gp-c-truck, table.gp-live .gp-c-state, table.gp-live .gp-c-seen { white-space: nowrap; }
 table.gp-live .gp-c-addr { min-width: 200px; color: var(--text-2); }
 table.gp-live .gp-c-acts { white-space: nowrap; text-align: right; }
+/* ค้นหาจุด: the search bar, the point, the trucks' nearest points, the two tables */
+.gp-nearbar .gp-nearq { flex: 1 1 320px; min-width: 0; margin: 0; }
+.gp-nearbar .btn { white-space: nowrap; margin: 0; }
+.gp-nearbar .gp-nearsel { width: auto; margin: 0; }
+.gp-nearhint { margin-top: 8px; }
+.gp-nearpick { display: grid; gap: 6px; margin-top: 10px; }
+.gp-nearpick[hidden] { display: none; }
+.gp-cand { text-align: left; font: inherit; font-size: 13px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; }
+.gp-cand:hover, .gp-cand:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
+.gp-target { position: absolute; left: 0; top: 0; width: 18px; height: 18px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--gp-ring);
+  border: 3px solid var(--gp-casing); box-shadow: 0 0 0 2px var(--gp-ring), 0 1px 4px rgba(0, 0, 0, .4); }
+.gp-key .gp-target { position: relative; transform: none; width: 12px; height: 12px; border-width: 2px; }
+.gp-target.cand { background: var(--surface); border-color: var(--gp-ring); box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
+.gp-npin { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); padding: 0 6px; min-width: 20px; text-align: center; border-radius: 999px;
+  font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap; background: var(--surface); color: var(--gp-ring); border: 2px solid var(--gp-ring);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .3); font-variant-numeric: tabular-nums; }
+.gp-npin.far { color: var(--muted); border-color: var(--line-strong); border-style: dashed; }
+.gp-npin.sel { background: var(--gp-ring); color: var(--gp-on-fill); }
+.gp-key .gp-npin { position: relative; transform: none; }
+.gp-line.ring { height: 0; border-top: 2px solid var(--gp-ring); }
+.gp-nearcard { padding: 12px 0 6px; }
+.gp-near-head { padding: 0 16px 6px; }
+.gp-now-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gp-nearcard > p.muted { padding: 0 16px; }
+.gp-nearcard .gp-note { margin: 0 16px 8px; }
+table.gp-near { width: 100%; border-collapse: collapse; }
+table.gp-near th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 8px 12px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
+table.gp-near td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.gp-near tbody tr { cursor: pointer; }
+table.gp-now tbody tr { cursor: default; }
+table.gp-near tbody tr:hover td, table.gp-near tbody tr:focus-visible td, table.gp-near tr.active td { background: var(--accent-soft); }
+table.gp-near tbody tr:focus-visible { outline: none; }
+table.gp-near tr.far td { color: var(--muted); }
+table.gp-near .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.gp-near .gp-n-truck, table.gp-near .gp-n-pass, table.gp-near .gp-n-road, table.gp-near .gp-n-time, table.gp-near .gp-n-state, table.gp-near .gp-n-seen { white-space: nowrap; }
+table.gp-near .gp-n-addr { min-width: 200px; color: var(--text-2); }
+table.gp-near .gp-n-acts { text-align: right; white-space: nowrap; }
+.gp-onroute { color: var(--ok); font-weight: 600; }
+@media (max-width: 700px) {
+  table.gp-near thead { display: none; }
+  table.gp-near, table.gp-near tbody { display: block; }
+  table.gp-near tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  table.gp-near td { padding: 0; border: 0; white-space: normal !important; }
+  table.gp-near td.r { text-align: left; }
+  table.gp-near tbody tr:hover td, table.gp-near tbody tr:focus-visible td, table.gp-near tr.active td { background: none; }
+  table.gp-near tbody tr:hover, table.gp-near tbody tr:focus-visible, table.gp-near tr.active { background: var(--accent-soft); }
+  table.gp-near .gp-n-addr, table.gp-near .gp-n-acts, table.gp-near .gp-n-time, table.gp-near .gp-n-stop { grid-column: 1 / -1; min-width: 0; text-align: left; }
+  table.gp-near td.empty { display: none; }
+}
+.gp-mlabel { display: none; }
+@media (max-width: 700px) { .gp-mlabel { display: inline; } }
 /* รายวัน: summary, the strip of stored days, the stops */
 .gp-sum { padding: 14px 18px; }
 .gp-sum-title { margin-bottom: 8px; }

@@ -674,11 +674,12 @@
   <section id="gpsView" hidden>
     <div class="page-head">
       <h2 class="page-title">เส้นทางรถ (GPS)</h2>
-      <p class="muted small">ตำแหน่งรถทุกคันตอนนี้ และเส้นทางรายวันของแต่ละคันเทียบกับเส้นทางปกติ 30 วันก่อนหน้า — จุดจอดแต่ละจุด จอดนานเท่าไร ที่ไหน กดดูภาพถนนจริงได้</p>
+      <p class="muted small">ตำแหน่งรถทุกคันตอนนี้ และเส้นทางรายวันของแต่ละคันเทียบกับเส้นทางปกติ 30 วันก่อนหน้า — จุดจอดแต่ละจุด จอดนานเท่าไร ที่ไหน กดดูภาพถนนจริงได้ · ค้นหาจุด: รถคันไหนวิ่งผ่านจุดที่ต้องการบ่อยที่สุด ราวกี่โมง (สำหรับลูกค้าใหม่หรือร้านที่ขอน้ำแข็ง)</p>
     </div>
     <div class="seg" role="tablist" aria-label="มุมมอง">
       <button id="gpTabLive" class="segbtn active" type="button" role="tab" aria-selected="true">ตอนนี้</button>
       <button id="gpTabDay" class="segbtn" type="button" role="tab" aria-selected="false">รายวัน</button>
+      <button id="gpTabNear" class="segbtn" type="button" role="tab" aria-selected="false">ค้นหาจุด</button>
     </div>
     <div id="gpBar" class="card gp-bar"></div>
     <p class="error" id="gpError" hidden></p>
