@@ -378,13 +378,13 @@ _DASH = re.compile(r"^[\-–—_./\s]*$")
 
 
 def parse_written(text) -> tuple[Optional[float], bool]:
-    """The amount as written on the paper -> (baht or None, clean). Clean = blank, a dash, or one plain number ("3,000", "3000.-",
+    """The amount as written on the paper -> (baht or None, clean). Clean = blank, a dash, or one plain number ("3,000", "3000.-", "3000.",
     "8000 บาท"); anything else (two numbers, a letter, a question mark) is not clean: its first number is kept, to be checked."""
     t = str(text or "").strip()
     if _DASH.match(t) or "เบิกไม่ได้" in t:              # the printed "ยังเบิกไม่ได้" of someone who may not draw: nothing written
         return None, True
     plain = re.sub(r"\s*(?:บาท|฿)\s*$", "", t)
-    plain = re.sub(r"\.-$|\.?=$|-$", "", plain).strip()
+    plain = re.sub(r"(?:\.?\s*[-\u2013\u2014=]+|\.)$", "", plain).strip()   # "3000.-" "3000=" "3000-" and a full stop alone, "3000." (11 Dec 2026)
     m = re.fullmatch(r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(00?))?", plain)
     if m:
         v = float(m.group(1).replace(",", ""))

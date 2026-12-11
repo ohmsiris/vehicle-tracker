@@ -200,6 +200,10 @@ def test_written_amounts():
     assert adv.parse_written("") == (None, True) and adv.parse_written("-") == (None, True)
     assert adv.parse_written("ยังเบิกไม่ได้") == (None, True)
     assert adv.parse_written("3000?") == (3000, False) and adv.parse_written("2000 / 3000") == (2000, False)
+    # a full stop after the number (16 rows of the first ผลิต scan, 11 Dec 2026) is a clean 3,000; so are "3000=" "3000.–" "3000 -"
+    for t in ("3000.", "3,000.", "3000=", "3000.=", "3000.–", "3000 -", "3000. "):
+        assert adv.parse_written(t) == (3000, True), t
+    assert adv.parse_written("3000.5") == (3000, False) and adv.parse_written("300.") == (300, False)
     assert adv.parse_written("abc") == (None, False) and adv.parse_written("90000") == (90000, False)
 
 
