@@ -61,6 +61,7 @@ from openpyxl.utils import get_column_letter as L
 from openpyxl.worksheet.pagebreak import Break
 
 from app import payroll as pw
+from app.employees import with_foreign_name
 from app import payroll_money as pm
 
 F = "Sarabun"                                     # the drafts' font
@@ -607,7 +608,7 @@ def _paint(c, info: dict, is_input: bool) -> None:
 
 
 def _person_texts(p: dict, n: int, form: str, paid_on: Optional[date] = None) -> dict:
-    return {"n": n, "code": p.get("code") or "", "name": p.get("name") or "", "pos": p.get("position") or "", "grp": p.get("group") or "",
+    return {"n": n, "code": p.get("code") or "", "name": with_foreign_name(p.get("name"), p.get("nickname")), "pos": p.get("position") or "", "grp": p.get("group") or "",
             "pay": PAY_TEXT.get(p["money"].get("paid_by"), PAY_TEXT[None]),
             "note": remark_line(remarks(p, paid_on)) if paid_on else ""}
 
@@ -1177,7 +1178,7 @@ def _write_paper(wb: Workbook, s: Sheet, tab: str, kind: str) -> None:
     for n, p in who:
         rs = remarks(p, s.paid_on)
         amount = f"='คำนวณ'!{net}{s.rows[p['id']]}" if p["money"]["net"]["value"] is not None else None
-        rows.append((n, p.get("code") or "", p.get("name") or "", remark_line(rs), remark_red(rs), p.get("position") or "", amount))
+        rows.append((n, p.get("code") or "", with_foreign_name(p.get("name"), p.get("nickname")), remark_line(rs), remark_red(rs), p.get("position") or "", amount))
     if kind == CASH:                                          # the petty cash paid back: the payment summary's own cells
         for i, (label, row) in enumerate(s.back, 1):
             rows.append((len(who) + i, "", label, "", False, "", f"='คำนวณ'!G{row}"))

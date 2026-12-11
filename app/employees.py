@@ -116,9 +116,22 @@ def split_english(name) -> tuple[str, Optional[str]]:
     return m.group("th").strip(" -"), en or None
 
 
-def display_name(prefix: Optional[str], full_name: str) -> str:
-    """How the name is written on a document: the title joined to the name (นายสมชาย ใจดี)."""
-    return f"{prefix or ''}{full_name}"
+_LATIN = re.compile(r"[A-Za-z]")
+
+
+def with_foreign_name(name, nickname=None) -> str:
+    """A name as a paper writes it: a Burmese worker's own name (ชื่อเล่น in Latin letters) after the Thai one, "ชมพู่ (Su Su Aung)" --
+    the same as the staff list. A Thai nickname is not added, and nothing twice."""
+    name = re.sub(r"\s+", " ", str(name or "")).strip()
+    nick = re.sub(r"\s+", " ", str(nickname or "")).strip()
+    if not nick or not _LATIN.search(nick) or nick.lower() in name.lower():
+        return name
+    return f"{name} ({nick})" if name else nick
+
+
+def display_name(prefix: Optional[str], full_name: str, nickname: Optional[str] = None) -> str:
+    """How the name is written on a document: the title joined to the name (นายสมชาย ใจดี), a Burmese name after it (นายชมพู่ (Su Su Aung))."""
+    return with_foreign_name(f"{prefix or ''}{full_name or ''}", nickname)
 
 
 def _clean(text, limit: int) -> str:

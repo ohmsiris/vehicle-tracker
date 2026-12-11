@@ -50,6 +50,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
+from app import employees as _emp
 from app.accounting import period_bounds, period_of
 
 logger = logging.getLogger("vehicle_tracker.advances")
@@ -238,7 +239,7 @@ def roster(employees: list[dict], rules: dict, month: str, paid: dict) -> dict:
         if f not in out or FORM_BRANCH[f] != e.get("branch"):
             continue
         ok, why = eligibility(e, month, paid.get(e["id"]))
-        out[f].append({"employee_id": e["id"], "code": e.get("code") or "", "name": e.get("full_name") or "", "dept": e.get("position") or "",
+        out[f].append({"employee_id": e["id"], "code": e.get("code") or "", "name": _emp.with_foreign_name(e.get("full_name"), e.get("nickname")), "dept": e.get("position") or "",
                        "eligible": ok, "reason": why, "leaving": leaving(e, start, end), "hq": is_hq(e)})
     for f in out:
         out[f].sort(key=lambda p: code_key(p["code"]))
@@ -718,7 +719,7 @@ def _load_people(month: str) -> dict:
     """The list of a month: employees, their pay rules (which form), their pay records (had a salary)."""
     sb = _sb()
     employees, rules, pays, closed = sb.parallel(
-        lambda: sb.select_all("employees", {"select": "id,code,full_name,branch,position,status,start_date,end_date,pay_group", "order": "code.asc,id.asc"}),
+        lambda: sb.select_all("employees", {"select": "id,code,full_name,nickname,branch,position,status,start_date,end_date,pay_group", "order": "code.asc,id.asc"}),
         lambda: sb.select_all("employee_pay_rules", {"select": "employee_id,pay_group,commission_pct,bag_rate,route_until", "order": "employee_id.asc"}),
         lambda: sb.select_all("employee_pay_months", {"select": "employee_id,code,month", "month": f"lt.{month}", "order": "month.asc,id.asc"}),
         lambda: _closing_lines(month))

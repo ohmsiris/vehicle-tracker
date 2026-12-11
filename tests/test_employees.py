@@ -381,3 +381,19 @@ def test_the_form_hints_give_the_shifts_in_use_and_the_usual_rate():
     assert h["shifts"]["สระบุรี"]["*"][0]["count"] == 3                                     # a resigned person's 11:00 is not offered
     assert h["rates"]["สระบุรี"]["ผลิต"] == {"normal": 390.0, "probation": 350.0, "n": 5}     # HQ's pay is not counted
     assert h["rates"]["สระบุรี"]["เด็กรถ"]["normal"] == 344.0
+
+
+def test_papers_write_a_burmese_name_after_the_thai_one_and_never_a_thai_nickname():
+    from app.employees import display_name, with_foreign_name
+    assert with_foreign_name("ชมพู่", "Su Su Aung") == "ชมพู่ (Su Su Aung)"
+    assert display_name("นาย", "ชมพู่", "Su Su Aung") == "นายชมพู่ (Su Su Aung)"
+    assert display_name("นาย", "ศุภกร ใจดี", "ไมค์") == "นายศุภกร ใจดี"          # a Thai nickname is not on a paper
+    assert display_name("นาง", "ดา (Nan San San)", "Nan San San") == "นางดา (Nan San San)"   # never twice
+    assert display_name("นาย", "สมชาย", None) == "นายสมชาย"
+    assert with_foreign_name("", "Su Su Aung") == "Su Su Aung"
+
+
+def test_a_slip_printed_with_the_burmese_name_is_still_the_same_person():
+    from app.timeslip import name_same
+    assert name_same("ชมพู่ (Su Su Aung)", "ชมพู่") is True
+    assert name_same("ชมพู่(Mr.SU SU AUNG)", "ชมพู่ (Su Su Aung)") is True

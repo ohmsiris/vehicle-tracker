@@ -524,7 +524,7 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                           "days": [{"date": x["date"].isoformat(), "status": x["status"], "shift": x["shift"], "text": x["text"], "scans": x["scans"]} for x in got],
                           "mismatch": [{"date": x["date"].isoformat(), "shift": x["shift"], "text": x["text"], "scans": x["scans"]} for x in got if x["status"] == "mismatch"]}
         flagged = [d for d in days if d["flag"] in FLAGS]
-        people.append({"employee_id": eid, "code": e["code"], "name": employees.display_name(e.get("prefix"), e["full_name"]), "position": e.get("position") or "",
+        people.append({"employee_id": eid, "code": e["code"], "name": employees.display_name(e.get("prefix"), e["full_name"], e.get("nickname")), "position": e.get("position") or "",
                        "branch": e.get("branch") or "", "status": e.get("status") or "active", "fixed": fixed, "free": free, "expected": expected, "ot_applies": ot_applies,
                        "schedule": {"start": clock_text(parse_clock(e.get("shift_start"))), "end": clock_text(parse_clock(e.get("shift_end")))} if custom is not None else None,
                        "counts": {"days": len(days), "single": sum(d["flag"] == "single" for d in days), "short": sum(d["flag"] == "short" for d in days),
@@ -589,7 +589,7 @@ def has_v26() -> bool:
     return ok
 
 
-_EMP_COLS = "id,code,prefix,full_name,position,branch,status,pay_group"
+_EMP_COLS = "id,code,prefix,full_name,nickname,position,branch,status,pay_group"
 _probe27 = {"at": 0.0, "ok": False}
 
 
@@ -730,7 +730,7 @@ SLIP_FORM = "fac"                     # the pay form สระบุรี's ผ
 # what the owner may choose on an item: a day the slip says he worked with no scans (เพิ่ม เต็มวัน / ครึ่งวัน / ไม่เพิ่ม = ไม่จ่าย), a short
 # day with a leave remark (ครึ่งวัน / ไม่จ่าย / อนุมัติ). The rest are information (ดูแล้ว) or the clerk's.
 SLIP_PICKS = {"add": ("approve", "half", "unpaid"), "short_remark": ("half", "unpaid", "approve")}
-SLIP_EMP_COLS = "id,code,prefix,full_name,branch,position,status,start_date,end_date"
+SLIP_EMP_COLS = "id,code,prefix,full_name,nickname,branch,position,status,start_date,end_date"
 MAX_PICKS = 500
 
 
@@ -744,7 +744,7 @@ def slip_meta(month: str, emps: list[dict], rules: list[dict], closings, loaded_
     from app import payroll
     done = (payroll.exported_forms(closings).get(month) or {}).get(SLIP_FORM)
     return {"loaded_to": loaded_to,
-            "employees": {e["id"]: {"code": e.get("code") or "", "name": employees.display_name(e.get("prefix"), e.get("full_name") or ""),
+            "employees": {e["id"]: {"code": e.get("code") or "", "name": employees.display_name(e.get("prefix"), e.get("full_name") or "", e.get("nickname")),
                                     "start_date": e.get("start_date"), "end_date": e.get("end_date"), "status": e.get("status") or "active",
                                     "branch": e.get("branch") or "", "position": e.get("position") or ""} for e in emps},
             "second_rate": sorted(r["employee_id"] for r in rules if payroll._f(r.get("rate2")) > 0),
@@ -929,7 +929,7 @@ def list_schedules() -> dict:
             continue
         fixed = (e.get("position") or "") in FIXED_POSITIONS
         own = schedule_minutes(e.get("shift_start"), e.get("shift_end"))
-        people.append({"employee_id": e["id"], "code": e["code"], "name": employees.display_name(e.get("prefix"), e["full_name"]), "position": e.get("position") or "",
+        people.append({"employee_id": e["id"], "code": e["code"], "name": employees.display_name(e.get("prefix"), e["full_name"], e.get("nickname")), "position": e.get("position") or "",
                        "branch": e.get("branch") or "", "default_minutes": expected_minutes(e.get("branch")) if fixed else None,
                        "start": clock_text(parse_clock(e.get("shift_start"))) if own is not None else None, "end": clock_text(parse_clock(e.get("shift_end"))) if own is not None else None,
                        "minutes": own})

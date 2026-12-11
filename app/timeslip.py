@@ -36,6 +36,7 @@ from datetime import date, datetime, timezone
 from io import BytesIO
 from typing import Optional
 
+from app import employees as _emp
 from app.accounting import period_bounds, period_of
 
 logger = logging.getLogger("vehicle_tracker.timeslip")
@@ -319,7 +320,7 @@ def roster(employees: list[dict], month: str) -> list[dict]:
     out = []
     for e in employees:
         if on_list(e, start, end):
-            out.append({"employee_id": e["id"], "code": e.get("code") or "", "name": e.get("full_name") or "",
+            out.append({"employee_id": e["id"], "code": e.get("code") or "", "name": _emp.with_foreign_name(e.get("full_name"), e.get("nickname")),
                         "leaving": advances.leaving(e, start, end), "start": _d(e.get("start_date"))})
     out.sort(key=lambda p: code_key(p["code"]))
     return out
@@ -1093,7 +1094,7 @@ def _ts(v) -> Optional[datetime]:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-EMP_COLS = "id,code,prefix,full_name,branch,position,status,start_date,end_date,pay_group"
+EMP_COLS = "id,code,prefix,full_name,nickname,branch,position,status,start_date,end_date,pay_group"
 
 
 def _employees() -> list[dict]:
@@ -1183,7 +1184,7 @@ def retry_pages(sheet: dict) -> list[int]:
 
 
 def _people_by_id(employees: list[dict]) -> dict:
-    return {e["id"]: {"code": e.get("code") or "", "name": e.get("full_name") or ""} for e in employees}
+    return {e["id"]: {"code": e.get("code") or "", "name": _emp.with_foreign_name(e.get("full_name"), e.get("nickname"))} for e in employees}
 
 
 def public_sheet(sheet: dict, slips: list[dict], employees: list[dict]) -> dict:

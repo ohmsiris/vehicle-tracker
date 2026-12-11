@@ -364,7 +364,7 @@ def _snapshot(doc: dict, emp: Optional[dict], loan: Optional[dict]) -> dict:
     employee (None) and uses the letterhead chosen on the paper."""
     head = LETTERHEADS.get(emp.get("branch") or doc.get("branch") if emp else doc.get("branch")) or LETTERHEADS["สระบุรี"]
     snap = {"employee": {"id": emp["id"], "code": emp["code"], "prefix": emp.get("prefix") or "", "gender": emp.get("gender") or "", "full_name": emp["full_name"],
-                         "display_name": employees.display_name(emp.get("prefix"), emp["full_name"]), "position": emp.get("position") or "", "branch": emp["branch"]} if emp else None,
+                         "display_name": employees.display_name(emp.get("prefix"), emp["full_name"], emp.get("nickname")), "position": emp.get("position") or "", "branch": emp["branch"]} if emp else None,
             "letterhead": {k: head[k] for k in ("name", "address", "phone")}, "signer": {"name": SIGNER_NAME, "title": SIGNER_TITLE.get(doc["doc_type"], "")},
             "loan": None}
     if loan:
@@ -387,7 +387,7 @@ def _card(doc: dict, emp_by_id: dict, loan_by_id: Optional[dict] = None) -> dict
     elif company:
         who = "พนักงานทุกคน"
     else:
-        who = employees.display_name(emp.get("prefix"), emp.get("full_name") or "?")
+        who = employees.display_name(emp.get("prefix"), emp.get("full_name") or "?", emp.get("nickname"))
     return {"id": doc["id"], "doc_type": doc["doc_type"], "type_label": TYPES.get(doc["doc_type"], ""), "employee_id": doc.get("employee_id"), "code": emp.get("code") or "",
             "employee": who, "company": company, "branch": doc["branch"], "doc_date": doc["doc_date"], "date_text": thai_date(doc["doc_date"]),
             "subject": doc.get("subject") or "", "warning_level": doc.get("warning_level"), "level_label": LEVELS.get(doc.get("warning_level"), ""), "content": c, "loan_id": doc.get("loan_id"),
