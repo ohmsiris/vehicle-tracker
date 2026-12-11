@@ -1448,13 +1448,21 @@
       <select id="emdGender"><option value="">— ไม่ระบุ —</option><option value="ชาย">ชาย</option><option value="หญิง">หญิง</option></select></div>
   </div>
   <div id="emdNameHint" class="datecap"></div>
-  <label for="emdNick">ชื่อเล่น <span class="muted small">(ไม่บังคับ)</span></label>
+  <label for="emdNick">ชื่อเล่น <span class="muted small">(ไม่บังคับ — คนพม่า: ชื่อภาษาอังกฤษ เช่น Su Su Aung ไม่ต้องมี Mr. / Mrs.)</span></label>
   <input id="emdNick" type="text" maxlength="40" autocomplete="off">
   <label for="emdBranch">สาขา</label>
   <select id="emdBranch"></select>
   <label for="emdPosition">ตำแหน่ง / แผนก</label>
   <input id="emdPosition" type="text" maxlength="60" autocomplete="off" list="emdPosList">
   <datalist id="emdPosList"></datalist>
+  <div id="emdShiftRow"><label for="emdShift">กะ / เวลาทำงาน <span class="muted small">(หน้าเวลาทำงานจับคู่สแกนตามนี้)</span></label>
+    <select id="emdShift"></select>
+    <div id="emdShiftOwn" class="emd-two" hidden>
+      <div><label for="emdShiftStart">เข้ากะ</label><input id="emdShiftStart" type="time"></div>
+      <div><label for="emdShiftEnd">เลิกกะ</label><input id="emdShiftEnd" type="time"></div>
+    </div>
+    <div id="emdShiftCap" class="datecap"></div></div>
+  <p id="emdShiftFree" class="muted small" hidden>เด็กรถ / พนักงานขับรถ ทำงานเวลาไม่แน่นอน — ไม่ต้องตั้งกะ</p>
   <label for="emdStart">วันเริ่มงาน <span class="muted small">(ไม่บังคับ)</span></label>
   <input id="emdStart" type="date">
   <div id="emdStartCap" class="datecap"></div>
@@ -1462,7 +1470,8 @@
   <div class="row"><input id="emdProb" type="date"><button id="emdProb3" class="btn small" type="button">+3 เดือนจากวันเริ่มงาน</button></div>
   <div id="emdProbCap" class="datecap"></div>
   <div id="emdRateRow"><label for="emdRate">ค่าแรงต่อวัน (บาท) <span class="muted small">(พนักงานใหม่ — เริ่มใช้ตั้งแต่วันเริ่มงาน)</span></label>
-    <input id="emdRate" type="text" inputmode="decimal" autocomplete="off"></div>
+    <input id="emdRate" type="text" inputmode="decimal" autocomplete="off">
+    <div id="emdRateHint" class="datecap"></div></div>
   <label for="emdPay">จ่ายเงินเดือนโดย</label>
   <select id="emdPay"><option value="company">บริษัท (คำนวณในระบบนี้)</option><option value="hq">HQ (ไม่ต้องคำนวณที่นี่)</option></select>
   <label for="emdPhone">เบอร์โทร <span class="muted small">(ไม่บังคับ)</span></label>

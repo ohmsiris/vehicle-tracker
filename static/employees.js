@@ -250,7 +250,9 @@ function renderEmployee() {
     card("ข้อมูลพนักงาน", kvAll("รหัส", e.code), kvAll("คำนำหน้า", e.prefix), kvAll("ชื่อ-สกุล", e.full_name), kvAll("เพศ", e.gender), kvAll("ชื่อเล่น", e.nickname), kvAll("สาขา", e.branch), kvAll("ตำแหน่ง/แผนก", e.position),
       kvAll("เบอร์โทร", "", e.phone ? el("span", { class: "kv-v" }, el("span", { text: `${e.phone} ` }), callLink(e.phone, "", true)) : null),
       kvAll("คนขับในระบบรถ", e.driver_name)),
-    card("การทำงาน", kvAll("สถานะ", off ? "ลาออกแล้ว" : "ทำงานอยู่"), kvAll("วันเริ่มงาน", e.start_date ? beDate(e.start_date) : ""),
+    card("การทำงาน", kvAll("สถานะ", off ? "ลาออกแล้ว" : "ทำงานอยู่"),
+      kvAll("กะ / เวลาทำงาน", empIsFree(e.position) ? "เวลาไม่แน่นอน (ไม่ตั้งกะ)" : e.shift_start && e.shift_end ? `${empShiftWord(e.shift_start)} ${e.shift_start}–${e.shift_end} (${empShiftHours(e.shift_start, e.shift_end)})` : "ไม่กำหนด (ใช้เวลากะปกติของสาขา)"),
+      kvAll("วันเริ่มงาน", e.start_date ? beDate(e.start_date) : ""),
       kvAll("อายุงาน", tenure(e.start_date, e.end_date) + (off ? "" : e.start_date ? " (ถึงวันนี้)" : "")),
       off ? kvAll("วันที่ลาออก", e.end_date ? beDate(e.end_date) : "") : null, off ? kvAll("เหตุผล", e.end_reason) : null, kvAll("หมายเหตุ", e.notes)),
     roleHistoryCard(e),
@@ -379,6 +381,72 @@ function empSuggestCode() {
       : el("button", { class: "linkbtn small", type: "button", text: `${next} — ใช้รหัสนี้`, onclick: () => { box.value = next; box.dataset.suggested = next; empSuggestCode(); } }));
 }
 
+// ---- the shift and the usual daily rate (owner, 11 Dec 2026: "choose which shift they are ... suggest the daily rate from the position
+// just in case I forget"): /api/employees/form-hints, asked once per visit -- the shift times people use by branch and position, the
+// usual rate by branch, position and kind
+const EMP_FREE = ["เด็กรถ", "พนักงานขับรถ"];          // as app/attendance.py FREE_HOURS: no shift
+const empIsFree = (pos) => EMP_FREE.some((p) => String(pos || "").startsWith(p));
+const empMin = (hm) => { const m = /^(\d{1,2}):(\d{2})/.exec(hm || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+function empShiftWord(start) {
+  const h = Math.floor((empMin(start) || 0) / 60);
+  return h < 4 ? "กะเที่ยงคืน" : h < 12 ? "กะกลางวัน" : h < 20 ? "กะบ่าย" : "กะกลางคืน";
+}
+function empShiftHours(start, end) {
+  const a = empMin(start), b = empMin(end);
+  if (a == null || b == null || a === b) return "";
+  const m = (b - a + 1440) % 1440;
+  return `${Math.floor(m / 60)}${m % 60 ? `:${String(m % 60).padStart(2, "0")}` : ""} ชม.`;
+}
+async function empLoadHints() {
+  if (emp.hints) return emp.hints;
+  try { emp.hints = await api("/api/employees/form-hints"); } catch (err) { emp.hints = null; }
+  return emp.hints;
+}
+// the กะ choices: the shift times people of this branch and position use (most common first), any time of this person's own, ตั้งเวลาเอง
+function empFillShift(keepStart, keepEnd) {
+  const pos = $("emdPosition").value.trim(), br = $("emdBranch").value;
+  const free = empIsFree(pos);
+  $("emdShiftRow").hidden = free;
+  $("emdShiftFree").hidden = !free;
+  if (free) return;
+  const h = (emp.hints && emp.hints.shifts && emp.hints.shifts[br]) || {};
+  const presets = [...(h[pos] || h["*"] || [])];
+  if (keepStart && keepEnd && !presets.some((p) => p.start === keepStart && p.end === keepEnd)) presets.unshift({ start: keepStart, end: keepEnd, count: 0 });
+  const sel = $("emdShift");
+  sel.replaceChildren(el("option", { value: "", text: "— ไม่กำหนด (ใช้เวลากะปกติของสาขา) —" }),
+    ...presets.map((p) => el("option", { value: `${p.start}-${p.end}`, text: `${empShiftWord(p.start)} ${p.start}–${p.end} (${empShiftHours(p.start, p.end)})${p.count ? ` · ${p.count} คนใช้เวลานี้` : ""}` })),
+    el("option", { value: "own", text: "ตั้งเวลาเอง…" }));
+  sel.value = keepStart && keepEnd ? `${keepStart}-${keepEnd}` : "";
+  empShiftChanged();
+}
+function empShiftChanged() {
+  const v = $("emdShift").value;
+  $("emdShiftOwn").hidden = v !== "own";
+  if (v && v !== "own") { const [a, b] = v.split("-"); $("emdShiftStart").value = a; $("emdShiftEnd").value = b; }
+  const a = v === "own" ? $("emdShiftStart").value : v ? v.split("-")[0] : "", b = v === "own" ? $("emdShiftEnd").value : v ? v.split("-")[1] : "";
+  $("emdShiftCap").textContent = a && b ? `เข้า ${a} เลิก ${b} = ${empShiftHours(a, b)}` : v === "own" ? "ใส่เวลาเข้าและเลิกกะ" : "";
+}
+function empShiftValue() {
+  if ($("emdShiftRow").hidden) return null;
+  const v = $("emdShift").value;
+  if (!v) return ["", ""];
+  if (v === "own") return [$("emdShiftStart").value, $("emdShiftEnd").value];
+  return v.split("-");
+}
+// the usual daily rate of this branch and position (a trial wage while on probation), filled in for a new person unless typed over
+function empRateHint() {
+  const box = $("emdRate"), hint = $("emdRateHint");
+  if ($("emdRateRow").hidden) { hint.replaceChildren(); return; }
+  const pos = $("emdPosition").value.trim(), br = $("emdBranch").value;
+  const r = emp.hints && emp.hints.rates && emp.hints.rates[br] && emp.hints.rates[br][pos];
+  if (!r || (!r.normal && !r.probation)) { hint.textContent = pos ? `ยังไม่มีค่าแรงของ ${pos} ${br} ให้เทียบ` : ""; return; }
+  const prob = !!$("emdProb").value;
+  const want = prob ? (r.probation || r.normal) : (r.normal || r.probation);
+  if (!box.value.trim() || box.value === box.dataset.suggested) { box.value = String(want); box.dataset.suggested = String(want); }
+  hint.textContent = `ค่าแรงปกติของ ${pos} ${br}: ${lnMoney(r.normal || want)} บาท/วัน${r.probation ? ` · ทดลองงาน ${lnMoney(r.probation)}` : ""}` +
+    (box.value === box.dataset.suggested ? " — ใส่ให้แล้ว แก้ได้" : "");
+}
+
 async function openEmpDialog(e) {
   const isNew = !e;
   $("empDlgTitle").textContent = isNew ? "เพิ่มพนักงาน" : "แก้ไขข้อมูลพนักงาน";
@@ -401,12 +469,20 @@ async function openEmpDialog(e) {
   $("emdProbCap").textContent = dateCaption($("emdProb").value);
   $("emdPay").value = e ? e.pay_group : "company";
   $("emdRate").value = "";
+  $("emdRate").dataset.suggested = "";
   $("emdRateRow").hidden = !!e;                              // a rate of someone already here is changed on their page ("+ ปรับค่าจ้าง")
+  $("emdShiftStart").value = e && e.shift_start ? e.shift_start : "";
+  $("emdShiftEnd").value = e && e.shift_end ? e.shift_end : "";
+  empFillShift(e && e.shift_start, e && e.shift_end);
+  $("emdRateHint").replaceChildren();
   showErr("emdError", "");
   $("emdSave").dataset.id = e ? e.id : "";
   $("emdCode").dataset.suggested = "";
   empSuggestCode();
   $("empDialog").showModal();
+  if (!emp.hints) await empLoadHints();                     // the suggestions come a moment later the first time
+  if ($("empDialog").open && $("emdSave").dataset.id === (e ? e.id : "")) { empFillShift(e && e.shift_start, e && e.shift_end); empRateHint(); }
+  else empRateHint();
 }
 
 async function saveEmployee() {
@@ -415,6 +491,8 @@ async function saveEmployee() {
     code: $("emdCode").value, full_name: $("emdName").value, prefix: $("emdPrefix").value, gender: $("emdGender").value, nickname: $("emdNick").value, branch: $("emdBranch").value, position: $("emdPosition").value,
     start_date: $("emdStart").value || null, phone: $("emdPhone").value, notes: $("emdNotes").value, probation_end: $("emdProb").value || "", pay_group: $("emdPay").value,
   };
+  const shift = empShiftValue();
+  if (shift) { body.shift_start = shift[0] || ""; body.shift_end = shift[1] || ""; }
   $("emdSave").disabled = true;
   try {
     const saved = await api(id ? `/api/employees/${id}` : "/api/employees", jsonOpts(id ? "PATCH" : "POST", body));
@@ -547,6 +625,17 @@ function initEmployees() {
   $("emdCancel").addEventListener("click", () => $("empDialog").close());
   $("emdSave").addEventListener("click", saveEmployee);
   for (const [id, ev] of [["emdPosition", "input"], ["emdPosition", "change"], ["emdBranch", "change"], ["emdCode", "input"]]) $(id).addEventListener(ev, empSuggestCode);
+  // a new position or branch: its shifts and its usual rate (the shift chosen is kept when it is one of the new choices)
+  for (const [id, ev] of [["emdPosition", "change"], ["emdBranch", "change"]]) $(id).addEventListener(ev, () => {
+    const cur = empShiftValue();
+    empFillShift(cur && cur[0], cur && cur[1]);
+    empRateHint();
+  });
+  $("emdPosition").addEventListener("input", empRateHint);
+  $("emdProb").addEventListener("change", empRateHint);
+  $("emdRate").addEventListener("input", empRateHint);
+  $("emdShift").addEventListener("change", empShiftChanged);
+  for (const id of ["emdShiftStart", "emdShiftEnd"]) $(id).addEventListener("input", empShiftChanged);
   // a title typed in front of the name moves to the คำนำหน้า box at once (and the gender follows it)
   $("emdName").addEventListener("input", () => {
     const [title, rest] = empSplitTitle($("emdName").value);
@@ -555,6 +644,15 @@ function initEmployees() {
     $("emdGender").value = EMP_GENDER_OF[title];
     $("emdName").value = rest;
     $("emdNameHint").textContent = `แยกคำนำหน้า “${title}” ให้แล้ว — เพศ: ${EMP_GENDER_OF[title]}`;
+  });
+  // a Burmese name in brackets ("ชมพู่(Mr.SU SU AUNG)") goes to ชื่อเล่น as "Su Su Aung" -- as the server does (employees.split_english)
+  $("emdName").addEventListener("change", () => {
+    const m = /^(.*?[^\s(\-])[\s\-]*\(\s*(?:(?:mrs|miss|ms|mr)(?:\.\s*|\s+))?([A-Za-z][A-Za-z .'\-]*?)[\s.]*\)?\s*$/i.exec($("emdName").value.trim());
+    if (!m || !/[\u0e00-\u0e7f]/.test(m[1]) || $("emdNick").value.trim()) return;
+    const en = m[2].trim().split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+    $("emdName").value = m[1].replace(/[\s-]+$/, "");
+    $("emdNick").value = en;
+    $("emdNameHint").textContent = `ย้ายชื่อภาษาอังกฤษ “${en}” ไปที่ชื่อเล่นให้แล้ว`;
   });
   $("emdPrefix").addEventListener("change", () => {
     const g = EMP_GENDER_OF[$("emdPrefix").value];
@@ -568,6 +666,7 @@ function initEmployees() {
     showErr("emdError", "");
     $("emdProb").value = addThreeMonths($("emdStart").value);
     $("emdProbCap").textContent = dateCaption($("emdProb").value);
+    empRateHint();
   });
   $("rtCancel").addEventListener("click", () => $("rateDialog").close());
   $("rtSave").addEventListener("click", saveRate);

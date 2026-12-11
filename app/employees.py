@@ -88,6 +88,34 @@ def split_prefix(name: str) -> tuple[Optional[str], str, Optional[str]]:
     return None, text, None
 
 
+# a Burmese name in brackets after the Thai one: "ชมพู่(Mr.SU SU AUNG)", "ตุ๊กตา ( Mrs. THU ZAR WIN )", "อองกู-( Mr. AUNG KO KO )".
+# Owner, 11 Dec 2026: "the burmese names have mr ms mrs ... weird and inconsistent" -- the Thai name stays the name, the Burmese one goes
+# to ชื่อเล่น as "Su Su Aung" (as SB-FR113 / FR114 were already entered); the Thai prefix already says นาย / นาง / นางสาว.
+_EN_BRACKET = re.compile(r"^(?P<th>.*?[^\s(\-])[\s\-]*\(\s*(?:(?:mrs|miss|ms|mr)(?:\.\s*|\s+))?(?P<en>[A-Za-z][A-Za-z .'\-]*?)[\s.]*\)?\s*$", re.I)
+_THAI = re.compile(r"[\u0e00-\u0e7f]")
+_LATIN_ONLY = re.compile(r"^[A-Za-z][A-Za-z .'\-]*$")
+
+
+def name_case(text) -> str:
+    """A name in Latin letters as a name is written: "SU SU AUNG" / "yin aung" / "Win KO KO" -> "Su Su Aung" / "Yin Aung" / "Win Ko Ko".
+    Anything with a Thai letter is left as it is."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t or not _LATIN_ONLY.match(t):
+        return t
+    return " ".join("-".join(p[:1].upper() + p[1:].lower() for p in w.split("-")) for w in t.split(" "))
+
+
+def split_english(name) -> tuple[str, Optional[str]]:
+    """Pure. (the Thai name, the Burmese / English name in brackets after it, title off, name-cased) -- or (the name, None) when it has no
+    such bracket, or nothing Thai before it."""
+    text = re.sub(r"\s+", " ", str(name or "")).strip()
+    m = _EN_BRACKET.match(text)
+    if not m or not _THAI.search(m.group("th")):
+        return text, None
+    en = name_case(m.group("en"))
+    return m.group("th").strip(" -"), en or None
+
+
 def display_name(prefix: Optional[str], full_name: str) -> str:
     """How the name is written on a document: the title joined to the name (นายสมชาย ใจดี)."""
     return f"{prefix or ''}{full_name}"
@@ -170,6 +198,13 @@ def clean_employee(data: dict, *, existing: Optional[dict] = None, others: list[
     for key, limit in (("nickname", 40), ("position", 60), ("phone", 30)):
         if creating or key in data:
             values[key] = _clean(data.get(key), limit) or None
+    if values.get("nickname"):
+        values["nickname"] = name_case(values["nickname"])
+    if "full_name" in values:
+        th, en = split_english(values["full_name"])
+        nick = values["nickname"] if "nickname" in values else (existing or {}).get("nickname")
+        if en and (not nick or name_case(nick).lower() == en.lower()):
+            values["full_name"], values["nickname"] = th, en          # "ชมพู่(Mr.SU SU AUNG)" -> ชมพู่, ชื่อเล่น Su Su Aung
     if creating or "notes" in data:
         values["notes"] = _clean(data.get("notes"), 500) or None
     if creating or "start_date" in data:
@@ -181,7 +216,23 @@ def clean_employee(data: dict, *, existing: Optional[dict] = None, others: list[
         if group not in ("company", "hq"):
             raise InvalidEmployee("เลือกผู้จ่ายเงินเดือนให้ถูกต้อง")
         values["pay_group"] = group
+    if "shift_start" in data or "shift_end" in data:          # the worker's own shift time (the attendance page pairs the scans around it)
+        from app import attendance                          # (attendance imports this module)
+        try:
+            a, b = attendance.parse_clock(data.get("shift_start")), attendance.parse_clock(data.get("shift_end"))
+        except attendance.InvalidAttendance as exc:
+            raise InvalidEmployee(str(exc))
+        if (a is None) != (b is None):
+            raise InvalidEmployee("ใส่เวลาเข้ากะและเวลาเลิกกะให้ครบทั้งสองช่อง หรือเลือก “ไม่กำหนด”")
+        if a is not None and a == b:
+            raise InvalidEmployee("เวลาเข้ากะและเวลาเลิกกะต้องไม่เป็นเวลาเดียวกัน")
+        values["shift_start"], values["shift_end"] = attendance.clock_text(a), attendance.clock_text(b)
     final = {**(existing or {}), **values}
+    if ("shift_start" in values or "position" in values) and final.get("shift_start"):
+        from app import attendance
+        if attendance.is_free_hours(final.get("position")):   # เด็กรถ / drivers work free hours: no shift (a position change clears it)
+            values["shift_start"] = values["shift_end"] = None
+            final = {**final, "shift_start": None, "shift_end": None}
     if final.get("end_date") and final.get("start_date") and final["end_date"] < final["start_date"]:
         raise InvalidEmployee("วันเริ่มงานต้องไม่หลังวันที่ลาออก")
     if final.get("probation_end") and final.get("start_date") and final["probation_end"] < final["start_date"]:
@@ -218,7 +269,8 @@ def present(row: dict, drivers: dict[str, dict]) -> dict:
             "position": row.get("position") or "", "status": row.get("status") or "active", "start_date": row.get("start_date"),
             "end_date": row.get("end_date"), "end_reason": row.get("end_reason") or "", "phone": row.get("phone") or "",
             "driver_id": row.get("driver_id"), "driver_name": driver["name"] if driver else "", "notes": row.get("notes") or "",
-            "pay_group": row.get("pay_group") or "company", "probation_end": row.get("probation_end")}
+            "pay_group": row.get("pay_group") or "company", "probation_end": row.get("probation_end"),
+            "shift_start": str(row.get("shift_start") or "")[:5] or None, "shift_end": str(row.get("shift_end") or "")[:5] or None}
 
 
 # ------------------------------------------------------------------ the database
@@ -257,6 +309,48 @@ def _drivers() -> dict[str, dict]:
 
 def options() -> dict:
     return {"ready": has_v21(), "branches": BRANCHES, "positions": POSITION_PRESETS, "prefixes": list(PREFIXES), "pin": pin_configured()}
+
+
+def _mode(counts: dict):
+    """The most common value (on a tie, the higher one)."""
+    return max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0] if counts else None
+
+
+def form_hints_of(people: list[dict], current: dict) -> dict:
+    """Pure. For the add / edit form (owner, 11 Dec 2026: "choose which shift they are ... suggest the daily rate from the position just in
+    case I forget"): the shift times the people still working use, by branch and position (and by branch for a position nobody holds
+    yet), and the usual daily rate by branch, position and kind (normal / probation). current = {employee id: rates.current_summary row}."""
+    shifts: dict = {}
+    rates_: dict = {}
+    for e in people:
+        if e.get("status") == "resigned":
+            continue
+        br, pos = e.get("branch") or "", e.get("position") or ""
+        st, en = str(e.get("shift_start") or "")[:5], str(e.get("shift_end") or "")[:5]
+        if st and en and st != en:
+            for p in (pos, "*"):
+                k = (st, en)
+                shifts.setdefault(br, {}).setdefault(p, {})
+                shifts[br][p][k] = shifts[br][p].get(k, 0) + 1
+        c = current.get(e.get("id"))
+        if c and c.get("daily_rate") and (e.get("pay_group") or "company") != "hq":
+            kind = "probation" if c.get("rate_kind") == "probation" else "normal"
+            box = rates_.setdefault(br, {}).setdefault(pos, {"normal": {}, "probation": {}})
+            r = float(c["daily_rate"])
+            box[kind][r] = box[kind].get(r, 0) + 1
+    out_shifts = {br: {pos: [{"start": k[0], "end": k[1], "count": n} for k, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:6]]
+                       for pos, cnt in by.items()} for br, by in shifts.items()}
+    out_rates = {br: {pos: {"normal": _mode(b["normal"]), "probation": _mode(b["probation"]),
+                            "n": sum(b["normal"].values()) + sum(b["probation"].values())} for pos, b in by.items()} for br, by in rates_.items()}
+    return {"shifts": out_shifts, "rates": out_rates}
+
+
+def form_hints() -> dict:
+    """GET /api/employees/form-hints (behind the HR PIN, like the list: it holds pay)."""
+    _require()
+    from app import attendance, rates
+    current = rates.current_summary(rates.all_rates(), today_th()) if rates.has_v25() else {}
+    return {**form_hints_of(_all(), current), "free_positions": list(attendance.FREE_HOURS)}
 
 
 def list_employees() -> dict:

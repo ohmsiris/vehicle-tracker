@@ -314,3 +314,70 @@ def test_changing_role_writes_the_history_then_the_employee(fake, monkeypatch):
     assert d.t["employees"][0]["position"] == "พนักงานขับรถหน้าโรง"
     assert [(r["from_position"], r["to_position"]) for r in d.t["employee_role_changes"]] == [("พนักงานขับรถสาย", "พนักงานขับรถหน้าโรง")]
     assert out["position"] == "พนักงานขับรถหน้าโรง" and out["role_changes"][0]["kind_text"] == "เปลี่ยนตำแหน่ง"
+
+
+# ------------------------------------------------------------------ Burmese names, the shift, the form's suggestions (owner, 11 Dec 2026)
+@pytest.mark.parametrize("name, th, en", [
+    ("ชมพู่(Mr.SU SU AUNG)", "ชมพู่", "Su Su Aung"),
+    ("ตุ๊กตา ( Mrs. THU ZAR WIN )", "ตุ๊กตา", "Thu Zar Win"),
+    ("อองกู-( Mr. AUNG KO KO )", "อองกู", "Aung Ko Ko"),
+    ("ส้ม(Mr.Win KO KO )", "ส้ม", "Win Ko Ko"),
+    ("องุ่น (Miss Aay Aay Ma)", "องุ่น", "Aay Aay Ma"),
+    ("เท(TUN LIN)", "เท", "Tun Lin"),
+    ("มิน ตุน อ๋อง(Mr. min thu aung)", "มิน ตุน อ๋อง", "Min Thu Aung"),
+    ("สมชาย ใจดี", "สมชาย ใจดี", None),
+    ("ปิยวรรณ (หญิง) ถิ่นช่วง", "ปิยวรรณ (หญิง) ถิ่นช่วง", None),
+    ("Mr. John Smith", "Mr. John Smith", None),
+])
+def test_the_burmese_name_in_brackets_is_split_off(name, th, en):
+    assert em.split_english(name) == (th, en)
+
+
+def test_a_latin_name_is_written_as_a_name():
+    assert em.name_case("THAN ZAW") == "Than Zaw" and em.name_case("yin aung") == "Yin Aung" and em.name_case("ไมค์") == "ไมค์"
+
+
+def test_saving_moves_the_burmese_name_to_the_nickname_but_never_over_another():
+    v = em.clean_employee(make(full_name="นายชมพู่(Mr.SU SU AUNG)", nickname=""), others=[], today=TODAY)
+    assert (v["prefix"], v["full_name"], v["nickname"]) == ("นาย", "ชมพู่", "Su Su Aung")
+    v = em.clean_employee(make(full_name="ชมพู่(Mr.SU SU AUNG)", nickname="ชมพู่"), others=[], today=TODAY)
+    assert v["full_name"] == "ชมพู่(Mr.SU SU AUNG)" and v["nickname"] == "ชมพู่"            # a different nickname: nothing is lost
+    v = em.clean_employee({"full_name": "ชมพู่ (MR.SU SU AUNG)"}, existing={"id": "x", "nickname": "Su Su Aung"}, others=[], today=TODAY)
+    assert v == {"full_name": "ชมพู่", "nickname": "Su Su Aung"}
+    assert em.clean_employee({"nickname": "THAE MAUNG MAUNG"}, existing={"id": "x"}, others=[], today=TODAY) == {"nickname": "Thae Maung Maung"}
+
+
+def test_the_shift_is_saved_and_checked():
+    v = em.clean_employee(make(shift_start="20:00", shift_end="08:00"), others=[], today=TODAY)
+    assert (v["shift_start"], v["shift_end"]) == ("20:00", "08:00")
+    assert em.clean_employee({"shift_start": "", "shift_end": ""}, existing={"id": "x", "position": "ผลิต"}, others=[], today=TODAY) == \
+        {"shift_start": None, "shift_end": None}
+    for bad in ({"shift_start": "08:00", "shift_end": ""}, {"shift_start": "08:00", "shift_end": "08:00"}, {"shift_start": "25:00", "shift_end": "08:00"}):
+        with pytest.raises(em.InvalidEmployee):
+            em.clean_employee(bad, existing={"id": "x", "position": "ผลิต"}, others=[], today=TODAY)
+
+
+def test_free_hours_have_no_shift_and_a_move_there_clears_it():
+    v = em.clean_employee(make(position="เด็กรถ", shift_start="08:00", shift_end="20:00"), others=[], today=TODAY)
+    assert v["shift_start"] is None and v["shift_end"] is None
+    v = em.clean_employee({"position": "พนักงานขับรถสาย"}, existing={"id": "x", "position": "ผลิต", "shift_start": "08:00:00", "shift_end": "20:00:00"},
+                          others=[], today=TODAY)
+    assert v == {"position": "พนักงานขับรถสาย", "shift_start": None, "shift_end": None}
+    assert em.clean_employee({"position": "แพ็ค"}, existing={"id": "x", "position": "ผลิต", "shift_start": "08:00:00", "shift_end": "20:00:00"},
+                             others=[], today=TODAY) == {"position": "แพ็ค"}
+
+
+def test_the_form_hints_give_the_shifts_in_use_and_the_usual_rate():
+    people = [{"id": str(i), "branch": "สระบุรี", "position": "ผลิต", "status": "active", "shift_start": "20:00:00", "shift_end": "08:00:00"} for i in range(3)] \
+        + [{"id": "d", "branch": "สระบุรี", "position": "ผลิต", "status": "active", "shift_start": "08:00:00", "shift_end": "20:00:00"},
+           {"id": "p", "branch": "สระบุรี", "position": "ผลิต", "status": "active", "shift_start": None},
+           {"id": "r", "branch": "สระบุรี", "position": "ผลิต", "status": "resigned", "shift_start": "11:00:00", "shift_end": "20:00:00"},
+           {"id": "h", "branch": "สระบุรี", "position": "ผลิต", "status": "active", "pay_group": "hq"},
+           {"id": "k", "branch": "สระบุรี", "position": "เด็กรถ", "status": "active"}]
+    current = {**{str(i): {"daily_rate": 390, "rate_kind": "normal"} for i in range(3)}, "d": {"daily_rate": 390, "rate_kind": "normal"},
+               "p": {"daily_rate": 350, "rate_kind": "probation"}, "h": {"daily_rate": 900, "rate_kind": "normal"}, "k": {"daily_rate": 344, "rate_kind": "normal"}}
+    h = em.form_hints_of(people, current)
+    assert h["shifts"]["สระบุรี"]["ผลิต"] == [{"start": "20:00", "end": "08:00", "count": 3}, {"start": "08:00", "end": "20:00", "count": 1}]
+    assert h["shifts"]["สระบุรี"]["*"][0]["count"] == 3                                     # a resigned person's 11:00 is not offered
+    assert h["rates"]["สระบุรี"]["ผลิต"] == {"normal": 390.0, "probation": 350.0, "n": 5}     # HQ's pay is not counted
+    assert h["rates"]["สระบุรี"]["เด็กรถ"]["normal"] == 344.0

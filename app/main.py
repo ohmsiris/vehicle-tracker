@@ -646,6 +646,14 @@ def api_employee_options(x_app_token: str = Header(default=""), token: str = Que
     return employees.options()
 
 
+@app.get("/api/employees/form-hints")
+def api_employee_form_hints(x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
+    """The add / edit form's suggestions (owner, 11 Dec 2026): the shift times in use by branch and position, and the usual daily rate by
+    branch, position and kind. Behind the HR PIN like the list (it holds pay)."""
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, employees.form_hints)
+
+
 @app.get("/api/hr/suggestions")
 def api_hr_suggestions(x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     """HR items found in the end-of-month papers, waiting for the owner to confirm."""
