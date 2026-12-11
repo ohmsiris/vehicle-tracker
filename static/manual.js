@@ -134,24 +134,25 @@ function prepareManual() {
   if (!$("mDate").value) $("mDate").value = todayISO();
   $("mDateCap").textContent = dateCaption($("mDate").value);
   fillWhoSelect();
-  if (!$("mWho").value) setWho("ช่างเอ๋");
+  if (!$("mWho").value) setWho(WHO_IN_HOUSE);
   if (!mRows().length) addManualRow({});
   renderManualFixes();
   manualTotals();
 }
 
-// ---- who did it: the in-house mechanic first, then every shop (a shop with several departments -- the Isuzu dealership's
-// service centre and body shop -- once per department), then "อื่นๆ" to type a name. The text box mWho holds the value.
+// ---- who did it: ซ่อมในโรงงาน first (the place, not the mechanic's name -- owner, 11 Dec 2026), then every shop (a shop with several
+// departments -- the Isuzu dealership's service centre and body shop -- once per department), then "อื่นๆ" to type a name. The text
+// box mWho holds the value.
 const WHO_OTHER = "__other";
+const WHO_IN_HOUSE = "ซ่อมในโรงงาน";
 
 function whoChoices() {
   const dir = board.shopContacts || {};
-  const inHouse = board.shops.filter((s) => s === "ซ่อมในโรงงาน").flatMap((s) => ((dir[s] || {}).contacts || []).map((c) => c.label));
-  const shops = board.shops.filter((s) => s !== "ซ่อมในโรงงาน").flatMap((s) => {
+  const shops = board.shops.filter((s) => s !== WHO_IN_HOUSE).flatMap((s) => {
     const cs = (dir[s] || {}).contacts || [];
     return cs.length > 1 ? cs.map((c) => `${s} (${c.label})`) : [s];
   });
-  return [...new Set([...(inHouse.length ? inHouse : ["ช่างเอ๋"]), ...shops])];
+  return [...new Set([WHO_IN_HOUSE, ...shops])];
 }
 
 function fillWhoSelect() {
@@ -303,7 +304,7 @@ function startManualFor(request, who, dateISO) {
   showView("capture");
   setMode("manual");
   fillWhoSelect();
-  setWho(who || "ช่างเอ๋");
+  setWho(who || WHO_IN_HOUSE);
   $("mDate").value = dateISO || todayISO();
   $("mDateCap").textContent = dateCaption($("mDate").value);
   const blank = mRows().find(isBlankRow);

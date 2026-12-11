@@ -377,7 +377,8 @@ def known_fixers() -> list[str]:
     """Names/shops seen before, most recent first -- suggestions for the
     'who fixed it' box. Includes bill vendors so a shop you've already
     saved a bill from is one tap away. The many ways one outside shop was written on bills ("บริษัท จึงกงเฮงอีซูซุ จำกัด (สาขา…)", "อิซูซุจึงกงเฮง" ...)
-    are folded into that shop's own name, so each shop is ONE option; in-house names and people are left as they are."""
+    are folded into that shop's own name, so each shop is ONE option -- "ช่างเอ๋" too is ซ่อมในโรงงาน (owner, 11 Dec 2026: the place, not
+    a name); a person no shop word matches is left as written."""
     from app import shops
     seen: dict[str, None] = {}
     sources = (("repair_requests", "fixed_by"), ("maintenance_events", "vendor"), ("maintenance_events", "performed_by"))
@@ -388,5 +389,5 @@ def known_fixers() -> list[str]:
             name = (r.get(column) or "").strip()
             if name:
                 shop = shops.canonical(name)
-                seen.setdefault(shop if shop and shop != shops.IN_HOUSE else name, None)
+                seen.setdefault(shop or name, None)
     return list(seen)

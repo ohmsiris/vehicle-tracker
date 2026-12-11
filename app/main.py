@@ -156,7 +156,7 @@ def meta(x_app_token: str = Header(default=""), token: str = Query(default="")) 
     the fleet (for the vehicle picker). Reads data/vehicle_roster.csv for
     now; becomes the vehicles table once Supabase is wired in."""
     _check_token(x_app_token, token)
-    fixers = ["ช่างเอ๋"]   # the internal mechanic is always a one-tap choice
+    fixers = [shops.IN_HOUSE]   # in-house work is always a one-tap choice -- "ซ่อมในโรงงาน", not the mechanic's name (owner, 11 Dec 2026)
     if supabase.configured():
         try:
             fixers += [f for f in repair_requests.known_fixers() if f not in fixers]

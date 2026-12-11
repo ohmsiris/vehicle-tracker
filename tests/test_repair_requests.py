@@ -541,7 +541,8 @@ def test_the_many_spellings_of_one_shop_are_one_suggestion(monkeypatch):
     monkeypatch.setattr(rr.supabase, "select", fake_select)
     out = rr.known_fixers()
     assert out.count("อิซูซุจึงกงเฮงแก่งคอย") == 1 and not [n for n in out if "บริษัท จึงกงเฮง" in n]          # folded into the shop's own name
-    assert "ช่างเอ๋" in out and "ร้านใหม่ที่ไม่รู้จัก" in out                                                     # a person and an unknown shop stay as they are
+    assert "ซ่อมในโรงงาน" in out and "ช่างเอ๋" not in out          # the in-house mechanic is the place, ซ่อมในโรงงาน (owner, 11 Dec 2026)
+    assert "ร้านใหม่ที่ไม่รู้จัก" in out                                # an unknown shop stays as it is
 
 
 def test_a_job_can_be_closed_with_a_bill_that_is_already_saved():
