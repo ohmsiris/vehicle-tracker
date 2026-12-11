@@ -14,7 +14,10 @@ VID = str(uuid.uuid4())
 def test_every_item_name_is_read_back_as_that_item():
     """The record's line text is the item's own name, and the plan must classify it back to the same item."""
     for key in sp.ITEMS:
-        assert sp.classify_line(sp.item_label(key)) == key, key
+        if key in sp.SPLIT_ITEMS["brake_clutch_fluid"]:          # the big trucks' brake / clutch: read with the truck's rule set
+            assert sp.classify_items(sp.item_label(key, sp.BIG), sp.BIG) == [key], key
+        else:
+            assert sp.classify_line(sp.item_label(key)) == key, key
 
 
 def test_every_item_has_a_real_category():

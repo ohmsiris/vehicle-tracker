@@ -2630,7 +2630,8 @@ def api_event(event_id: str, x_app_token: str = Header(default=""), token: str =
     _check_token(x_app_token, token)
     ready = _history_call(service_plan.has_v105)          # a failed probe is a 502 like the bill itself, never "v105 not run" (that hides the choices)
     d = _history_call(history.event_detail, event_id, ready)
-    d["fluid"] = service_plan.event_fluids(d["lines"], d["event"].get("source"), ready=ready)
+    d["fluid"] = service_plan.event_fluids(d["lines"], d["event"].get("source"), ready=ready,
+                                           rule_set=service_plan.vehicle_rule_set(d["event"].get("vehicle_id")))
     return d
 
 

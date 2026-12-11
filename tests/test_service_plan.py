@@ -29,8 +29,11 @@ def test_the_dealership_km_for_small_and_big():
     assert (small["air_filter"], big["air_filter"]) == (40_000, 80_000)
     assert (small["wheel_grease"], big["wheel_grease"]) == (30_000, 20_000)
     assert big["wheel_hub_grease"] == 60_000 and "wheel_hub_grease" not in small        # big trucks only (owner, 24 Nov 2026)
-    for key in ("gearbox_oil", "diff_oil", "brake_clutch_fluid", "power_steering", "coolant"):
+    for key in ("gearbox_oil", "diff_oil", "power_steering", "coolant"):
         assert small[key] == 40_000 and big[key] == 40_000
+    # brake and clutch: one job on the small trucks, two on the big ones (owner, 11 Dec 2026)
+    assert small["brake_clutch_fluid"] == 40_000 and "brake_fluid" not in small and "clutch_fluid" not in small
+    assert big["brake_fluid"] == 40_000 and big["clutch_fluid"] == 40_000 and big["brake_clutch_fluid"] == 40_000   # the last: the NLR only
     assert small["valve_adjust"] == 100_000 and big["valve_adjust"] == 80_000      # small: only the Isuzu 2.5 gets it (ONLY_FOR)
     assert small["injector_washers"] == 100_000 and "injector_washers" not in big
     assert "valve_cover_seal" not in big and "valve_cover_seal" not in small        # done with the valve adjustment (owner, 13 Nov 2026)
@@ -917,3 +920,57 @@ def test_a_zero_gps_rate_does_not_replace_the_odometer_rate():
     odos = [{"kind": "odometer", "end_date": "2026-01-01", "km": 10_000}, {"kind": "odometer", "end_date": "2026-09-01", "km": 30_000}]
     zeros = [_night(TODAY - timedelta(days=i), 0) for i in range(1, 20)]
     assert sp.estimate_km_per_day(odos + zeros, TODAY)["source"] == "odometer"
+
+
+
+# ------------------------------------------------------- brake / clutch: two jobs on the big trucks (owner, 11 Dec 2026)
+@pytest.mark.parametrize("text,big", [
+    ("น้ำมันเบรคใหญ่", ["brake_fluid"]),                                         # a can of brake fluid
+    ("น้ำมันเบรก ซูพรีม DOT-3 1L(ตรีเพชร)(ใหม่)-ZC", ["brake_fluid"]),
+    ("เปลี่ยนถ่ายน้ำมันคลัตช์", ["clutch_fluid"]), ("น้ำมันคลัช", ["clutch_fluid"]), ("น้ำมันครัช", ["clutch_fluid"]),
+    ("เปลี่ยนน้ำมันเบรกและน้ำมันคลัตช์", ["brake_fluid", "clutch_fluid"]),          # the Isuzu dealer
+    ("น้ำมันเบรค+ครัช", ["brake_fluid", "clutch_fluid"]),                          # a shop's spelling
+    ("น้ำมันเบรก / คลัตช์", ["brake_fluid", "clutch_fluid"]),                      # the old one job, recorded here before the split
+    ("น้ำมันเบรก-คลัทช์", ["brake_fluid", "clutch_fluid"]),
+    ("แม่ปั๊มคลัทช์ + น้ำมันเบรก", ["brake_fluid"]),                               # a clutch PART next to brake fluid: not the clutch fluid
+    ("น้ำมันเบรก", ["brake_fluid"]), ("น้ำมันคลัตช์", ["clutch_fluid"]),            # the items' own names (a job recorded here)
+    ("ค่าแรงซ่อม ไล่ลม", []),
+])
+def test_a_big_trucks_brake_and_clutch_fluid_are_two_items(text, big):
+    assert sp.classify_items(text, sp.BIG) == big
+    assert sp.classify_items(text, sp.SMALL) == (["brake_clutch_fluid"] if big else [])     # still one job on a D-Max / Revo
+
+
+def test_a_full_air_brake_truck_has_no_brake_fluid():
+    g = {"code": "B6", "rule_set": sp.BIG, "step_km": 20_000, "months_per_step": 6}
+    keys = lambda v: [i["key"] for i in sp.effective_plan(g, [], v) if i["key"].endswith("_fluid")]
+    assert keys({"make": "ISUZU", "model": "FVM 300"}) == ["clutch_fluid"]                 # #5 แก่งคอย: air brakes, a hydraulic clutch
+    assert keys({"make": "HINO", "model": "Mega 500"}) == ["brake_fluid", "clutch_fluid"]
+    assert keys({"make": "Hino", "model": None}) == ["brake_fluid", "clutch_fluid"]        # no model written: it has both
+    assert keys({"make": "HINO", "model": "FM เบรกลม"}) == ["clutch_fluid"]
+    assert keys({"make": "ISUZU", "model": "NLR"}) == ["brake_clutch_fluid"]            # the NLR: one job, the same bottle (owner, 11 Dec 2026)
+
+
+def test_an_nlrs_brake_and_clutch_bills_count_for_its_one_item():
+    g = {"code": "B4", "rule_set": sp.BIG, "step_km": 20_000, "months_per_step": 4}
+    ev = {"id": "e", "vehicle_id": "v", "event_date": "2026-07-25", "mileage": 451_690, "source": "bill",
+          "bill_line_items": [{"description": "เปลี่ยนน้ำมันเบรกและน้ำมันคลัตช์"}, {"description": "น้ำมันเบรก ซูพรีม DOT-3 1L", "quantity": 1}]}
+    hits = sp.bill_hits([ev], {"v": sp.BIG})
+    p = sp.vehicle_plan({"id": "v", "make": "ISUZU", "model": "NLR"}, group=g, records=hits, readings=[], overrides=[], today=date(2026, 12, 11))
+    item = next(i for i in p["items"] if i["key"] == "brake_clutch_fluid")
+    assert item["last_date"] == "2026-07-25" and not [i for i in p["items"] if i["key"] in ("brake_fluid", "clutch_fluid")]
+
+
+def test_one_brake_and_clutch_line_is_still_one_fluid_in_the_fluid_job_count():
+    # review, 11 Dec 2026: a small top-up visit (gear oil + "เบรค+ครัช") must stay เติม on a big truck, as on a small one
+    lines = [{"description": "น้ำมันเกียร์", "quantity": 1, "unit": "ลิตร"}, {"description": "น้ำมันเบรค+ครัช", "quantity": 1}]
+    for rule in (sp.SMALL, sp.BIG):
+        assert [r["action"] for r in sp.bill_fluids(lines, "bill", rule)] == ["topup", "topup"], rule
+    hits, tops = sp.bill_reads([{"id": "e", "vehicle_id": "v", "event_date": "2026-12-01", "source": "bill", "bill_line_items": lines}], {"v": sp.BIG})
+    assert hits == [] and sorted(t["item_key"] for t in tops) == ["brake_fluid", "clutch_fluid", "gearbox_oil"]
+
+
+def test_the_bill_page_reads_a_big_trucks_lines_as_the_plan_does():
+    lines = [{"id": "l1", "description": "น้ำมันคลัช", "quantity": 2, "unit": "ลิตร"}]
+    assert sp.event_fluids(lines, "bill", ready=True, rule_set=sp.BIG)["lines"]["l1"]["keys"] == ["clutch_fluid"]
+    assert sp.event_fluids(lines, "bill", ready=True, rule_set=sp.SMALL)["lines"]["l1"]["keys"] == ["brake_clutch_fluid"]

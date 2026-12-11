@@ -230,8 +230,9 @@ def test_the_truck_page_shows_top_ups_in_its_history(monkeypatch):
     from app import tyres
     monkeypatch.setattr(tyres, "has_v36", lambda: False)
     d = sp.vehicle_detail(VID)
-    assert [(h["item_key"], h.get("top_up")) for h in d["history"]] == [("power_steering", True), ("brake_clutch_fluid", True)]
-    assert [(t["key"], t["count"], t["leak"]) for t in d["top_ups"]] == [("brake_clutch_fluid", 1, False), ("power_steering", 1, False)]   # plan order on a tie
+    # a big truck: the brake fluid is its own item (owner, 11 Dec 2026)
+    assert [(h["item_key"], h.get("top_up")) for h in d["history"]] == [("power_steering", True), ("brake_fluid", True)]
+    assert [(t["key"], t["count"], t["leak"]) for t in d["top_ups"]] == [("brake_fluid", 1, False), ("power_steering", 1, False)]   # plan order on a tie
     assert "fluid_action" in asked[0] and "quantity" in asked[0]
 
 

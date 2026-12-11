@@ -102,12 +102,18 @@ ITEMS = {
     "engine_flush": ("ฟลัชชิ่งน้ำมันเครื่อง", "เครื่องยนต์"),
     "gearbox_oil": ("น้ำมันเกียร์", "ช่วงล่าง / ส่งกำลัง"),
     "diff_oil": ("น้ำมันเฟืองท้าย", "ช่วงล่าง / ส่งกำลัง"),
-    "brake_clutch_fluid": ("น้ำมันเบรก / คลัตช์", "ช่วงล่าง / ส่งกำลัง"),
+    "brake_clutch_fluid": ("น้ำมันเบรก / คลัตช์", "ช่วงล่าง / ส่งกำลัง"),     # the small trucks: one job
+    "brake_fluid": ("น้ำมันเบรก", "ช่วงล่าง / ส่งกำลัง"),                     # the big trucks: two jobs of their own (owner, 11 Dec 2026)
+    "clutch_fluid": ("น้ำมันคลัตช์", "ช่วงล่าง / ส่งกำลัง"),
     "power_steering": ("น้ำมันพาวเวอร์", "ช่วงล่าง / ส่งกำลัง"),
     "wheel_grease": ("อัดจารบีทุกจุด", "ช่วงล่าง / ส่งกำลัง"),
     "wheel_hub_grease": ("เปลี่ยนจารบีล้อ", "ช่วงล่าง / ส่งกำลัง"),       # big trucks: the hubs opened and the bearings' grease changed (owner, 24 Nov 2026)
     "chassis_check": ("เช็คช่วงล่าง", "ช่วงล่าง / ส่งกำลัง"),
 }
+
+# An item that became several: the big trucks' brake / clutch fluid (owner, 11 Dec 2026).
+SPLIT_ITEMS = {"brake_clutch_fluid": ("brake_fluid", "clutch_fluid")}
+ONE_FLUID = {k: old for old, new in SPLIT_ITEMS.items() for k in new}      # counted as one fluid where bill_fluids counts fluids
 
 # Where a rule set calls an item something else. The small trucks (D-Max / Revo) have nowhere to grease "every point": the only grease job is the wheel
 # bearings (the mechanic cleans and re-greases them whenever he checks them or changes the wheel seals / bearings), so for them it is "ตรวจเช็คลูกปืนล้อ".
@@ -147,7 +153,9 @@ DEFAULT_KM = {
         "valve_adjust": 80_000,            # the valve-cover gasket + injector seals go with it (owner, 13 Nov 2026: no item of their own)
         "gearbox_oil": 40_000,
         "diff_oil": 40_000,
-        "brake_clutch_fluid": 40_000,
+        "brake_fluid": 40_000,             # brake and clutch are two jobs on the 6- and 10-wheelers (owner, 11 Dec 2026: "เบรก คลัทช์ as different objects")
+        "clutch_fluid": 40_000,
+        "brake_clutch_fluid": 40_000,      # ... but one on the NLR: the same bottle, one line on the dealer's bills (owner, 11 Dec 2026)
         "power_steering": 40_000,
         "wheel_grease": 20_000,            # with every oil change
         "wheel_hub_grease": 60_000,        # every third oil change (owner, 24 Nov 2026) -- on top of the greasing of every point
@@ -163,10 +171,25 @@ def _isuzu_25(vehicle: Optional[dict]) -> bool:
     return "isuzu" in text and "2.5" in text
 
 
+def _has_brake_fluid(vehicle: Optional[dict]) -> bool:
+    """A full-air brake truck has no brake fluid: the Isuzu FVM (#5 แก่งคอย, owner, 11 Dec 2026: "theres no brake fluid its an air only system").
+    Its clutch is still hydraulic, so it keeps น้ำมันคลัตช์. Another such truck: write "เบรกลม" in its model."""
+    text = f"{(vehicle or {}).get('make') or ''} {(vehicle or {}).get('model') or ''}".lower()
+    return not ("fvm" in text or "เบรกลม" in text or "เบรคลม" in text)
+
+
+def _is_nlr(vehicle: Optional[dict]) -> bool:
+    """The Isuzu NLR: its brake and clutch fluid are one job (the same bottle; the dealer writes "เปลี่ยนน้ำมันเบรกและน้ำมันคลัตช์" on one line)."""
+    return "nlr" in f"{(vehicle or {}).get('make') or ''} {(vehicle or {}).get('model') or ''}".lower()
+
+
 # Items that only SOME trucks of a rule set need: (rule set, item key) -> (what it is for, test on the truck's make/model). A truck
 # that fails the test does not get the item at all (no row in its plan, no reminder). The test reads the truck's make and model in the
 # roster, so a new 2.5 needs its model written like "D-Max 2.5".
-ONLY_FOR = {(SMALL, "valve_adjust"): ("Isuzu 2.5 เท่านั้น", _isuzu_25)}
+ONLY_FOR = {(SMALL, "valve_adjust"): ("Isuzu 2.5 เท่านั้น", _isuzu_25),
+            (BIG, "brake_fluid"): ("รถ 6 / 10 ล้อ (NLR ใช้รายการรวม · รถเบรกลมล้วน FVM ไม่มี)", lambda v: not _is_nlr(v) and _has_brake_fluid(v)),
+            (BIG, "clutch_fluid"): ("รถ 6 / 10 ล้อ (NLR ใช้รายการรวม)", lambda v: not _is_nlr(v)),
+            (BIG, "brake_clutch_fluid"): ("NLR เท่านั้น", _is_nlr)}
 
 # The groups: how many months one base step of km is worth. months_per_step None -> worked out from km_per_day.
 DEFAULT_GROUPS = [
@@ -265,7 +288,7 @@ _LINE_RULES = [
     ("engine_oil", r"น้ำมันเครื่อง"),
     ("gearbox_oil", r"น้ำมันเกียร์"),
     ("diff_oil", r"(?:น้ำมัน)?เฟืองท้าย"),
-    ("brake_clutch_fluid", r"น้ำมัน(?:เบรก|เบรค|คลัช|คลัทช์|คลัตช์)"),
+    ("brake_clutch_fluid", r"น้ำมัน\s*(?:เบรก|เบรค|คลัช|คลัทช์|คลัตช์|คลัชท์|ครัช|ครัทช์|คลัส)"),   # the big trucks: split by _split_brake_clutch
     ("power_steering", r"น้ำมัน(?:พวงมาลัย\s*)?(?:พาวเวอร์|เพาเวอร์|พาวเวอ|เพาเวอ)"),    # also the dealer's "เปลี่ยนน้ำมันพวงมาลัยเพาเวอร์"
     ("coolant", r"น้ำยา(?:หล่อเย็น|หม้อน้ำ)"),
     ("wheel_grease", r"จา(?:ร|ระ)บี\s*(?:ลูกปืน)?ล้อ"),
@@ -346,8 +369,24 @@ _SPLIT = re.compile(r"\s*(?:,|\+|และ(?!\s*/))\s*")
 _BARE_FILTER = re.compile(r"^\s*(?:ค่า)?\s*(?:เปลี่ยน\s*)?(?:ไส้\s*)?กรอง\s*$")
 
 
+_BRAKE_W = r"(?:เบรก|เบรค)"
+_CLUTCH_W = r"(?:คลัช|คลัทช์|คลัตช์|คลัชท์|ครัช|ครัทช์|คลัส)"
+_JOIN = r"\s*(?:[/+,&\-]|และ)?\s*(?:น้ำมัน\s*)?"
+_BRAKE_FLUID = re.compile(rf"น้ำมัน\s*{_BRAKE_W}|{_CLUTCH_W}{_JOIN}{_BRAKE_W}")
+_CLUTCH_FLUID = re.compile(rf"น้ำมัน\s*{_CLUTCH_W}|{_BRAKE_W}{_JOIN}{_CLUTCH_W}")
+
+
+def _split_brake_clutch(text: str) -> list[str]:
+    """A big truck's brake / clutch fluid line -> which of the two it is: "น้ำมันเบรค" brake, "เปลี่ยนถ่ายน้ำมันคลัตช์" clutch, "น้ำมันเบรค+ครัช",
+    "เปลี่ยนน้ำมันเบรกและน้ำมันคลัตช์", "น้ำมันเบรก / คลัตช์" (the old one job, recorded here) both. A clutch word that is a part
+    ("แม่ปั๊มคลัทช์") is not the clutch fluid."""
+    out = (["brake_fluid"] if _BRAKE_FLUID.search(text) else []) + (["clutch_fluid"] if _CLUTCH_FLUID.search(text) else [])
+    return out or ["brake_fluid"]
+
+
 def classify_items(description: Optional[str], rule_set: Optional[str] = None) -> list[str]:
-    """Every service item a bill line is (usually one, sometimes several), in plan order."""
+    """Every service item a bill line is (usually one, sometimes several), in plan order. On a big truck the brake / clutch fluid is
+    two items (brake_fluid, clutch_fluid); elsewhere one (brake_clutch_fluid)."""
     text = re.sub(r"\s+", " ", strip_type_word(description)[0]).strip()
     found = []
     first = classify_line(description, rule_set)
@@ -360,6 +399,8 @@ def classify_items(description: Optional[str], rule_set: Optional[str] = None) -
         found += [key for key, pattern in _ANYWHERE if pattern.search(text)]
         if len(parts) > 1 and any(_BARE_FILTER.match(p) for p in parts) and ({"engine_oil", "engine_flush"} & set(found)):
             found.append("engine_filter")
+    if rule_set == BIG and "brake_clutch_fluid" in found:
+        found = [k for k in found if k != "brake_clutch_fluid"] + _split_brake_clutch(text)
     return [k for k in ITEMS if k in found]
 
 
@@ -368,7 +409,7 @@ def classify_items(description: Optional[str], rule_set: Optional[str] = None) -
 # เปลี่ยนใหม่ but if its like a small fix like this its a เติม". Every bill line that is one of these items gets เติม / เปลี่ยนใหม่: the owner's own
 # choice (bill_line_items.fluid_action, schema_v105.sql) or, while he has not chosen, the guess below (bill_fluids). Only เปลี่ยนใหม่ counts as the
 # item done in the plan; a เติม shows in the truck's history as เติม (2+ in 90 days: a leak?) and never resets anything.
-FLUID_KEYS = ("engine_oil", "gearbox_oil", "diff_oil", "brake_clutch_fluid", "power_steering", "coolant")
+FLUID_KEYS = ("engine_oil", "gearbox_oil", "diff_oil", "brake_clutch_fluid", "brake_fluid", "clutch_fluid", "power_steering", "coolant")
 FLUID_ACTIONS = ("topup", "change")
 FLUID_ACTION_TEXT = {"topup": "เติม", "change": "เปลี่ยนใหม่"}
 TOPUP_MAX_LITRES = 4                 # engine oil under this many litres, with no engine-oil filter on the bill, is a top-up (an oil change is 6-9 litres)
@@ -506,7 +547,9 @@ def bill_fluids(lines: list[dict], source: Optional[str] = None, rule_set: Optio
         if "engine_oil" in keys[i]:
             put(i, *_oil_guess(ln, texts[i], has_filter, manual, "engine_oil" in said_change))
     oil_changed = any(o and o["action"] == "change" for o in out)
-    fluids = len({k for ks in keys for k in ks if k != "engine_oil"})
+    # brake + clutch on one line is one fluid here, as before the big trucks' split (review, 11 Dec 2026): a small top-up visit must not
+    # become a "fluid job" just because a big truck's brake / clutch line counts as two items
+    fluids = len({ONE_FLUID.get(k, k) for ks in keys for k in ks if k != "engine_oil"})
     for i, ln in enumerate(lines):
         if keys[i] and out[i] is None:
             put(i, *_other_guess(ln, texts[i], keys[i], oil_changed, fluids, manual, [k for k in keys[i] if k in said_change]))
@@ -998,6 +1041,8 @@ def vehicle_plan(vehicle: dict, *, group: Optional[dict], records: list[dict], r
     """The whole programme for one truck. `records` = saved records + bill hits for THIS truck; `group` = its group;
     `snoozes` = this truck's snoozed reminders {item_key: {until, for_due}}."""
     plan = effective_plan(group, overrides, vehicle)
+    if any(it["key"] in SPLIT_ITEMS for it in plan):         # an NLR: its bills, read as a big truck's (brake / clutch), are its one item
+        records = [{**r, "item_key": ONE_FLUID[r["item_key"]]} if r.get("item_key") in ONE_FLUID else r for r in records]
     default_kmpd = group_km_per_day(group) if group else None
     est = estimate_km_per_day(readings, today, default_kmpd, records)
     odo = latest_odometer(readings, records)
@@ -1461,10 +1506,23 @@ def vehicle_detail(vehicle_id: str, *, today: Optional[date] = None) -> dict:
 NEEDS_V105 = "ต้องรัน schema_v105.sql ใน Supabase ก่อน จึงจะเลือก เติม / เปลี่ยนใหม่ เองได้ (ตอนนี้ใช้การเดาอัตโนมัติ)"
 
 
-def event_fluids(lines: list[dict], source: Optional[str], *, ready: bool) -> dict:
+def vehicle_rule_set(vehicle_id: Optional[str]) -> Optional[str]:
+    """One truck's rule set (its group's, else its class) -- so a bill page reads its lines as the plan does (a big truck's brake and
+    clutch fluid are two items). None when it cannot be told."""
+    if not vehicle_id:
+        return None
+    try:
+        rows = supabase.select("vehicles", {"select": "id,vehicle_class", "id": f"eq.{vehicle_id}", "limit": "1"})
+        return _rule_sets(rows, _groups(), _vehicle_groups()).get(rows[0]["id"]) if rows else None
+    except supabase.SupabaseError:
+        logger.exception("service_plan: the rule set of %s", vehicle_id)
+        return None
+
+
+def event_fluids(lines: list[dict], source: Optional[str], *, ready: bool, rule_set: Optional[str] = None) -> dict:
     """What the bill page shows next to each fluid line: {ready, rule, lines: {line id: bill_fluids row}}. `ready` = schema_v105 is in
-    (the switch can be saved)."""
-    rows = bill_fluids(lines, source)
+    (the switch can be saved); `rule_set` = the truck's (vehicle_rule_set), the same reading bill_reads gives the plan."""
+    rows = bill_fluids(lines, source, rule_set)
     return {"ready": ready, "rule": FLUID_RULE, "text": FLUID_ACTION_TEXT,
             "lines": {ln["id"]: row for ln, row in zip(lines, rows) if row and ln.get("id")}}
 
@@ -1484,7 +1542,7 @@ def set_fluid_action(event_id: str, line_id: str, value) -> dict:
     event_id, line_id = _uuid(event_id, "บิล"), _uuid(line_id, "รายการ")
     if not has_v105():
         raise NeedsSchema(NEEDS_V105)
-    ev = supabase.select("maintenance_events", {"select": "id,source", "id": f"eq.{event_id}", "status": "eq.confirmed", "limit": "1"})
+    ev = supabase.select("maintenance_events", {"select": "id,source,vehicle_id", "id": f"eq.{event_id}", "status": "eq.confirmed", "limit": "1"})
     if not ev:
         raise NotFound()
     params = {"select": "id,line_number,description,quantity,unit,fluid_action", "event_id": f"eq.{event_id}", "order": "line_number.asc"}
@@ -1492,12 +1550,13 @@ def set_fluid_action(event_id: str, line_id: str, value) -> dict:
     line = next((ln for ln in lines if ln["id"] == line_id), None)
     if not line:
         raise NotFound()
-    if not fluid_keys(line.get("description")):
+    rule_set = vehicle_rule_set(ev[0].get("vehicle_id"))
+    if not fluid_keys(line.get("description"), rule_set):
         raise InvalidPlan("รายการนี้ไม่ใช่น้ำมัน / น้ำยา — ไม่มี เติม / เปลี่ยนใหม่")
     if not supabase.update("bill_line_items", {"id": f"eq.{line_id}", "event_id": f"eq.{event_id}"}, {"fluid_action": action}):
         raise NotFound()
     line["fluid_action"] = action
-    return event_fluids(lines, ev[0].get("source"), ready=True)
+    return event_fluids(lines, ev[0].get("source"), ready=True, rule_set=rule_set)
 
 
 def _save_vehicle_group(vehicle_id: str, code: Optional[str]) -> None:
