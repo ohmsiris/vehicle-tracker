@@ -245,6 +245,7 @@ def db(monkeypatch):
     monkeypatch.setattr(fc, "_sb", lambda: d)
     monkeypatch.setattr(fc, "has_v117", lambda: True)
     monkeypatch.setattr(fc, "now_bkk", lambda: datetime(2026, 12, 14, 15, 0))
+    monkeypatch.setattr(fc, "_video_cache", {})
     return d
 
 
@@ -318,6 +319,24 @@ def test_every_real_caption_matches(text, want):
     ("ล้างหลอดไฟดักแมลง", [("bug_lamp", [], False, False)]),
     ("ล้างชั้นวางกระสอบ", [("sack_rack", [], False, False)]),
     ("ล้างตู้เเพค", [("cold_pack", [], False, False)]),
+    # review 14 Dec 2026 (L4-L6): ไม่สามารถ is not รถ; ขัดข้อง (broken) is not ขัด; ตรวจ alone is the mechanic looking; clock words and
+    # counts are never points; หนึ่ง is 1 only after an item word or บ่อ; บ่อ N is a point of the filter only
+    ("กวาดลานแล้วค่ะ ไม่สามารถล้างได้", [("yard", [], False, False)]),
+    ("ห้องเย็นตู้บนขัดข้องค่ะ", []), ("ห้องเครื่อง 1 ขัดข้อง", []), ("ช่างตรวจตู้บนค่ะ", []),
+    ("ขัดตู้บน", [("cold_top", [], False, False)]),
+    ("ล้างห้องเครื่อง 2 ทุ่ม", [("mroom_floor", ["1-2", "3-4-5", "ซอง"], False, False)]),
+    ("เปลี่ยนน้ำล้างเท้าตี 4", [("footbath", ["ซอง", "1-2", "3-4"], False, False)]),
+    ("เปลี่ยนน้ำล้างเท้า 8 โมง", [("footbath", ["ซอง", "1-2", "3-4"], False, False)]),
+    ("เปลี่ยนน้ำล้างเท้า 8 น ค่ะ", [("footbath", ["ซอง", "1-2", "3-4"], False, False)]),
+    ("เปลี่ยนน้ำล้างเท้า 3 อ่าง", [("footbath", ["ซอง", "1-2", "3-4"], False, False)]),
+    ("ล้างม่าน 4 ผืน", [("curtain", ["1-2", "3-4", "5", "ซอง"], False, False)]),
+    ("ล้างม่านพี่หนึ่งทำ", [("curtain", ["1-2", "3-4", "5", "ซอง"], False, False)]),
+    ("ล้างม่าน หนึ่ง", [("curtain", ["1-2"], True, False)]),
+    ("ล้างกรองบ่อหนึ่งค่ะ", [("filter", ["บ่อ 1"], True, False)]),
+    ("ล้างกรองบ่อ 1 น้ำใส", [("filter", ["บ่อ 1"], True, False)]),
+    ("เปลี่ยนน้ำล้างเท้าโรงซองบ่อ 1", [("footbath", ["ซอง"], True, False)]),
+    ("เติมคลอรีน 4 จุด", [("footbath", ["ซอง", "1-2", "3-4"], False, False), ("sackbath", [], False, False)]),
+    ("เติมคลอรีนอ่างเท้า 100 ppm", [("footbath", ["ซอง", "1-2", "3-4"], False, False), ("chlorine_ppm", [], False, False)]),
 ])
 def test_matcher_edge_cases(text, want):
     assert fc.match(text) == want
@@ -489,7 +508,13 @@ def test_unsent_captions_and_photos(db):
     assert bp["unsent"] and bp["detached"]
     assert {r["id"] for r in fc.queue()["flagged"]} == {toilet["id"], tank["id"]}
     fc.decide(toilet["id"], "ack")
-    assert db.recs(id=toilet["id"])[0]["flags"] == []
+    assert db.recs(id=toilet["id"])[0]["flags"] == ["caption_unsent_seen"] and fc.records_out(db.recs(id=toilet["id"]))[0]["flags"] == []
+    assert {r["id"] for r in fc.queue()["flagged"]} == {tank["id"]}
+    # the unsend is read again for 2 days: a looked-at flag never comes back (review 14 Dec 2026, L3)
+    assert fc.scan(date(2026, 12, 13))["flagged"] == 0 and db.recs(id=toilet["id"])[0]["flags"] == ["caption_unsent_seen"]
+    assert {r["id"] for r in fc.queue()["flagged"]} == {tank["id"]}
+    fc.decide(tank["id"], "ack")
+    assert not fc.queue()["flagged"]
 
 
 def test_scan_never_changes_a_decided_record(db):
@@ -520,14 +545,132 @@ def test_editing_done_at_moves_the_working_day(db):
 
 def test_job_returns_at_once_while_a_run_is_going(monkeypatch):
     started = []
+
+    def start(self, k):                         # the thread starts with the lock already held, and the run releases it
+        assert fc._job_lock.locked()
+        started.append(k["name"])
+        fc._job_lock.release()
     monkeypatch.setattr(fc, "has_v117", lambda: True)
-    monkeypatch.setattr(fc.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: started.append(k["name"])})())
+    monkeypatch.setattr(fc.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: start(self, k)})())
     monkeypatch.setitem(fc._job_state, "last", 0.0)
     with fc._job_lock:
         assert fc.job() is False and fc.rescan("2026-12-01") == {"started": False, "message": "กำลังทำอยู่"}
     assert fc.job() is True and started == ["foh-clean"]
     assert fc.job() is False                                                                # throttled: once in 5 minutes
     assert fc.rescan("2026-12-01") == {"started": True, "since": "2026-12-01"} and started[-1] == "foh-clean-rescan"
+
+
+def _photos_of(db, rec_id, live=True):
+    return sorted(p["line_row_id"] for p in db.t["foh_clean_photos"] if p["clean_id"] == rec_id and (not live or not p["detached"]))
+
+
+def test_a_two_item_caption_keeps_its_photos_when_one_item_is_decided_or_unticked(db):
+    # review 14 Dec 2026 (L1): confirming the foot bath of a two-item caption took the photos off the sack bath still waiting
+    db.t["line_messages"] = [msg(1, "2026-12-13T21:20", "สำเนา 😊", "image"), msg(2, "2026-12-13T21:21", "สำเนา 😊", "image"),
+                             msg(3, "2026-12-13T21:22", "สำเนา 😊", "text", "เปลี่ยนน้ำล้างเท้าเปลี่ยนน้ำล้างกระสอบค่ะ")]
+    fc.scan(date(2026, 12, 13))
+    foot, sack = db.recs(match_key="footbath")[0], db.recs(match_key="sackbath")[0]
+    assert _photos_of(db, foot["id"]) == _photos_of(db, sack["id"]) == [1, 2]
+    fc.decide(foot["id"], "confirm", {})
+    fc.decide(sack["id"], "detach", {"line_row_id": 2})
+    out = fc.scan(date(2026, 12, 13))
+    assert out["photos_removed"] == 0 and out["photos_added"] == 0
+    s = db.recs(id=sack["id"])[0]
+    assert _photos_of(db, sack["id"]) == [1] and not s["no_photo"] and fc.to_bkk(s["done_at"]) == bkk("2026-12-13T21:20")
+    fc.decide(sack["id"], "attach", {"line_row_id": 2})
+    fc.decide(foot["id"], "reopen")
+    fc.decide(foot["id"], "detach", {"line_row_id": 1})                          # an untick on one record binds only that record
+    fc.decide(foot["id"], "confirm", {})
+    fc.scan(date(2026, 12, 13))
+    assert _photos_of(db, sack["id"]) == [1, 2] and _photos_of(db, foot["id"]) == [2]
+
+
+def test_a_caption_posted_again_after_an_unsend_gets_the_photos(db):
+    # review 14 Dec 2026 (L2): the void record kept its photos from the caption posted again, which became แจ้งไม่มีรูป
+    db.t["line_messages"] = [msg(1, "2026-12-13T21:20", "สำเนา 😊", "image"), msg(2, "2026-12-13T21:21", "สำเนา 😊", "text", "ล้างกรองบ่อ 2 ค่ะ")]
+    fc.scan(date(2026, 12, 13))
+    old = db.recs(line_row_id=2)[0]
+    assert _photos_of(db, old["id"]) == [1]
+    db.t["line_messages"] += [msg(3, "2026-12-13T21:22", "สำเนา 😊", event="unsend", unsend="900002"),
+                              msg(4, "2026-12-13T21:23", "สำเนา 😊", "text", "ล้างกรองบ่อ 1 ค่ะ")]
+    fc.scan(date(2026, 12, 13))
+    new = db.recs(line_row_id=4)[0]
+    assert db.recs(id=old["id"])[0]["status"] == "void"
+    assert _photos_of(db, new["id"]) == [1] and not db.recs(id=new["id"])[0]["no_photo"]
+    fc.scan(date(2026, 12, 13))                                                  # and it stays
+    assert _photos_of(db, new["id"]) == [1] and not db.recs(id=new["id"])[0]["no_photo"]
+
+
+def test_an_owner_photo_from_earlier_in_the_day_keeps_its_time(db):
+    # review 14 Dec 2026 (L7): a photo older than the rows the scan reads (since - 2 h) was dropped from the times, and the record became
+    # แจ้งไม่มีรูป again with the caption's time
+    db.t["line_messages"] = [msg(1, "2026-12-12T10:00", "khin", "image"), msg(2, "2026-12-12T14:30", "อุ๊", "text", "ตรวจหลังล้างกรองค่ะ")]
+    fc.scan(date(2026, 12, 12))
+    rec = db.recs(line_row_id=2)[0]
+    assert rec["no_photo"]
+    fc.decide(rec["id"], "attach", {"line_row_id": 1})
+    rec = db.recs(id=rec["id"])[0]
+    assert not rec["no_photo"] and fc.to_bkk(rec["done_at"]) == bkk("2026-12-12T10:00")
+    fc.scan()                                                                     # the last 48 h from 14/12 15:00: rows from 12/12 13:00
+    after = db.recs(id=rec["id"])[0]
+    assert not after["no_photo"] and fc.to_bkk(after["done_at"]) == bkk("2026-12-12T10:00") and after["day"] == "2026-12-12"
+
+
+def test_the_owners_change_during_a_scan_wins(db, monkeypatch):
+    # review 14 Dec 2026 (S1): every write of the scan is conditional on what it read
+    db.t["line_messages"] = [msg(1, "2026-12-13T21:20", "สำเนา 😊", "image"), msg(2, "2026-12-13T21:21", "สำเนา 😊", "text", "ล้างกรองบ่อ 1 ค่ะ"),
+                             msg(3, "2026-12-13T21:30", "สำเนา 😊", "text", "ทำความสะอาดฝาบ่อค่ะ")]
+    fc.scan(date(2026, 12, 13))
+    bo, lid = db.recs(line_row_id=2)[0], db.recs(line_row_id=3)[0]
+    db.t["line_messages"] += [msg(4, "2026-12-13T21:31", "สำเนา 😊", event="unsend", unsend="900003")]
+    real_select = db.select
+
+    def select(table, params=None):                                              # the owner acts right after the scan read the records
+        out = real_select(table, params)
+        if table == "foh_clean" and (params or {}).get("line_row_id"):
+            for r in db.t["foh_clean"]:
+                if r["id"] == lid["id"]:
+                    r.update(status="confirmed")
+                if r["id"] == bo["id"]:
+                    r.update(done_at="2026-12-13T20:00:00+07:00", day="2026-12-13", done_at_from="owner")
+            db.t["line_messages"] = [m for m in db.t["line_messages"] if m["id"] != 1] + [msg(5, "2026-12-13T21:19", "สำเนา 😊", "image")]
+        if table == "foh_clean_photos":                                          # ... and keeps the photo the scan is about to drop
+            for p in db.t["foh_clean_photos"]:
+                if p["line_row_id"] == 1:
+                    p["attached_by"] = "owner"
+        return out
+    monkeypatch.setattr(db, "select", select)
+    out = fc.scan(date(2026, 12, 13))
+    assert out["voided"] == 0 and db.recs(id=lid["id"])[0]["status"] == "confirmed"
+    b = db.recs(id=bo["id"])[0]
+    assert (b["done_at"], b["done_at_from"]) == ("2026-12-13T20:00:00+07:00", "owner")
+    assert 1 in _photos_of(db, bo["id"])
+    monkeypatch.setattr(db, "select", real_select)
+    fc.scan(date(2026, 12, 13))                                                   # the next scan flags the confirmed one
+    assert db.recs(id=lid["id"])[0]["flags"] == ["caption_unsent"]
+
+
+def test_a_caption_with_a_record_is_never_matched_again(db, monkeypatch):
+    # review 14 Dec 2026 (L8): after a change of WORDS a rescan never puts a second record beside one the owner moved or dismissed
+    db.t["line_messages"] = [msg(1, "2026-12-13T21:20", "สำเนา 😊", "text", "ล้างห้องน้ำแข็ง")]
+    fc.scan(date(2026, 12, 13))
+    q = db.recs(line_row_id=1)[0]
+    fc.decide(q["id"], "dismiss")
+    monkeypatch.setattr(fc, "match", lambda text, day=None: [("cold_top", [], False, False)])
+    assert fc.scan(date(2026, 12, 13))["new"] == 0 and len(db.t["foh_clean"]) == 1
+
+
+def test_a_backfill_answered_started_always_runs(monkeypatch):
+    # review 14 Dec 2026 (S4): the lock is taken before the thread starts, so the 5-minute job cannot slip in between
+    threads = []
+    monkeypatch.setattr(fc, "has_v117", lambda: True)
+    monkeypatch.setattr(fc.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: threads.append(k)})())
+    monkeypatch.setitem(fc._job_state, "last", 0.0)
+    try:
+        assert fc.rescan("2026-12-01")["started"] is True and fc._job_lock.locked()
+        assert fc.job() is False and len(threads) == 1                           # the job waits for the backfill
+    finally:
+        fc._job_lock.release()
 
 
 def test_scan_does_nothing_before_the_schema_or_without_a_group(db, monkeypatch):
@@ -944,6 +1087,32 @@ def test_the_photo_endpoint_serves_only_attached_group_photos(client, db):
     for i in (3, 4, 5, 2, 99):                                                                  # other group, 1:1, not attached, a text, none
         assert get(i).status_code == 404 and get(i).json()["detail"] == "ไม่พบรูปนี้", i
 
+
+
+def test_a_video_is_served_by_byte_ranges(client, db, monkeypatch):
+    # review 14 Dec 2026 (S2): Safari plays a <video> only from a server that answers Range (206 + Content-Range)
+    monkeypatch.setattr(fc, "_video_cache", {})
+    db.t["line_messages"] = [msg(6, "2026-12-13T07:10", "อุ๊", "video"), msg(2, "2026-12-13T07:21", "อุ๊", "text", "ทำความสะอาดห้องน้ำค่ะ")]
+    body = bytes(range(256)) * 40
+    db.files[("customer-files", db.t["line_messages"][0]["media_path"])] = body
+    fc.scan(date(2026, 12, 13))
+    downloads = []
+    real = db.storage_download
+    monkeypatch.setattr(db, "storage_download", lambda path, bucket=None: downloads.append(path) or real(path, bucket))
+    url = "/api/foh-clean/photo/6?token=secret"
+    full = client.get(url)
+    assert full.status_code == 200 and full.content == body and full.headers["accept-ranges"] == "bytes"
+    first = client.get(url, headers={"Range": "bytes=0-1"})
+    assert first.status_code == 206 and first.content == body[:2] and first.headers["content-range"] == f"bytes 0-1/{len(body)}"
+    assert first.headers["content-type"] == "video/mp4"
+    rest = client.get(url, headers={"Range": "bytes=100-"})
+    assert rest.status_code == 206 and rest.content == body[100:] and rest.headers["content-range"] == f"bytes 100-{len(body) - 1}/{len(body)}"
+    tail = client.get(url, headers={"Range": "bytes=-10"})
+    assert tail.status_code == 206 and tail.content == body[-10:]
+    assert client.get(url, headers={"Range": f"bytes={len(body)}-"}).status_code == 416
+    assert client.get(url, headers={"Range": "bytes=0-1,5-6"}).status_code == 200                    # several ranges: the whole file
+    assert len(downloads) == 1                                                                          # one download from Storage
+    assert client.get(url, headers={"Range": "bytes=0-1", "X-App-Token": "u_all"}).status_code == 403  # still the owner's alone
 
 def test_the_modules_never_talk_to_line_and_have_no_emoji():
     for name in ("foh_clean.py", "foh_clean_print.py"):

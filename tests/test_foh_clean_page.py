@@ -23,7 +23,7 @@ const ctx = vm.createContext({ console, JSON, Date, Promise, Number, Math, Map, 
   encodeURIComponent, state: { token: "tok en" }, DATA: JSON.parse(fs.readFileSync(data, "utf8")) });
 ctx.globalThis = ctx;
 for (const p of pages) vm.runInContext(fs.readFileSync(p, "utf8"), ctx, { filename: p });
-process.stdout.write(JSON.stringify(vm.runInContext(fs.readFileSync(test, "utf8"), ctx)));
+Promise.resolve(vm.runInContext(fs.readFileSync(test, "utf8"), ctx)).then((r) => process.stdout.write(JSON.stringify(r)));
 """
 
 
@@ -173,3 +173,24 @@ def test_the_scan_line(tmp_path):
     assert got == ["กำลังอ่านข้อความ ตั้งแต่ 01/12/2026…",
                    "อ่านล่าสุด 14/12/2026 09:05 (ตั้งแต่ 01/12/2026) · ข้อความ 3675 · รายการใหม่ 80 · ปรับ 0 · เพิ่มรูป 250 · ยกเลิก 1",
                    "อ่านล่าสุด 14/12/2026 09:05 · ยังไม่ได้ตั้งกลุ่มไลน์", "อ่านครั้งล่าสุดไม่สำเร็จ: boom"]
+
+
+@node
+def test_a_late_answer_never_paints_over_another_tab(tmp_path):
+    # review 14 Dec 2026 (S3): a decision answered after the owner moved to ตาราง left the queue painted over the grid
+    got = run("""const view = { hidden: false };
+      globalThis.$ = (id) => (id === "fohCleanView" ? view : null);
+      globalThis.jsonOpts = (m, b) => ({ method: m, body: b });
+      let answer; globalThis.api = () => new Promise((res) => { answer = res; });
+      const painted = []; globalThis.fcPaintQueue = () => painted.push("queue");
+      (async () => {
+        fc.tab = "queue"; fc.queue = { records: [DATA.r], flagged: [] };
+        const p1 = fcQueueAct(DATA.r, "note", { note: "x" }, () => {});
+        fc.tab = "grid"; answer({ ...DATA.r, note: "x" }); await p1;
+        const p2 = fcQueueAct(DATA.r, "note", { note: "y" }, () => {});
+        fc.tab = "queue"; answer({ ...DATA.r, note: "y" }); await p2;
+        return [painted, fc.queue.records.map((x) => x.note)];
+      })()""", {"r": rec(1)}, tmp_path)
+    assert got == [["queue"], ["y"]]                                       # the data is kept; only the tab on screen is painted
+    src = (STATIC / "fohclean.js").read_text(encoding="utf-8")
+    assert src.count('if (fcOnTab("tasks")) fcPaintTasks();') == 2

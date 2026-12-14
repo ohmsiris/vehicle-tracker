@@ -10,7 +10,8 @@
 --                         line_messages.id (IceBox's row id -- never LINE's message_id). match_key = what the scan matched, fixed at insert
 --                         ('?' = no item named); the owner may change task_key / areas, and a rescan never brings the original back.
 --                         day = the working day of done_at (Bangkok, the day changes at 04:00). source: line / owner (เจ้าของติ๊กเอง) /
---                         photo_ai (phase 2). no_photo = แจ้งไม่มีรูป. flags: caption_unsent, photo_unsent (phase 2: old_photo).
+--                         photo_ai (phase 2). no_photo = แจ้งไม่มีรูป. flags: caption_unsent, photo_unsent (phase 2: old_photo);
+--                         รับทราบ keeps a flag as <flag>_seen (shown no more, never raised again by the next scan).
 --   foh_clean_photos      the group's photos / videos attached to a record (attached_by auto / owner; detached = the owner unticked it,
 --                         or it was unsent while the record waited -- kept for the record). thumb_path = customer-files/foh-clean/thumbs/
 --                         <message_id>.jpg, made on first view.

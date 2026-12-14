@@ -172,8 +172,12 @@ WORDS = {
     "freeze_cooling": ("ฟรีซ", "คูลลิ่ง"),
     "truck": ("รถ",),
 }
-MASKS = ("ห้องน้ำแข็ง",)                    # ล้างห้องน้ำแข็ง is not the toilet: hidden before ห้องน้ำ is looked for
+# Hidden before the item words are looked for: ล้างห้องน้ำแข็ง is not the toilet; ไม่สามารถ ("could not") is not รถ (review 14 Dec 2026:
+# "กวาดลานแล้วค่ะ ไม่สามารถล้างได้" was a truck wash and lost the yard).
+MASKS = ("ห้องน้ำแข็ง", "สามารถ")
 JOB_WORDS = ("ล้าง", "ทำความสะอาด", "เปลี่ยนน้ำ", "เติมคลอรีน", "ขัด", "กวาด", "เช็ด", "ตรวจ")
+NOT_JOB = ("ขัดข้อง",)                      # "broken down", not ขัด (scrub): "ห้องเย็นตู้บนขัดข้องค่ะ" is a breakdown report
+CHECK = "ตรวจ"                             # a job word only with a water-test word ("ช่างตรวจตู้บน" is the mechanic looking, not cleaning)
 SKIP_WORDS = ("อุณหภูมิ", "น้ำเกลือ")        # temperatures and brine readings are never cleaning
 CHLORINE = "เติมคลอรีน"                    # counts as the foot / sack bath job (owner 14 Dec 2026); alone = the 3 foot baths + the sack tub
 BIN_WORDS = ("โรบินสัน", "ถัง450", "ถัง200")
@@ -184,7 +188,13 @@ _THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 _TIME = re.compile(r"(?<![\d.:/])\d{1,2}[:.]\d{2}(?![\d])")
 _DATE = re.compile(r"(?<![\d/])\d{1,2}/\d{1,2}(?:/\d{2,4})?(?![\d/])")
 _ENDINGS = re.compile(r"(?:ค่ะ|คะ|ครับ|นะ)+(?=[\s,.!/]|$)")
-_REPLACE = (("ล้างกอง", "ล้างกรอง"), ("แลกเปลี่ยน", "และเปลี่ยน"), ("แพ๊ค", "แพ็ค"), ("แพค", "แพ็ค"), ("หนึ่ง", "1"))
+_REPLACE = (("ล้างกอง", "ล้างกรอง"), ("แลกเปลี่ยน", "และเปลี่ยน"), ("แพ๊ค", "แพ็ค"), ("แพค", "แพ็ค"))
+# หนึ่ง is 1 only right after an item word or บ่อ ("บ่อหนึ่ง", "ม่าน หนึ่ง"), never a name ("ล้างม่านพี่หนึ่งทำ")
+_ONE = re.compile("(" + "|".join(re.escape(w) for w in sorted({"บ่อ", *(w for ws in WORDS.values() for w in ws)}, key=len, reverse=True))
+                  + r")(\s*)หนึ่ง")
+# Clock times said in words (2 ทุ่ม, ตี 4, 8 โมง, 8 น) and counts (3 อ่าง, 4 ผืน, 4 จุด, 100 ppm) are never points: the number becomes '#'
+_CLOCK = re.compile(r"(?<![\d/-])\d{1,2}\s*(?:โมง|ทุ่ม|นาฬิกา)|ตี\s*\d{1,2}(?!\d)|(?<![\d/-])\d{1,2}\s*น(?=\.|\s|$)")
+_COUNT = re.compile(r"(?<![\d/-])\d+(?=\s*(?:อ่าง|ผืน|จุด|ห้อง|รอบ|ppm))")
 
 
 class FohCleanError(ValueError):
@@ -295,11 +305,15 @@ def multi_point(task: Optional[str]) -> bool:
 # ------------------------------------------------------------------ captions (pure)
 def normalise(text) -> str:
     """Lowercase, Thai digits as 0-9, no spaces, no ค่ะ / คะ / ครับ / นะ at a word's end; ล้างกอง -> ล้างกรอง, แลกเปลี่ยน -> และเปลี่ยน,
-    แพค / แพ๊ค -> แพ็ค, หนึ่ง -> 1. Times (8:00, 08.00) and dates (14/12, 14/12/69; not 1/2 or 3/4, which are points) become '#', and so
-    does a space between two numbers, so no number is ever glued to another."""
+    แพค / แพ๊ค -> แพ็ค, หนึ่ง -> 1 right after an item word or บ่อ. Times (8:00, 08.00, 2 ทุ่ม, ตี 4, 8 โมง, 8 น) and dates (14/12,
+    14/12/69; not 1/2 or 3/4, which are points) become '#', so does the number of a count (3 อ่าง, 4 ผืน, 4 จุด, 100 ppm) and a space
+    between two numbers, so no number is ever glued to another."""
     t = unicodedata.normalize("NFC", str(text or "")).lower().translate(_THAI_DIGITS).replace("เเ", "แ")
+    t = _ONE.sub(r"\g<1>\g<2>1", t)
     t = _TIME.sub("#", t)
     t = _DATE.sub(lambda m: m.group(0) if m.group(0) in ("1/2", "3/4") else "#", t)
+    t = _CLOCK.sub("#", t)
+    t = _COUNT.sub("#", t)
     t = re.sub(r"(?<=\d)\s+(?=\d)", "#", t)
     t = _ENDINGS.sub("", t)
     t = re.sub(r"\s+", "", t)
@@ -309,7 +323,13 @@ def normalise(text) -> str:
 
 
 def _candidate(n: str) -> bool:
-    return bool(n) and not any(w in n for w in SKIP_WORDS) and any(w in n for w in JOB_WORDS)
+    if not n or any(w in n for w in SKIP_WORDS):
+        return False
+    for w in NOT_JOB:
+        n = n.replace(w, "\0")
+    if any(w in n for w in JOB_WORDS if w != CHECK):
+        return True
+    return CHECK in n and any(w in n for w in WORDS["water_test"])
 
 
 def is_candidate(text) -> bool:
@@ -346,8 +366,9 @@ def _stops(n: str) -> list[int]:
 def areas_in(text_after_item: str, task: str, day: Optional[date] = None) -> tuple[list[str], bool, bool]:
     """(areas, area_named, area_unknown) from the normalised text right after the item word. Only the text up to the next item keyword
     or job word is read ("ล้างม่าน ล้างกรองบ่อ 1": the 1 is the filter's). Times and dates are already '#' (normalise). 1/2 -> 1-2,
-    3/4 -> 3-4 (3-4-5 for ห้องเครื่อง), 5 -> 5 (3-4-5 for ห้องเครื่อง), ซอง -> ซอง; for the filter บ่อ 1 / ถังน้ำดี. A number that is not
-    a point of the item = area_unknown (it ticks nothing until the owner picks). Nothing named = every point, area_named False."""
+    3/4 -> 3-4 (3-4-5 for ห้องเครื่อง), 5 -> 5 (3-4-5 for ห้องเครื่อง), ซอง -> ซอง; for the filter บ่อ 1 / ถังน้ำดี (บ่อ N names no point
+    of any other item). A number that is not a point of the item = area_unknown (it ticks nothing until the owner picks). Nothing named =
+    every point, area_named False."""
     pts = points_of(task, day)
     if not multi_point(task):
         return [], False, False
@@ -364,6 +385,8 @@ def areas_in(text_after_item: str, task: str, day: Optional[date] = None) -> tup
             found.append(words[tok])
         elif task == "filter":
             unknown = True
+        elif tok.startswith("บ่อ"):
+            continue                                # a tank (โรงซองบ่อ 1) is not a point of another item
         else:
             digits = re.sub(r"\D", "", tok)
             if not digits or len(digits) > 3:
@@ -451,19 +474,26 @@ def _key(x: dict) -> tuple:
     return (x["at"], x["id"])
 
 
-def attach(captions: list[dict], media: list[dict], texts: Iterable[dict] = (), taken: Iterable[int] = ()) -> dict[int, list[int]]:
+def attach(captions: list[dict], media: list[dict], texts: Iterable[dict] = (), taken: Iterable[int] = (),
+           held: Optional[dict] = None) -> dict[int, list[int]]:
     """{caption row id: [media row ids]} -- which photos / videos go with which caption.
 
     captions: [{id, at, poster}] the captions to attach to; media: [{id, at, poster, album?, unsent?}]; texts: every text row of the
     group ({id, at, poster}, the captions included) -- a poster's text ends the run of photos before / after it; taken: media rows that
-    are never attached automatically (on a decided record, attached by the owner, or unticked by the owner).
+    are never attached automatically; held: {media row id: the caption row ids it may still go to} -- a photo kept by a record (decided,
+    or attached by the owner) goes to no other caption than that record's own, so a record of the same caption keeps it (review 14 Dec
+    2026: confirming the foot bath of "เปลี่ยนน้ำล้างเท้าเปลี่ยนน้ำล้างกระสอบ" took the photos off the sack bath still waiting).
     Same poster only. Before the caption: the run back while the gaps are <= 10 min, at most 30 min before the caption, stopping at the
     poster's previous text. Only when that finds nothing: the photos within 5 min after the caption, up to the poster's next text. One
     photo, one caption (a photo after caption A and before text B goes to B: the runs before EVERY text are taken first, so the crew
     photo posted just before "พนักงานกะเช้า ..." never lands on the foot-bath text before it -- 12/12 08:02). An album (LINE imageSet)
     goes whole, never split, even past LOOSE_CAP loose photos. Unsent photos are never attached."""
     taken = set(taken)
+    held = held or {}
     caps = sorted(captions, key=_key)
+
+    def blocked(m, c) -> bool:
+        return m["id"] in held and c["id"] not in held[m["id"]]
     by_poster: dict[str, list[dict]] = {}
     albums: dict[tuple, list[dict]] = {}
     for m in sorted(media, key=_key):
@@ -485,7 +515,7 @@ def attach(captions: list[dict], media: list[dict], texts: Iterable[dict] = (), 
 
     def take(c, m, loose):
         if m.get("album"):
-            members = [x for x in albums.get((m.get("poster") or "", m["album"]), []) if x["id"] not in claimed]
+            members = [x for x in albums.get((m.get("poster") or "", m["album"]), []) if x["id"] not in claimed and not blocked(x, c)]
             out[c["id"]].extend(members)
             claimed.update(x["id"] for x in members)
             return loose, min((x["at"] for x in members), default=m["at"])
@@ -499,7 +529,7 @@ def attach(captions: list[dict], media: list[dict], texts: Iterable[dict] = (), 
         prev = max((k for k in said.get(p, []) if k < ck), default=None)
         ref, loose = c["at"], 0
         for m in reversed([x for x in by_poster.get(p, []) if _key(x) < ck and (prev is None or _key(x) > prev)]):
-            if m["id"] in claimed:
+            if m["id"] in claimed or blocked(m, c):
                 continue
             if c["at"] - m["at"] > BACK_MAX or ref - m["at"] > BACK_GAP:
                 break
@@ -516,7 +546,7 @@ def attach(captions: list[dict], media: list[dict], texts: Iterable[dict] = (), 
         for m in [x for x in by_poster.get(p, []) if _key(x) > ck]:
             if (nxt is not None and _key(m) >= nxt) or m["at"] - c["at"] > FORWARD_MAX:
                 break
-            if m["id"] in claimed:
+            if m["id"] in claimed or blocked(m, c):
                 continue
             if not m.get("album") and loose >= LOOSE_CAP:
                 break
@@ -977,13 +1007,13 @@ def _since(since) -> datetime:
 
 def scan(since=None) -> dict:
     """Read the group from `since` (default the last 48 h, by event_at) and bring the records up to date. Never changes a decided record
-    (status, item, areas, time done, worker) nor what the owner changed on a waiting one: a record is created once per (caption row,
-    item matched) and the insert of one that exists does nothing.
+    (status, item, areas, time done, worker) nor what the owner changed on a waiting one: the records of a caption are made once, when
+    it has none yet (one per item matched), and the insert of one that exists does nothing.
       * new captions -> new records (pending; '?' when no item is named); the texts of posters whose posts never count
         (line_people.counts false: the owner's own accounts, the office clerk) are not read;
       * every WAITING caption record in the window: its photos again (late files are added, the owner's unticks and photos are kept),
         แจ้งไม่มีรูป again, and -- unless the owner set it -- the time done and the working day again;
-      * a caption unsent in LINE: waiting -> void; decided -> flagged caption_unsent;
+      * a caption unsent in LINE: waiting -> void; decided -> flagged caption_unsent (once: รับทราบ keeps it as caption_unsent_seen);
       * a photo unsent: on a waiting record it is unticked (detached + unsent); on a decided one it stays and the record is flagged
         photo_unsent.
     Makes no thumbnails and downloads nothing. Returns what it did."""
@@ -1010,38 +1040,46 @@ def scan(since=None) -> dict:
     media_by = {m["id"]: m for m in media}
     min_id = min(r["id"] for r in rows)
     recs = sb.select_all("foh_clean", {"select": REC_COLS, "line_row_id": f"gte.{min_id}", "order": "id.asc"})
-    have = {(r["line_row_id"], r["match_key"]) for r in recs}
+    known = {r["line_row_id"] for r in recs}
     people, silent = _people()
-    new = []
+    batches: list[list[dict]] = []
     for t in texts:
-        if t["at"] < since_dt or t.get("user_id") in silent or not is_candidate(t["text"]):
+        # a caption that has any record already is never matched again here (review 14 Dec 2026: after a change of WORDS a rescan
+        # would put a second waiting record beside the one the owner already moved, decided or dismissed)
+        if t["at"] < since_dt or t["id"] in known or t.get("user_id") in silent or not is_candidate(t["text"]):
             continue
         day = working_day(t["at"])
+        one, seen = [], set()
         for task, areas, named, unknown in (match(t["text"], day) or [(UNMATCHED, [], False, False)]):
-            if (t["id"], task) in have:
+            if task in seen:
                 continue
-            have.add((t["id"], task))
-            new.append({"line_row_id": t["id"], "match_key": task, "task_key": None if task == UNMATCHED else task, "areas": areas,
+            seen.add(task)
+            one.append({"line_row_id": t["id"], "match_key": task, "task_key": None if task == UNMATCHED else task, "areas": areas,
                         "area_named": named, "area_unknown": unknown, "day": day.isoformat(), "done_at": iso_bkk(t["at"]), "done_at_from": "post",
                         "source": "line", "status": "pending", "no_photo": True, "line_user_id": t["user_id"],
                         "poster": t["name"], "worker_id": people.get(t["poster"]), "caption": t["text"][:500]})
-    for part in _chunks(new, 200):
-        made = sb.insert("foh_clean", part, on_conflict="line_row_id,match_key", ignore_duplicates=True)
-        recs += made
-        done["new"] += len(made)
+        batches.append(one)
+    part: list[dict] = []
+    for i, one in enumerate(batches):                              # a caption's records go in one insert: never half made
+        part += one
+        if part and (len(part) >= 200 or i == len(batches) - 1):
+            made = sb.insert("foh_clean", part, on_conflict="line_row_id,match_key", ignore_duplicates=True)
+            recs += made
+            done["new"] += len(made)
+            part = []
     by_id = {r["id"]: r for r in recs}
     stamp = datetime.now(timezone.utc).isoformat()
+    # Every write below is conditional on what was read (review 14 Dec 2026): the owner may decide, tick or untick while the scan runs,
+    # and the owner's change always wins -- the next scan looks again.
     for r in recs:                                                 # captions unsent in LINE
         if r.get("line_row_id") not in unsent:
             continue
         if r["status"] == "pending":
-            sb.update("foh_clean", {"id": f"eq.{r['id']}"}, {"status": "void", "updated_at": stamp})
-            r["status"] = "void"
-            done["voided"] += 1
-        elif r["status"] in ("confirmed", "rejected") and "caption_unsent" not in (r.get("flags") or []):
-            r["flags"] = list(r.get("flags") or []) + ["caption_unsent"]
-            sb.update("foh_clean", {"id": f"eq.{r['id']}"}, {"flags": r["flags"], "updated_at": stamp})
-            done["flagged"] += 1
+            if sb.update("foh_clean", {"id": f"eq.{r['id']}", "status": "eq.pending"}, {"status": "void", "updated_at": stamp}):
+                r["status"] = "void"
+                done["voided"] += 1
+        elif r["status"] in ("confirmed", "rejected") and not {"caption_unsent", "caption_unsent_seen"} & set(r.get("flags") or []):
+            done["flagged"] += _flag(sb, r, "caption_unsent", stamp)
     photos = [p for part in _chunks([r["id"] for r in recs]) for p in
               sb.select_all("foh_clean_photos", {"select": "id,clean_id,line_row_id,kind,thumb_path,attached_by,detached,unsent", "clean_id": _in(part),
                                                  "order": "id.asc"})]
@@ -1052,24 +1090,35 @@ def scan(since=None) -> dict:
         if r["status"] == "pending":
             sb.update("foh_clean_photos", {"id": f"eq.{p['id']}"}, {"detached": True, "unsent": True})
             p.update(detached=True, unsent=True)
-        else:
-            sb.update("foh_clean_photos", {"id": f"eq.{p['id']}"}, {"unsent": True})
-            p["unsent"] = True
-            if r["status"] in ("confirmed", "rejected") and "photo_unsent" not in (r.get("flags") or []):
-                r["flags"] = list(r.get("flags") or []) + ["photo_unsent"]
-                sb.update("foh_clean", {"id": f"eq.{r['id']}"}, {"flags": r["flags"], "updated_at": stamp})
-                done["flagged"] += 1
+            continue
+        if r["status"] in ("confirmed", "rejected") and "photo_unsent" not in (r.get("flags") or []):
+            if not _flag(sb, r, "photo_unsent", stamp):
+                continue                                           # the owner changed the record meanwhile: the next scan looks again
+            done["flagged"] += 1
+        sb.update("foh_clean_photos", {"id": f"eq.{p['id']}"}, {"unsent": True})
+        p["unsent"] = True
     texts_by = {t["id"]: t for t in texts}
     redo = [r for r in recs if r["status"] == "pending" and r.get("source") == "line" and r.get("line_row_id") in texts_by
             and texts_by[r["line_row_id"]]["at"] >= since_dt - REATTACH_MARGIN]
     redo_ids = {r["id"] for r in redo}
-    taken = {p["line_row_id"] for p in photos if p["clean_id"] not in redo_ids or p.get("attached_by") == "owner" or p.get("detached")}
+    # The photos kept by a record go to no other caption (held): those of a decided record and those the owner attached. Not the scan's
+    # own picks on a waiting record (picked again now), not an owner's untick (it binds only its own record, which never takes that photo
+    # back: have_ids below), and nothing of a void or dismissed record -- so a caption posted again after an unsend gets its photos, and
+    # the other record of a two-item caption keeps the photos when one of them is decided (review 14 Dec 2026).
+    held: dict[int, set] = {}
+    for p in photos:
+        r = by_id.get(p["clean_id"])
+        if not r or p.get("detached") or r["status"] in ("void", "dismissed"):
+            continue
+        if r["id"] in redo_ids and p.get("attached_by") != "owner":
+            continue
+        held.setdefault(p["line_row_id"], set()).add(r.get("line_row_id"))
     caps = {r["line_row_id"]: texts_by[r["line_row_id"]] for r in redo}
-    auto = attach(list(caps.values()), media, texts, taken)
+    auto = attach(list(caps.values()), media, texts, held=held)
     mine: dict[int, list[dict]] = {}
     for p in photos:
         mine.setdefault(p["clean_id"], []).append(p)
-    add_rows, remove = [], []
+    add_rows, remove, plans = [], [], []
     for r in redo:
         want = auto.get(r["line_row_id"], [])
         cur = mine.get(r["id"], [])
@@ -1078,25 +1127,57 @@ def scan(since=None) -> dict:
         add_rows += [{"clean_id": r["id"], "line_row_id": m, "kind": media_by[m]["type"], "attached_by": "auto"} for m in add]
         drop = [p for p in cur if p.get("attached_by") == "auto" and not p.get("detached") and p["line_row_id"] not in want]
         remove += [p["id"] for p in drop]
-        live = [x for x in (({p["line_row_id"] for p in cur if not p.get("detached")} - {p["line_row_id"] for p in drop}) | set(add))]
-        changes = _post_times(r, live, media_by, texts_by[r["line_row_id"]]["at"])
-        if changes:
-            changes["updated_at"] = stamp
-            sb.update("foh_clean", {"id": f"eq.{r['id']}"}, changes)
-            done["updated"] += 1
+        plans.append((r, ({p["line_row_id"] for p in cur if not p.get("detached")} - {p["line_row_id"] for p in drop}) | set(add)))
+    # a live photo older than the rows read (an owner's pick from earlier that day): its time from line_messages, as _sync_photos does
+    times = dict(media_by)
+    for part in _chunks(sorted({m for _, live in plans for m in live if m not in times})):
+        for x in sb.select("line_messages", {"select": "id,event_at", "id": _in(part)}):
+            if to_bkk(x.get("event_at")):
+                times[x["id"]] = {"at": to_bkk(x["event_at"])}
+    for r, live in plans:
+        changes = _post_times(r, live, times, texts_by[r["line_row_id"]]["at"])
+        done["updated"] += _write_post_times(sb, r, changes, stamp)
     for part in _chunks(add_rows, 300):
         sb.insert("foh_clean_photos", part, on_conflict="clean_id,line_row_id", ignore_duplicates=True)
     done["photos_added"] = len(add_rows)
     for part in _chunks(remove):
-        sb.delete("foh_clean_photos", {"id": _in(part)})
+        sb.delete("foh_clean_photos", {"id": _in(part), "attached_by": "eq.auto", "detached": "eq.false"})   # not one the owner just kept
     done["photos_removed"] = len(remove)
     return done
 
 
+def _flag(sb, r: dict, flag: str, stamp: str) -> int:
+    """Adds a flag to a decided record -- only if the record is as the scan read it (the owner's รับทราบ / เปิดใหม่ meanwhile wins).
+    1 when written."""
+    match = {"id": f"eq.{r['id']}", "status": f"eq.{r['status']}"}
+    if r.get("updated_at"):
+        match["updated_at"] = f"eq.{r['updated_at']}"
+    flags = list(r.get("flags") or []) + [flag]
+    if not sb.update("foh_clean", match, {"flags": flags, "updated_at": stamp}):
+        return 0
+    r.update(flags=flags, updated_at=stamp)
+    return 1
+
+
+def _write_post_times(sb, r: dict, changes: dict, stamp: str) -> int:
+    """Writes _post_times' changes on a record still waiting; the time done and the day only while the owner has not set them. 1 when
+    anything was written."""
+    wrote = False
+    base = {"id": f"eq.{r['id']}", "status": "eq.pending"}
+    if "no_photo" in changes:
+        wrote |= bool(sb.update("foh_clean", base, {"no_photo": changes["no_photo"], "updated_at": stamp}))
+    times = {k: changes[k] for k in ("done_at", "day") if k in changes}
+    if times:
+        wrote |= bool(sb.update("foh_clean", {**base, "done_at_from": "eq.post"}, {**times, "updated_at": stamp}))
+    return int(wrote)
+
+
 def _post_times(r: dict, live: Iterable[int], media_by: dict, caption_at: datetime) -> dict:
     """What changes on a waiting record from its live photos: แจ้งไม่มีรูป, and -- unless the owner set it -- the time done (the earliest
-    photo, else the caption) and the working day."""
-    live = [m for m in live if m in media_by]
+    photo, else the caption) and the working day. Nothing when the time of a live photo is not known (never a wrong แจ้งไม่มีรูป)."""
+    live = list(live)
+    if any(m not in media_by for m in live):
+        return {}
     out = {}
     no_photo = not live
     if bool(r.get("no_photo")) != no_photo:
@@ -1121,8 +1202,7 @@ def scan_state() -> dict:
 
 
 def _run(since) -> None:
-    if not _job_lock.acquire(blocking=False):
-        return
+    """The scan in its thread. The caller has taken _job_lock already (so a run that was answered "started" always runs); this releases it."""
     try:
         _job_state.update(since=str(since) if since else None, started_at=now_bkk().isoformat(timespec="seconds"), error=None)
         _job_state["result"] = scan(since)
@@ -1134,6 +1214,19 @@ def _run(since) -> None:
         _job_lock.release()
 
 
+def _start(since, name: str) -> bool:
+    """Takes the lock HERE, then starts _run in its own thread (review 14 Dec 2026: checking the lock and taking it in the thread let the
+    5-minute job slip in between, and a backfill answered "started" never ran). False when a run is going."""
+    if not _job_lock.acquire(blocking=False):
+        return False
+    try:
+        threading.Thread(target=_run, args=(since,), name=name, daemon=True).start()
+    except BaseException:
+        _job_lock.release()
+        raise
+    return True
+
+
 def job() -> bool:
     """The scheduler's hook (app/mgr_jobs.tick, every minute): at most every JOB_EVERY seconds, scan() of the last 48 h in its own
     thread, so tick is never held up; a run still going is not started twice. Off until schema_v117 has run. Never raises. True when a run
@@ -1143,8 +1236,9 @@ def job() -> bool:
             return False
         if not has_v117():
             return False
+        if not _start(None, "foh-clean"):
+            return False
         _job_state["last"] = time.monotonic()
-        threading.Thread(target=_run, args=(None,), name="foh-clean", daemon=True).start()
         return True
     except Exception:
         logger.exception("foh_clean job failed to start")
@@ -1156,9 +1250,8 @@ def rescan(since=None) -> dict:
     Returns at once."""
     _require()
     d = _since(since or LINE_SINCE)
-    if _job_lock.locked():
+    if not _start(d, "foh-clean-rescan"):
         return {"started": False, "message": "กำลังทำอยู่"}
-    threading.Thread(target=_run, args=(d,), name="foh-clean-rescan", daemon=True).start()
     return {"started": True, "since": d.date().isoformat()}
 
 
@@ -1193,6 +1286,14 @@ def month_view(month, now: Optional[datetime] = None) -> dict:
     return {"ready": True, **month_data(month, now)["grid"]}
 
 
+SEEN = "_seen"                              # a flag the owner has looked at (รับทราบ)
+
+
+def active_flags(r: dict) -> list[str]:
+    """The flags not looked at yet (caption_unsent, photo_unsent): a looked-at one is kept as "<flag>_seen" and shown no more."""
+    return [f for f in (r.get("flags") or []) if not f.endswith(SEEN)]
+
+
 def _record_out(r: dict, photos: list[dict], media: dict, emps: dict, idx: dict) -> dict:
     task, d = r.get("task_key"), as_day(r.get("day"))
     rule = (rule_on(idx, task, d or now_bkk().date()) or {}) if task else {}
@@ -1216,7 +1317,7 @@ def _record_out(r: dict, photos: list[dict], media: dict, emps: dict, idx: dict)
             "no_photo": bool(r.get("no_photo")), "poster": r.get("poster") or "", "line_user_id": r.get("line_user_id"),
             "worker_id": r.get("worker_id"), "worker_name": worker_name(emps.get(r.get("worker_id"))) if r.get("worker_id") else "",
             "caption": r.get("caption") or "", "note": r.get("note") or "", "reason": r.get("reason") or "", "fix": r.get("fix") or "",
-            "flags": list(r.get("flags") or []), "decided_at": r.get("decided_at"), "decided_by": r.get("decided_by") or "",
+            "flags": active_flags(r), "decided_at": r.get("decided_at"), "decided_by": r.get("decided_by") or "",
             "created_at": r.get("created_at"), "photos": shown, "waiting_file": waiting_file, "tick": tick}
 
 
@@ -1247,7 +1348,8 @@ def queue() -> dict:
     sb = _sb()
     rules = _rules()
     pending = sb.select_all("foh_clean", {"select": REC_COLS, "status": "eq.pending", "order": "id.asc"})
-    flagged = sb.select_all("foh_clean", {"select": REC_COLS, "status": "in.(confirmed,rejected)", "flags": "neq.{}", "order": "id.asc"})
+    flagged = [r for r in sb.select_all("foh_clean", {"select": REC_COLS, "status": "in.(confirmed,rejected)", "flags": "neq.{}", "order": "id.asc"})
+               if active_flags(r)]
     out = records_out(pending + flagged, rules)
     waiting = _sort_newest([r for r in out if r["status"] == "pending"])
     flag = _sort_newest([r for r in out if r["status"] != "pending"])
@@ -1453,7 +1555,8 @@ def decide(rec_id: int, action: str, data: Optional[dict] = None, who: str = OWN
     elif action == "note":
         ch = {"note": " ".join(str(data.get("note") or "").split())[:500]}
     elif action == "ack":
-        ch = {"flags": []}
+        # looked at: the flag stays as "<flag>_seen", so the next scan (the unsend is read again for 2 days) never raises it again
+        ch = {"flags": sorted({f if f.endswith(SEEN) else f + SEEN for f in (r.get("flags") or [])})}
     elif action in ("attach", "detach"):
         try:
             lid = int(data.get("line_row_id") or 0)
@@ -1675,7 +1778,31 @@ def photo(line_row_id: int, thumb: bool = False) -> tuple[bytes, str]:
             except sb.SupabaseError:
                 logger.exception("foh_clean: storing a thumbnail failed")
         return small, "image/jpeg"
-    return sb.storage_download(m["media_path"], bucket=sb.PRIVATE_BUCKET), ("video/mp4" if video else "image/jpeg")
+    if video:
+        return _video_bytes(sb, m["media_path"]), "video/mp4"
+    return sb.storage_download(m["media_path"], bucket=sb.PRIVATE_BUCKET), "image/jpeg"
+
+
+# A browser plays a video by byte ranges (Safari asks 0-1 first, then the rest; a seek asks again): the last few videos are kept a short
+# while so each range is not a new download from Storage. Only after photo()'s checks.
+VIDEO_CACHE_N = 3
+VIDEO_CACHE_SECONDS = 600
+_video_cache: dict[str, tuple[float, bytes]] = {}
+_video_lock = threading.Lock()
+
+
+def _video_bytes(sb, path: str) -> bytes:
+    now = time.monotonic()
+    with _video_lock:
+        hit = _video_cache.get(path)
+        if hit and now - hit[0] < VIDEO_CACHE_SECONDS:
+            return hit[1]
+    data = sb.storage_download(path, bucket=sb.PRIVATE_BUCKET)
+    with _video_lock:
+        _video_cache[path] = (now, data)
+        for old in sorted(_video_cache, key=lambda k: _video_cache[k][0])[:-VIDEO_CACHE_N]:
+            del _video_cache[old]
+    return data
 
 
 # ------------------------------------------------------------------ the home page (owner only)

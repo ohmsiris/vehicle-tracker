@@ -3993,13 +3993,35 @@ def api_foh_clean_settings_put(body: dict = Body(...), x_app_token: str = Header
     return _foh_call(foh_clean.set_settings, body, _who(x_app_token or token))
 
 
+_BYTE_RANGE = re.compile(r"bytes=(\d*)-(\d*)")
+
+
+def _ranged(data: bytes, mime: str, range_header: str, headers: dict) -> Response:
+    """The body, or the one byte range asked for (206 + Content-Range): Safari plays a <video> only from a server that answers ranges.
+    A range past the end = 416; several ranges or a malformed one = the whole body (200)."""
+    headers = {**headers, "Accept-Ranges": "bytes"}
+    size = len(data)
+    m = _BYTE_RANGE.fullmatch((range_header or "").strip())
+    if not m or not (m.group(1) or m.group(2)):
+        return Response(content=data, media_type=mime, headers=headers)
+    if m.group(1):
+        start, end = int(m.group(1)), min(int(m.group(2)) if m.group(2) else size - 1, size - 1)
+    else:
+        start, end = max(size - int(m.group(2)), 0), size - 1
+    if start >= size or start > end:
+        return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{size}"})
+    return Response(content=data[start:end + 1], status_code=206, media_type=mime, headers={**headers, "Content-Range": f"bytes {start}-{end}/{size}"})
+
+
 @app.get("/api/foh-clean/photo/{line_row_id}")
-def api_foh_clean_photo(line_row_id: int, thumb: int = 0, x_app_token: str = Header(default=""), token: str = Query(default="")):
-    """A photo / video attached to a cleaning record (thumb=1: the small picture). 404 "ไฟล์ยังไม่มา" until LINE's file arrives."""
+def api_foh_clean_photo(line_row_id: int, thumb: int = 0, x_app_token: str = Header(default=""), token: str = Query(default=""),
+                        byte_range: str = Header(default="", alias="Range")):
+    """A photo / video attached to a cleaning record (thumb=1: the small picture). 404 "ไฟล์ยังไม่มา" until LINE's file arrives. A
+    Range header is honoured (the <video> on an iPhone / iPad / Mac asks by ranges)."""
     from app import foh_clean
     _check_owner(x_app_token, token)
     data, mime = _foh_call(foh_clean.photo, line_row_id, bool(thumb))
-    return Response(content=data, media_type=mime, headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+    return _ranged(data, mime, byte_range, {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/api/foh-clean/print.xlsx")

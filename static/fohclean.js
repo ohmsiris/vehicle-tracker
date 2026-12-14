@@ -628,6 +628,9 @@ async function fcLoadPicker(r, box, act) {
       el("button", { class: "btn small", type: "button", text: "เพิ่ม", onclick: () => act("attach", { line_row_id: p.line_row_id }) })))));
 }
 
+// after an await: is this tab still the one on screen? (an answer that comes late never paints over another tab)
+const fcOnTab = (tab) => fc.tab === tab && !$("fohCleanView").hidden;
+
 // a decision or a change on one record: the record comes back as the page shows it and takes its place (a decided one leaves)
 async function fcQueueAct(r, action, body, fail) {
   let out;
@@ -643,6 +646,7 @@ async function fcQueueAct(r, action, body, fail) {
   fc.note = { confirm: "ยืนยันแล้ว 1 รายการ", reject: "บันทึกว่าไม่ผ่านแล้ว", dismiss: "ย้ายออกแล้ว (ไม่ใช่งานทำความสะอาด)", attach: "เพิ่มรูปแล้ว",
     detach: "เอารูปออกแล้ว", edit: "แก้แล้ว", note: "บันทึกหมายเหตุแล้ว", ack: "รับทราบแล้ว", reopen: "เปิดใหม่แล้ว กลับไปรอตรวจ" }[action] || "";
   fc.grid = null;
+  if (!fcOnTab("queue")) return;                   // the owner moved to another tab meanwhile: painted when รอตรวจ opens again
   fcPaintQueue();
 }
 
@@ -718,7 +722,7 @@ function fcTaskRow(x) {
         const i = fc.tasks.tasks.findIndex((y) => y.key === x.key);
         if (i >= 0) fc.tasks.tasks[i] = got;
         fc.grid = null; fc.queue = null;
-        fcPaintTasks();
+        if (fcOnTab("tasks")) fcPaintTasks();
       } catch (er) { err.hidden = false; err.textContent = er.message; btn.disabled = false; }
     } }),
     el("button", { class: "btn small", type: "button", text: "ยกเลิก", onclick: () => { edit.hidden = true; } })), err));
@@ -759,7 +763,7 @@ function fcSettingsCard() {
       el("span", { class: "muted small", text: "ก่อนวันนี้แสดงเฉพาะที่มีบันทึก ไม่นับขาด · ตั้งแต่วันนี้ ขาด, คำเตือนหน้าแรก และ X ในใบพิมพ์ เริ่มพร้อมกัน" }),
       el("div", { class: "fc-form" }, from, el("button", { class: "btn small", type: "button", text: "บันทึกวันเริ่มนับ", onclick: async () => {
         if (!from.value) { fail(new Error("ใส่วันที่")); return; }
-        try { fc.settings = await api("/api/foh-clean/settings", jsonOpts("PUT", { count_from: from.value })); fc.grid = null; fcPaintTasks(); } catch (e) { fail(e); }
+        try { fc.settings = await api("/api/foh-clean/settings", jsonOpts("PUT", { count_from: from.value })); fc.grid = null; if (fcOnTab("tasks")) fcPaintTasks(); } catch (e) { fail(e); }
       } }))),
     el("div", { class: "fc-field" }, el("b", { text: "กลุ่มไลน์" }),
       el("span", { class: "small", text: s.group_id ? "ตั้งแล้ว (กลุ่มหัวหน้ากะ) · อ่านอย่างเดียว ไม่ส่งอะไรเข้าไลน์" : "ยังไม่ได้ตั้งกลุ่ม — ยังอ่านข้อความไม่ได้" })),
