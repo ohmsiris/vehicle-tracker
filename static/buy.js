@@ -287,11 +287,14 @@ async function buRunJob(job) {
   for (const f of job.files) fd.append("files", f.blob, f.name);
   try {
     if (!bu.opts) await buLoadOptions();
-    const r = await api("/api/purchases/extract", { method: "POST", body: fd });
+    job.abort = new AbortController();
+    const r = await api("/api/purchases/extract", { method: "POST", body: fd, signal: job.abort.signal });
+    if (job.cancelled) return;
     job.extraction = r.extraction;
     job.server = r.draft;
     job.status = "ready";
   } catch (err) {
+    if (job.cancelled) return;                     // ยกเลิก while it was read: the job is gone already (finally still runs)
     job.status = "error";
     job.error = err.message;
   } finally {
@@ -337,6 +340,12 @@ function buRenderQueue() {
     if (job.status === "ready") actions.push(el("button", { class: "btn small primary", type: "button", text: "ตรวจและบันทึก", onclick: () => buOpenJob(job) }));
     if (job.status === "error") actions.push(el("button", { class: "btn small", type: "button", text: "ลองใหม่", onclick: () => { job.status = "queued"; buRenderQueue(); buPump(); } }));
     if (job.status !== "reading") actions.push(el("button", { class: "btn small danger", type: "button", text: "เอาออก", onclick: () => buRemoveJob(job, true) }));
+    else actions.push(el("button", { class: "btn small", type: "button", text: "ยกเลิก", title: "เลือกไฟล์ผิด — หยุดอ่านบิลนี้", onclick: () => {
+      if (!confirm(`หยุดอ่านบิลนี้และเอาออกจากรายการ?\n${buJobTitle(job)}`)) return;
+      job.cancelled = true;                          // owner, 14 Dec 2026: "I pressed the wrong file" -- nothing is saved before it is checked
+      if (job.abort) job.abort.abort();
+      buRemoveJob(job, false);
+    } }));
     return el("div", { class: `card bujob ${job.status}` }, el("div", {}, el("div", { class: "bujob-name", text: buJobTitle(job) }), status), el("div", { class: "bujob-actions" }, ...actions));
   }));
 }

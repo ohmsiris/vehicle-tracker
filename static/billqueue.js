@@ -62,10 +62,12 @@ async function rqRun(job) {
   const fd = new FormData();
   job.files.forEach((f) => fd.append("files", f.blob, f.name));
   fd.append("plate", job.vehicle ? job.vehicle.plate : "");
+  job.abort = new AbortController();
   try {
-    job.draft = await api("/api/extract", { method: "POST", body: fd });
+    job.draft = await api("/api/extract", { method: "POST", body: fd, signal: job.abort.signal });
     job.status = "ready";
   } catch (err) {
+    if (job.cancelled) return;                     // ยกเลิก while it was read: the job is gone already (finally still runs)
     job.status = "error";
     job.error = err.status === 403 ? "รหัสเข้าใช้งานไม่ถูกต้อง" : err.message;
   } finally {
@@ -117,7 +119,17 @@ function rqRow(job) {
     el("div", { class: "rqjob-actions" },
       job.status === "ready" ? el("button", { class: "btn small primary", type: "button", text: "ตรวจและบันทึก", onclick: () => rqOpen(job) }) : null,
       job.status === "error" ? el("button", { class: "btn small", type: "button", text: "อ่านใหม่", onclick: () => { job.status = "queued"; rqRender(); rqPump(); } }) : null,
-      job.status !== "reading" ? el("button", { class: "btn small", type: "button", text: "ลบ", onclick: () => rqDrop(job) }) : null));
+      job.status !== "reading" ? el("button", { class: "btn small", type: "button", text: "ลบ", onclick: () => rqDrop(job) })
+        : el("button", { class: "btn small", type: "button", text: "ยกเลิก", title: "เลือกไฟล์ผิด — หยุดอ่านบิลนี้", onclick: () => rqCancel(job) })));
+}
+
+// ยกเลิก while a bill is being read (owner, 14 Dec 2026: "I pressed the wrong file"): it leaves the list at once; nothing was saved -- a
+// bill is saved only from the check page -- and the answer, if it still comes, is thrown away
+function rqCancel(job) {
+  if (!confirm("หยุดอ่านบิลนี้และเอาออกจากคิว?")) return;
+  job.cancelled = true;
+  if (job.abort) job.abort.abort();
+  rqDrop(job, false);
 }
 
 function rqDrop(job, ask = true) {
