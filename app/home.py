@@ -518,6 +518,41 @@ def todo_gps_stops(g: dict, today: date) -> list[dict]:
                  detail=" · ".join(bits[:3] + _more(n - 3, "คัน")) + " — ดูเส้นทางรถ", link="#gps", link_label="เส้นทางรถ")]
 
 
+# ------------------------------------------------------------------ ทำความสะอาดหน้าโรง (pure)
+FOH_LINK = "#foh-clean"
+FOH_OLD_DAYS = 3                     # a waiting cleaning record older than this many days is a to-do
+
+
+def todo_foh_clean(data: Optional[dict], now: datetime) -> list[dict]:
+    """data = foh_clean.home_data(): the owner's cleaning warnings (design section 6). A NOW daily point with nothing on the last judged day
+    (days are judged at 08:00 the next morning), "N วันติด" from 3 days running (bad); a weekly point past its days since last done (warn),
+    twice that or never done (bad); the records waiting for the owner (info), and a warning when the oldest has waited over 3 days.
+    Nothing before เริ่มนับ; a cell marked "ไม่ต้องทำวันนี้" and items that are not NOW never warn. Nothing here goes to LINE and nothing
+    comes from CCTV. Every line links to the grid."""
+    from app import foh_clean
+    if not data or not data.get("ready"):
+        return []
+    at = now.astimezone(mgr.THAI_TZ).replace(tzinfo=None) if now.tzinfo else now
+    out = []
+    for w in foh_clean.point_warnings(data.get("rules") or [], data.get("records") or [], data.get("misses") or [], data.get("last") or [], at,
+                                      foh_clean.as_day(data.get("count_from"))):
+        if w["kind"] == "daily":
+            title = (f"{w['label']} ไม่มีบันทึก {w['streak']} วันติด" if w["streak"] >= 3
+                     else f"{w['label']} ไม่มีบันทึก {dmy(date.fromisoformat(w['day']))}")
+        else:
+            title = f"{w['label']} ยังไม่เคยมีบันทึก" if w["never"] else f"{w['label']} ไม่ได้ล้าง {w['days']} วัน"
+        out.append(item("foh_clean", w["level"], title, detail="ทำความสะอาดหน้าโรง", link=FOH_LINK, link_label="ทำความสะอาดหน้าโรง"))
+    p = data.get("pending") or {}
+    if p.get("count"):
+        extra = f" (แจ้งไม่มีรูป {p['no_photo']})" if p.get("no_photo") else ""
+        out.append(item("foh_clean", "info", f"หน้าโรง รอตรวจ {p['count']} รายการ{extra}", link=FOH_LINK, link_label="ทำความสะอาดหน้าโรง"))
+        oldest = _day(p.get("oldest_day"))
+        if oldest and (at.date() - oldest).days > FOH_OLD_DAYS:
+            out.append(item("foh_clean", "warn", f"หน้าโรง มีรายการรอตรวจเกิน {FOH_OLD_DAYS} วัน", detail=f"เก่าสุด {dmy(oldest)}",
+                            link=FOH_LINK, link_label="ทำความสะอาดหน้าโรง"))
+    return out
+
+
 # ------------------------------------------------------------------ the next 7 days (pure)
 def todo_next7(tickets: list[dict], rules: list[dict], made: set, plan_rows: list[dict], machines: list[dict], today: date) -> list[dict]:
     """What is coming: the owner's dated tickets, the routine jobs not on the board yet, and the oil-change visits of trucks and
@@ -842,6 +877,13 @@ def _src_gps(today: date, fresh: bool) -> dict:
     return _cached("gps", SLOW_SECONDS, lambda: cartrack.load_box_checks(today), fresh)
 
 
+def _src_foh_clean(today: date, fresh: bool) -> dict:
+    """The cleaning record's rules, เริ่มนับ, last done days (no date window), the last month's records and misses, and the waiting count
+    ({"ready": False} before schema_v117 runs). Kept as long as the page: a confirm shows within a minute."""
+    from app import foh_clean
+    return _cached("foh_clean", HOME_SECONDS, foh_clean.home_data, fresh)
+
+
 def _src_gps_stops(today: date, fresh: bool) -> dict:
     """Yesterday's flagged stops from the stored GPS days ({"ready": False} before schema_v114 runs); Cartrack is not asked."""
     from app import gps_routes
@@ -992,7 +1034,7 @@ HOME_SOURCES: dict[str, Callable[[date, bool], object]] = {
     "requests": _src_requests, "vehicles": _src_vehicles, "tickets": _src_tickets, "routine": _src_routine, "sheets": _src_sheets,
     "route_days": _src_route_days, "tax": _src_tax, "repair_bills": _src_repair_bills, "licences": _src_licences, "plan": _src_plan,
     "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books, "gps": _src_gps,
-    "gps_stops": _src_gps_stops}
+    "gps_stops": _src_gps_stops, "foh_clean": _src_foh_clean}
 TREND_SOURCES: dict[str, Callable[[date, bool], object]] = {"route_days": _src_route_days, "books": _src_books}
 
 
@@ -1058,6 +1100,7 @@ def build_home(src: dict, today: date, now: datetime) -> dict:
         ("machines", ("machines",), todo_machines),
         ("gps_box", ("gps",), lambda g: todo_gps_box(g, today)),
         ("gps_stops", ("gps_stops",), lambda g: todo_gps_stops(g, today)),
+        ("foh_clean", ("foh_clean",), lambda f: todo_foh_clean(f, now)),
         ("stale_data", (), lambda: todo_stale_data(sales_through, meters, today, sales_part)),
         ("next7", ("tickets", "routine", "plan", "machines"), lambda t, r, pl, m: todo_next7(t, r["rules"], r["made"], pl, m, today)),
     ]

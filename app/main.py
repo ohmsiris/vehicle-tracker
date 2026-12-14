@@ -3874,3 +3874,146 @@ def api_line_person(body: dict = Body(...), x_app_token: str = Header(default=""
         return line_shift.set_person(body)
     except line_shift.InvalidLinePerson as exc:
         raise HTTPException(400, str(exc))
+
+
+# --------------------------------------------------------------------------------------------- ทำความสะอาดหน้าโรง (app/foh_clean.py)
+# The FOH cleaning record from the shift-leader group's captions (owner, 14 Dec 2026): the owner's alone -- no MENUS entry, every endpoint
+# _check_owner, so staff never see it. Nothing here sends anything to LINE.
+def _foh_call(fn, *args, **kwargs):
+    from app import foh_clean
+    if not supabase.configured():
+        raise HTTPException(503, "ระบบยังไม่พร้อม")
+    try:
+        return fn(*args, **kwargs)
+    except foh_clean.FohCleanError as exc:
+        raise HTTPException(400, str(exc))
+    except foh_clean.NotFound as exc:
+        raise HTTPException(404, str(exc) or "ไม่พบ")
+    except supabase.SupabaseError:
+        logger.exception("foh clean")
+        raise HTTPException(502, "บันทึก / โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+
+
+def _foh_month(m: str) -> str:
+    from app import foh_clean
+    return m or foh_clean.working_day(foh_clean.now_bkk()).strftime("%Y-%m")
+
+
+@app.get("/api/foh-clean/month")
+def api_foh_clean_month(m: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The month grid (ตาราง)."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.month_view, _foh_month(m))
+
+
+@app.get("/api/foh-clean/queue")
+def api_foh_clean_queue(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """รอตรวจ: the waiting records with their photos, the flagged ones, the counts, the items and the employees to pick from."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.queue)
+
+
+@app.get("/api/foh-clean/cell")
+def api_foh_clean_cell(task: str, day: str, area: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """One cell of the grid: its records, the note on a missed cell, a weekly point's last 5 days done."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.cell_view, task, area, day)
+
+
+@app.get("/api/foh-clean/day-photos")
+def api_foh_clean_day_photos(day: str, poster: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The photos of a working day for the manual picker, the poster's first."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.day_photos_view, day, poster)
+
+
+@app.post("/api/foh-clean/records/bulk")
+def api_foh_clean_bulk(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ยืนยันที่เลือก: {"ids": [...]}."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.bulk_confirm, body.get("ids") or [], _who(x_app_token or token))
+
+
+@app.post("/api/foh-clean/records/{rec_id}")
+def api_foh_clean_record(rec_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """{"action": confirm | reject | reopen | dismiss | edit | attach | detach | note | ack | void, ...}."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.decide, rec_id, str(body.get("action") or ""), body, _who(x_app_token or token))
+
+
+@app.post("/api/foh-clean/manual")
+def api_foh_clean_manual(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """เจ้าของติ๊กเอง (a note is required)."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.manual_tick, body, _who(x_app_token or token))
+
+
+@app.put("/api/foh-clean/miss")
+def api_foh_clean_miss(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The cause / fix of a missed cell, and ไม่ต้องทำวันนี้."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.set_miss, body, _who(x_app_token or token))
+
+
+@app.get("/api/foh-clean/tasks")
+def api_foh_clean_tasks(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.tasks_view)
+
+
+@app.put("/api/foh-clean/tasks")
+def api_foh_clean_task_status(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """An item's status from a date (today or later)."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.set_status, body, _who(x_app_token or token))
+
+
+@app.get("/api/foh-clean/settings")
+def api_foh_clean_settings(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.settings_view)
+
+
+@app.put("/api/foh-clean/settings")
+def api_foh_clean_settings_put(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """เริ่มนับ only; the group is read-only."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.set_settings, body, _who(x_app_token or token))
+
+
+@app.get("/api/foh-clean/photo/{line_row_id}")
+def api_foh_clean_photo(line_row_id: int, thumb: int = 0, x_app_token: str = Header(default=""), token: str = Query(default="")):
+    """A photo / video attached to a cleaning record (thumb=1: the small picture). 404 "ไฟล์ยังไม่มา" until LINE's file arrives."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    data, mime = _foh_call(foh_clean.photo, line_row_id, bool(thumb))
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/foh-clean/print.xlsx")
+def api_foh_clean_print(m: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")):
+    """The A4 sheet for สาธารณสุข / อย. (only confirmed records count; ฉบับร่าง while any record of the month waits)."""
+    from app import foh_clean_print
+    _check_owner(x_app_token, token)
+    body, name = _foh_call(foh_clean_print.print_month, _foh_month(m))
+    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})
+
+
+@app.post("/api/foh-clean/rescan")
+def api_foh_clean_rescan(since: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The backfill (since=2026-12-01) or a re-read, in the background: {"started": true} at once, or "กำลังทำอยู่"."""
+    from app import foh_clean
+    _check_owner(x_app_token, token)
+    return _foh_call(foh_clean.rescan, since or None)

@@ -224,6 +224,11 @@ def tick() -> int:
     the month that has ended. Never raises."""
     close_loans()
     retry_line_media()
+    try:
+        from app import foh_clean
+        foh_clean.job()             # ทำความสะอาดหน้าโรง: the group's cleaning captions -> records, every 5 min (own thread; never raises)
+    except Exception:
+        logger.exception("foh clean hook failed")
     book_route_sales()
     book_app_payroll()
     try:

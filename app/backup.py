@@ -145,6 +145,12 @@ TABLES: dict[str, str] = {
     "advance_rows": "id.asc",
     "timeslip_sheets": "id.asc",                           # ใบลงเวลา: one sheet a pay month and form (schema_v113, owner 7 Dec 2026)
     "timeslip_slips": "id.asc",
+    "foh_clean_tasks": "no.asc",                           # ทำความสะอาดหน้าโรง from the LINE captions (schema_v117, owner 14 Dec 2026)
+    "foh_clean_task_rules": "id.asc",                      # (schema_v117, owner 14 Dec 2026)
+    "foh_clean": "id.asc",                                 # (schema_v117, owner 14 Dec 2026)
+    "foh_clean_photos": "id.asc",                          # (schema_v117, owner 14 Dec 2026)
+    "foh_clean_misses": "id.asc",                          # (schema_v117, owner 14 Dec 2026)
+    "foh_clean_settings": "key.asc",                       # (schema_v117, owner 14 Dec 2026)
 }
 # the tables whose rows point at a file in Storage (storage_path, byte_size): bill photos and purchase-bill photos
 FILE_TABLES = ("event_attachments", "purchase_attachments")
