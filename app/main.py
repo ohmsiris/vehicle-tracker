@@ -2964,7 +2964,7 @@ def api_cash_fuel(month: str = "", branch: str = "สระบุรี", x_app_
     _check_token(x_app_token, token)
     if not re.fullmatch(r"\d{4}-\d{2}", month or ""):
         month = f"{route_sales.today():%Y-%m}"      # the month being closed stays on until the calendar month ends (owner, 26 Nov 2026)
-    return _fuel_call(cash_fuel.month_view, branch, month)
+    return _fuel_call(lambda: cash_fuel.month_view(cash_fuel.check_branch(branch), month))
 
 
 @app.post("/api/cash-fuel/pages")
@@ -2973,7 +2973,7 @@ def api_cash_fuel_pages(files: list[UploadFile] = File(...), branch: str = Form(
     """Photos of the handwritten รายการเบิก pages: read twice by Claude, the fuel lines kept."""
     from app import cash_fuel
     _check_token(x_app_token, token)
-    return _fuel_call(cash_fuel.add_pages, _read_uploads(files, 10), branch, _who(x_app_token or token))
+    return _fuel_call(lambda: cash_fuel.add_pages(_read_uploads(files, 10), cash_fuel.check_branch(branch), _who(x_app_token or token)))
 
 
 @app.get("/api/cash-fuel/pages/{page_id}")
@@ -2989,6 +2989,14 @@ def api_cash_fuel_page_confirm(page_id: int, body: dict = Body(default={}), x_ap
     from app import cash_fuel
     _check_token(x_app_token, token)
     return _fuel_call(cash_fuel.confirm_page, page_id, _who(x_app_token or token), bool(body.get("confirmed", True)))
+
+
+@app.post("/api/cash-fuel/pages/{page_id}/branch")
+def api_cash_fuel_page_move(page_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """A page uploaded under the wrong branch, moved (its lines made again from what was read; not read again)."""
+    from app import cash_fuel
+    _check_token(x_app_token, token)
+    return _fuel_call(cash_fuel.move_page, page_id, str(body.get("branch") or ""))
 
 
 @app.get("/api/cash-fuel/pages/{page_id}/image")
@@ -3010,7 +3018,7 @@ def api_cash_fuel_page_delete(page_id: int, x_app_token: str = Header(default=""
 def api_cash_fuel_line_add(body: dict = Body(...), branch: str = "สระบุรี", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import cash_fuel
     _check_token(x_app_token, token)
-    return _fuel_call(cash_fuel.add_line, branch, body)
+    return _fuel_call(lambda: cash_fuel.add_line(cash_fuel.check_branch(branch), body))
 
 
 @app.patch("/api/cash-fuel/lines/{line_id}")
@@ -3536,7 +3544,7 @@ def api_cash_fuel_summary(kind: str, month: str, batch: int = 0, branch: str = "
         raise HTTPException(404, "ไม่พบ")
     if kind == "pdf" and not route_docx.soffice():
         raise HTTPException(503, "เซิร์ฟเวอร์ยังไม่มีโปรแกรมทำ PDF — ดาวน์โหลดเป็น Excel")
-    data, mime, name = _fuel_call(cash_fuel.summary_file, branch, month, batch or None, kind)
+    data, mime, name = _fuel_call(lambda: cash_fuel.summary_file(cash_fuel.check_branch(branch), month, batch or None, kind))
     disp = "inline" if kind == "pdf" else "attachment"
     return Response(content=data, media_type=mime, headers={"Content-Disposition": f"{disp}; filename=fuel.{kind}; filename*=UTF-8''{quote(name)}"})
 

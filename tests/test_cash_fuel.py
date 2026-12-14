@@ -197,3 +197,97 @@ def test_a_route_driver_filling_another_truck_must_be_checked():
     other, own = cf.fuel_lines(read, ROSTER, "สระบุรี", ppl)
     assert other["vehicle_id"] == "b" and "ขับรถสาย #52 แต่เติมรถ #34" in other["note"]
     assert own["note"] is None
+
+
+# ------------------------------------------------------------------ แก่งคอย (owner, 14 Dec 2026): every fill counts, by truck
+KK = [{"id": "k1", "truck_number": "1", "plate": "85-7588", "branch": "แก่งคอย", "driver": None},
+      {"id": "k2", "truck_number": "2", "plate": "86-3139", "branch": "แก่งคอย", "driver": None},
+      {"id": "k2s", "truck_number": "2", "plate": "1ฒถ 2087", "branch": "แก่งคอย", "driver": None},
+      {"id": "k56", "truck_number": "56", "plate": "3 ฒฆ 8578", "branch": "แก่งคอย", "driver": None}] + ROSTER
+
+
+def _kk_line(plate, number, amount, requester="Moe"):
+    return {"is_fuel": True, "date": "2026-11-27", "text": f"{plate} {number or ''}", "plate": plate, "truck_number": number, "amount": amount,
+            "requester": requester, "position": None, "unsure": False}
+
+
+def test_kaeng_khoi_counts_every_fill_and_finds_its_trucks():
+    ppl = {"route": [], "foh": [{"name": "หน้าโรง คนหนึ่ง", "nickname": "Moe", "truck": None}], "mech": []}
+    read = {"lines": [_kk_line("85-7588", "1", 4000), _kk_line("8578", "56", 1000), _kk_line("2087", "2", 1000)]}
+    got = cf.fuel_lines(read, KK, "แก่งคอย", ppl)
+    assert [g["vehicle_id"] for g in got] == ["k1", "k56", "k2s"]          # "2087 NO 2": two #2 at แก่งคอย -- the plate decides
+    assert all(g["counted"] for g in got)                                   # a หน้าโรง driver's fill counts there (not at สระบุรี)
+    assert cf.fuel_lines(read, KK, "สระบุรี", ppl)[0]["counted"] is False
+
+
+def test_kaeng_khoi_rows_need_no_requester(monkeypatch):
+    from app import supabase
+    rows = [{"id": 1, "branch": "แก่งคอย", "note": None, "checked": True, "counted": True, "vehicle_id": "k1", "amount": 4000,
+             "day": "2026-11-26", "driver_name": None}]
+    monkeypatch.setattr(supabase, "select_all", lambda table, params=None: rows)
+    monkeypatch.setattr(supabase, "update", lambda *a: None)
+    assert cf.confirm_page(1, "x") == {"ok": True}
+    assert cf.row_complete(rows[0]) and not cf.row_complete({**rows[0], "branch": "สระบุรี"})
+
+
+def test_kaeng_khoi_summary_is_one_list_by_truck():
+    lines = [{"vehicle_id": "k1", "day": "2026-11-26", "amount": 4000, "counted": True, "batch": 1, "driver_name": None},
+             {"vehicle_id": "k56", "day": "2026-11-27", "amount": 1000, "counted": True, "batch": 1, "driver_name": "หน้าโรง คนหนึ่ง"}]
+    s = cf.summary(lines, KK, None, None)                                    # by_driver off: no route / other split
+    assert s["total"] == 5000 and s["other"] == [] and len(s["trucks"]) == 2
+
+
+def test_a_page_mostly_of_the_other_branchs_trucks_is_flagged():
+    lines = [{"vehicle_id": "k1"}, {"vehicle_id": "k56"}, {"vehicle_id": "a"}, {"vehicle_id": None}]
+    assert cf.elsewhere(lines, KK, "สระบุรี") == {"branch": "แก่งคอย", "n": 2, "of": 3}
+    assert cf.elsewhere(lines, KK, "แก่งคอย") is None
+    assert cf.elsewhere([{"vehicle_id": "k1"}, {"vehicle_id": "a"}], KK, "สระบุรี") is None     # one is not "most"
+    assert cf.elsewhere([{"vehicle_id": "k1"}], KK, "สระบุรี") is None                          # nor is a single line
+
+
+def test_a_kaeng_khoi_page_under_the_saraburi_tab_is_flagged_by_its_plates():
+    # review, 14 Dec 2026: under the wrong tab "(1)" matches สระบุรี's own #1 -- the written plate is what tells
+    roster = KK + [{"id": "s1", "truck_number": "1", "plate": "70-0001", "branch": "สระบุรี", "driver": None}]
+    lines = [{"vehicle_id": "s1", "plate_read": "85-7588"}, {"vehicle_id": "s1", "plate_read": "85 7588"}, {"vehicle_id": "k56", "plate_read": "8578"}]
+    assert cf.plate_branch("8578", roster) == "แก่งคอย" and cf.plate_branch("85-7588", roster) == "แก่งคอย"
+    assert cf.elsewhere(lines, roster, "สระบุรี") == {"branch": "แก่งคอย", "n": 3, "of": 3}
+
+
+def test_moving_a_page_remakes_its_lines_for_the_other_branch(monkeypatch):
+    import pytest
+    from app import supabase
+    raw = {"lines": [_kk_line("85-7588", "1", 4000)]}
+    page = {"id": 7, "branch": "สระบุรี", "confirmed": False, "raw": raw}
+    calls = []
+    monkeypatch.setattr(supabase, "select", lambda table, params=None: [page] if table == "cash_fuel_pages" else [])
+    monkeypatch.setattr(supabase, "select_all", lambda table, params=None: [{"id": 70}] if "page_id" in (params or {}) else [])
+    monkeypatch.setattr(supabase, "delete", lambda table, params: calls.append(("delete", table, params)))
+    monkeypatch.setattr(supabase, "update", lambda table, match, values: calls.append(("update", table, values)))
+    monkeypatch.setattr(supabase, "insert", lambda table, rows: calls.append(("insert", table, rows)) or rows)
+    monkeypatch.setattr(cf, "_roster", lambda: KK)
+    monkeypatch.setattr(cf, "people", lambda branch, roster: {"route": [], "foh": [], "mech": []})
+    assert cf.move_page(7, "แก่งคอย") == {"ok": True, "lines": 1}
+    kinds = [c[0] for c in calls]
+    ins = next(c for c in calls if c[0] == "insert")
+    assert ins[2][0]["branch"] == "แก่งคอย" and ins[2][0]["vehicle_id"] == "k1" and ins[2][0]["page_id"] == 7
+    # the new lines go in before the old ones (id 70) go, and the page changes branch last: a failure part-way can be retried
+    assert kinds.index("insert") < calls.index(("delete", "cash_fuel_lines", {"id": "in.(70)"})) < calls.index(("update", "cash_fuel_pages", {"branch": "แก่งคอย"}))
+    page["confirmed"] = True
+    with pytest.raises(cf.CashFuelError):
+        cf.move_page(7, "แก่งคอย")
+    with pytest.raises(cf.CashFuelError):
+        cf.move_page(7, "ที่อื่น")
+
+
+def test_a_fill_held_back_as_a_duplicate_counts_again_when_its_twin_goes(monkeypatch):
+    from app import supabase
+    held = [{"id": 5, "branch": "สระบุรี", "driver_name": "มานัส ใจดี", "note": f"อ่านไม่ชัด — ตรวจกับรูป · {cf.DUP_NOTE}"},
+            {"id": 6, "branch": "สระบุรี", "driver_name": "สมชาย ดี", "note": cf.DUP_NOTE}]
+    ups = []
+    monkeypatch.setattr(supabase, "select_all", lambda table, params=None: held)
+    monkeypatch.setattr(supabase, "update", lambda table, match, values: ups.append((match["id"], values)))
+    monkeypatch.setattr(cf, "_roster", lambda: ROSTER)
+    monkeypatch.setattr(cf, "people", lambda branch, roster: {"route": [], "foh": [{"name": "สมชาย ดี", "nickname": "", "truck": None}], "mech": []})
+    cf._release_dups([70])
+    assert ups == [("eq.5", {"dup_of": None, "counted": True, "note": "อ่านไม่ชัด — ตรวจกับรูป"}),
+                   ("eq.6", {"dup_of": None, "counted": False, "note": None})]          # a หน้าโรง driver's at สระบุรี still does not count

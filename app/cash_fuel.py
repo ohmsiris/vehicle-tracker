@@ -12,6 +12,11 @@ bookkeeper used to pick those lines out and type the รายการค่า
   page is marked as a duplicate and not counted -- the same fill is never counted twice;
 * the bookkeeper checks the lines against the photo (truck, amount, counted or not), and prints / downloads the summary;
 * the kept lines are the cash fuel for the accounts (per truck, per company month).
+
+แก่งคอย too (owner, 14 Dec 2026): the same form, but its รายการ column holds only the truck ("85-7588 (1)", "8578 NO 56") -- every line
+is a fill. Nothing is taken from the drivers there ("kk we dont take fuel from drivers"): it is "to keep track of which truck spends the
+most on fuel and for data keeping", so every fill counts, ผู้เบิก may be left empty, and the page ranks the trucks by what they spent
+(BRANCH_RULES). The page has a tab per branch; a page uploaded under the wrong one says so and can be moved (move_page), unread again.
 """
 import hashlib
 import json
@@ -29,6 +34,24 @@ TH_MONTHS = ["", "มกราคม", "กุมภาพันธ์", "มี
 
 class CashFuelError(ValueError):
     """Refused, with a message shown as it is."""
+
+
+# by_driver: the HQ list goes by who took the money (a หน้าโรง driver's fill is kept but not on it; คนขับรถสาย first) -- สระบุรี.
+# name_required: a row needs ผู้เบิก (or ไม่มีชื่อผู้เบิก) before its page can be confirmed.
+BRANCH_RULES = {
+    "สระบุรี": {"by_driver": True, "name_required": True},
+    "แก่งคอย": {"by_driver": False, "name_required": False},      # every fill counts, per truck (owner, 14 Dec 2026)
+}
+
+
+def rules(branch: Optional[str]) -> dict:
+    return BRANCH_RULES.get(branch or "สระบุรี", BRANCH_RULES["สระบุรี"])
+
+
+def check_branch(branch: Optional[str]) -> str:
+    if branch not in BRANCH_RULES:
+        raise CashFuelError("ไม่รู้จักสาขานี้")
+    return branch
 
 
 # --------------------------------------------------------------------------------------------- the company month (pure)
@@ -124,13 +147,16 @@ Return EVERY line on the page, top to bottom, exactly as written:
   Dates are Buddhist Era, often short ("26/10/69", "1-11-69", "3/11/69"): 69 = 2569 BE = 2026; return YYYY-MM-DD Gregorian.
 - text: the รายการ as written (Thai).
 - is_fuel: true for buying fuel (เติมน้ำมัน, น้ำมันรถ ...), also fuel for a forklift / other vehicle; false for anything else.
+  Some branches' pages are fuel only: the รายการ column holds just a vehicle plate and its number ("85-7588 (1)", "86-0974 24",
+  "8578 NO 56", "2092 NO 17") -- every such line is a fill (is_fuel true; the number in brackets or after "NO" is the truck_number).
 - plate: the vehicle plate as written in a fuel line, e.g. "2ฒค 3332", "84-4764", "1ฒฒ 2085", "มพ 1093", "6161" (keep it as written; null if none).
 - truck_number: the truck number, usually in brackets after the plate "(52)", or a number standing alone after the plate ("05");
   null if none.
 - amount: the จำนวนเงิน as a number (no commas). A stray leading mark like ",1000" or "1,000" is 1000.
 - requester / position: as read; null if blank.
 - unsure: true if you could not read the amount, date, plate or number with confidence.
-Do not invent lines; skip empty rows.
+Do not invent lines; skip empty rows. A summary written under the table ("รายการสรุปค่าน้ำมัน ...", "หน้าที่ 1 : 54300 บาท",
+"รวม 99200 บาท") is not a line: skip it.
 page_total: the page's total as written on it (usually at the bottom of the จำนวนเงิน column, often in red ink); null if none is written.
 Read it as written: do not add the lines up yourself."""
 
@@ -231,7 +257,7 @@ def fuel_lines(read: dict, roster: list[dict], branch: str, ppl: Optional[dict] 
         if i in second:
             notes.append(second[i])
         out.append({"seq": i, "day": d, "text": (ln.get("text") or "")[:200], "plate_read": ln.get("plate"), "number_read": ln.get("truck_number"),
-                    "counted": not is_foh(took, ppl or {}),
+                    "counted": not (rules(branch)["by_driver"] and is_foh(took, ppl or {})),
                     "amount": float(ln.get("amount") or 0), "requester": ln.get("requester"), "position": ln.get("position"),
                     "vehicle_id": v["id"] if v else None,
                     "driver_name": took or ((v.get("driver") or None) if v else None),
@@ -373,7 +399,7 @@ def _mark_duplicates(rows: list[dict], branch: str) -> None:
                                                    "amount": f"eq.{r['amount']}", "counted": "eq.true", "limit": "1"})
         if same:
             r["counted"], r["dup_of"] = False, same[0]["id"]
-            r["note"] = " · ".join(x for x in (r.get("note"), "ซ้ำกับรายการที่นับแล้ว — ไม่นับซ้ำ") if x)
+            r["note"] = " · ".join(x for x in (r.get("note"), DUP_NOTE) if x)
 
 
 def _confirmed_lines(lines: list[dict]) -> list[dict]:
@@ -398,7 +424,7 @@ def month_view(branch: str, month: str) -> dict:
     lines = _confirmed_lines(supabase.select_all("cash_fuel_lines", {"select": "*", "branch": f"eq.{branch}", "month": f"eq.{month}",
                                                                      "order": "day.asc,page_id.asc,seq.asc"}))
     ch = _choices(branch)
-    route_names = {p["name"].strip() for p in ch["people"].get("route") or []}
+    route_names = {p["name"].strip() for p in ch["people"].get("route") or []} if rules(branch)["by_driver"] else None
     periods = []
     for b in (0, 1, 2):                 # 0 = the whole month: what goes to HQ at the month's end (owner, 12 Nov 2026); 1, 2 = the halves
         s, e = period(month, b or None)
@@ -408,7 +434,7 @@ def month_view(branch: str, month: str) -> dict:
                         "fills": sm["fills"] + sm["other_fills"], "trucks": len(sm["trucks"]) + len(sm["other"])})
     s, e = period(month)
     return {"branch": branch, "month": month, "from": s.isoformat(), "to": e.isoformat(), "lines": lines, "periods": periods,
-            "pending": pending(branch), **ch}
+            "pending": pending(branch), "rules": rules(branch), "branches": list(BRANCH_RULES), **ch}
 
 
 def pending(branch: str) -> list[dict]:
@@ -423,7 +449,7 @@ def pending(branch: str) -> list[dict]:
     for p in pages:
         mine = [ln for ln in lines if ln["page_id"] == p["id"]]
         days = sorted(ln["day"] for ln in mine)
-        p.update({"lines": len(mine), "to_check": sum(1 for ln in mine if not row_complete(ln) or (
+        p.update({"lines": len(mine), "to_check": sum(1 for ln in mine if not row_complete(ln, branch) or (
                       ln.get("note") and not ln.get("checked") and not ln.get("dup_of"))),
                   "from": days[0] if days else None, "to": days[-1] if days else None,
                   "total": round(sum(float(ln["amount"] or 0) for ln in mine if ln.get("counted")), 2)})
@@ -442,19 +468,104 @@ def page_detail(page_id: int, branch: str = "สระบุรี") -> dict:
     p[0]["other_total"] = round(sum(float(x.get("amount") or 0) for x in raw.get("lines") or [] if not x.get("is_fuel")), 2)   # non-fuel lines
     lines = supabase.select_all("cash_fuel_lines", {"select": "*", "page_id": f"eq.{int(page_id)}", "order": "seq.asc"})
     queue = [x["id"] for x in pending(p[0]["branch"])]
-    return {"page": p[0], "lines": lines, "queue": queue, **_choices(p[0]["branch"])}
+    ch = _choices(p[0]["branch"])
+    return {"page": p[0], "lines": lines, "queue": queue, "rules": rules(p[0]["branch"]),
+            "elsewhere": None if p[0].get("confirmed") else elsewhere(lines, ch["vehicles"], p[0]["branch"]), **ch}
 
 
-def row_complete(ln: dict) -> bool:
-    """Every row has ทะเบียน (or ไม่มีทะเบียนรถ), a date, ผู้เบิก (or ไม่มีชื่อผู้เบิก) and an amount (owner, 11 Nov 2026)."""
-    return bool((ln.get("vehicle_id") or ln.get("no_truck")) and ln.get("day") and (ln.get("driver_name") or ln.get("no_name"))
-                and float(ln.get("amount") or 0) > 0)
+def plate_branch(plate: Optional[str], roster: list[dict]) -> Optional[str]:
+    """The branch of the one truck a written plate is, over the WHOLE fleet: the plate itself, else its last 4 digits when only one truck
+    ends that way ("8578") -- not the number in brackets, which both branches use (1-10)."""
+    p = norm_plate(plate)
+    if not p:
+        return None
+    hits = [v for v in roster if norm_plate(v.get("plate")) == p]
+    if not hits and len(re.sub(r"\D", "", p)) >= 4:
+        tail = re.sub(r"\D", "", p)[-4:]
+        hits = [v for v in roster if re.sub(r"\D", "", v.get("plate") or "").endswith(tail)]
+    return hits[0].get("branch") if len(hits) == 1 else None
+
+
+def elsewhere(lines: list[dict], roster: list[dict], branch: str) -> Optional[dict]:
+    """A page uploaded under the wrong branch (pure): most of its trucks -- at least 2 -- are another branch's. {branch, n, of} or None.
+    Each line's branch is its written plate's (plate_branch), else its matched truck's: under the wrong tab a "(1)" matches this
+    branch's #1 (review, 14 Dec 2026)."""
+    by_id = {v["id"]: v for v in roster}
+    where = [plate_branch(ln.get("plate_read"), roster) or (by_id.get(ln.get("vehicle_id")) or {}).get("branch") for ln in lines]
+    where = [b for b in where if b]
+    other = Counter(b for b in where if b != branch).most_common(1)
+    if other and other[0][1] >= 2 and other[0][1] * 2 > len(where) and other[0][0] in BRANCH_RULES:
+        return {"branch": other[0][0], "n": other[0][1], "of": len(where)}
+    return None
+
+
+def move_page(page_id: int, branch: str) -> dict:
+    """A page uploaded under the wrong branch, moved: its lines are made again from what was read (not read again), for that branch.
+    Only a page not confirmed yet (what she changed on it is redone: the move comes first)."""
+    from app import supabase
+    check_branch(branch)
+    p = supabase.select("cash_fuel_pages", {"select": "id,branch,confirmed,raw", "id": f"eq.{int(page_id)}", "limit": "1"})
+    if not p:
+        raise CashFuelError("ไม่พบรูปนี้")
+    if p[0].get("confirmed"):
+        raise CashFuelError("รูปนี้ยืนยันแล้ว — กด แก้ไข (ยกเลิกการยืนยัน) ก่อน")
+    if p[0]["branch"] == branch:
+        return {"ok": True, "lines": None}
+    roster = _roster()
+    rows = []
+    for ln in fuel_lines(p[0].get("raw") or {}, roster, branch, people(branch, roster)):
+        if not ln["day"]:
+            ln["day"] = date.today()
+        m, b = month_of(ln["day"])
+        rows.append({**ln, "day": ln["day"].isoformat(), "page_id": int(page_id), "branch": branch, "month": m, "batch": b})
+    # in an order a failure part-way can be retried from (review, 14 Dec 2026): what an earlier try left in the new branch goes first,
+    # the new lines go in, and only then the old ones go and the page changes branch
+    supabase.delete("cash_fuel_lines", {"page_id": f"eq.{int(page_id)}", "branch": f"eq.{branch}"})
+    old = [r["id"] for r in supabase.select_all("cash_fuel_lines", {"select": "id", "page_id": f"eq.{int(page_id)}", "order": "id.asc"})]
+    _mark_duplicates(rows, branch)
+    if rows:
+        supabase.insert("cash_fuel_lines", rows)
+    _release_dups(old)
+    if old:
+        supabase.delete("cash_fuel_lines", {"id": f"in.({','.join(map(str, old))})"})
+    supabase.update("cash_fuel_pages", {"id": f"eq.{int(page_id)}"}, {"branch": branch})
+    return {"ok": True, "lines": len(rows)}
+
+
+DUP_NOTE = "ซ้ำกับรายการที่นับแล้ว — ไม่นับซ้ำ"
+
+
+def _release_dups(ids: list[int]) -> None:
+    """Lines about to go (a page moved or deleted, a row deleted): a fill on another page held back as their duplicate counts again
+    (review, 14 Dec 2026) -- unless it is one the branch never counts (a หน้าโรง driver's at สระบุรี)."""
+    from app import supabase
+    if not ids:
+        return
+    held = supabase.select_all("cash_fuel_lines", {"select": "id,branch,driver_name,note", "dup_of": f"in.({','.join(map(str, ids))})",
+                                                   "order": "id.asc"})
+    if not held:
+        return
+    roster = _roster()
+    ppl: dict = {}
+    for r in held:
+        if r["branch"] not in ppl:
+            ppl[r["branch"]] = people(r["branch"], roster)
+        counted = not (rules(r["branch"])["by_driver"] and is_foh(r.get("driver_name"), ppl[r["branch"]]))
+        note = " · ".join(x for x in (r.get("note") or "").split(" · ") if x and x != DUP_NOTE) or None
+        supabase.update("cash_fuel_lines", {"id": f"eq.{r['id']}"}, {"dup_of": None, "counted": counted, "note": note})
+
+
+def row_complete(ln: dict, branch: Optional[str] = None) -> bool:
+    """Every row has ทะเบียน (or ไม่มีทะเบียนรถ), a date, ผู้เบิก (or ไม่มีชื่อผู้เบิก) and an amount (owner, 11 Nov 2026) -- ผู้เบิก only where the
+    branch's list goes by driver (แก่งคอย: by truck, owner 14 Dec 2026)."""
+    named = bool(ln.get("driver_name") or ln.get("no_name")) or not rules(branch or ln.get("branch"))["name_required"]
+    return bool((ln.get("vehicle_id") or ln.get("no_truck")) and ln.get("day") and named and float(ln.get("amount") or 0) > 0)
 
 
 def confirm_page(page_id: int, who: str, confirmed: bool = True) -> dict:
     """ยืนยันหน้านี้: the page has been checked against the photo; its lines now count. Every doubtful line must be ticked first."""
     from app import supabase
-    lines = supabase.select_all("cash_fuel_lines", {"select": "id,note,checked,counted,dup_of,vehicle_id,no_truck,amount,day,driver_name,no_name",
+    lines = supabase.select_all("cash_fuel_lines", {"select": "id,branch,note,checked,counted,dup_of,vehicle_id,no_truck,amount,day,driver_name,no_name",
                                                     "page_id": f"eq.{int(page_id)}", "order": "id.asc"})
     if confirmed:
         open_ = [ln for ln in lines if ln.get("note") and not ln.get("checked") and not ln.get("dup_of")
@@ -463,7 +574,8 @@ def confirm_page(page_id: int, who: str, confirmed: bool = True) -> dict:
             raise CashFuelError(f"ยังมี {len(open_)} รายการที่ต้องดูกับรูป — กด “ถูกแล้ว” หรือแก้ / ลบแถว ก่อนยืนยัน")
         empty = [ln for ln in lines if not row_complete(ln)]
         if empty:
-            raise CashFuelError(f"ยังมี {len(empty)} แถวที่ยังกรอกไม่ครบ (ทะเบียน วันที่ ชื่อผู้เบิก ยอด) — ใส่ให้ครบ หรือลบแถว ก่อนยืนยัน")
+            what = "ทะเบียน วันที่ ชื่อผู้เบิก ยอด" if rules(empty[0].get("branch"))["name_required"] else "ทะเบียน วันที่ ยอด"
+            raise CashFuelError(f"ยังมี {len(empty)} แถวที่ยังกรอกไม่ครบ ({what}) — ใส่ให้ครบ หรือลบแถว ก่อนยืนยัน")
         supabase.update("cash_fuel_lines", {"page_id": f"eq.{int(page_id)}"}, {"checked": True})
     now = datetime.now(timezone.utc).isoformat()
     supabase.update("cash_fuel_pages", {"id": f"eq.{int(page_id)}"},
@@ -519,7 +631,8 @@ def update_line(line_id: int, body: dict) -> dict:
     if "driver_name" in values and "counted" not in body:
         cur = supabase.select("cash_fuel_lines", {"select": "branch,dup_of", "id": f"eq.{int(line_id)}", "limit": "1"})
         if cur:
-            values["counted"] = not cur[0].get("dup_of") and not is_foh(values["driver_name"], people(cur[0]["branch"], _roster()))
+            values["counted"] = not cur[0].get("dup_of") and not (rules(cur[0]["branch"])["by_driver"]
+                                                                  and is_foh(values["driver_name"], people(cur[0]["branch"], _roster())))
     rows = supabase.update("cash_fuel_lines", {"id": f"eq.{int(line_id)}"}, values)
     if not rows:
         raise CashFuelError("ไม่พบรายการนี้")
@@ -540,16 +653,22 @@ def add_line(branch: str, body: dict) -> dict:
     page_id, seq = body.get("page_id"), 999
     if page_id:                                     # เพิ่มแถว under a page's table: the line belongs to that page, after its last row
         page_id = int(page_id)
+        pg = supabase.select("cash_fuel_pages", {"select": "branch", "id": f"eq.{page_id}", "limit": "1"})
+        if not pg:
+            raise CashFuelError("ไม่พบรูปนี้")
+        branch = pg[0]["branch"]                     # the page's branch, whatever the tab said
         have = supabase.select_all("cash_fuel_lines", {"select": "seq", "page_id": f"eq.{page_id}", "order": "seq.asc"})
         seq = max([int(x["seq"] or 0) for x in have] + [-1]) + 1
     name = body.get("driver_name") or ((v.get("driver") or None) if v else None)
     return supabase.insert("cash_fuel_lines", [{"page_id": page_id or None, "branch": branch, "month": m, "batch": b, "day": d.isoformat(), "text": "เพิ่มเอง",
                                                 "amount": amount, "vehicle_id": v["id"] if v else None, "driver_name": name,
-                                                "counted": not is_foh(name, people(branch, roster)), "checked": True, "seq": seq}])[0]
+                                                "counted": not (rules(branch)["by_driver"] and is_foh(name, people(branch, roster))),
+                                                "checked": True, "seq": seq}])[0]
 
 
 def delete_line(line_id: int) -> dict:
     from app import supabase
+    _release_dups([int(line_id)])
     supabase.delete("cash_fuel_lines", {"id": f"eq.{int(line_id)}"})
     return {"ok": True}
 
@@ -560,6 +679,8 @@ def delete_page(page_id: int) -> dict:
     p = supabase.select("cash_fuel_pages", {"select": "id,storage_path", "id": f"eq.{int(page_id)}", "limit": "1"})
     if not p:
         raise CashFuelError("ไม่พบรูปนี้")
+    _release_dups([r["id"] for r in supabase.select_all("cash_fuel_lines", {"select": "id", "page_id": f"eq.{int(page_id)}", "order": "id.asc"})])
+    supabase.delete("cash_fuel_lines", {"page_id": f"eq.{int(page_id)}"})
     supabase.delete("cash_fuel_pages", {"id": f"eq.{int(page_id)}"})
     supabase.storage_delete([p[0]["storage_path"]], bucket=supabase.PRIVATE_BUCKET)
     return {"ok": True}
@@ -716,7 +837,7 @@ def summary_file(branch: str, month: str, batch: Optional[int], kind: str) -> tu
     lines = _confirmed_lines(supabase.select_all("cash_fuel_lines", {"select": "*", "branch": f"eq.{branch}", "month": f"eq.{month}", "order": "day.asc"}))
     full = _roster()
     roster = [{"id": v["id"], "truck_number": v.get("truck_number"), "plate": v.get("plate")} for v in full]
-    s = summary(lines, roster, batch, {p["name"].strip() for p in people(branch, full).get("route") or []})
+    s = summary(lines, roster, batch, {p["name"].strip() for p in people(branch, full).get("route") or []} if rules(branch)["by_driver"] else None)
     data = to_xlsx(month, s, batch)
     start, end = period(month, batch)
     name = f"รายการค่าน้ำมัน {branch} {start.day}-{start.month}-{start.year + 543} ถึง {end.day}-{end.month}-{end.year + 543}"

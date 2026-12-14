@@ -6,9 +6,13 @@
 //      the reason in plain words; tick or fix them, then ยืนยันหน้านี้ -- only confirmed pages count;
 //   3. the month's รายการค่าน้ำมัน for HQ (Excel / PDF): the whole month by default (26 - 25, sent once a month), or either half
 //      (26 - 10, 11 - 25, worked out from the lines' own dates) -- owner, 12 Nov 2026.
-// #cash-fuel[/YYYY-MM] = home; #cash-fuel/review/<page id> = checking one page.
+// #cash-fuel[/kk][/YYYY-MM] = home (kk = แก่งคอย's tab); #cash-fuel/review/<page id> = checking one page.
+// แก่งคอย (owner, 14 Dec 2026): the same form, every line a truck's fill; kept "to keep track of which truck spends the most on fuel" --
+// every fill counts, ผู้เบิก may be empty, and the month lists the trucks by what they spent (server: cash_fuel.BRANCH_RULES).
 
-const cf_ = { month: null, batch: null, data: null, files: [], urls: {}, zoom: 1 };
+const CF_BRANCHES = [["สระบุรี", ""], ["แก่งคอย", "kk"]];
+const cf_ = { month: null, batch: null, data: null, files: [], urls: {}, zoom: 1, branch: "สระบุรี", rules: { by_driver: true, name_required: true }, seq: 0 };
+const cfHash = (month, branch = cf_.branch) => { const k = (CF_BRANCHES.find(([b]) => b === branch) || ["", ""])[1]; return `#cash-fuel${k ? `/${k}` : ""}${month ? `/${month}` : ""}`; };
 const CF_TH = ["", "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 const CF_SH = ["", "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const cfD = (iso) => { const [y, m, d] = iso.split("-").map(Number); return { y, m, d }; };
@@ -20,11 +24,23 @@ async function openCashFuel(sub = "") {
   showView("cashFuel");
   showErr("cfError", "");
   if (sub.startsWith("review/")) return cfReview(Number(sub.slice(7)));
-  if (/^\d{4}-\d{2}$/.test(sub)) cf_.month = sub;
+  const parts = String(sub || "").split("/").filter(Boolean);
+  const was = cf_.branch;
+  cf_.branch = (CF_BRANCHES.find(([, k]) => k && k === parts[0]) || CF_BRANCHES[0])[0];
+  if (cf_.branch !== "สระบุรี") parts.shift();
+  if (cf_.branch !== was) cf_.files = cf_.files.filter((f) => f.state === "busy");       // photos picked for the other branch's tab
+  if (/^\d{4}-\d{2}$/.test(parts[0] || "")) cf_.month = parts[0];
   document.querySelector("#cashFuelView .page-head").hidden = false;
   fill($("cfBody"), el("p", { class: "muted", text: "กำลังโหลด…" }));
-  try { cf_.data = await api(`/api/cash-fuel${cf_.month ? `?month=${cf_.month}` : ""}`); }
-  catch (err) { fill($("cfBody"), null); showErr("cfError", `โหลดไม่สำเร็จ: ${err.message}`); return; }
+  const q = new URLSearchParams({ branch: cf_.branch, ...(cf_.month ? { month: cf_.month } : {}) });
+  const seq = ++cf_.seq;                           // a slower, older load never paints over this one (review, 14 Dec 2026)
+  let data;
+  try { data = await api(`/api/cash-fuel?${q}`); }
+  catch (err) { if (seq === cf_.seq) { fill($("cfBody"), null); showErr("cfError", `โหลดไม่สำเร็จ: ${err.message}`); } return; }
+  if (seq !== cf_.seq) return;
+  cf_.data = data;
+  cf_.branch = data.branch || cf_.branch;
+  cf_.rules = data.rules || cf_.rules;
   if (cf_.month !== cf_.data.month) cf_.batch = null;
   cf_.month = cf_.data.month;
   cfHome();
@@ -33,7 +49,13 @@ async function openCashFuel(sub = "") {
 // ------------------------------------------------------------------ home: upload, pages to check, the month
 function cfHome() {
   const d = cf_.data;
-  fill($("cfBody"), cfUploadCard(), cfPendingCard(), cfMonthCard());
+  fill($("cfBody"), cfBranchTabs(), cfUploadCard(), cfPendingCard(), cfMonthCard());
+}
+
+function cfBranchTabs() {
+  return el("div", { class: "seg cf-branches", role: "tablist" }, ...CF_BRANCHES.map(([b]) => el("button", {
+    type: "button", role: "tab", class: `segbtn${b === cf_.branch ? " active" : ""}`, "aria-selected": String(b === cf_.branch),
+    onclick: () => b !== cf_.branch && goHash(cfHash(cf_.month, b)) }, b)));
 }
 
 function cfUploadCard() {
@@ -53,22 +75,24 @@ function cfUploadCard() {
   input.addEventListener("change", () => { add(input.files); input.value = ""; });
   const drop = el("div", { class: "drop cf-drop", tabindex: "0", role: "button", onclick: () => input.click(),
     onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } } },
-    el("b", { text: "ลากรูปหรือ PDF รายการเบิกมาวางที่นี่ หรือแตะเพื่อเลือก" }),
+    el("b", { text: `ลากรูปหรือ PDF รายการเบิก${cf_.branch}มาวางที่นี่ หรือแตะเพื่อเลือก` }),
     el("span", { class: "muted small", text: "ถ่ายให้เห็นทั้งหน้า · หลายรูปได้ · PDF หลายหน้าจะแยกเป็นหน้าละรูป · อ่านแต่ละหน้า 2 รอบ" }), input);
   ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", (e) => add(e.dataTransfer.files));
   paint();
-  return el("section", { class: "card cf-card" }, el("h3", { text: "1 · อัปโหลดรูปรายการเบิก" }), drop, list, el("div", { class: "cf-actions" }, go));
+  return el("section", { class: "card cf-card" }, el("h3", { text: `1 · อัปโหลดรูปรายการเบิก ${cf_.branch}` }), drop, list, el("div", { class: "cf-actions" }, go));
 }
 
 async function cfRead(list, go) {
   const todo = cf_.files.filter((f) => !f.state);
+  const branch = cf_.branch;                       // the tab when อ่านรูป was pressed, for every file of this batch (review, 14 Dec 2026)
   go.disabled = true;
   const one = async (f) => {
     f.state = "busy"; f.msg = /\.pdf$/i.test(f.file.name) ? "กำลังอ่านทุกหน้า (หน้าละ 2 รอบ)… PDF หลายหน้าใช้เวลาหลายนาที" : "กำลังอ่าน (2 รอบ)…"; cfPaintFiles(list);
     const fd = new FormData();
     fd.append("files", f.file);
+    fd.append("branch", branch);
     try {
       const res = await fetch("/api/cash-fuel/pages", { method: "POST", body: fd, headers: { "X-App-Token": state.token } });
       const j = await res.json().catch(() => ({}));
@@ -88,7 +112,7 @@ async function cfRead(list, go) {
   const first = cf_.files.find((f) => f.state === "ok" && f.page);
   cf_.files = cf_.files.filter((f) => f.state === "bad");                                          // the read ones move to "check"
   if (first) goHash(`#cash-fuel/review/${first.page}`);
-  else openCashFuel(cf_.month);
+  else openCashFuel(cfHash(cf_.month).replace(/^#cash-fuel\/?/, ""));
 }
 
 function cfPaintFiles(list) {
@@ -115,9 +139,9 @@ function cfMonthCard() {
   const [y, m] = d.month.split("-").map(Number);
   if (cf_.batch == null) cf_.batch = 0;                                   // the whole month first; the halves are a choice
   const nav = el("div", { class: "cf-mnav" },
-    el("button", { class: "btn small", type: "button", text: "‹", "aria-label": "เดือนก่อน", onclick: () => goHash(`#cash-fuel/${cfShift(d.month, -1)}`) }),
+    el("button", { class: "btn small", type: "button", text: "‹", "aria-label": "เดือนก่อน", onclick: () => goHash(cfHash(cfShift(d.month, -1))) }),
     el("b", { text: `เดือน ${CF_TH[m]} ${y + 543}` }), el("span", { class: "muted small", text: `(${cfRange(d.from, d.to)})` }),
-    el("button", { class: "btn small", type: "button", text: "›", "aria-label": "เดือนถัดไป", onclick: () => goHash(`#cash-fuel/${cfShift(d.month, 1)}`) }));
+    el("button", { class: "btn small", type: "button", text: "›", "aria-label": "เดือนถัดไป", onclick: () => goHash(cfHash(cfShift(d.month, 1))) }));
   const cur = d.periods.find((p) => p.batch === cf_.batch) || d.periods[0];
   const label = (p) => p.batch === 0 ? "ทั้งเดือน" : p.batch === 1 ? "ครึ่งแรก" : "ครึ่งหลัง";
   const cards = el("div", { class: "cf-pick" },
@@ -127,7 +151,7 @@ function cfMonthCard() {
     el("div", { class: "seg" }, ...d.periods.map((p) => el("button", { type: "button", class: `segbtn${cf_.batch === p.batch ? " active" : ""}`,
       title: `${cfRange(p.from, p.to)} · ฿${elN(p.total)}`, onclick: () => { cf_.batch = p.batch; cfHome(); } },
       label(p), p.batch ? el("span", { class: "cf-segsub", text: cfRange(p.from, p.to) }) : null))));
-  return el("section", { class: "card cf-card" }, el("h3", { text: "3 · รายการค่าน้ำมัน (ส่ง HQ)" }), nav,
+  return el("section", { class: "card cf-card" }, el("h3", { text: cf_.rules.by_driver ? "3 · รายการค่าน้ำมัน (ส่ง HQ)" : "3 · ค่าน้ำมันแต่ละคัน" }), nav,
     el("p", { class: "muted small", text: "นับเฉพาะรูปที่ยืนยันแล้ว · งวดดูจากวันที่ของแต่ละรายการเอง" }), cards, cfSummary());
 }
 
@@ -135,8 +159,10 @@ function cfSummary() {
   const d = cf_.data, p = d.periods.find((x) => x.batch === cf_.batch);
   const byId = Object.fromEntries(d.vehicles.map((v) => [v.id, v]));
   // by who took the money (owner, 12 Nov 2026): คนขับรถสาย first, even in a รถหน้าโรง; everyone else below, as in the file
+  // แก่งคอย (owner, 14 Dec 2026): by truck only, every fill counts -- the trucks that spent the most first
+  const byDriver = cf_.rules.by_driver;
   const routeNames = new Set(((d.people || {}).route || []).map((p) => p.name.trim()));
-  const isRoute = (l) => routeNames.has((l.driver_name || "").trim());
+  const isRoute = (l) => !byDriver || routeNames.has((l.driver_name || "").trim());
   const groups = new Map();
   d.lines.filter((l) => !(l.dup_of && !l.counted) && (!cf_.batch || l.batch === cf_.batch)).forEach((l) => {
     const k = `${isRoute(l) ? 0 : 1}:${l.vehicle_id || "?"}`;
@@ -146,9 +172,10 @@ function cfSummary() {
     const n = (l.driver_name || "").split(" ")[0];
     if (n) g.drivers[n] = (g.drivers[n] || 0) + 1;
   });
-  const rows = [...groups.values()].sort((a, b) => (a.route ? 0 : 1) - (b.route ? 0 : 1)
-    || (Number((a.v || {}).truck_number) || 999) - (Number((b.v || {}).truck_number) || 999));
   const sum = (gs) => gs.reduce((x, g) => x + g.fills.reduce((y, l) => y + Number(l.amount || 0), 0), 0);
+  const rows = [...groups.values()].sort((a, b) => (a.route ? 0 : 1) - (b.route ? 0 : 1)
+    || (byDriver ? 0 : sum([b]) - sum([a]))
+    || (Number((a.v || {}).truck_number) || 999) - (Number((b.v || {}).truck_number) || 999));
   const truckRow = (g) => el("tr", {},
         el("td", {}, el("b", { text: (g.v || {}).truck_number || "" })),
         el("td", { text: g.v ? g.v.plate : "ไม่มีทะเบียนรถ" }),
@@ -159,9 +186,10 @@ function cfSummary() {
         el("td", { class: "r" }, el("b", { text: elN(g.fills.reduce((x, l) => x + Number(l.amount || 0), 0)) })));
   const route = rows.filter((g) => g.route), other = rows.filter((g) => !g.route);
   const totRow = (label, gs) => el("tr", { class: "tot" }, el("td", { colspan: "4", class: "r", text: label }), el("td", { class: "r" }, el("b", { text: elN(sum(gs)) })));
-  const q = `month=${cf_.month}&batch=${cf_.batch}`;
+  const q = new URLSearchParams({ month: cf_.month, batch: cf_.batch, branch: cf_.branch }).toString();
   return el("div", { class: "cf-summary" },
-    el("div", { class: "ss-custbar" }, el("b", { text: `${cf_.batch ? (cf_.batch === 1 ? "ครึ่งแรก " : "ครึ่งหลัง ") : "ทั้งเดือน "}${cfRange(p.from, p.to)}` }), el("span", { class: "muted small", text: "ไฟล์ส่ง HQ: ตามวันที่ และ ตามรถ (คนขับรถสาย) · คนอื่นแยกอีกแผ่น" }), el("span", { class: "grow" }),
+    el("div", { class: "ss-custbar" }, el("b", { text: `${cf_.batch ? (cf_.batch === 1 ? "ครึ่งแรก " : "ครึ่งหลัง ") : "ทั้งเดือน "}${cfRange(p.from, p.to)}` }),
+      el("span", { class: "muted small", text: byDriver ? "ไฟล์ส่ง HQ: ตามวันที่ และ ตามรถ (คนขับรถสาย) · คนอื่นแยกอีกแผ่น" : "เรียงจากคันที่ใช้มากสุด · ไฟล์: ตามวันที่ และ ตามรถ" }), el("span", { class: "grow" }),
       el("button", { class: "btn small", type: "button", text: "+ เพิ่มรายการเอง", onclick: cfAddLine }),
       el("button", { class: "btn", type: "button", text: "PDF (พิมพ์)", title: "ตามวันที่ และ ตามรถ (คนขับรถสาย) · คนอื่นแยกอีกหน้า", disabled: !rows.length, onclick: () => ssSheetFile(`/api/cash-fuel/summary.pdf?${q}`, "pdf") }),
       el("button", { class: "btn", type: "button", text: "Excel", title: "แผ่นงาน ตามวันที่ และ ตามรถ (คนขับรถสาย) · คนอื่นแยกอีกแผ่น", disabled: !rows.length, onclick: () => ssSheetFile(`/api/cash-fuel/summary.xlsx?${q}`, "xlsx") })),
@@ -178,9 +206,13 @@ async function cfReview(id) {
   document.querySelector("#cashFuelView .page-head").hidden = true;
   fill($("cfBody"), el("p", { class: "muted", text: "กำลังโหลด…" }));
   let d;
-  try { d = await api(`/api/cash-fuel/pages/${id}`); } catch (err) { fill($("cfBody"), null); showErr("cfError", err.message); return; }
+  const seq = ++cf_.seq;
+  try { d = await api(`/api/cash-fuel/pages/${id}`); } catch (err) { if (seq === cf_.seq) { fill($("cfBody"), null); showErr("cfError", err.message); } return; }
+  if (seq !== cf_.seq) return;
   cf_.review = d;
   cf_.zoom = 1;
+  if (d.page.branch && d.page.branch !== cf_.branch) cf_.branch = d.page.branch;
+  cf_.rules = d.rules || cf_.rules;
   const pos = d.queue.indexOf(id);
   const next = d.queue.find((x) => x !== id && d.queue.indexOf(x) > pos) || d.queue.find((x) => x !== id);
   const img = el("img", { alt: "หน้ารายการเบิก", class: "cf-img" });
@@ -188,8 +220,8 @@ async function cfReview(id) {
   const setZoom = (z) => { cf_.zoom = z; img.style.width = `${z * 100}%`; };
   cfImage(id).then((u) => { img.src = u; fill(photo, img); }).catch((err) => fill(photo, el("p", { class: "error small", text: `โหลดรูปไม่ได้: ${err.message}` })));
   const head = el("div", { class: "cf-rhead" },
-    el("button", { class: "btn small", type: "button", text: "‹ กลับ", onclick: () => goHash(`#cash-fuel/${cf_.month || ""}`) }),
-    el("b", { text: d.page.confirmed ? "รูปนี้ยืนยันแล้ว" : pos >= 0 ? `ตรวจรูปที่ ${pos + 1} จาก ${d.queue.length}` : "ตรวจรูป" }),
+    el("button", { class: "btn small", type: "button", text: "‹ กลับ", onclick: () => goHash(cfHash(cf_.month)) }),
+    el("b", { text: `${d.page.confirmed ? "รูปนี้ยืนยันแล้ว" : pos >= 0 ? `ตรวจรูปที่ ${pos + 1} จาก ${d.queue.length}` : "ตรวจรูป"} · ${d.page.branch || cf_.branch}` }),
     el("span", { class: "muted small", text: d.page.name || "" }), el("span", { class: "grow" }),
     el("span", { class: "cf-zoom" }, ...[[1, "พอดี"], [1.6, "ขยาย"], [2.4, "ขยายมาก"]].map(([z, t]) =>
       el("button", { class: "btn small", type: "button", text: t, onclick: () => setZoom(z) }))));
@@ -213,7 +245,7 @@ async function cfReview(id) {
   const addRow = async () => {
     const last = d.lines[d.lines.length - 1];
     let row;
-    try { row = await api("/api/cash-fuel/lines", jsonOpts("POST", { page_id: id, day: last ? last.day : new Date().toISOString().slice(0, 10), amount: 0 })); }
+    try { row = await api(`/api/cash-fuel/lines?branch=${encodeURIComponent(d.page.branch || cf_.branch)}`, jsonOpts("POST", { page_id: id, day: last ? last.day : new Date().toISOString().slice(0, 10), amount: 0 })); }
     catch (err) { alert(err.message); return; }
     d.lines.push(row);
     const body = cfLineCard(row, d, d.lines.length, removed);
@@ -222,7 +254,18 @@ async function cfReview(id) {
     if (cf_.paintConfirm) cf_.paintConfirm();
     const sel = body.querySelector("select"); if (sel) sel.focus();
   };
-  const list = el("div", { class: "cf-lines" },
+  // a page uploaded under the wrong branch's tab: most of its trucks are the other branch's (server: cash_fuel.elsewhere)
+  const away = d.elsewhere ? el("div", { class: "cf-elsewhere" },
+    el("p", { class: "warn-text", text: `รถในหน้านี้ ${d.elsewhere.n} จาก ${d.elsewhere.of} รายการเป็นรถของ${d.elsewhere.branch} — อัปโหลดผิดสาขาหรือเปล่า?` }),
+    el("button", { class: "btn small primary", type: "button", text: `ย้ายไป${d.elsewhere.branch}`, onclick: async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try { await api(`/api/cash-fuel/pages/${id}/branch`, jsonOpts("POST", { branch: d.elsewhere.branch })); }
+      catch (err) { alert(err.message); btn.disabled = false; return; }
+      if (typeof todayToast === "function") todayToast(`ย้ายไป${d.elsewhere.branch}แล้ว`);
+      cfReview(id);
+    } })) : null;
+  const list = el("div", { class: "cf-lines" }, away,
     d.page.status === "error" ? el("p", { class: "error", text: `อ่านรูปนี้ไม่สำเร็จ: ${d.page.error || ""} — ลบรูปนี้แล้วถ่ายใหม่ หรือเพิ่มรายการเอง` }) : null,
     d.page.confirmed ? el("p", { class: "ok-text small", text: `ยืนยันแล้วโดย ${d.page.confirmed_by || "—"} · ${new Date(d.page.confirmed_at).toLocaleString("th-TH")}` }) : null,
     doubts ? el("div", { class: "cf-doubthead" }, el("p", { class: "warn-text", text: `อ่านได้ ${lines.length} รายการ เรียงตามรูป · มี ${doubts} รายการที่ระบบไม่แน่ใจ (แถวสีส้ม) — ดูกับรูป แล้วกด “ถูกแล้ว” หรือแก้ให้ถูก` }),
@@ -234,7 +277,7 @@ async function cfReview(id) {
   const confirmBtn = el("button", { class: "btn primary", type: "button", onclick: async () => {
     try { await api(`/api/cash-fuel/pages/${id}/confirm`, jsonOpts("POST", { confirmed: true })); } catch (err) { alert(err.message); return; }
     if (typeof todayToast === "function") todayToast("ยืนยันแล้ว ✓");
-    goHash(next ? `#cash-fuel/review/${next}` : `#cash-fuel/${cf_.month || ""}`);
+    goHash(next ? `#cash-fuel/review/${next}` : cfHash(cf_.month));
   } });
   const why = el("span", { class: "warn-text small cf-why-bar" });
   const paintConfirm = () => {
@@ -267,20 +310,22 @@ async function cfReview(id) {
     el("button", { class: "btn danger", type: "button", text: "ลบรูปนี้", onclick: async () => {
       if (!confirm("ลบรูปนี้และทุกรายการที่อ่านจากรูปนี้?")) return;
       try { await api(`/api/cash-fuel/pages/${id}`, { method: "DELETE" }); } catch (err) { alert(err.message); return; }
-      goHash(next ? `#cash-fuel/review/${next}` : `#cash-fuel/${cf_.month || ""}`);
+      goHash(next ? `#cash-fuel/review/${next}` : cfHash(cf_.month));
     } }));
   fill($("cfBody"), head, el("div", { class: "cf-review" }, photo, el("div", { class: "cf-right" }, list, bar)));
 }
 
 // a row still to sort out (orange): the reader was unsure and nobody has looked, or it counts but has no truck / no amount
 // every row needs ทะเบียน (or ไม่มีทะเบียนรถ), a date, ผู้เบิก (or ไม่มีชื่อผู้เบิก) and an amount (owner, 11 Nov 2026)
-const cfMissing = (l) => !((l.vehicle_id || l.no_truck) && l.day && (l.driver_name || l.no_name) && Number(l.amount) > 0);
+// ผู้เบิก only where the branch's list goes by driver (แก่งคอย: by truck, owner 14 Dec 2026)
+const cfNamed = (l) => !!(l.driver_name || l.no_name) || !cf_.rules.name_required;
+const cfMissing = (l) => !((l.vehicle_id || l.no_truck) && l.day && cfNamed(l) && Number(l.amount) > 0);
 const cfDoubt = (l) => cfReasons(l).length > 0;
 function cfReasons(l) {
   const out = [];
   if (!l.vehicle_id && !l.no_truck) out.push("ยังไม่ได้เลือกรถ (หรือ “ไม่มีทะเบียนรถ”)");
   if (!l.day) out.push("ยังไม่มีวันที่");
-  if (!l.driver_name && !l.no_name) out.push("ยังไม่ได้เลือกผู้เบิก (หรือ “ไม่มีชื่อผู้เบิก”)");
+  if (!cfNamed(l)) out.push("ยังไม่ได้เลือกผู้เบิก (หรือ “ไม่มีชื่อผู้เบิก”)");
   if (!(Number(l.amount) > 0)) out.push("ยังไม่มียอด");
   // "ไม่พบรถ" is settled once a truck (or ไม่มีทะเบียนรถ) is chosen; while none is, the line above says so
   if (l.note && !l.checked && !l.dup_of) out.push(...l.note.split(" · ").filter((r) => r && r !== "ไม่พบรถ" && !r.startsWith("ซ้ำกับ")).map(cfPlain));
@@ -312,7 +357,7 @@ function cfLineCard(l, d, n, onRemove) {
   };
   const paint = () => {
     const doubt = cfDoubt(l);
-    const foh = !l.counted && !l.dup_of && ((d.people || {}).foh || []).some((p) => p.name === l.driver_name);
+    const foh = cf_.rules.by_driver && !l.counted && !l.dup_of && ((d.people || {}).foh || []).some((p) => p.name === l.driver_name);
     body.className = `cf-lrow${doubt ? " doubt" : ""}`;
     const reasons = cfReasons(l);
     fill(body,
@@ -347,7 +392,7 @@ function cfPlain(r) {   // the reader's notes in plain words
   return r;
 }
 
-function cfVehicleLabel(v) { return v ? `${v.truck_number ? `${v.truck_number} · ` : ""}${v.plate || ""}${v.branch && v.branch !== "สระบุรี" ? ` (${v.branch})` : ""}` : ""; }
+function cfVehicleLabel(v) { return v ? `${v.truck_number ? `${v.truck_number} · ` : ""}${v.plate || ""}${v.branch && v.branch !== cf_.branch ? ` (${v.branch})` : ""}` : ""; }
 
 // คนเบิก: the drivers, คนขับรถสาย and หน้าโรง in their own groups (owner, 11 Nov 2026)
 function cfPeopleSelect(d, value, onChange, noName = false) {
@@ -369,9 +414,10 @@ async function cfAddLine() {
   if (!iso) { alert("วันที่ไม่ถูกต้อง"); return; }
   const truck = prompt("รถเบอร์ (หรือทะเบียน)", "");
   if (truck == null) return;
-  const v = d.vehicles.find((x) => String(x.truck_number) === truck.trim() && x.branch === "สระบุรี") || d.vehicles.find((x) => (x.plate || "").replace(/[\s-]/g, "") === truck.replace(/[\s-]/g, ""));
+  const mine = d.vehicles.filter((x) => String(x.truck_number) === truck.trim() && x.branch === cf_.branch);
+  const v = (mine.length === 1 ? mine[0] : null) || d.vehicles.find((x) => (x.plate || "").replace(/[\s-]/g, "") === truck.replace(/[\s-]/g, ""));
   const amount = prompt(`ยอด (บาท)${v ? ` · ${cfVehicleLabel(v)}` : " · ไม่พบรถนี้"}`, "1000");
   if (!amount) return;
-  try { await api("/api/cash-fuel/lines", jsonOpts("POST", { day: iso, vehicle_id: v ? v.id : null, amount })); } catch (err) { alert(err.message); return; }
-  openCashFuel(cf_.month);
+  try { await api(`/api/cash-fuel/lines?branch=${encodeURIComponent(cf_.branch)}`, jsonOpts("POST", { day: iso, vehicle_id: v ? v.id : null, amount })); } catch (err) { alert(err.message); return; }
+  openCashFuel(cfHash(cf_.month).replace(/^#cash-fuel\/?/, ""));
 }
