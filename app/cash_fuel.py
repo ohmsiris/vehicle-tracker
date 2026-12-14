@@ -88,31 +88,43 @@ def norm_plate(s: Optional[str]) -> str:
 
 
 def match_vehicle(plate: Optional[str], number: Optional[str], roster: list[dict], branch: str = "สระบุรี") -> Optional[dict]:
-    """The truck of a fuel line: the number in brackets ((52) / 05) first -- the drivers write it reliably -- then the plate as written,
-    then a plate's last 4 digits when only one truck ends that way."""
-    num = re.sub(r"\D", "", number or "")
-    if num:
-        num = str(int(num))
-        hits = [v for v in roster if str(v.get("truck_number") or "").strip() == num]
+    """The truck of a fuel line: the PLATE first (owner, 14 Dec 2026: "trust the license plate more than the number, we dont want to judge
+    a truck by 1 number") -- the plate as written, else its last 4 digits when only one truck ends that way (this branch's first) --
+    then the number in brackets ((52) / 05), this branch's first."""
+    by_plate = plate_truck(plate, roster, branch)
+    if by_plate:
+        return by_plate
+    return number_truck(number, roster, branch)
+
+
+def plate_truck(plate: Optional[str], roster: list[dict], branch: str = "สระบุรี") -> Optional[dict]:
+    p = norm_plate(plate)
+    if not p:
+        return None
+    exact = [v for v in roster if norm_plate(v.get("plate")) == p]
+    if len(exact) == 1:
+        return exact[0]
+    digits = re.sub(r"\D", "", p)
+    if len(digits) >= 4:
+        hits = [v for v in roster if re.sub(r"\D", "", v.get("plate") or "").endswith(digits[-4:])]
         mine = [v for v in hits if v.get("branch") == branch]
         if len(mine) == 1:
             return mine[0]
         if len(hits) == 1:
             return hits[0]
-    p = norm_plate(plate)
-    if p:
-        for v in roster:
-            if norm_plate(v.get("plate")) == p:
-                return v
-        digits = re.sub(r"\D", "", p)
-        if len(digits) >= 4:
-            hits = [v for v in roster if re.sub(r"\D", "", v.get("plate") or "").endswith(digits[-4:])]
-            mine = [v for v in hits if v.get("branch") == branch]
-            if len(mine) == 1:
-                return mine[0]
-            if len(hits) == 1:
-                return hits[0]
     return None
+
+
+def number_truck(number: Optional[str], roster: list[dict], branch: str = "สระบุรี") -> Optional[dict]:
+    num = re.sub(r"\D", "", number or "")
+    if not num:
+        return None
+    num = str(int(num))
+    hits = [v for v in roster if str(v.get("truck_number") or "").strip() == num]
+    mine = [v for v in hits if v.get("branch") == branch]
+    if len(mine) == 1:
+        return mine[0]
+    return hits[0] if len(hits) == 1 else None
 
 
 # --------------------------------------------------------------------------------------------- reading a page (Claude)
@@ -236,9 +248,10 @@ def fuel_lines(read: dict, roster: list[dict], branch: str, ppl: Optional[dict] 
             d = None
         v = match_vehicle(ln.get("plate"), ln.get("truck_number"), roster, branch)
         notes = []
-        by_plate = match_vehicle(ln.get("plate"), None, roster, branch) if ln.get("plate") and ln.get("truck_number") else None
-        if v and by_plate and by_plate["id"] != v["id"]:
-            notes.append(f"ทะเบียน {ln.get('plate')} เป็นของรถ {by_plate.get('truck_number') or by_plate.get('plate')} แต่เขียนเบอร์ {ln.get('truck_number')}")
+        by_number = number_truck(ln.get("truck_number"), roster, branch) if ln.get("plate") and ln.get("truck_number") else None
+        if v and by_number and by_number["id"] != v["id"] and plate_truck(ln.get("plate"), roster, branch):
+            notes.append(f"เขียนเบอร์ {ln.get('truck_number')} แต่ทะเบียน {ln.get('plate')} เป็นของรถ {v.get('truck_number') or v.get('plate')}"
+                         " — ใช้ตามทะเบียน ดูกับรูป")
         if not d:
             notes.append("อ่านวันที่ไม่ได้")
         took = who_took(ln.get("requester"), ppl or {})

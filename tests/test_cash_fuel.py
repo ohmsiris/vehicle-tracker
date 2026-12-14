@@ -22,7 +22,9 @@ def test_company_month_and_half():
 
 
 def test_which_truck():
-    assert cf.match_vehicle("2ฒค3332", "52", ROSTER)["id"] == "a"            # number first, Saraburi's
+    assert cf.match_vehicle("2ฒค3332", "52", ROSTER)["id"] == "a"
+    assert cf.match_vehicle(None, "52", ROSTER)["id"] == "a"                  # no plate: the number, Saraburi's first
+    assert cf.match_vehicle("84-4764", "52", ROSTER)["id"] == "b"             # the plate decides (owner, 14 Dec 2026)
     assert cf.match_vehicle("84-4764", None, ROSTER)["id"] == "b"
     assert cf.match_vehicle("มพ1093", None, ROSTER)["id"] == "d"
     assert cf.match_vehicle("6161", None, ROSTER) is None
@@ -67,7 +69,7 @@ def test_a_plate_and_number_that_point_at_different_trucks_are_flagged():
     read = {"lines": [{"is_fuel": True, "date": "2026-11-03", "text": "เติมน้ำมัน 84-4764 52", "plate": "84-4764", "truck_number": "52",
                        "amount": 1000, "requester": None, "position": None, "unsure": False}]}
     ln = cf.fuel_lines(read, ROSTER, "สระบุรี", {})[0]
-    assert ln["vehicle_id"] == "a" and "เป็นของรถ 34" in ln["note"]
+    assert ln["vehicle_id"] == "b" and "เขียนเบอร์ 52" in ln["note"] and "เป็นของรถ 34" in ln["note"]   # the plate's truck, flagged
 
 
 def test_only_confirmed_pages_and_typed_lines_count(monkeypatch):
