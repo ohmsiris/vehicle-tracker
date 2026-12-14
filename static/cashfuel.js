@@ -366,7 +366,7 @@ function cfLineCard(l, d, n, onRemove) {
         el("td", {}, el("input", { type: "date", class: "cf-day", value: l.day, onchange: (e) => e.target.value && save({ day: e.target.value }) })),
         el("td", {}, el("select", { onchange: (e) => save(e.target.value === "none" ? { no_truck: true } : { vehicle_id: e.target.value || null, no_truck: false }) },
           el("option", { value: "", text: "— เลือก —", selected: !l.vehicle_id && !l.no_truck }),
-          el("option", { value: "none", text: "ไม่มีทะเบียนรถ / รถส่วนตัว", selected: !!l.no_truck }), ...vopts.map((v) => el("option", { value: v.id, text: cfVehicleLabel(v), selected: v.id === l.vehicle_id })))),
+          el("option", { value: "none", text: "ไม่มีทะเบียนรถ / รถส่วนตัว", selected: !!l.no_truck }), ...cfVehicleGroups(vopts, d.page.branch || cf_.branch, l.vehicle_id))),
         el("td", {}, cfPeopleSelect(d, l.driver_name, (v) => save(v === "none" ? { no_name: true } : { driver_name: v, no_name: false }), l.no_name)),
         el("td", { class: "cf-amount" }, el("input", { type: "text", inputmode: "decimal", value: String(Number(l.amount)), onchange: (e) => save({ amount: e.target.value }) })),
         el("td", { class: "cf-acts" },
@@ -390,6 +390,15 @@ function cfPlain(r) {   // the reader's notes in plain words
   if (r.startsWith("ไม่ได้เขียนทะเบียน")) return `${r} (ตาม IceBox) — ดูว่าถูกคันไหม`;
   if (r === "อ่านวันที่ไม่ได้") return "อ่านวันที่ไม่ได้ — ใส่วันที่";
   return r;
+}
+
+// the trucks by branch (owner, 14 Dec 2026: "can you separate saraburi and kk"): the page's own branch first, the other below
+function cfVehicleGroups(vehicles, branch, selected) {
+  const order = [branch, ...CF_BRANCHES.map(([b]) => b).filter((b) => b !== branch)];
+  const rest = vehicles.filter((v) => !order.includes(v.branch));
+  return [...order.map((b) => [b, vehicles.filter((v) => v.branch === b)]), ["อื่นๆ", rest]].filter(([, vs]) => vs.length)
+    .map(([b, vs]) => el("optgroup", { label: b }, ...vs.map((v) => el("option", {
+      value: v.id, text: `${v.truck_number ? `${v.truck_number} · ` : ""}${v.plate || ""}`, selected: v.id === selected }))));
 }
 
 function cfVehicleLabel(v) { return v ? `${v.truck_number ? `${v.truck_number} · ` : ""}${v.plate || ""}${v.branch && v.branch !== cf_.branch ? ` (${v.branch})` : ""}` : ""; }
