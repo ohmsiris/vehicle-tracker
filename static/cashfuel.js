@@ -97,12 +97,13 @@ async function cfRead(list, go) {
       const res = await fetch("/api/cash-fuel/pages", { method: "POST", body: fd, headers: { "X-App-Token": state.token } });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.detail || `HTTP ${res.status}`);
-      const pages = j.added.length, bad = j.added.filter((a) => a.error).length;
-      if (!pages && j.refused.length) { f.state = "bad"; f.msg = j.refused[0].replace(/^[^:]*:\s*/, ""); }
+      const pages = j.added.length, bad = j.added.filter((a) => a.error).length, moved = j.moved || [];
+      if (!pages && moved.length && !j.refused.length) { f.state = "ok"; f.msg = `ย้ายจาก${moved[0].from}มาแล้ว ${moved.length} หน้า (ไม่อ่านซ้ำ)`; f.page = moved[0].page_id; }
+      else if (!pages && j.refused.length) { f.state = "bad"; f.msg = j.refused[0].replace(/^[^:]*:\s*/, "") + (moved.length ? ` · ย้ายจาก${moved[0].from}มาแล้ว ${moved.length} หน้า` : ""); }
       else if (pages && bad === pages) { f.state = "bad"; f.msg = `อ่านไม่สำเร็จ: ${j.added[0].error}`; }
       else {
         f.state = "ok";
-        f.msg = `อ่านแล้ว${pages > 1 ? ` ${pages} หน้า` : ""} · ${j.lines} รายการเติมน้ำมัน${bad ? ` · อ่านไม่ได้ ${bad} หน้า` : ""}${j.refused.length ? ` · ข้าม ${j.refused.length} หน้าที่อัปโหลดแล้ว` : ""}`;
+        f.msg = `อ่านแล้ว${pages > 1 ? ` ${pages} หน้า` : ""} · ${j.lines} รายการเติมน้ำมัน${bad ? ` · อ่านไม่ได้ ${bad} หน้า` : ""}${moved.length ? ` · ย้ายจาก${moved[0].from}มาแล้ว ${moved.length} หน้า` : ""}${j.refused.length ? ` · ข้าม ${j.refused.length} หน้าที่อัปโหลดแล้ว` : ""}`;
         f.page = (j.added.find((a) => !a.error) || j.added[0]).page_id;
       }
     } catch (err) { f.state = "bad"; f.msg = err.message; }

@@ -293,3 +293,17 @@ def test_a_fill_held_back_as_a_duplicate_counts_again_when_its_twin_goes(monkeyp
     cf._release_dups([70])
     assert ups == [("eq.5", {"dup_of": None, "counted": True, "note": "อ่านไม่ชัด — ตรวจกับรูป"}),
                    ("eq.6", {"dup_of": None, "counted": False, "note": None})]          # a หน้าโรง driver's at สระบุรี still does not count
+
+
+def test_a_page_uploaded_again_under_the_other_tab_moves_there(monkeypatch):
+    from app import customers, supabase
+    pages = {"h1": {"id": 13, "branch": "สระบุรี", "confirmed": False}, "h2": {"id": 9, "branch": "สระบุรี", "confirmed": True}}
+    moves = []
+    monkeypatch.setattr(cf, "_roster", lambda: KK)
+    monkeypatch.setattr(cf, "people", lambda branch, roster: {"route": [], "foh": [], "mech": []})
+    monkeypatch.setattr(cf, "move_page", lambda pid, branch: moves.append((pid, branch)))
+    monkeypatch.setattr(cf.hashlib, "sha256", lambda b: type("H", (), {"hexdigest": lambda self: b.decode()})())
+    monkeypatch.setattr(supabase, "select", lambda table, params=None: [pages[params["image_hash"][3:]]] if params["image_hash"][3:] in pages else [])
+    out = cf.add_pages([("a.jpg", b"h1"), ("b.jpg", b"h2")], "แก่งคอย", "x")
+    assert moves == [(13, "แก่งคอย")] and out["moved"] == [{"page_id": 13, "name": "a.jpg", "from": "สระบุรี"}]
+    assert out["refused"] == ["b.jpg: อัปโหลดรูปนี้ไปแล้ว (สระบุรี) — ยืนยันแล้ว ไม่อ่านซ้ำ"] and out["added"] == []

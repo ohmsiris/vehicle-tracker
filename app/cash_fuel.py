@@ -346,7 +346,7 @@ def add_pages(files: list[tuple[str, bytes]], branch: str, by_name: str) -> dict
     from app import customers, supabase
     roster = _roster()
     ppl = people(branch, roster)
-    todo, refused = [], []
+    todo, refused, moved = [], [], []
     for name, raw in files:
         mime = mimetypes.guess_type(name)[0] or "image/jpeg"
         if mime not in ("image/jpeg", "image/png", "image/webp", "application/pdf"):
@@ -367,8 +367,16 @@ def add_pages(files: list[tuple[str, bytes]], branch: str, by_name: str) -> dict
         else:
             items = [(name, hashlib.sha256(raw).hexdigest(), raw)]
         for nm, h, data in items:
-            if supabase.select("cash_fuel_pages", {"select": "id", "image_hash": f"eq.{h}", "limit": "1"}):
-                refused.append(f"{nm}: อัปโหลดรูปนี้ไปแล้ว — ไม่อ่านซ้ำ")
+            have = supabase.select("cash_fuel_pages", {"select": "id,branch,confirmed", "image_hash": f"eq.{h}", "limit": "1"})
+            if have:
+                # uploaded again under the other branch's tab (owner, 14 Dec 2026: page 2 of a PDF stayed under สระบุรี): an unconfirmed page
+                # follows the tab it is uploaded on now, unread again; otherwise it says where it already is
+                if have[0]["branch"] != branch and not have[0].get("confirmed"):
+                    move_page(have[0]["id"], branch)
+                    moved.append({"page_id": have[0]["id"], "name": nm, "from": have[0]["branch"]})
+                else:
+                    where = "" if have[0]["branch"] == branch else f" ({have[0]['branch']})"
+                    refused.append(f"{nm}: อัปโหลดรูปนี้ไปแล้ว{where} — {'ยืนยันแล้ว' if have[0].get('confirmed') else 'อยู่ในรอตรวจ'} ไม่อ่านซ้ำ")
                 continue
             data, out_mime, ext = customers.shrink(data, "image/jpeg" if mime == "application/pdf" else mime)
             todo.append((nm, h, data, out_mime, ext))
@@ -399,7 +407,7 @@ def add_pages(files: list[tuple[str, bytes]], branch: str, by_name: str) -> dict
             supabase.insert("cash_fuel_lines", rows)
         added.append({"page_id": page["id"], "name": name, "lines": len(rows), "error": err})
         lines_n += len(rows)
-    return {"added": added, "refused": refused, "lines": lines_n}
+    return {"added": added, "refused": refused, "moved": moved, "lines": lines_n}
 
 
 def _mark_duplicates(rows: list[dict], branch: str) -> None:
