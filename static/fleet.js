@@ -11,7 +11,7 @@
 const fleet = { vehicles: [], loaded: false, event: null };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FLEET_VIEWS = ["users", "customers", "iceOrders", "cashFuel", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
+const FLEET_VIEWS = ["users", "customers", "iceOrders", "cashFuel", "fohClean", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "mgrSettings", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
 
 // ------------------------------------------------------------------ routing
 function route() {
@@ -27,6 +27,7 @@ function route() {
   if (h === "ice-orders" || h.startsWith("ice-orders/")) return openIceOrders(h.slice(11));
   if (h === "cash-fuel" || h.startsWith("cash-fuel/")) return openCashFuel(h.slice(10));
   if (h === "licences") return openLicences();
+  if (h === "foh-clean" || h.startsWith("foh-clean/")) return openFohClean(h.slice(10));     // ทำความสะอาดหน้าโรง (fohclean.js, owner only): #foh-clean[/YYYY-MM | /queue | /tasks]
   if (h === "payables" || h.startsWith("payables/")) return openPayables(h.slice(9));
   if (h === "driver-days" || h.startsWith("driver-days/")) return openDriverDays(h.slice(12));
   if (h === "tax-invoices" || h.startsWith("tax-invoices/")) return openTaxInvoices(h.slice(13));
