@@ -34,11 +34,16 @@ def test_clean_refuses_bad_input():
         lc.clean({"kind": "nope"}, new=True)
     with pytest.raises(lc.LicenceError):
         lc.clean({"kind": "pp20", "expires_on": "31/12/2026"}, new=True)
-    v = lc.clean({"kind": "pp20", "place": " สาขา 1 ", "warn_days": "45"}, new=True)
-    assert v["title"] == "ภพ.20" and v["place"] == "สาขา 1" and v["warn_days"] == 45 and v["company"] == lc.COMPANY
+    v = lc.clean({"kind": "pp20", "place": " สาขา 1 ", "warn_days": "45"}, new=True)          # an old name maps to its address
+    assert v["title"] == "ภพ.20" and v["place"] == "72" and v["warn_days"] == 45 and v["company"] == lc.COMPANY
+    assert lc.clean({"kind": "o2", "place": "150"}, new=True)["place"] == "150"
+    assert lc.clean({"kind": "other", "place": "company"}, new=True)["place"] is None             # ทั้งบริษัท
+    assert lc.clean({"kind": "hazard", "place": "150", "not_needed": True}, new=True)["not_needed"] is True
+    with pytest.raises(lc.LicenceError):
+        lc.clean({"kind": "o2", "place": "สาขา 9"}, new=True)
 
 
-def test_the_page_lists_what_to_do_first_then_each_section():
+def test_the_page_lists_what_to_do_first_then_the_grid_and_the_drivers():
     docs = [{"id": 1, "kind": "driving", "title": "ใบขับขี่", "employee_id": "e1", "expires_on": "2026-11-15"},
             {"id": 2, "kind": "driving", "title": "ใบขับขี่", "employee_id": "e2", "expires_on": "2027-05-14"},
             {"id": 3, "kind": "pp20", "title": "ภพ.20", "place": "สาขา 2"},
@@ -47,16 +52,48 @@ def test_the_page_lists_what_to_do_first_then_each_section():
     people = {"e1": {"name": "ศราวุธ โสภา", "nickname": "อ๊อฟ", "truck": "10"}, "e2": {"name": "รวม ขอนบกกลาง", "nickname": "รวม", "truck": "1"}}
     v = lc.view(docs, files, people, TODAY)
     assert [r["id"] for r in v["act"]] == [1, 4]                                   # soonest first
-    assert v["tiles"] == {"expired": 0, "soon": 2, "nofile": 3, "ok": 2}
-    company, driving = v["sections"]
-    assert [r["id"] for r in company["rows"]] == [3] and company["count"] == 2
+    (driving,) = v["sections"]
     assert [r["id"] for r in driving["rows"]] == [2] and driving["rows"][0]["person"] == "รวม ขอนบกกลาง"
-    row3 = company["rows"][0]
-    assert row3["file"]["id"] == 11 and [f["id"] for f in row3["old_files"]] == [10] and row3["place_note"] == "แก่งคอย"
+    pp20 = next(g for g in v["grid"] if g["kind"] == "pp20")
+    cells = {c["col"]: c for c in pp20["cells"]}
+    assert cells["company"]["state"] == "na" and cells["72/9"]["state"] == "missing" and cells["72"]["state"] == "missing"
+    row3 = cells["150"]["docs"][0]
+    assert row3["file"]["id"] == 11 and [f["id"] for f in row3["old_files"]] == [10] and row3["place"] == "150"
+    assert row3["place_label"] == "150 สาขา 00002 (แก่งคอย)"
+    # every kind's empty must-have cell counts: หนังสือรับรอง 1, ภพ.20 2, รง.4 2, อันตราย 2, อ.2 1, ผู้ควบคุม 2, GMP 1, ภาษี 2 + 2
+    assert v["tiles"] == {"expired": 0, "soon": 2, "missing": 15, "nofile": 3, "ok": 2}
+
+
+def test_the_grid_by_address():
+    rows = [{"id": 1, "kind": "certificate", "title": "หนังสือรับรองบริษัท", "place": "72/9", "not_needed": False},
+            {"id": 2, "kind": "hazard", "title": "ใบอนุญาตกิจการที่เป็นอันตรายต่อสุขภาพ", "place": "150", "not_needed": True},
+            {"id": 3, "kind": "land_tax", "title": "ภาษีที่ดิน", "place": None, "not_needed": False},
+            {"id": 4, "kind": "gmp", "title": "GMP", "place": "72/9", "not_needed": False},
+            {"id": 5, "kind": "other", "title": "ประกันอัคคีภัย", "place": None, "not_needed": False}]
+    g = lc.grid_of(rows)
+    by = {r["key"]: {c["col"]: c["state"] for c in r["cells"]} for r in g["rows"]}
+    assert by["certificate"] == {"company": "docs", "72/9": "na", "72": "na", "150": "na"}   # a whole-company paper sits in ทั้งบริษัท
+    assert by["hazard"] == {"company": "na", "72/9": "missing", "72": "open", "150": "docs"}  # ไม่ต้องมี fills its cell
+    assert by["gmp"] == {"company": "na", "72/9": "docs", "72": "open", "150": "missing"}     # can be added where it is not a must
+    assert by["other-5"] == {"company": "docs", "72/9": "open", "72": "open", "150": "open"}
+    assert [r["id"] for r in g["unplaced"]] == [3] and by["land_tax"]["72/9"] == "missing"
+
+
+def test_the_address_on_the_paper():
+    assert lc.match_place("สถานที่ผลิต บริษัท สระบุรีวารีเทพ จำกัด เลขที่ 150 หมู่ที่ 8 ตำบลบ้านป่า อำเภอแก่งคอย จังหวัดสระบุรี 18110") == "150"
+    assert lc.match_place("เลขที่ 72/9 หมู่ที่ 8 ตำบล/แขวง ตลิ่งชัน อำเภอ/เขต เมืองสระบุรี จังหวัด สระบุรี รหัสไปรษณีย์ 18000") == "72/9"
+    assert lc.match_place("สาขาที่ 00001 เลขที่ 72 หมู่ที่ 8 ตำบลตลิ่งชัน อำเภอเมืองสระบุรี 18000") == "72"
+    assert lc.match_place("เลขที่ 72 / 9 ม.8") == "72/9" and lc.match_place(None) is None and lc.match_place("ไม่มีที่อยู่ 1720") is None
+    ck = lc.place_check({"kind": "o2", "place": "72/9"}, {"place": "เลขที่ 150 หมู่ที่ 8 ตำบลบ้านป่า"})
+    assert ck["ok"] is False and ck["file"] == "150" and ck["row_label"] == "72/9 สำนักงานใหญ่ (สระบุรี)"
+    assert lc.place_check({"kind": "o2", "place": "สำนักงานใหญ่"}, {"place": "เลขที่ 72/9 หมู่ที่ 8"})["ok"] is True
+    assert lc.place_check({"kind": "driving"}, {"place": "150"}) is None
+    assert lc.place_check({"kind": "certificate", "place": "72/9"}, {"place": "150"}) is None
+    assert lc.place_check({"kind": "o2", "place": "150"}, {}) is None
 
 
 def test_the_calendar_feed():
-    docs = [{"id": 4, "kind": "o2", "title": "อ.2 ใบอนุญาตผลิตอาหาร", "place": "สาขา 2", "expires_on": "2026-12-31", "doc_no": "19-2-00658"},
+    docs = [{"id": 4, "kind": "o2", "title": "อ.2 ใบอนุญาตผลิตอาหาร", "place": "150", "expires_on": "2026-12-31", "doc_no": "19-2-00658"},
             {"id": 5, "kind": "land_tax", "title": "ภาษีที่ดินและสิ่งปลูกสร้าง", "expires_on": "2027-06-01"},
             {"id": 3, "kind": "pp20", "title": "ภพ.20"}]
     out = lc.ics(docs, {}, datetime(2026, 11, 12, 3, 0, tzinfo=timezone.utc))

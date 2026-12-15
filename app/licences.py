@@ -1,17 +1,22 @@
 """
 ใบอนุญาต · เอกสาร (#licences) -- the company's licences and certificates, and the drivers' licences, in one register (owner, 12 Nov 2026).
 
-Each row is one document at one place (ภพ.20 has three: สำนักงานใหญ่, สาขา 1, สาขา 2) or of one driver. A new copy is scanned and uploaded;
+Each row is one document at one address (ภพ.20 has three: 72/9 สำนักงานใหญ่, 72 สาขา 00001, 150 สาขา 00002) or of one driver. A new copy is scanned and uploaded;
 the dates are read off it by Claude and confirmed by the owner; the older copies stay as history (never deleted). The page shows what
 has expired, what falls due within its warning time, and what still has no file. "ยื่นแล้ว รอใบใหม่" holds the reminders while the new
 paper is on its way. The dates also go to the owner's Google Calendar through a private calendar feed (.ics) it subscribes to.
-Only the owner sees this page for now. Tables: company_docs, company_doc_files (schema_v74.sql). The pure parts are unit-tested.
+Only the owner sees this page for now. Tables: company_docs, company_doc_files (schema_v74.sql, not_needed v118). The pure parts are unit-tested.
+
+By address (owner, 15 Dec 2026: the one สาขา list "isn't really suited to each document"): the company documents are a grid, a row per
+kind and a column per address (ทั้งบริษัท | 72/9 | 72 | 150). Each kind says which addresses must have one (KINDS "where"); an empty
+cell there counts as ยังไม่มี until a paper is uploaded or it is marked ไม่ต้องมี (a not_needed row). place holds the address key.
 """
 import calendar
 import hashlib
 import hmac
 import json
 import logging
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -19,24 +24,33 @@ from typing import Optional
 logger = logging.getLogger("licences")
 
 COMPANY = "บริษัท สระบุรีวารีเทพ จำกัด"
-PLACES = ["สำนักงานใหญ่", "สาขา 1", "สาขา 2"]      # สำนักงานใหญ่ + สาขา 1 at สระบุรี (72/9, 72 ม.8 ตลิ่งชัน); สาขา 2 = แก่งคอย (150 ม.8 บ้านป่า)
-PLACE_NOTE = {"สำนักงานใหญ่": "สระบุรี", "สาขา 1": "สระบุรี", "สาขา 2": "แก่งคอย"}
+# the company's three addresses (owner, 15 Dec 2026): place holds the key; ภพ.20 calls them สำนักงานใหญ่ / สาขา 00001 / สาขา 00002
+PLACES = [
+    {"key": "72/9", "branch": "สำนักงานใหญ่", "site": "สระบุรี", "addr": "72/9 ม.8 ต.ตลิ่งชัน อ.เมืองสระบุรี"},
+    {"key": "72", "branch": "สาขา 00001", "site": "สระบุรี", "addr": "72 ม.8 ต.ตลิ่งชัน อ.เมืองสระบุรี"},
+    {"key": "150", "branch": "สาขา 00002", "site": "แก่งคอย", "addr": "150 ม.8 ต.บ้านป่า อ.แก่งคอย"},
+]
+PLACE_KEYS = [p["key"] for p in PLACES]
+OLD_PLACE = {"สำนักงานใหญ่": "72/9", "สาขา 1": "72", "สาขา 2": "150"}     # what rows held before 15 Dec 2026
+PLANTS = ["72/9", "150"]          # the two ice plants: each has its own permits, ผู้ควบคุมการผลิต and yearly taxes (owner, 15 Dec 2026)
+COMPANY_COL = "company"           # the ทั้งบริษัท column
 
-# key -> label, how often it comes round (months; None = it does not, or the paper says), days of warning, how the next date is found
+# key -> label, how often it comes round (months; None = it does not, or the paper says), days of warning, how the next date is found;
+# where = the addresses that must have one (others can still add one), whole = one for the whole company (the ทั้งบริษัท column)
 KINDS = {
-    "certificate": {"label": "หนังสือรับรองบริษัท", "months": 3, "warn": 14, "from_issue": True, "note": "อายุ 3 เดือน · ขอใหม่ตลอด"},
-    "pp20": {"label": "ภพ.20", "months": None, "warn": 0, "expires": False, "note": "ไม่มีวันหมดอายุ"},
-    "rng4": {"label": "รง.4", "months": 12, "warn": 30, "note": "ต่อทุกปี"},
-    "hazard": {"label": "ใบอนุญาตกิจการที่เป็นอันตรายต่อสุขภาพ", "months": 12, "warn": 30, "note": "ต่อทุกปี"},
-    "o2": {"label": "อ.2 ใบอนุญาตผลิตอาหาร", "months": 36, "warn": 60, "note": "อายุ 3 ปี"},
-    "food_controller": {"label": "ผู้ควบคุมการผลิตอาหาร", "months": None, "warn": 30, "note": ""},
-    "gmp": {"label": "ใบรับรอง GMP", "months": None, "warn": 90, "note": ""},
-    "land_tax": {"label": "ภาษีที่ดินและสิ่งปลูกสร้าง", "months": 12, "warn": 30, "pay": True, "note": "จ่ายทุกปี · เก็บใบเสร็จ"},
-    "sign_tax": {"label": "ภาษีป้าย", "months": 12, "warn": 30, "pay": True, "note": "จ่ายทุกปี · เก็บใบเสร็จ"},
+    "certificate": {"label": "หนังสือรับรองบริษัท", "whole": True, "months": 3, "warn": 14, "from_issue": True, "note": "อายุ 3 เดือน · ขอใหม่ตลอด"},
+    "pp20": {"label": "ภพ.20", "where": PLACE_KEYS, "months": None, "warn": 0, "expires": False, "note": "ไม่มีวันหมดอายุ"},
+    "rng4": {"label": "รง.4", "where": PLANTS, "months": 12, "warn": 30, "note": "ต่อทุกปี"},
+    "hazard": {"label": "ใบอนุญาตกิจการที่เป็นอันตรายต่อสุขภาพ", "where": PLANTS, "months": 12, "warn": 30, "note": "ต่อทุกปี"},
+    "o2": {"label": "อ.2 ใบอนุญาตผลิตอาหาร", "where": PLANTS, "months": 36, "warn": 60, "note": "อายุ 3 ปี"},
+    "food_controller": {"label": "ผู้ควบคุมการผลิตอาหาร", "where": PLANTS, "months": None, "warn": 30, "note": ""},
+    "gmp": {"label": "ใบรับรอง GMP", "where": ["150"], "months": None, "warn": 90, "note": ""},
+    "land_tax": {"label": "ภาษีที่ดินและสิ่งปลูกสร้าง", "where": PLANTS, "months": 12, "warn": 30, "pay": True, "note": "จ่ายทุกปี · เก็บใบเสร็จ"},
+    "sign_tax": {"label": "ภาษีป้าย", "where": PLANTS, "months": 12, "warn": 30, "pay": True, "note": "จ่ายทุกปี · เก็บใบเสร็จ"},
     "driving": {"label": "ใบขับขี่", "months": None, "warn": 60, "note": ""},
     "other": {"label": "เอกสารอื่น", "months": None, "warn": 30, "note": ""},
 }
-SECTIONS = [("company", "เอกสารบริษัท"), ("driving", "ใบขับขี่")]
+SECTIONS = [("driving", "ใบขับขี่")]          # the company documents are the grid
 MAX_FILE = 25 * 1024 * 1024
 READ_MODEL = "claude-opus-5-5"
 
@@ -63,6 +77,50 @@ def _d(v) -> Optional[date]:
 
 def kind_of(doc: dict) -> dict:
     return KINDS.get(doc.get("kind") or "", KINDS["other"])
+
+
+def place_key(v) -> Optional[str]:
+    """The address key of a stored place: 72/9 / 72 / 150, the names rows held before 15 Dec 2026 mapped over; None = none / unknown."""
+    v = str(v or "").strip()
+    v = OLD_PLACE.get(v, v)
+    return v if v in PLACE_KEYS else None
+
+
+def place_label(v) -> str:
+    """72/9 สำนักงานใหญ่ (สระบุรี) -- for the lists, the calendar and the home page."""
+    k = place_key(v)
+    p = next((x for x in PLACES if x["key"] == k), None)
+    return f"{p['key']} {p['branch']} ({p['site']})" if p else ""
+
+
+_N150 = re.compile(r"(?<![\d/])150(?![\d/])")
+_N729 = re.compile(r"(?<![\d/])72\s*/\s*9(?![\d/])")
+_N72 = re.compile(r"(?<![\d/])72(?![\d/])")
+
+
+def match_place(text) -> Optional[str]:
+    """Which of the three addresses a scan's printed place is (so an upload on the wrong row is caught); None = cannot tell."""
+    t = re.sub(r"\s+", " ", str(text or ""))
+    if _N150.search(t) or "บ้านป่า" in t or "แก่งคอย" in t:
+        return "150"
+    if _N729.search(t):
+        return "72/9"
+    if _N72.search(t):
+        return "72"
+    return None
+
+
+def cols_of(kind: str) -> list[str]:
+    """The grid columns a kind can sit in: ทั้งบริษัท for a whole-company paper, the addresses for the rest, both for เอกสารอื่น."""
+    k = KINDS.get(kind, KINDS["other"])
+    if k.get("whole"):
+        return [COMPANY_COL]
+    return [COMPANY_COL, *PLACE_KEYS] if kind == "other" else list(PLACE_KEYS)
+
+
+def expected(kind: str) -> list[str]:
+    k = KINDS.get(kind, KINDS["other"])
+    return [COMPANY_COL] if k.get("whole") else list(k.get("where") or [])
 
 
 def status(doc: dict, today: date) -> dict:
@@ -104,9 +162,16 @@ def clean(body: dict, *, new: bool) -> dict:
         if kind not in KINDS:
             raise LicenceError("ไม่รู้จักประเภทเอกสารนี้")
         out["kind"] = kind
-    for k, n in (("title", 120), ("place", 60), ("doc_no", 60), ("note", 500), ("company", 120)):
+    for k, n in (("title", 120), ("doc_no", 60), ("note", 500), ("company", 120)):
         if k in body:
             out[k] = str(body[k] or "").strip()[:n] or None
+    if "place" in body:
+        raw = str(body["place"] or "").strip()
+        out["place"] = place_key(raw)
+        if raw and raw != COMPANY_COL and not out["place"]:
+            raise LicenceError("ไม่รู้จักที่อยู่นี้")
+    if "not_needed" in body:
+        out["not_needed"] = bool(body["not_needed"])
     for k in ("issued_on", "expires_on", "submitted_on"):
         if k in body:
             v = body[k]
@@ -142,28 +207,65 @@ def view(docs: list[dict], files: list[dict], people: dict, today: date) -> dict
         cur = next((f for f in fl if f.get("current")), None)
         st = status(d, today)
         p = people.get(d.get("employee_id")) or {}
-        rows.append({**{x: d.get(x) for x in ("id", "kind", "title", "company", "place", "employee_id", "doc_no", "issued_on", "expires_on",
+        rows.append({**{x: d.get(x) for x in ("id", "kind", "title", "company", "employee_id", "doc_no", "issued_on", "expires_on",
                                               "warn_days", "submitted_on", "note")},
-                     "kind_label": k["label"], "kind_note": k["note"], "place_note": PLACE_NOTE.get(d.get("place") or ""),
+                     "place": place_key(d.get("place")), "place_label": "" if k.get("whole") else place_label(d.get("place")), "not_needed": bool(d.get("not_needed")),
+                     "kind_label": k["label"], "kind_note": k["note"],
                      "person": p.get("name"), "nickname": p.get("nickname"), "truck": p.get("truck"),
                      "section": "driving" if d["kind"] == "driving" else "company", **st,
                      "file": {"id": cur["id"], "name": cur.get("name"), "uploaded_at": cur.get("uploaded_at")} if cur else None,
                      "old_files": [{"id": f["id"], "name": f.get("name"), "uploaded_at": f.get("uploaded_at")} for f in fl if not f.get("current")]})
-    act = [r for r in rows if r["state"] in ("expired", "soon", "submitted", "nodate")]
+    live = [r for r in rows if not r["not_needed"]]          # a ไม่ต้องมี mark is no document: never due, never missing a file
+    act = [r for r in live if r["state"] in ("expired", "soon", "submitted", "nodate")]
     act.sort(key=lambda r: (r["days"] if r["days"] is not None else 10_000, r["title"]))
     acting = {r["id"] for r in act}
 
     def sect_key(r):
-        return (r["days"] if r["days"] is not None else 99_999, r["truck"] or "", r["title"]) if r["section"] == "driving" \
-            else (list(KINDS).index(r["kind"]) if r["kind"] in KINDS else 99,
-                  PLACES.index(r["place"]) if r["place"] in PLACES else 9, r["title"])
-    sections = [{"key": key, "label": lab, "rows": sorted([r for r in rows if r["section"] == key and r["id"] not in acting], key=sect_key),
-                 "count": sum(1 for r in rows if r["section"] == key)} for key, lab in SECTIONS]
-    tiles = {"expired": sum(1 for r in rows if r["state"] == "expired"),
-             "soon": sum(1 for r in rows if r["state"] in ("soon", "submitted")),
-             "nofile": sum(1 for r in rows if not r["file"]),
-             "ok": sum(1 for r in rows if r["state"] in ("ok", "never"))}
-    return {"today": today.isoformat(), "tiles": tiles, "act": act, "sections": sections, "count": len(rows)}
+        return (r["days"] if r["days"] is not None else 99_999, r["truck"] or "", r["title"])
+    sections = [{"key": key, "label": lab, "rows": sorted([r for r in live if r["section"] == key and r["id"] not in acting], key=sect_key),
+                 "count": sum(1 for r in live if r["section"] == key)} for key, lab in SECTIONS]
+    grid = grid_of([r for r in rows if r["section"] == "company"])
+    tiles = {"expired": sum(1 for r in live if r["state"] == "expired"),
+             "soon": sum(1 for r in live if r["state"] in ("soon", "submitted")),
+             "missing": grid["missing"],
+             "nofile": sum(1 for r in live if not r["file"]),
+             "ok": sum(1 for r in live if r["state"] in ("ok", "never"))}
+    return {"today": today.isoformat(), "tiles": tiles, "act": act, "sections": sections, "grid": grid["rows"], "unplaced": grid["unplaced"],
+            "count": len(live)}
+
+
+def grid_of(rows: list[dict]) -> dict:
+    """The company documents by kind and address. A row per kind (each เอกสารอื่น its own row), a cell per column:
+    {"col", "docs": [rows], "state": docs | missing (must have one, has none) | open (can add one) | na}. A kind that belongs at an
+    address but has none on the row goes to unplaced, to be given one."""
+    cols = [COMPANY_COL, *PLACE_KEYS]
+    out, unplaced, missing = [], [], 0
+
+    def line(kind: str, label: str, note: str, docs: list[dict], key: str) -> dict:
+        nonlocal missing
+        allowed, must = cols_of(kind), expected(kind)
+        cells = []
+        for c in cols:
+            here = [r for r in docs if (COMPANY_COL if KINDS.get(r["kind"], {}).get("whole") else r["place"] or COMPANY_COL) == c]
+            if here:
+                cells.append({"col": c, "state": "docs", "docs": here})
+            elif c in must:
+                missing += 1
+                cells.append({"col": c, "state": "missing", "docs": []})
+            else:
+                cells.append({"col": c, "state": "open" if c in allowed else "na", "docs": []})
+        return {"key": key, "kind": kind, "label": label, "note": note, "cells": cells}
+
+    for kind, k in KINDS.items():
+        if kind in ("driving", "other"):
+            continue
+        mine = [r for r in rows if r["kind"] == kind]
+        placed = [r for r in mine if k.get("whole") or r["place"]]
+        unplaced += [r for r in mine if not (k.get("whole") or r["place"])]
+        out.append(line(kind, k["label"], k["note"], placed, kind))
+    for r in sorted((r for r in rows if r["kind"] not in KINDS or r["kind"] == "other"), key=lambda r: r["title"] or ""):
+        out.append(line("other", r["title"], KINDS["other"]["note"], [r], f"other-{r['id']}"))
+    return {"rows": out, "unplaced": unplaced, "missing": missing}
 
 
 # --------------------------------------------------------------------------------------------- the calendar feed (pure)
@@ -191,7 +293,7 @@ def ics(docs: list[dict], people: dict, now: datetime) -> str:
             continue
         k = kind_of(d)
         who = (people.get(d.get("employee_id")) or {}).get("name")
-        name = " · ".join(x for x in (d["title"], who if who and who not in d["title"] else None, d.get("place")) if x)
+        name = " · ".join(x for x in (d["title"], who if who and who not in d["title"] else None, place_label(d.get("place"))) if x)
         verb = "ครบกำหนดจ่าย" if k.get("pay") else "หมดอายุ"
         desc = "IceBox › ใบอนุญาต · เอกสาร" + (" · เลขที่ " + d["doc_no"] if d.get("doc_no") else "")
         event(f"doc{d['id']}-{exp:%Y%m%d}", exp, f"{verb}: {name}", desc)
@@ -281,7 +383,7 @@ def load(today: date) -> dict:
     out = view(docs, files, people, today)
     drivers = sorted([{"id": k, "name": v["name"], "nickname": v["nickname"], "truck": v["truck"]} for k, v in people.items()
                       if v["active"] and ("ขับรถ" in v["position"] or "พขร" in v["position"])], key=lambda x: x["name"])
-    return {**out, "kinds": [{"key": k, "label": v["label"], "note": v["note"]} for k, v in KINDS.items()], "places": PLACES,
+    return {**out, "kinds": [{"key": k, "label": v["label"], "note": v["note"]} for k, v in KINDS.items()], "places": PLACES, "cols": {k: cols_of(k) for k in KINDS},
             "drivers": drivers}
 
 
@@ -356,7 +458,22 @@ def add_file(doc_id: int, name: str, data: bytes, who: str, read: bool = True) -
     supabase.update("company_doc_files", {"doc_id": f"eq.{int(doc_id)}", "current": "eq.true"}, {"current": False})
     row = supabase.insert("company_doc_files", [{"doc_id": int(doc_id), "storage_path": path, "name": (name or "")[:200], "mime": mime,
                                                  "read": got or None, "current": True, "uploaded_by": who}])[0]
-    return {"file": {"id": row["id"], "name": row["name"]}, "read": got, "suggest": suggest(doc["kind"], got, doc)}
+    if doc.get("not_needed"):                          # a paper came after all: it is a document again
+        supabase.update("company_docs", {"id": f"eq.{int(doc_id)}"}, {"not_needed": False})
+    return {"file": {"id": row["id"], "name": row["name"]}, "read": got, "suggest": suggest(doc["kind"], got, doc),
+            "place_check": place_check(doc, got)}
+
+
+def place_check(doc: dict, read: dict) -> Optional[dict]:
+    """Does the address printed on the new paper match the row it went on? {"ok", "file": key, "row": key}; None = cannot tell
+    (a driver's licence, a whole-company paper, or no address read). Only the verdict is shown, never the text that was read."""
+    if doc.get("kind") == "driving" or KINDS.get(doc.get("kind") or "", {}).get("whole"):
+        return None
+    got = match_place((read or {}).get("place"))
+    if not got:
+        return None
+    row = place_key(doc.get("place"))
+    return {"ok": got == row, "file": got, "row": row, "file_label": place_label(got), "row_label": place_label(row)}
 
 
 def file_data(file_id: int) -> tuple[bytes, str, str]:
@@ -376,5 +493,5 @@ def summary(today: date) -> dict:
     """For the home page: counts and the next few."""
     out = view(_docs(), [], _people(), today)
     return {"ready": True, "expired": out["tiles"]["expired"], "soon": out["tiles"]["soon"],
-            "next": [{"title": r["title"], "person": r["person"], "place": r["place"], "days": r["days"], "state": r["state"],
+            "next": [{"title": r["title"], "person": r["person"], "place": r["place_label"], "days": r["days"], "state": r["state"],
                       "expires_on": r["expires_on"]} for r in out["act"] if r["state"] != "nodate"][:6]}

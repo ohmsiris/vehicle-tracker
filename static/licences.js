@@ -4,8 +4,11 @@
 // scans. The tiles count what has expired / falls due / has no file; ต้องทำตอนนี้ lists those first; then เอกสารบริษัท and ใบขับขี่.
 // A new copy is uploaded on its row: the server keeps it (the old one as history), reads its dates, and the form below opens with them
 // to confirm. The dates also reach the owner's Google Calendar through a private calendar link (server: app/licences.py).
+// By address (owner, 15 Dec 2026): the company documents are a grid, a row per kind and a column per address (ทั้งบริษัท | 72/9 | 72 |
+// 150). A cell is clicked to view / upload / edit; an empty cell that must have one is dashed and counts as ยังไม่มี; kind and address
+// come from the cell, so there is no สาขา list to pick from. The upload form says whether the address on the paper matches the row.
 
-const lc_ = { data: null, edit: null, busy: false };
+const lc_ = { data: null, edit: null, busy: false, pop: null };
 const LC_PAD = (n) => String(n).padStart(2, "0");
 const lcDate = (iso) => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-"); return `${d}/${m}/${y}`; };
 
@@ -31,13 +34,14 @@ function lcRender() {
   const d = lc_.data, t = d.tiles;
   const tile = (label, n, tone) => el("div", { class: `lc-tile ${tone || ""}` }, el("div", { class: "small muted", text: label }), el("b", { text: String(n) }));
   const tiles = el("div", { class: "lc-tiles" }, tile("หมดแล้ว", t.expired, t.expired ? "bad" : ""), tile("ใกล้หมด", t.soon, t.soon ? "warn" : ""),
-    tile("ยังไม่มีไฟล์", t.nofile), tile("ใช้ได้", t.ok));
+    tile("ยังไม่มี", t.missing, t.missing ? "miss" : ""), tile("ยังไม่มีไฟล์", t.nofile), tile("ใช้ได้", t.ok, t.ok ? "good" : ""));
   const bar = el("div", { class: "lc-bar" }, el("span", { class: "grow" }),
     el("button", { class: "btn", type: "button", text: "ปฏิทิน Google", onclick: lcCalendar }),
-    el("button", { class: "btn primary", type: "button", text: "+ เพิ่มเอกสาร", onclick: () => lcOpenEdit(null) }));
+    el("button", { class: "btn primary", type: "button", text: "+ เพิ่มเอกสารอื่น", onclick: () => lcOpenEdit(null) }));
   const parts = [bar, tiles, el("div", { id: "lcEdit" }), el("div", { id: "lcCal" })];
   parts.push(el("h3", { class: "lc-h", text: "ต้องทำตอนนี้" }),
     d.act.length ? lcTable(d.act, true) : el("p", { class: "muted small", text: "ไม่มีเอกสารที่ต้องต่อหรือขอใหม่ในช่วงนี้" }));
+  parts.push(el("h3", { class: "lc-h", text: "เอกสารบริษัท" }), lcGrid());
   d.sections.forEach((s) => {
     parts.push(el("h3", { class: "lc-h", text: `${s.label} (${s.count})` }),
       s.rows.length ? lcTable(s.rows, false) : el("p", { class: "muted small", text: "ทั้งหมดอยู่ใน ต้องทำตอนนี้ ด้านบน" }));
@@ -46,9 +50,114 @@ function lcRender() {
   if (lc_.edit) lcDrawEdit();
 }
 
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && lc_.pop) { lc_.pop = null; lcRender(); } });
+const lcPlace = (key) => (lc_.data.places || []).find((p) => p.key === key);
+const lcPlaceText = (key) => { const p = lcPlace(key); return p ? `${p.key} ${p.branch}` : "ทั้งบริษัท"; };
+
+// the grid: a row per kind, a column per address; each cell opens its own small menu (lc_.pop) right under it
+function lcGrid() {
+  const d = lc_.data, places = d.places || [];
+  const sites = [];
+  places.forEach((p) => { const last = sites[sites.length - 1]; if (last && last.site === p.site) last.n += 1; else sites.push({ site: p.site, n: 1, first: p.key }); });
+  const head1 = el("tr", { class: "lc-g-sites" }, el("th", {}), el("th", { text: "ทั้งบริษัท" }),
+    ...sites.map((s) => el("th", { class: "lc-g-sep", colspan: String(s.n), text: s.site })));
+  const firsts = new Set(sites.map((s) => s.first));
+  const weight = {};                                            // an address with few documents gets a narrower column
+  places.forEach((p) => { weight[p.key] = 2 + d.grid.filter((g) => g.cells.some((c) => c.col === p.key && (c.state === "docs" || c.state === "missing"))).length; });
+  const wsum = Object.values(weight).reduce((a, b) => a + b, 0) || 1;
+  const head2 = el("tr", {}, el("th", { text: "เอกสาร" }), el("th", {}),
+    ...places.map((p) => el("th", { class: firsts.has(p.key) ? "lc-g-sep" : "" }, el("span", { text: p.key }), el("span", { class: "muted", text: ` ${p.branch}` }),
+      el("div", { class: "lc-g-addr", text: p.addr }))));
+  const body = d.grid.map((row) => el("tr", {},
+    el("td", { class: "lc-g-name" }, el("div", { text: row.label }), row.note ? el("div", { class: "small muted", text: row.note }) : null),
+    ...row.cells.map((c) => el("td", { class: `lc-g-cell ${firsts.has(c.col) ? "lc-g-sep" : ""}` }, ...lcCell(row, c)))));
+  const parts = [el("div", { class: "lc-gwrap" }, el("table", { class: "lc-grid-t" },
+    el("colgroup", {}, el("col", { style: "width:20%" }), el("col", { style: "width:14%" }),
+      ...places.map((p) => el("col", { style: `width:${(66 * weight[p.key]) / wsum}%` }))),
+    el("thead", {}, head1, head2), el("tbody", {}, ...body)))];
+  if (d.unplaced.length) {
+    parts.push(el("div", { class: "lc-unplaced" }, el("b", { text: `ยังไม่ระบุที่อยู่ (${d.unplaced.length})` }),
+      el("span", { class: "small muted", text: "กดที่อยู่ แล้วจะย้ายเข้าตาราง" }),
+      ...d.unplaced.map((r) => el("span", { class: "lc-un-item" },
+        el("span", { text: `${r.title}${r.expires_on ? ` · ${lcDate(r.expires_on)}` : ""}` }),
+        ...(d.cols[r.kind] || []).filter((k) => k !== "company").map((k) => el("button", { class: "btn small", type: "button", text: k, title: lcPlaceText(k),
+          onclick: () => lcSave(r.id, { place: k }) }))))));
+  }
+  return el("div", {}, ...parts);
+}
+
+function lcCell(row, c) {
+  const open = lc_.pop && lc_.pop.row === row.key && lc_.pop.col === c.col;
+  const toggle = () => { lc_.pop = open ? null : { row: row.key, col: c.col }; lcRender(); };
+  if (c.state === "na") return [el("span", { class: "lc-g-na", text: "—" })];
+  const out = [];
+  if (c.state === "docs") {
+    c.docs.forEach((r) => {
+      if (r.not_needed) { out.push(el("button", { class: "lc-c nn", type: "button", text: "ไม่ต้องมี", onclick: toggle })); return; }
+      const [left, tone] = lcLeft(r);
+      const sub = [r.expires_on && r.state !== "never" ? lcDate(r.expires_on) : "", r.doc_no || ""].filter(Boolean).join(" · ");
+      out.push(el("button", { class: `lc-c ${tone}`, type: "button", onclick: toggle, title: r.title },
+        el("span", { class: "lc-c-main", text: r.state === "never" ? (r.file ? "มีไฟล์" : "ไม่มีวันหมดอายุ") : left }),
+        sub ? el("span", { class: "lc-c-sub", text: sub }) : null,
+        r.file ? null : el("span", { class: "lc-c-nofile", text: "ยังไม่มีไฟล์" })));
+    });
+  } else if (c.state === "missing") {
+    out.push(el("button", { class: "lc-c miss", type: "button", onclick: toggle }, el("span", { class: "lc-c-add", text: "+ อัปโหลด" }), el("span", { text: " ยังไม่มี" })));
+  } else {
+    out.push(el("button", { class: "lc-c add", type: "button", text: "+", title: "ปกติไม่ต้องมี แต่เพิ่มได้", onclick: toggle }));
+  }
+  if (open) out.push(lcPop(row, c));
+  return out;
+}
+
+function lcPop(row, c) {
+  const close = () => { lc_.pop = null; lcRender(); };
+  const where = row.kind === "other" ? "" : lcPlaceText(c.col);
+  const head = [el("b", { text: row.label }), where ? el("div", { class: "small muted", text: where }) : null];
+  const acts = [];
+  const real = c.docs.filter((r) => !r.not_needed), nn = c.docs.find((r) => r.not_needed);
+  real.forEach((r) => {
+    const input = el("input", { type: "file", accept: "image/*,application/pdf", hidden: true, onchange: (e) => { lc_.pop = null; if (e.target.files[0]) lcUpload(r, e.target.files[0]); } });
+    acts.push(el("div", { class: "lc-pop-row" },
+      real.length > 1 ? el("div", { class: "small", text: r.title + (r.doc_no ? ` · ${r.doc_no}` : "") }) : null,
+      el("div", { class: "lc-pop-btns" },
+        r.file ? el("button", { class: "btn small", type: "button", text: "ดูไฟล์", onclick: () => lcView(r.file.id) }) : null,
+        r.file ? el("button", { class: "btn small", type: "button", text: "ดาวน์โหลด", onclick: () => lcView(r.file.id, true) }) : null,
+        input, el("button", { class: "btn small primary", type: "button", text: r.file ? "อัปโหลดใบใหม่" : "อัปโหลด", onclick: () => input.click() }),
+        r.state !== "never" && r.state !== "nodate" ? el("button", { class: "btn small", type: "button", text: r.submitted_on ? "ยังไม่ได้ยื่น" : "ยื่นแล้ว รอใบใหม่",
+          onclick: () => { lc_.pop = null; lcSave(r.id, { submitted_on: r.submitted_on ? null : new Date().toISOString().slice(0, 10) }); } }) : null,
+        el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: () => { lc_.pop = null; lcOpenEdit(r); } })),
+      r.old_files.length ? el("div", { class: "small muted" }, el("span", { text: "ฉบับเก่า: " }),
+        ...r.old_files.map((f, i) => el("button", { class: "linkish small", type: "button", text: `${i ? " · " : ""}${lcDate(f.uploaded_at)}`, title: f.name, onclick: () => lcView(f.id) }))) : null));
+  });
+  if (nn) {
+    acts.push(el("div", { class: "lc-pop-btns" }, el("span", { class: "small muted", text: "ทำเครื่องหมายไว้ว่าไม่ต้องมี" }),
+      el("button", { class: "btn small", type: "button", text: "ต้องมี", onclick: async () => {
+        lc_.pop = null;
+        try { await api(`/api/licences/${nn.id}`, { method: "DELETE" }); await openLicences(); } catch (err) { alert(err.message); } } })));
+  } else if (!real.length || row.kind !== "other") {
+    const kind = row.kind, place = c.col === "company" ? "" : c.col;
+    const input = el("input", { type: "file", accept: "image/*,application/pdf", hidden: true, onchange: (e) => { lc_.pop = null; if (e.target.files[0]) lcAddUpload(kind, place, e.target.files[0]); } });
+    acts.push(el("div", { class: "lc-pop-btns" },
+      real.length ? el("span", { class: "small muted", text: "อีกฉบับที่นี่:" }) : null,
+      input, el("button", { class: `btn small ${real.length ? "" : "primary"}`, type: "button", text: real.length ? "+ อัปโหลดอีกฉบับ" : "อัปโหลดไฟล์", onclick: () => input.click() }),
+      real.length ? null : el("button", { class: "btn small", type: "button", text: "ใส่วันที่เอง", onclick: () => { lc_.pop = null; lcOpenEdit(null, { kind, place }); } }),
+      c.state === "missing" ? el("button", { class: "btn small", type: "button", text: "ไม่ต้องมี", title: "ที่อยู่นี้ไม่ต้องมีเอกสารนี้: เลิกนับเป็นยังไม่มี",
+        onclick: async () => { lc_.pop = null; try { await api("/api/licences", jsonOpts("POST", { kind, place, not_needed: true })); await openLicences(); } catch (err) { alert(err.message); } } }) : null));
+  }
+  return el("div", { class: "lc-pop" }, el("button", { class: "lc-pop-x", type: "button", text: "×", title: "ปิด", onclick: close }), ...head, ...acts);
+}
+
+async function lcAddUpload(kind, place, file) {                // an empty cell: the row is made with its kind and address, then the file
+  let doc;
+  try { doc = await api("/api/licences", jsonOpts("POST", { kind, place })); }
+  catch (err) { alert(err.message); return; }
+  return lcUpload({ ...doc, place: doc.place, place_label: lcPlaceText(doc.place), old_files: [] }, file);
+}
+
 function lcName(r) {
   if (r.kind === "driving") return [`ใบขับขี่ · ${r.person || "?"}${r.nickname ? ` (${r.nickname})` : ""}`, r.truck ? `รถ ${r.truck}` : ""];
-  return [r.title, [r.place ? `${r.place}${r.place_note ? ` (${r.place_note})` : ""}` : "", r.doc_no ? `เลขที่ ${r.doc_no}` : "", r.kind_note].filter(Boolean).join(" · ")];
+  return [r.title, [r.place_label || "", r.doc_no ? `เลขที่ ${r.doc_no}` : "", r.kind_note].filter(Boolean).join(" · ")];
 }
 
 function lcTable(rows, act) {
@@ -104,17 +213,30 @@ async function lcUpload(r, file) {
   try { res = await api(`/api/licences/${r.id}/files`, { method: "POST", body: fd }); }
   catch (err) { lc_.edit = null; lcDrawEdit(); alert(`อัปโหลดไม่สำเร็จ: ${err.message}`); return; }
   const s = res.suggest || {};
-  lc_.edit = { row: r, uploaded: true, readError: res.read && res.read.error, values: {
+  lc_.edit = { row: r, uploaded: true, readError: res.read && res.read.error, check: res.place_check, values: {
     issued_on: s.issued_on || "", expires_on: s.expires_on || r.expires_on || "", doc_no: s.doc_no || r.doc_no || "" } };
   try { lc_.data = await api("/api/licences"); } catch (_) { /* the form still works */ }
   lcRender();
 }
 
-function lcOpenEdit(r) {
+function lcOpenEdit(r, preset) {
   lc_.edit = { row: r, values: r ? { kind: r.kind, title: r.title, place: r.place || "", employee_id: r.employee_id || "", doc_no: r.doc_no || "",
     issued_on: r.issued_on || "", expires_on: r.expires_on || "", warn_days: r.warn_days == null ? "" : r.warn_days, note: r.note || "" }
-    : { kind: "other", title: "", place: "สำนักงานใหญ่", employee_id: "", doc_no: "", issued_on: "", expires_on: "", warn_days: "", note: "" } };
+    : { kind: "other", title: "", place: "", employee_id: "", doc_no: "", issued_on: "", expires_on: "", warn_days: "", note: "", ...(preset || {}) } };
   lcDrawEdit();
+}
+
+// the address of a document: buttons, only the ones its kind can sit at (ทั้งบริษัท for a whole-company paper)
+function lcPlacePick(v, kind) {
+  const cols = (lc_.data.cols || {})[kind] || [];
+  if (cols.length === 1 && cols[0] === "company") return el("div", { class: "lc-fixed", text: "ทั้งบริษัท" });
+  if (v.place && !cols.includes(v.place)) v.place = "";
+  if (!v.place && !cols.includes("company")) v.place = cols[0] || "";
+  return el("div", { class: "lc-opts" }, ...cols.map((k) => {
+    const p = lcPlace(k), on = (v.place || "company") === k;
+    return el("button", { class: `lc-opt ${on ? "on" : ""}`, type: "button", onclick: () => { v.place = k === "company" ? "" : k; lcDrawEdit(); } },
+      el("b", { text: p ? `${p.key} ${p.branch}` : "ทั้งบริษัท" }), el("span", { text: p ? p.addr : " " }));
+  }));
 }
 
 function lcDrawEdit() {
@@ -134,18 +256,22 @@ function lcDrawEdit() {
   if (isDriver) {
     if (!r) fields.push(field("คนขับ", el("select", { onchange: (ev) => { v.employee_id = ev.target.value; } }, el("option", { value: "", text: "— เลือก —" }),
       ...d.drivers.map((p) => el("option", { value: p.id, text: `${p.name}${p.truck ? ` · รถ ${p.truck}` : ""}`, selected: p.id === v.employee_id })))));
-  } else {
-    fields.push(field("ชื่อเอกสาร", input("title", { placeholder: (d.kinds.find((k) => k.key === v.kind) || {}).label || "" })),
-      field("สาขา", el("select", { onchange: (ev) => { v.place = ev.target.value; } }, el("option", { value: "", text: "— ไม่ระบุ —" }),
-        ...d.places.map((p) => el("option", { value: p, text: p, selected: p === v.place })))));
+  } else if (!e.uploaded) {                                   // a new paper's form: its name and address come from its row
+    fields.push(field("ชื่อเอกสาร", input("title", { placeholder: (d.kinds.find((k) => k.key === v.kind) || {}).label || "" })));
   }
   fields.push(field("เลขที่", input("doc_no")), field("วันที่ออก", input("issued_on", { type: "date" })),
-    field("วันหมดอายุ / ครบกำหนด", input("expires_on", { type: "date" })),
-    field("เตือนก่อน (วัน)", input("warn_days", { type: "number", min: "0", placeholder: "ตามประเภท" })), field("หมายเหตุ", input("note")));
+    field("วันหมดอายุ / ครบกำหนด", input("expires_on", { type: "date" })));
+  if (!e.uploaded) fields.push(field("เตือนก่อน (วัน)", input("warn_days", { type: "number", min: "0", placeholder: "ตามประเภท" })));
+  fields.push(field("หมายเหตุ", input("note")));
   const title = r ? (e.uploaded ? `ไฟล์ใหม่ของ ${lcName(r)[0]} — ตรวจวันที่แล้วกดบันทึก` : `แก้ไข ${lcName(r)[0]}`) : "เพิ่มเอกสาร";
-  fill(box, el("section", { class: "card lc-form" }, el("h3", { text: title }),
+  const ck = e.uploaded && e.check;
+  const where = e.uploaded && !isDriver && r && r.place_label ? el("span", { class: "lc-pill", text: r.place_label }) : null;
+  fill(box, el("section", { class: "card lc-form" }, el("div", { class: "lc-formhead" }, el("h3", { text: title }), where),
     e.readError ? el("p", { class: "warn-text small", text: e.readError }) : e.uploaded ? el("p", { class: "muted small", text: "วันที่ด้านล่างอ่านจากไฟล์ — แก้ได้ถ้าไม่ตรง" }) : null,
+    ck ? el("p", { class: `lc-check ${ck.ok ? "ok" : "bad"}`, text: ck.ok ? `ที่อยู่ในไฟล์ตรงกับ ${ck.row_label}`
+      : `ที่อยู่ในไฟล์เป็นของ ${ck.file_label}${ck.row_label ? ` ไม่ใช่ ${ck.row_label}` : ""} — ตรวจก่อนบันทึก` }) : null,
     el("div", { class: "lc-grid" }, ...fields),
+    !isDriver && !e.uploaded ? el("div", { class: "lc-field" }, el("span", { class: "small muted", text: "ที่อยู่" }), lcPlacePick(v, r ? r.kind : v.kind)) : null,
     el("div", { class: "lc-formbar" },
       r && !e.uploaded ? el("button", { class: "btn danger", type: "button", text: "เอาออกจากรายการ", onclick: lcRemove }) : null,
       el("span", { class: "grow" }),
