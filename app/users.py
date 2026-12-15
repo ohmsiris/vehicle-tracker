@@ -42,6 +42,7 @@ MENUS = {
     # ---- every other page (13 Nov 2026)
     "tax_invoices": {"label": "ใบกำกับภาษี แก่งคอย", "group": "บัญชี", "pos": 6, "nav": ["navTaxInvoices"], "hash": "#tax-invoices",
                      "api": ["/api/tax-invoices"]},
+    "sunfood": {"label": "บิลซันฟู้ด", "group": "บัญชี", "pos": 7, "nav": ["navSunfood"], "hash": "#sunfood", "api": ["/api/sunfood"]},
     "driver_days": {"label": "ยอดขายรายวัน (คิดเงินเดือน)", "group": "รถสาย", "pos": 5, "nav": ["navDriverDays"], "hash": "#driver-days", "api": ["/api/driver-days"]},
     "accounts_in": {"label": "ลงข้อมูล / แนบไฟล์", "group": "บัญชี", "pos": 1, "nav": ["navAccountsIn"], "hash": "#accounts-in", "also": ["#event="],
                     "api": ["/api/accounts/", *_BILL]},

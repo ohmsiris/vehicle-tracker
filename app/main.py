@@ -3141,6 +3141,79 @@ def _pay_call(fn, *args, **kwargs):
         raise HTTPException(502, "บันทึก / โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
 
 
+# ---------------------------------------------------- บิลซันฟู้ด -- app/sunfood.py (owner, 15 Dec 2026)
+def _sf_call(fn, *args):
+    from app import sunfood
+    if not supabase.configured():
+        raise HTTPException(503, "ระบบยังไม่พร้อม")
+    try:
+        return fn(*args)
+    except sunfood.SunfoodError as exc:
+        raise HTTPException(400, str(exc))
+    except supabase.SupabaseError:
+        logger.exception("sunfood")
+        raise HTTPException(502, "บันทึก / โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+
+
+@app.get("/api/sunfood")
+def api_sunfood(period: str = Query(default=""), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """A period (26th to 25th) of ซันฟู้ด's notes, its checks and totals, the next numbers, and the billed months."""
+    from app import sunfood
+    _check_token(x_app_token, token)
+    return _sf_call(sunfood.view, period)
+
+
+@app.post("/api/sunfood/notes")
+def api_sunfood_add(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import sunfood
+    _check_token(x_app_token, token)
+    return _sf_call(sunfood.add, body, _who(x_app_token or token))
+
+
+@app.put("/api/sunfood/notes/{row_id}")
+def api_sunfood_update(row_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import sunfood
+    _check_token(x_app_token, token)
+    return _sf_call(sunfood.update, row_id, body, _who(x_app_token or token))
+
+
+@app.delete("/api/sunfood/notes/{row_id}")
+def api_sunfood_delete(row_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import sunfood
+    _check_token(x_app_token, token)
+    _sf_call(sunfood.delete, row_id, _who(x_app_token or token))
+    return {"ok": True}
+
+
+@app.post("/api/sunfood/bill")
+def api_sunfood_bill(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ออกใบวางบิล + ใบกำกับภาษี for a period: numbers given, the tax invoice booked, the notes locked."""
+    from app import sunfood
+    _check_token(x_app_token, token)
+    return _sf_call(sunfood.make_bill, str(body.get("period") or ""), _who(x_app_token or token))
+
+
+@app.delete("/api/sunfood/bill/{bill_id}")
+def api_sunfood_undo(bill_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Take a bill back -- the owner only (the notes open again, the tax invoice row goes; logged)."""
+    from app import sunfood
+    _check_owner(x_app_token, token)
+    _sf_call(sunfood.undo_bill, bill_id, _who(x_app_token or token))
+    return {"ok": True}
+
+
+@app.get("/api/sunfood/bill/{bill_id}/{kind}.xlsx")
+def api_sunfood_file(bill_id: int, kind: str, x_app_token: str = Header(default=""), token: str = Query(default="")):
+    """His ใบวางบิล (kind=bill) or ใบเสร็จรับเงิน/ใบกำกับภาษี (kind=iv), as his own Excel sheet."""
+    from urllib.parse import quote
+    from app import sunfood
+    _check_token(x_app_token, token)
+    if kind not in ("bill", "iv"):
+        raise HTTPException(404, "ไม่มีไฟล์นี้")
+    body, name = _sf_call(sunfood.bill_file, bill_id, kind)
+    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
 # ---------------------------------------------------- ใบกำกับภาษี แก่งคอย -- app/tax_invoices.py
 def _ti_call(fn, *args):
     from app import tax_invoices
