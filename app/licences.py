@@ -26,14 +26,21 @@ logger = logging.getLogger("licences")
 COMPANY = "บริษัท สระบุรีวารีเทพ จำกัด"
 # the company's three addresses (owner, 15 Dec 2026): place holds the key; ภพ.20 calls them สำนักงานใหญ่ / สาขา 00001 / สาขา 00002
 PLACES = [
-    {"key": "72/9", "branch": "สำนักงานใหญ่", "site": "สระบุรี", "addr": "72/9 ม.8 ต.ตลิ่งชัน อ.เมืองสระบุรี"},
-    {"key": "72", "branch": "สาขา 00001", "site": "สระบุรี", "addr": "72 ม.8 ต.ตลิ่งชัน อ.เมืองสระบุรี"},
-    {"key": "150", "branch": "สาขา 00002", "site": "แก่งคอย", "addr": "150 ม.8 ต.บ้านป่า อ.แก่งคอย"},
+    {"key": "72/9", "branch": "สำนักงานใหญ่", "short": "สำนักงานใหญ่", "site": "สระบุรี", "addr": "72/9 ม.8 ต.ตลิ่งชัน อ.เมืองสระบุรี"},
+    {"key": "72", "branch": "สาขา 00001", "short": "สาขา 1", "site": "สระบุรี", "addr": "72 ม.8 ต.ตลิ่งชัน อ.เมืองสระบุรี"},
+    {"key": "150", "branch": "สาขา 00002", "short": "สาขา 2", "site": "แก่งคอย", "addr": "150 ม.8 ต.บ้านป่า อ.แก่งคอย"},
 ]
 PLACE_KEYS = [p["key"] for p in PLACES]
 OLD_PLACE = {"สำนักงานใหญ่": "72/9", "สาขา 1": "72", "สาขา 2": "150"}     # what rows held before 15 Dec 2026
 PLANTS = ["72/9", "150"]          # the two ice plants: each has its own permits, ผู้ควบคุมการผลิต and yearly taxes (owner, 15 Dec 2026)
 COMPANY_COL = "company"           # the ทั้งบริษัท column
+SITES = list(dict.fromkeys(p["site"] for p in PLACES))           # สระบุรี, แก่งคอย: a driver sits at his employee branch
+# the chart's rows, top down, with the short names that fit one line (owner, 15 Dec 2026: "too many texts overflowing")
+GRID = [("certificate", "หนังสือรับรองบริษัท"), ("pp20", "ภพ.20"), ("o2", "อ.2 ผลิตอาหาร"), ("hazard", "ใบอันตรายต่อสุขภาพ"), ("rng4", "รง.4"),
+        ("food_controller", "ผู้ควบคุมการผลิต"), ("gmp", "GMP"), ("land_tax", "ภาษีที่ดิน"), ("sign_tax", "ภาษีป้าย")]
+# the drivers' licences by how soon they run out (owner, 15 Dec 2026: "hard to get the message, whos close, whos fine")
+BANDS = [("expired", "หมดแล้ว", "bad"), ("soon", "ภายใน 2 เดือน", "warn"), ("half", "ภายใน 6 เดือน", "mid"), ("ok", "ใช้ได้นาน", "ok"),
+         ("nodate", "ยังไม่ใส่วันที่", "gr")]
 
 # key -> label, how often it comes round (months; None = it does not, or the paper says), days of warning, how the next date is found;
 # where = the addresses that must have one (others can still add one), whole = one for the whole company (the ทั้งบริษัท column)
@@ -211,7 +218,7 @@ def view(docs: list[dict], files: list[dict], people: dict, today: date) -> dict
                                               "warn_days", "submitted_on", "note")},
                      "place": place_key(d.get("place")), "place_label": "" if k.get("whole") else place_label(d.get("place")), "not_needed": bool(d.get("not_needed")),
                      "kind_label": k["label"], "kind_note": k["note"],
-                     "person": p.get("name"), "nickname": p.get("nickname"), "truck": p.get("truck"),
+                     "person": p.get("name"), "nickname": p.get("nickname"), "truck": p.get("truck"), "site": p.get("site"),
                      "section": "driving" if d["kind"] == "driving" else "company", **st,
                      "file": {"id": cur["id"], "name": cur.get("name"), "uploaded_at": cur.get("uploaded_at")} if cur else None,
                      "old_files": [{"id": f["id"], "name": f.get("name"), "uploaded_at": f.get("uploaded_at")} for f in fl if not f.get("current")]})
@@ -231,7 +238,32 @@ def view(docs: list[dict], files: list[dict], people: dict, today: date) -> dict
              "nofile": sum(1 for r in live if not r["file"]),
              "ok": sum(1 for r in live if r["state"] in ("ok", "never"))}
     return {"today": today.isoformat(), "tiles": tiles, "act": act, "sections": sections, "grid": grid["rows"], "unplaced": grid["unplaced"],
-            "count": len(live)}
+            "drivers": drivers_of([r for r in live if r["section"] == "driving"]), "count": len(live)}
+
+
+def band_of(r: dict) -> str:
+    if r["state"] == "never" or r["days"] is None:
+        return "nodate"
+    if r["days"] < 0:
+        return "expired"
+    return "soon" if r["days"] <= 60 else "half" if r["days"] <= 182 else "ok"
+
+
+def drivers_of(rows: list[dict]) -> dict:
+    """The drivers' licences for the chart: a band per how soon (หมดแล้ว / 2 เดือน / 6 เดือน / ใช้ได้นาน / no date), each split by the
+    driver's site; a driver with no branch on record sits in the ทั้งบริษัท column. Soonest first; bands with nobody are left out."""
+    rows = sorted(rows, key=lambda r: (r["days"] if r["days"] is not None else 99_999, r["nickname"] or r["person"] or ""))
+    nick = {}
+    for r in rows:
+        nick[r["nickname"] or r["person"]] = nick.get(r["nickname"] or r["person"], 0) + 1
+    bands = []
+    for key, label, tone in BANDS:
+        mine = [{**r, "same_nick": nick.get(r["nickname"] or r["person"], 0) > 1} for r in rows if band_of(r) == key]
+        if not mine:
+            continue
+        cols = {c: [r for r in mine if (r.get("site") if r.get("site") in SITES else COMPANY_COL) == c] for c in [COMPANY_COL, *SITES]}
+        bands.append({"key": key, "label": label, "tone": tone, "count": len(mine), "cols": cols})
+    return {"count": len(rows), "bands": bands, "sites": SITES}
 
 
 def grid_of(rows: list[dict]) -> dict:
@@ -241,7 +273,7 @@ def grid_of(rows: list[dict]) -> dict:
     cols = [COMPANY_COL, *PLACE_KEYS]
     out, unplaced, missing = [], [], 0
 
-    def line(kind: str, label: str, note: str, docs: list[dict], key: str) -> dict:
+    def line(kind: str, label: str, full: str, docs: list[dict], key: str) -> dict:
         nonlocal missing
         allowed, must = cols_of(kind), expected(kind)
         cells = []
@@ -254,17 +286,16 @@ def grid_of(rows: list[dict]) -> dict:
                 cells.append({"col": c, "state": "missing", "docs": []})
             else:
                 cells.append({"col": c, "state": "open" if c in allowed else "na", "docs": []})
-        return {"key": key, "kind": kind, "label": label, "note": note, "cells": cells}
+        return {"key": key, "kind": kind, "label": label, "full": full, "cells": cells}
 
-    for kind, k in KINDS.items():
-        if kind in ("driving", "other"):
-            continue
+    for kind, short in GRID:
+        k = KINDS[kind]
         mine = [r for r in rows if r["kind"] == kind]
         placed = [r for r in mine if k.get("whole") or r["place"]]
         unplaced += [r for r in mine if not (k.get("whole") or r["place"])]
-        out.append(line(kind, k["label"], k["note"], placed, kind))
+        out.append(line(kind, short, k["label"], placed, kind))
     for r in sorted((r for r in rows if r["kind"] not in KINDS or r["kind"] == "other"), key=lambda r: r["title"] or ""):
-        out.append(line("other", r["title"], KINDS["other"]["note"], [r], f"other-{r['id']}"))
+        out.append(line("other", r["title"], r["title"], [r], f"other-{r['id']}"))
     return {"rows": out, "unplaced": unplaced, "missing": missing}
 
 
@@ -367,7 +398,7 @@ def _people() -> dict:
     out = {}
     for e in supabase.select_all("employees", {"select": "id,full_name,nickname,position,branch,status", "order": "full_name.asc"}):
         out[e["id"]] = {"name": e["full_name"], "nickname": e.get("nickname") or "", "truck": truck.get((e["full_name"] or "").strip()),
-                        "position": e.get("position") or "", "active": e.get("status") == "active"}
+                        "position": e.get("position") or "", "active": e.get("status") == "active", "site": e.get("branch") or ""}
     return out
 
 
@@ -384,7 +415,7 @@ def load(today: date) -> dict:
     drivers = sorted([{"id": k, "name": v["name"], "nickname": v["nickname"], "truck": v["truck"]} for k, v in people.items()
                       if v["active"] and ("ขับรถ" in v["position"] or "พขร" in v["position"])], key=lambda x: x["name"])
     return {**out, "kinds": [{"key": k, "label": v["label"], "note": v["note"]} for k, v in KINDS.items()], "places": PLACES, "cols": {k: cols_of(k) for k in KINDS},
-            "drivers": drivers}
+            "drivers_list": drivers}
 
 
 def for_employee(employee_id: str, today: date) -> list[dict]:

@@ -79,6 +79,21 @@ def test_the_grid_by_address():
     assert [r["id"] for r in g["unplaced"]] == [3] and by["land_tax"]["72/9"] == "missing"
 
 
+def test_the_drivers_by_how_soon_and_by_site():
+    docs = [{"id": i, "kind": "driving", "title": "ใบขับขี่", "employee_id": f"e{i}", "expires_on": e} for i, e in
+            enumerate(["2026-11-01", "2026-12-20", "2027-02-01", "2028-01-01", None, "2029-01-01"])]
+    people = {"e0": {"name": "ก", "nickname": "อ๊อฟ", "site": "สระบุรี"}, "e1": {"name": "ข", "nickname": "วินัย", "site": "สระบุรี"},
+              "e2": {"name": "ค", "nickname": "มอส", "site": "แก่งคอย"}, "e3": {"name": "ง", "nickname": "อ๊อฟ", "site": "สระบุรี"},
+              "e4": {"name": "จ", "nickname": "ดี้", "site": ""}, "e5": {"name": "ฉ", "nickname": "แมน", "site": "สระบุรี"}}
+    dv = lc.view(docs, [], people, TODAY)["drivers"]
+    got = {b["key"]: {c: [r["id"] for r in rs] for c, rs in b["cols"].items() if rs} for b in dv["bands"]}
+    assert got == {"expired": {"สระบุรี": [0]}, "soon": {"สระบุรี": [1]}, "half": {"แก่งคอย": [2]}, "ok": {"สระบุรี": [3, 5]},
+                   "nodate": {"company": [4]}}                       # no branch on record: the ทั้งบริษัท column
+    assert dv["count"] == 6 and dv["sites"] == ["สระบุรี", "แก่งคอย"]
+    ok = next(b for b in dv["bands"] if b["key"] == "ok")["cols"]["สระบุรี"]
+    assert ok[0]["same_nick"] is True and ok[1]["same_nick"] is False    # two อ๊อฟ: the truck tells them apart
+
+
 def test_the_address_on_the_paper():
     assert lc.match_place("สถานที่ผลิต บริษัท สระบุรีวารีเทพ จำกัด เลขที่ 150 หมู่ที่ 8 ตำบลบ้านป่า อำเภอแก่งคอย จังหวัดสระบุรี 18110") == "150"
     assert lc.match_place("เลขที่ 72/9 หมู่ที่ 8 ตำบล/แขวง ตลิ่งชัน อำเภอ/เขต เมืองสระบุรี จังหวัด สระบุรี รหัสไปรษณีย์ 18000") == "72/9"
