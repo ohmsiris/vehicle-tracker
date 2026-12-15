@@ -90,6 +90,60 @@
       if (t && parseDMY(t) === null) { wrap.classList.add("bad"); text.setCustomValidity("ใส่วันที่แบบ วว/ดด/ปปปป เช่น 01/06/2025"); }
       else if (t) show();                                                // tidy: 1/6/68 -> 01/06/2025
     });
+    // Like the browser's own date box (owner, 15 Dec 2026): a click picks the day, month or year, and the up / down arrows step
+    // the part picked (the day goes on into the next month), kept inside the box's min / max. Left / right move between parts.
+    const SEG = [[0, 2], [3, 5], [6, 10]];
+    const full = () => /^\d{2}\/\d{2}\/\d{4}$/.test(text.value);
+    const segAt = (pos) => (pos <= 2 ? 0 : pos <= 5 ? 1 : 2);
+    const picked = () => SEG.findIndex(([a, b]) => text.selectionStart === a && text.selectionEnd === b);
+    const pick = (i) => { text.setSelectionRange(SEG[i][0], SEG[i][1]); };
+    let typing = -1;                                                     // digits typed over a picked part fill it, then the next part is picked
+    text.addEventListener("mouseup", () => {
+      typing = -1;
+      if (full() && text.selectionStart === text.selectionEnd) pick(segAt(text.selectionStart));
+    });
+    text.addEventListener("blur", () => { typing = -1; });
+    text.addEventListener("input", () => {
+      if (typing < 0 || !full()) return;
+      if (text.selectionStart === SEG[typing][1] && typing < 2) { typing += 1; pick(typing); }
+    });
+    text.addEventListener("keydown", (e) => {
+      if (text.readOnly || text.disabled || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (/^\d$/.test(e.key)) { const i = picked(); if (i >= 0) typing = i; return; }
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && full()) {
+        const i = picked();
+        if (i < 0) return;
+        e.preventDefault();
+        pick(Math.max(0, Math.min(2, i + (e.key === "ArrowRight" ? 1 : -1))));
+        return;
+      }
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      const step = e.key === "ArrowUp" ? 1 : -1;
+      const now = new Date();
+      let iso = VALUE.get.call(inp) || parseDMY(text.value) || `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      let seg = 0;
+      if (full() && !(text.selectionStart === 0 && text.selectionEnd === text.value.length)) {
+        const i = picked();
+        seg = i >= 0 ? i : segAt(text.selectionStart);
+      }
+      if (VALUE.get.call(inp)) {
+        const [y, m, d] = iso.split("-").map(Number);
+        let dt;
+        if (seg === 0) dt = new Date(Date.UTC(y, m - 1, d + step));
+        else {
+          const ty = seg === 2 ? y + step : y, tm = seg === 1 ? m - 1 + step : m - 1;
+          const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+          dt = new Date(Date.UTC(ty, tm, Math.min(d, last)));
+        }
+        iso = dt.toISOString().slice(0, 10);
+      }
+      if (inp.min && iso < inp.min) iso = inp.min;
+      if (inp.max && iso > inp.max) iso = inp.max;
+      commit(iso);
+      show();
+      pick(seg);
+    });
     inp.addEventListener("change", () => { if (!busy) show(); });          // picked from the calendar
     inp.addEventListener("focus", () => text.focus());                    // a <label for=...> click lands in the text box
     btn.addEventListener("click", () => {
