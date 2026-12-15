@@ -178,6 +178,9 @@ MASKS = ("ห้องน้ำแข็ง", "สามารถ")
 JOB_WORDS = ("ล้าง", "ทำความสะอาด", "เปลี่ยนน้ำ", "เติมคลอรีน", "ขัด", "กวาด", "เช็ด", "ตรวจ")
 NOT_JOB = ("ขัดข้อง",)                      # "broken down", not ขัด (scrub): "ห้องเย็นตู้บนขัดข้องค่ะ" is a breakdown report
 CHECK = "ตรวจ"                             # a job word only with a water-test word ("ช่างตรวจตู้บน" is the mechanic looking, not cleaning)
+# checking words that count only for the items whose job IS a check (owner 15 Dec 2026, the staff caption list): ตรวจ / เช็ค ถังดับเพลิง,
+# วัดคลอรีน / ppm. Measuring the chlorine of a bath is not changing its water: with no other job word it ticks only chlorine_ppm.
+CHECK_ONLY = {"extinguisher": ("ตรวจ", "เช็ค", "เช็ก"), "chlorine_ppm": ("วัด", "ppm")}
 SKIP_WORDS = ("อุณหภูมิ", "น้ำเกลือ")        # temperatures and brine readings are never cleaning
 CHLORINE = "เติมคลอรีน"                    # counts as the foot / sack bath job (owner 14 Dec 2026); alone = the 3 foot baths + the sack tub
 BIN_WORDS = ("โรบินสัน", "ถัง450", "ถัง200")
@@ -329,7 +332,18 @@ def _candidate(n: str) -> bool:
         n = n.replace(w, "\0")
     if any(w in n for w in JOB_WORDS if w != CHECK):
         return True
-    return CHECK in n and any(w in n for w in WORDS["water_test"])
+    if CHECK in n and any(w in n for w in WORDS["water_test"]):
+        return True
+    return any(any(c in n for c in checks) and any(w in n for w in WORDS[task]) for task, checks in CHECK_ONLY.items())
+
+
+def _job_outside_items(n: str) -> bool:
+    """A job word (not ตรวจ) left once every item keyword is hidden: "วัดคลอรีนอ่างล้างเท้า" has none (its ล้าง is the bath's name),
+    "เปลี่ยนน้ำอ่างล้างเท้า 100 ppm" has เปลี่ยนน้ำ."""
+    masked = n
+    for s, e, _ in _hits(n):
+        masked = masked[:s] + "\0" * (e - s) + masked[e:]
+    return any(w in masked for w in JOB_WORDS if w != CHECK)
 
 
 def is_candidate(text) -> bool:
@@ -428,6 +442,8 @@ def match(text, day: Optional[date] = None) -> list[tuple[str, list[str], bool, 
     if "ถัง" in n and any(w in n for w in BIN_WORDS) and not [t for t in order if t != "truck"]:
         order = ["rental_bins"]
         ends = {"rental_bins": [len(n)]}
+    if "chlorine_ppm" in order and not _job_outside_items(n):
+        order = [t for t in order if t not in ("footbath", "sackbath")]
     if CHLORINE in n and not {"footbath", "sackbath"} & set(order):
         at = n.find(CHLORINE) + len(CHLORINE)
         order += ["footbath", "sackbath"]

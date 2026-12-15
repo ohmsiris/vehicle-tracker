@@ -1134,3 +1134,49 @@ def test_the_scheduler_runs_the_cleaning_scan_after_the_line_media(monkeypatch):
     monkeypatch.setattr(mgr_jobs.mgr, "has_v12", lambda: False)
     mgr_jobs.tick()
     assert order == ["loans", "media", "foh", "sales"]
+
+
+# the staff caption list (owner 15 Dec 2026): every line of the list reads as its item and point; checking items count with ตรวจ / เช็ค /
+# วัด; measuring a bath's chlorine is not changing its water
+CAPTION_LIST = [
+    ("ล้างห้องน้ำพนักงาน", [("toilet", [])]),
+    ("เปลี่ยนน้ำอ่างล้างเท้า ซอง", [("footbath", ["ซอง"])]),
+    ("เปลี่ยนน้ำอ่างล้างเท้า เครื่อง 1-2", [("footbath", ["1-2"])]),
+    ("เปลี่ยนน้ำอ่างล้างเท้า เครื่อง 3-4", [("footbath", ["3-4"])]),
+    ("เปลี่ยนน้ำอ่างล้างกระสอบ", [("sackbath", [])]),
+    ("ล้างพื้นลานด้านหน้า", [("yard", [])]),
+    ("ล้างพื้นห้องเครื่อง 1-2", [("mroom_floor", ["1-2"])]),
+    ("ล้างพื้นห้องเครื่อง 3-4-5", [("mroom_floor", ["3-4-5"])]),
+    ("ล้างพื้นห้องเครื่อง ซอง", [("mroom_floor", ["ซอง"])]),
+    ("ล้างกรองบ่อ 1", [("filter", ["บ่อ 1"])]),
+    ("ล้างกรองถังน้ำดี", [("filter", ["ถังน้ำดี"])]),
+    ("ตรวจน้ำ pH TDS", [("water_test", [])]),
+    ("ล้างม่าน เครื่อง 1-2", [("curtain", ["1-2"])]),
+    ("ล้างม่าน เครื่อง 3-4", [("curtain", ["3-4"])]),
+    ("ล้างม่าน เครื่อง 5", [("curtain", ["5"])]),
+    ("ล้างม่าน ซอง", [("curtain", ["ซอง"])]),
+    ("ล้างบ่อจุ่มซอง", [("dip_tank", [])]),
+    ("ล้างฝาบ่อ", [("tank_lid", [])]),
+    ("ล้างห้องเย็นตู้บน", [("cold_top", [])]),
+    ("ล้างห้องเย็นตู้ล่าง", [("cold_bottom", [])]),
+    ("ล้างห้องเย็นแพ็ค", [("cold_pack", [])]),
+    ("ล้างพื้นไลน์ผลิต", [("line_floor", [])]),
+    ("ล้างพื้นบ่อตกตะกอน", [("settling_floor", [])]),
+    ("ล้างผนัง", [("walls", [])]),
+    ("เช็ดหลอดไฟ", [("lights", [])]),
+    ("ล้างเพดาน", [("ceiling", [])]),
+    ("ล้างเครน", [("crane", [])]),
+    ("ล้างราววางกระสอบ", [("sack_rack", [])]),
+    ("ทำความสะอาดหลอดไฟดักแมลง", [("bug_lamp", [])]),
+    ("ตรวจถังดับเพลิง", [("extinguisher", [])]),
+    ("เช็คถังดับเพลิง", [("extinguisher", [])]),
+    ("วัดคลอรีนอ่างล้างเท้า 100 ppm", [("chlorine_ppm", [])]),
+    ("วัดคลอรีนอ่างล้างกระสอบ 800 ppm", [("chlorine_ppm", [])]),
+    ("เปลี่ยนน้ำอ่างล้างเท้า 100 ppm", [("footbath", ["ซอง", "1-2", "3-4"]), ("chlorine_ppm", [])]),
+    ("ช่างตรวจตู้บน", []),
+]
+
+
+@pytest.mark.parametrize("text,want", CAPTION_LIST)
+def test_the_staff_caption_list_reads_right(text, want):
+    assert [(k, a) for k, a, *_ in fc.match(text)] == want
