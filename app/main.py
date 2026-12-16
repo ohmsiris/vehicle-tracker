@@ -39,7 +39,7 @@ from app.batch import build_draft
 from app.categorize import MAX_ITEMS, categorize
 from app.config import settings
 from app.extraction import CATEGORIES, MODEL as EXTRACTION_MODEL, extract_file
-from app.files import UnsupportedFile, prepare_file, split_pdf
+from app.files import UnsupportedFile, pdf_page_images, prepare_file, split_pdf
 from app.roster import load_roster, roster_prompt_text
 
 logger = logging.getLogger("vehicle_tracker")
@@ -1967,6 +1967,18 @@ def api_pdf_pages(file: UploadFile = File(...), x_app_token: str = Header(defaul
     except UnsupportedFile as exc:
         raise HTTPException(422, f"{name}: {exc}")
     return {"pages": len(pages), "files": [base64.standard_b64encode(p).decode("ascii") for p in pages] if len(pages) > 1 else []}
+
+
+@app.post("/api/pdf/preview")
+def api_pdf_preview(file: UploadFile = File(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """A bill PDF -> its pages as JPEGs (base64), shown in บิลต้นฉบับ like photos (owner, 16 Dec 2026). Nothing is saved or read by AI."""
+    _check_token(x_app_token, token)
+    (name, raw), = _read_uploads([file], 1)
+    try:
+        pages = pdf_page_images(raw)
+    except UnsupportedFile as exc:
+        raise HTTPException(422, f"{name}: {exc}")
+    return {"pages": [base64.standard_b64encode(p).decode("ascii") for p in pages]}
 
 
 @app.get("/api/purchases/options")

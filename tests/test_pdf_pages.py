@@ -47,3 +47,24 @@ def test_endpoint_owner_and_purchases_staff(monkeypatch):
     assert one == {"pages": 1, "files": []}
     assert c.post("/api/pdf/pages", files={"file": ("x.pdf", b"nope", "application/pdf")}, headers={"X-App-Token": "owner-code"}).status_code == 422
     assert c.post("/api/pdf/pages", files={"file": ("x.pdf", _pdf(2), "application/pdf")}, headers={"X-App-Token": "wrong"}).status_code == 403
+
+
+def test_preview_draws_each_page_as_a_jpeg():
+    from app.files import pdf_page_images
+    out = pdf_page_images(_pdf(2))
+    assert len(out) == 2 and all(p[:3] == b"\xff\xd8\xff" for p in out)
+    with pytest.raises(UnsupportedFile):
+        pdf_page_images(b"not a pdf")
+
+
+def test_preview_endpoint_for_purchases_staff(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.config import settings
+    object.__setattr__(settings, "app_token", "owner-code")
+    monkeypatch.setattr(main.users, "session_user", lambda tok: {"name": "ญิ๋ง", "role": "staff", "menus": ["purchases"]} if tok == "u_buy" else None)
+    c = TestClient(main.app)
+    r = c.post("/api/pdf/preview", files={"file": ("scan.pdf", _pdf(3), "application/pdf")}, headers={"X-App-Token": "u_buy"})
+    assert r.status_code == 200 and len(r.json()["pages"]) == 3
+    assert base64.b64decode(r.json()["pages"][0])[:3] == b"\xff\xd8\xff"

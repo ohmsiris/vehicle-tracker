@@ -420,7 +420,7 @@ function buRenderOrigin() {
 // One bill file as a small preview that can be turned (↻) and opened large in the pop-up below. Used by the purchase bills, the repair-bill
 // review and the repair record: `f` is {url, type, name} (a turn made here is kept in f.turns).
 function buThumb(f) {
-  if (f.type === "application/pdf") return el("div", { class: "bu-thumb" }, el("button", { class: "btn small", type: "button", text: `เปิดไฟล์ ${f.name || "PDF"}`, onclick: () => buView(f.url, f.type, f.name) }));
+  if (f.type === "application/pdf") return buPdfThumbs(f);
   let turns = f.turns || 0;
   const img = el("img", { src: f.url, alt: f.name || "บิล", title: "กดเพื่อดูภาพใหญ่", loading: "lazy" });
   const apply = () => {
@@ -433,6 +433,32 @@ function buThumb(f) {
   img.addEventListener("click", () => buView(f.url, f.type, f.name, () => f.turns || 0, (t) => { f.turns = t; turns = t; apply(); }));
   return el("div", { class: "bu-thumb" }, img,
     el("button", { class: "btn small rot", type: "button", title: "หมุนรูป (เฉพาะที่ดูตรงนี้)", text: "↻", onclick: () => { turns = (turns + 1) % 4; f.turns = turns; apply(); } }));
+}
+
+// A PDF shows its pages as pictures, one preview per page, turned and zoomed like photos (owner, 16 Dec 2026: only a "เปิดไฟล์" button
+// showed). The server draws the pages (/api/pdf/preview); they are kept on f (f.pageFiles) so turning a page survives a re-render. The
+// PDF itself is still what is read and saved, and "เปิด PDF" opens it. If the pages cannot be drawn, the old button stays.
+function buPdfThumbs(f) {
+  const open = () => el("button", { class: "btn small", type: "button", text: `เปิด PDF ${f.name || ""}`.trim(), onclick: () => buView(f.url, f.type, f.name) });
+  const box = el("div", { class: "bu-pdfpages" });
+  const paint = () => fill(box, ...f.pageFiles.map((p) => buThumb(p)), el("div", { class: "bu-pdfopen" }, open()));
+  if (f.pageFiles) { paint(); return box; }
+  fill(box, el("div", { class: "bu-thumb" }, el("span", { class: "muted small" }, el("span", { class: "spin" }), "กำลังเปิดหน้า PDF…")));
+  (async () => {
+    try {
+      const blob = f.blob || await (await fetch(f.url)).blob();
+      const fd = new FormData();
+      fd.append("file", blob, f.name || "bill.pdf");
+      const r = await api("/api/pdf/preview", { method: "POST", body: fd });
+      const n = r.pages.length;
+      f.pageFiles = r.pages.map((b64, i) => ({ type: "image/jpeg", name: n > 1 ? `${f.name || "PDF"} · หน้า ${i + 1}` : f.name,
+        url: URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/jpeg" })) }));
+      paint();
+    } catch (_) {
+      fill(box, el("div", { class: "bu-thumb" }, open()));
+    }
+  })();
+  return box;
 }
 
 // ---- the original bill in a pop-up: click the picture / press Esc to close, so checking is one click in and one out

@@ -97,3 +97,20 @@ def split_pdf(data: bytes) -> list[bytes]:
         one.insert_pdf(src, from_page=i, to_page=i)
         out.append(one.tobytes(garbage=3, deflate=True))
     return out
+
+
+def pdf_page_images(data: bytes, long_side: int = 1600) -> list[bytes]:
+    """A PDF -> one JPEG per page, for showing the bill beside what was read (owner, 16 Dec 2026: a PDF showed only a "เปิดไฟล์" button,
+    not the page). Only for the screen: the PDF itself is what is read and saved. Raises UnsupportedFile."""
+    if sniff_media_type(data) != "application/pdf":
+        raise UnsupportedFile("ไฟล์นี้ไม่ใช่ PDF")
+    import pymupdf
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception as exc:  # noqa: BLE001 -- broken / encrypted
+        raise UnsupportedFile("เปิด PDF นี้ไม่ได้ ไฟล์อาจเสียหาย") from exc
+    out = []
+    for page in list(doc)[:MAX_SPLIT_PAGES]:
+        zoom = min(long_side / max(page.rect.width, page.rect.height, 1), 200 / 72)
+        out.append(page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB).tobytes("jpeg", jpg_quality=82))
+    return out
