@@ -72,3 +72,28 @@ def prepare_file(data: bytes) -> tuple[bytes, str]:
     out = io.BytesIO()
     img.save(out, format="JPEG", quality=REENCODE_QUALITY, optimize=True)
     return out.getvalue(), "image/jpeg"
+
+
+MAX_SPLIT_PAGES = 40
+
+
+def split_pdf(data: bytes) -> list[bytes]:
+    """A PDF -> one single-page PDF per page (the page as it is, nothing re-rendered), so a scan of several bills can become several bills
+    (owner, 16 Dec 2026: an Adobe Scan PDF of many bills was read as one). A one-page PDF comes back as [data]. Raises UnsupportedFile."""
+    if sniff_media_type(data) != "application/pdf":
+        raise UnsupportedFile("ไฟล์นี้ไม่ใช่ PDF")
+    import pymupdf
+    try:
+        src = pymupdf.open(stream=data, filetype="pdf")
+    except Exception as exc:  # noqa: BLE001 -- broken / encrypted
+        raise UnsupportedFile("เปิด PDF นี้ไม่ได้ ไฟล์อาจเสียหาย") from exc
+    if src.page_count <= 1:
+        return [data]
+    if src.page_count > MAX_SPLIT_PAGES:
+        raise UnsupportedFile(f"PDF มี {src.page_count} หน้า — แยกได้ไม่เกิน {MAX_SPLIT_PAGES} หน้าต่อไฟล์")
+    out = []
+    for i in range(src.page_count):
+        one = pymupdf.open()
+        one.insert_pdf(src, from_page=i, to_page=i)
+        out.append(one.tobytes(garbage=3, deflate=True))
+    return out

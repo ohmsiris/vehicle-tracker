@@ -517,8 +517,9 @@
         <ul class="filelist" id="billList"></ul>
         <p class="muted small" id="billOrderNote" hidden>เรียงตามเลขในชื่อไฟล์ให้แล้ว (รูปที่ถ่ายก่อนอยู่บน) — ระบบอ่านจากบนลงล่าง กด ↑ ↓ เพื่อเลื่อนได้</p>
         <div class="bu-modes" id="rqModes" hidden>
-          <label><input type="radio" name="rqMode" value="each" checked> แต่ละไฟล์เป็นบิลคนละใบ</label>
-          <label><input type="radio" name="rqMode" value="one"> ทุกไฟล์เป็นบิลใบเดียวกัน (หลายหน้า)</label>
+          <label data-mode="page"><input type="radio" name="rqMode" value="page"> แต่ละหน้าเป็นบิลคนละใบ</label>
+          <label data-mode="each"><input type="radio" name="rqMode" value="each" checked> แต่ละไฟล์เป็นบิลคนละใบ</label>
+          <label data-mode="one"><input type="radio" name="rqMode" value="one"> <span class="mode-one-text">ทุกไฟล์เป็นบิลใบเดียวกัน (หลายหน้า)</span></label>
         </div>
       </div>
     </div>
@@ -866,8 +867,9 @@
         </div>
         <ul class="filelist" id="bnFiles"></ul>
         <div class="bu-modes" id="bnModes" hidden>
-          <label class="mgcheck"><input type="radio" name="bnMode" value="each" checked> แต่ละไฟล์เป็นบิลคนละใบ</label>
-          <label class="mgcheck"><input type="radio" name="bnMode" value="one"> ทุกไฟล์เป็นบิลใบเดียวกัน (หลายหน้า)</label>
+          <label class="mgcheck" data-mode="page"><input type="radio" name="bnMode" value="page"> แต่ละหน้าเป็นบิลคนละใบ</label>
+          <label class="mgcheck" data-mode="each"><input type="radio" name="bnMode" value="each" checked> แต่ละไฟล์เป็นบิลคนละใบ</label>
+          <label class="mgcheck" data-mode="one"><input type="radio" name="bnMode" value="one"> <span class="mode-one-text">ทุกไฟล์เป็นบิลใบเดียวกัน (หลายหน้า)</span></label>
         </div>
       </div>
       <div class="pl-set-actions">

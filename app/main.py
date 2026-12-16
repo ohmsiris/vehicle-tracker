@@ -15,6 +15,7 @@ Auth: shared secret APP_TOKEN, as `X-App-Token` header or `?token=` (the owner: 
 Refuses everything if APP_TOKEN isn't configured -- each call spends real
 money, so there's no open-by-default mode.
 """
+import base64
 import hmac
 import re
 from contextlib import asynccontextmanager
@@ -38,7 +39,7 @@ from app.batch import build_draft
 from app.categorize import MAX_ITEMS, categorize
 from app.config import settings
 from app.extraction import CATEGORIES, MODEL as EXTRACTION_MODEL, extract_file
-from app.files import UnsupportedFile, prepare_file
+from app.files import UnsupportedFile, prepare_file, split_pdf
 from app.roster import load_roster, roster_prompt_text
 
 logger = logging.getLogger("vehicle_tracker")
@@ -1953,6 +1954,19 @@ def _read_uploads(files: list[UploadFile], limit: int) -> list[tuple[str, bytes]
             raise HTTPException(413, f"{f.filename} is larger than {settings.max_file_bytes // (1024 * 1024)} MB")
         out.append((f.filename or "upload", data))
     return out
+
+
+@app.post("/api/pdf/pages")
+def api_pdf_pages(file: UploadFile = File(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """A picked PDF -> its pages as single-page PDFs (base64), so the bill pages can offer "each page is a separate bill" (owner, 16 Dec 2026).
+    Nothing is saved or read by AI here. A one-page PDF -> pages: 1 and no files."""
+    _check_token(x_app_token, token)
+    (name, raw), = _read_uploads([file], 1)
+    try:
+        pages = split_pdf(raw)
+    except UnsupportedFile as exc:
+        raise HTTPException(422, f"{name}: {exc}")
+    return {"pages": len(pages), "files": [base64.standard_b64encode(p).decode("ascii") for p in pages] if len(pages) > 1 else []}
 
 
 @app.get("/api/purchases/options")

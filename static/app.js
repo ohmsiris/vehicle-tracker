@@ -181,11 +181,58 @@ async function addFiles(list, target, allowPdf) {
     const isPdf = f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
     if (!(f.type.startsWith("image/") || (allowPdf && isPdf))) continue;
     const blob = isPdf ? f : await prepareImage(f);
-    target.push({ blob, name: f.name, type: isPdf ? "application/pdf" : blob.type || "image/jpeg", url: URL.createObjectURL(blob) });
+    const item = { blob, name: f.name, type: isPdf ? "application/pdf" : blob.type || "image/jpeg", url: URL.createObjectURL(blob) };
+    if (isPdf && target === state.pickBills) await splitPickedPdf(item);
+    target.push(item);
   }
   if (target === state.pickBills && !state.pickOrderMoved) sortPickedBills();
   renderPicked();
 }
+
+// ---- a PDF of several pages (owner, 16 Dec 2026: an Adobe Scan PDF of several bills was read as ONE bill, and there was no choice to
+// make). The server splits a picked PDF into single-page PDFs; f.pages holds them (only when it has 2+ pages), so the bill pages can offer
+// "each page is a separate bill". A page read on its own is saved with only that page attached. If the split fails, the PDF stays whole.
+async function splitPickedPdf(f) {
+  try {
+    const fd = new FormData();
+    fd.append("file", f.blob, f.name);
+    const r = await api("/api/pdf/pages", { method: "POST", body: fd });
+    if (!(r.pages > 1)) return;
+    const stem = f.name.replace(/\.pdf$/i, "");
+    f.pages = r.files.map((b64, i) => {
+      const name = `${stem} (หน้า ${i + 1}).pdf`;
+      const blob = new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], name, { type: "application/pdf" });
+      return { blob, name, type: "application/pdf", url: URL.createObjectURL(blob) };
+    });
+  } catch (_) { /* left whole: read as one bill, as before */ }
+}
+
+// the bills the picked files make: "page" = every page its own bill, "each" = every file its own bill, "one" = all of them one bill
+function billGroups(files, mode) {
+  if (mode === "page") return files.flatMap((f) => (f.pages || [f]).map((p) => [p]));
+  if (mode === "each") return files.map((f) => [f]);
+  return [[...files]];
+}
+
+// shows the choices that fit the picked files (radios with data-mode) and returns the one in force: "page" only when a PDF has several
+// pages, "each" only with several files. A ticked choice that no longer fits moves to the first one shown.
+function billModes(box, radioName, files) {
+  const multiPage = files.some((f) => f.pages), many = files.length > 1;
+  const shown = { page: multiPage, each: many, one: multiPage || many };
+  box.hidden = !shown.one;
+  for (const lab of box.querySelectorAll("label[data-mode]")) lab.hidden = !shown[lab.dataset.mode];
+  const t = box.querySelector(".mode-one-text");
+  if (t) t.textContent = many ? "ทุกไฟล์เป็นบิลใบเดียวกัน (หลายหน้า)" : "ทุกหน้าเป็นบิลใบเดียวกัน";
+  if (!shown.one) return "one";
+  let cur = box.querySelector(`input[name=${radioName}]:checked`);
+  if (!cur || !shown[cur.value]) {
+    cur = box.querySelector(`input[name=${radioName}][value=${shown.page ? "page" : "each"}]`);
+    cur.checked = true;
+  }
+  return cur.value;
+}
+
+const pdfPagesTag = (f) => (f.pages ? ` · ${f.pages.length} หน้า` : "");
 
 // The bill photos are read top to bottom, and the page with the lines is usually the one taken first (owner, 24 Nov 2026): picked photos are
 // put in the order of the number in their name (S__6234329_0.jpg before S__6234330_0.jpg, IMG_0099 before IMG_0100). ↑ ↓ change it by
@@ -210,7 +257,7 @@ function renderPicked() {
       el("span", { class: "pick-no", text: String(i + 1) }),
       f.type === "application/pdf" ? el("span", { class: "pick-thumb pdf", text: "PDF" }) : el("img", { class: "pick-thumb", src: f.url, alt: "" }),
       el("span", { class: "name", text: f.name }),
-      el("span", { class: "muted small", text: `${Math.max(1, Math.round(f.blob.size / 1024))} KB` }),
+      el("span", { class: "muted small", text: `${Math.max(1, Math.round(f.blob.size / 1024))} KB${pdfPagesTag(f)}` }),
       n > 1 ? el("button", { class: "btn small", type: "button", text: "↑", title: "เลื่อนขึ้น", disabled: i === 0, onclick: () => movePicked(i, -1) }) : null,
       n > 1 ? el("button", { class: "btn small", type: "button", text: "↓", title: "เลื่อนลง", disabled: i === n - 1, onclick: () => movePicked(i, 1) }) : null,
       el("button", { class: "btn small", text: "ลบ", onclick: () => { state.pickBills.splice(i, 1); renderPicked(); } }))));

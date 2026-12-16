@@ -1,6 +1,6 @@
 "use strict";
 
-// บันทึกบิล (repair bills) as a queue, the way บิลซื้อของ works: pick many photos ("one bill per file" or "all files are pages of one bill"), they are read in
+// บันทึกบิล (repair bills) as a queue, the way บิลซื้อของ works: pick many photos ("one bill per file", "one bill per PDF page" or "all files are pages of one bill"), they are read in
 // the background (RQ_PARALLEL at a time, with a clock), and wait in a list grouped by truck until checked. "ตรวจและบันทึก" opens one on the usual check page
 // (photo beside the form, mileage history, shop list); saving it takes it off the list -- nothing is saved before it has been checked, so an unchecked bill is
 // in no history and no plan. The list lives in this page (a refresh loses unsaved bills; the browser warns first), exactly like บิลซื้อของ.
@@ -19,10 +19,9 @@ function rqVehicle(job) {
 }
 
 function rqRenderModes() {
-  const n = state.pickBills.length;
-  $("rqModes").hidden = n < 2;
-  const bills = rq.mode === "one" || n < 2 ? 1 : n;
-  $("extractBtn").textContent = n > 1 ? `อ่านบิล (${bills} ใบ)` : "อ่านบิล";
+  rq.mode = billModes($("rqModes"), "rqMode", state.pickBills);
+  const bills = billGroups(state.pickBills, rq.mode).length;
+  $("extractBtn").textContent = state.pickBills.length > 1 || bills > 1 ? `อ่านบิล (${bills} ใบ)` : "อ่านบิล";
   $("rqRefNote").hidden = !(bills > 1 && state.pickRefs.length);
 }
 
@@ -31,7 +30,7 @@ function rqEnqueue() {
   if (!state.pickBills.length) return;
   $("captureError").hidden = true;
   const vehicle = selectedVehicle($("vehicleSelect"));
-  const groups = rq.mode === "one" || state.pickBills.length < 2 ? [[...state.pickBills]] : state.pickBills.map((f) => [f]);
+  const groups = billGroups(state.pickBills, billModes($("rqModes"), "rqMode", state.pickBills));
   groups.forEach((files) => {
     rq.jobs.push({ id: rq.nextId++, files, refs: groups.length === 1 ? [...state.pickRefs] : [], vehicle, attached: [...board.attached], attachedInfo: board.attachedInfo,
       status: "queued", error: "", t0: null, draft: null });
@@ -173,6 +172,6 @@ function rqNext() {
 }
 
 function initBillQueue() {
-  for (const r of document.querySelectorAll("input[name=rqMode]")) r.addEventListener("change", () => { rq.mode = document.querySelector("input[name=rqMode]:checked").value; rqRenderModes(); });
+  for (const r of document.querySelectorAll("input[name=rqMode]")) r.addEventListener("change", rqRenderModes);
   window.addEventListener("beforeunload", (e) => { if (rq.jobs.some((j) => j.status !== "error")) { e.preventDefault(); e.returnValue = ""; } });
 }

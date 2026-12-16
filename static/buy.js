@@ -233,12 +233,12 @@ function buShowReview() {
 function buRenderPick() {
   fill($("bnFiles"), ...bu.pick.map((f, i) => el("li", {},
     el("span", { class: "name", text: f.name }),
-    el("span", { class: "muted small", text: `${Math.max(1, Math.round(f.blob.size / 1024))} KB` }),
+    el("span", { class: "muted small", text: `${Math.max(1, Math.round(f.blob.size / 1024))} KB${pdfPagesTag(f)}` }),
     el("button", { class: "btn small", type: "button", text: "ลบ", onclick: () => { bu.pick.splice(i, 1); buRenderPick(); } }))));
-  $("bnModes").hidden = bu.pick.length < 2;
-  const bills = bu.mode === "one" || bu.pick.length < 2 ? 1 : bu.pick.length;
+  bu.mode = billModes($("bnModes"), "bnMode", bu.pick);
+  const bills = billGroups(bu.pick, bu.mode).length;
   $("bnRead").disabled = bu.pick.length === 0;
-  $("bnRead").textContent = bu.pick.length > 1 ? `อ่านบิล (${bills} ใบ)` : "อ่านบิล";
+  $("bnRead").textContent = bu.pick.length > 1 || bills > 1 ? `อ่านบิล (${bills} ใบ)` : "อ่านบิล";
 }
 
 async function buAddFiles(list) {
@@ -246,7 +246,9 @@ async function buAddFiles(list) {
     const isPdf = f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
     if (!f.type.startsWith("image/") && !isPdf) continue;
     const blob = isPdf ? f : await prepareImage(f);
-    bu.pick.push({ blob, name: f.name, type: isPdf ? "application/pdf" : blob.type || "image/jpeg" });
+    const item = { blob, name: f.name, type: isPdf ? "application/pdf" : blob.type || "image/jpeg" };
+    if (isPdf) await splitPickedPdf(item);           // a PDF of several pages can be read page by page (app.js)
+    bu.pick.push(item);
   }
   buRenderPick();
 }
@@ -256,7 +258,7 @@ function buStartJobs() {
   if (!bu.pick.length) return;
   bu.notice = "";
   $("bnNotice").hidden = true;
-  const groups = bu.mode === "one" ? [bu.pick] : bu.pick.map((f) => [f]);
+  const groups = billGroups(bu.pick, billModes($("bnModes"), "bnMode", bu.pick));
   for (const files of groups) {
     for (const f of files) f.url = f.url || URL.createObjectURL(f.blob);
     bu.jobs.push({ id: bu.nextId++, files, status: "queued", error: "", t0: null, extraction: null, server: null, review: null, manual: false, purpose: bu.purpose });
@@ -1099,7 +1101,7 @@ function initBuy() {
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); buAddFiles([...e.dataTransfer.files]); });
-  for (const r of document.querySelectorAll("input[name=bnMode]")) r.addEventListener("change", () => { bu.mode = document.querySelector("input[name=bnMode]:checked").value; buRenderPick(); });
+  for (const r of document.querySelectorAll("input[name=bnMode]")) r.addEventListener("change", buRenderPick);
   $("bnRead").addEventListener("click", buStartJobs);
   for (const b of document.querySelectorAll("#bnPurposes [data-purpose]")) b.addEventListener("click", () => buSetPurpose(b.dataset.purpose));
   buSetPurpose("stock");

@@ -28,7 +28,7 @@ PW_TRIES, LOCK_MINUTES, INVITE_DAYS, MIN_PW = 5, 10, 7, 8
 # The one page that can NOT be given is the home page (#home, /api/home): it sums up every part of the business, so it is the owner's
 # alone (owner, 21 Nov 2026) -- no entry here, and the endpoint itself checks for the owner.
 GROUPS = ["หน้าแรก", "บัญชี", "รถสาย", "ผู้จัดการ", "พนักงาน", "รถ", "เครื่องจักร"]
-_BILL = ['/api/events', '/api/categorize', '/api/summarize']
+_BILL = ['/api/events', '/api/categorize', '/api/summarize', '/api/pdf/pages']     # pdf/pages: splitting a picked PDF into its pages
 _TRUCK = ['/api/vehicles', '/api/drivers', '/api/tyres', '/api/plan/']
 _ACC_PNL = ['/api/accounts/report', '/api/accounts/year', '/api/accounts/unit-cost', '/api/accounts/entries', '/api/accounts/docs',
             '/api/accounts/files', '/api/accounts/feed-mark', '/api/accounts/checks',
@@ -98,7 +98,7 @@ MENUS = {
     # each stock item) -- an old saved tick "prices" is simply dropped (no staff had it on 3 Dec 2026; it must not quietly become the full
     # บิลซื้อของ + สต็อก rights), and its old pages open สต็อก
     "purchases": {"label": "บิลซื้อของ", "group": "เครื่องจักร", "pos": 5, "nav": ["navPurchases"], "hash": "#purchases", "also": ["#purchase-new"],
-                  "api": ["/api/purchases", "/api/prices"]},
+                  "api": ["/api/purchases", "/api/prices", "/api/pdf/pages"]},
     "stock": {"label": "สต็อก", "group": "เครื่องจักร", "pos": 7, "nav": ["navStock"], "hash": "#stock", "also": ["#stock-sheet", "#stock-key", "#prices", "#price="],
               "api": ["/api/stock"]},
 }
