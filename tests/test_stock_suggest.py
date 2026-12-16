@@ -250,3 +250,63 @@ def test_the_call_uses_the_opus_shape(monkeypatch):
     out = ss.ask([LINE], ITEMS, "ร้าน", [], [])
     assert out[0]["model"] == "LC1D25M7"
     assert "thinking" not in sent and sent["output_config"]["effort"] and sent["output_config"]["format"]["schema"] is ss.OUTPUT_SCHEMA
+
+
+# ------------------------------------------------------------------ a bill's unit vs the shelf's (ลัง vs แพ็ก)
+ROD = {"id": "i-rod", "name": "ลวดเชื่อม Yawata 308L-16 2.6 มม. (แพ็ก 1 กก.)", "unit": "แพ็ก", "unit_sizes": {"ลัง": 20}, "aliases": []}
+
+
+@pytest.mark.parametrize("line_unit, item, factor", [
+    ("ลัง", ROD, 20.0), ("แพ็ก", ROD, 1.0), (None, ROD, 1.0), ("กล่อง", ROD, None),
+    ("EA", {"unit": "ตัว"}, 1.0), ("PCS", {"unit": "อัน"}, 1.0), ("เมตร", {"unit": "ม้วน"}, None), ("ม้วน", {"unit": None}, 1.0),
+])
+def test_how_many_shelf_units_one_bill_unit_is(line_unit, item, factor):
+    assert pu.unit_factor(line_unit, item) == factor
+
+
+def test_unit_sizes_are_typed_as_text():
+    assert pu.parse_unit_sizes("ลัง=20, กล่อง = 10") == {"ลัง": 20, "กล่อง": 10}
+    assert pu.parse_unit_sizes("") == {}
+    for bad in ("ลัง20", "ลัง=x", "ลัง=0"):
+        with pytest.raises(ValueError):
+            pu.parse_unit_sizes(bad)
+
+
+def test_prices_are_compared_per_shelf_unit():
+    r = pu.to_stock_unit({"unit": "ลัง", "quantity": 1, "unit_cost": 6800, "unit_cost_ex_vat": 6355.14}, ROD)
+    assert r["unit"] == "แพ็ก" and r["quantity"] == 20 and r["unit_cost"] == 340 and r["bill_unit"] == "ลัง"
+
+
+def test_a_late_link_puts_twenty_packs_on_the_shelf():
+    m = pu.late_receipt({"id": "l", "quantity": 1, "unit": "ลัง"}, {"bill_date": "2026-12-16", "purpose": "stock"}, ROD, [])
+    assert m["qty"] == 20
+
+
+def test_a_unit_the_item_does_not_know_is_asked_then_kept(monkeypatch):
+    updated = []
+    monkeypatch.setattr(pu, "_require", lambda: None)
+    monkeypatch.setattr(pu, "items_with_aliases", lambda: [dict(ROD, unit_sizes={})])
+    monkeypatch.setattr(pu.supabase, "select", lambda t, p: [{"id": "00000000-0000-0000-0000-000000000009", "bill_id": "b", "description": "ลวดเชื่อม 308-16 2.6",
+                                                             "unit": "ลัง", "quantity": 1, "item_id": None}])
+    monkeypatch.setattr(pu.supabase, "update", lambda t, f, v: updated.append((t, v)))
+    monkeypatch.setattr(pu, "_learn", lambda *a: None)
+    monkeypatch.setattr(pu, "_receive_late", lambda line, item: updated.append(("late", item["unit_sizes"])))
+    monkeypatch.setattr(pu, "waiting_lines", lambda: {"lines": []})
+    monkeypatch.setattr(pu, "_uuid_or_none", lambda v, what, known=None: v)
+    with pytest.raises(pu.InvalidPurchase, match="หน่วยไม่ตรง"):
+        pu.link_line("00000000-0000-0000-0000-000000000009", {"item_id": "i-rod"})
+    assert not updated
+    pu.link_line("00000000-0000-0000-0000-000000000009", {"item_id": "i-rod", "per_unit": 20})
+    assert ("stock_items", {"unit_sizes": {"ลัง": 20}}) in updated and ("late", {"ลัง": 20}) in updated
+
+
+def test_a_suggested_match_in_another_unit_is_not_sure():
+    v = ss.decorate([{"id": "l", "description": "ลวดเชื่อม 308-16", "unit": "ลัง", "suggestion": {"action": "match", "item_id": "i-rod", "sure": True}}],
+                    [dict(ROD, unit_sizes={})])[0]["suggest"]
+    assert not v["sure"] and "1 ลัง = กี่ แพ็ก" in v["unit_ask"]
+    v = ss.decorate([{"id": "l", "description": "ลวดเชื่อม 308-16", "unit": "ลัง", "suggestion": {"action": "match", "item_id": "i-rod", "sure": True}}], [ROD])[0]["suggest"]
+    assert v["sure"] and "unit_ask" not in v
+
+
+def test_the_migration_adds_unit_sizes():
+    assert "add column if not exists unit_sizes jsonb" in open("schema_v121.sql", encoding="utf-8").read()

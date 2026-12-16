@@ -22,7 +22,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from app import ledger, supabase
-from app.purchasing import NEEDS_V16, _machines, has_v16, items_with_aliases, price_stats, today_th
+from app.purchasing import NEEDS_V16, _machines, has_v16, items_with_aliases, parse_unit_sizes, price_stats, to_stock_unit, today_th
 
 MAX_QTY = 1_000_000
 MOVE_KINDS = ("in", "out", "count")
@@ -114,6 +114,11 @@ def clean_item(data: dict, *, existing: Optional[dict] = None, others: list[dict
         if any(o["name"].lower() == name.lower() for o in others):
             raise InvalidStock(f"มีรายการชื่อ “{name}” อยู่แล้ว")
         out["name"] = name
+    if "unit_sizes" in data:                                                     # "ลัง=20": the bill's bigger units (app/purchasing.unit_factor)
+        try:
+            out["unit_sizes"] = parse_unit_sizes(data.get("unit_sizes"))
+        except ValueError as exc:
+            raise InvalidStock(str(exc))
     if creating or "min_qty" in data:
         out["min_qty"] = _qty(data.get("min_qty"), "จำนวนขั้นต่ำ", allow_zero=True)
     if "active" in data:
@@ -326,7 +331,7 @@ def overview() -> dict:
         by.setdefault(ln["item_id"], []).append({**ln, "bill_date": b.get("bill_date"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name")})
     out = []
     for it in items:
-        rows = by.get(it["id"], [])
+        rows = [to_stock_unit(r, it) for r in by.get(it["id"], [])]       # per shelf unit (1 ลัง = 20 แพ็ก)
         stats = price_stats(rows)
         qty = have.get(it["id"], 0)
         out.append({**it, "on_hand": qty, "low": needs_order(it, qty), "stocked": stocked(it), "last": stats["last"], "lowest": stats["lowest"],

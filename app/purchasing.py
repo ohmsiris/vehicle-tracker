@@ -270,6 +270,73 @@ def detect_brand(text: Optional[str]) -> Optional[str]:
     return None
 
 
+# ------------------------------------------------------------------ a bill's unit vs the shelf's (owner, 16 Dec 2026)
+# The shop bills ลวดเชื่อม by the ลัง, the shelf counts แพ็ก: an item keeps "1 ลัง = 20" in unit_sizes (schema_v121.sql). A line in its own unit, or in
+# any "one piece" word (EA = ตัว = อัน ...), is 1 for 1; a unit the item does not know yet is asked when the line is linked, never guessed.
+ONE_PIECE = {"ea", "pcs", "pc", "each", "ตัว", "อัน", "ชิ้น", "ลูก", "ตลับ", "เส้น", "หน่วย"}
+
+
+def unit_key(unit) -> str:
+    return re.sub(r"[\s.]", "", str(unit or "")).lower()
+
+
+def unit_factor(line_unit, item: dict) -> Optional[float]:
+    """How many of the item's own units one unit of the bill is: 1 for the same unit (or both one-piece words, or a unit not written), the
+    item's unit_sizes entry, else None (not known: ask). Pure."""
+    a, b = unit_key(line_unit), unit_key(item.get("unit"))
+    if not a or not b or a == b:
+        return 1.0
+    sizes = {unit_key(k): v for k, v in (item.get("unit_sizes") or {}).items()}
+    if a in sizes:
+        try:
+            return float(sizes[a])
+        except (TypeError, ValueError):
+            return None
+    if a in ONE_PIECE and b in ONE_PIECE:
+        return 1.0
+    return None
+
+
+def parse_unit_sizes(value) -> dict:
+    """"ลัง=20, กล่อง=10" (or a dict) -> {"ลัง": 20, "กล่อง": 10}; ValueError (Thai) on a bad part. Pure."""
+    if isinstance(value, dict):
+        pairs = list(value.items())
+    else:
+        pairs = []
+        for part in re.split(r"[,\n]", str(value or "")):
+            if not part.strip():
+                continue
+            if "=" not in part:
+                raise ValueError(f"หน่วยอื่น “{part.strip()}”: เขียนแบบ ลัง=20")
+            k, v = part.split("=", 1)
+            pairs.append((k, v))
+    out: dict = {}
+    for k, v in pairs:
+        name = _text(k, 20)
+        try:
+            n = float(str(v).replace(",", "").strip())
+        except ValueError:
+            raise ValueError(f"หน่วยอื่น “{name}”: จำนวนต้องเป็นตัวเลข")
+        if not name or n <= 0 or n > MAX_QTY:
+            raise ValueError(f"หน่วยอื่น “{name or '?'}”: จำนวนไม่ถูกต้อง")
+        out[name] = int(n) if n == int(n) else n
+    return out
+
+
+def to_stock_unit(row: dict, item: dict) -> dict:
+    """A purchase line in the shelf's unit, for comparing prices: 1 ลัง at 6,800 = 20 แพ็ก at 340. A unit not known stays as it is. Pure."""
+    f = unit_factor(row.get("unit"), item)
+    if not f or f == 1:
+        return row
+    div = lambda v: None if v is None else round(float(v) / f, 4)  # noqa: E731
+    return {**row, "quantity": None if row.get("quantity") is None else float(row["quantity"]) * f, "unit": item.get("unit"), "bill_unit": row.get("unit"),
+            "unit_cost": div(row.get("unit_cost")), "unit_cost_ex_vat": div(row.get("unit_cost_ex_vat"))}
+
+
+def unit_question(line_unit, item: dict) -> str:
+    return f"หน่วยไม่ตรง: บิลเป็น “{line_unit}” แต่สต็อกนับ “{item.get('name')}” เป็น “{item.get('unit')}” — 1 {line_unit} = กี่ {item.get('unit')}?"
+
+
 def price_stats(rows: list[dict]) -> dict:
     """rows = the purchase lines of ONE item, each with bill_date, vendor, unit_cost, unit_cost_ex_vat, quantity, unit.
     -> last / lowest / per-supplier latest, the newest first."""
@@ -622,6 +689,9 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
         if not item_id and not ln["new_item"] and not ln["unlinked_by_hand"]:
             hit = match_item(line_text(ln), items)               # a line typed in by hand finds its item like a read one
             item_id = hit["id"] if hit else None
+        known = next((i for i in items if i["id"] == item_id), None)
+        if item_id and known and clean["receive_stock"] and clean["purpose"] == "stock" and unit_factor(ln["unit"], known) is None:
+            item_id = None                                      # a unit the item does not know (ลัง vs แพ็ก): it waits in รอจับคู่, where the size is asked
         if item_id and (ln["learn"] or ln["new_item"]):
             _learn(item_id, ln["description"], taken)
         rows.append({"bill_id": bill_id, "line_number": n + 1, "description": ln["description"], "item_id": item_id, "quantity": ln["quantity"],
@@ -634,7 +704,9 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
     moves: list[dict] = []
     if clean["receive_stock"]:
         price_only = {i["id"] for i in items if i.get("price_only")}          # เทียบราคาเท่านั้น: its prices are kept, it never goes on the shelf
-        moves = [{"item_id": s["item_id"], "move_date": bill["bill_date"], "kind": "in", "qty": s["quantity"], "purchase_line_id": s["id"],
+        by_id = {i["id"]: i for i in items}
+        moves = [{"item_id": s["item_id"], "move_date": bill["bill_date"], "kind": "in", "qty": float(s["quantity"]) * (unit_factor(s.get("unit"), by_id.get(s["item_id"], {})) or 1),
+                  "purchase_line_id": s["id"],
                   "notes": f"จากบิล {bill.get('bill_no') or ''}".strip()} for s in saved if s.get("item_id") and s.get("quantity") and s["item_id"] not in price_only]
         if moves:
             supabase.insert("stock_moves", moves)
@@ -760,6 +832,8 @@ def item_prices(item_id: str) -> dict:
         flat.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name"),
                      "purpose": b.get("purpose") or "stock"})
     flat.sort(key=lambda r: (str(r["bill_date"]), r.get("created_at") or ""), reverse=True)
+    item = (supabase.select("stock_items", {"select": "*", "id": f"eq.{item_id}"}) or [{}])[0]
+    flat = [to_stock_unit(r, item) for r in flat]                        # prices compared per shelf unit (1 ลัง = 20 แพ็ก)
     return {**price_stats(flat), "history": flat[:50]}
 
 
@@ -842,6 +916,15 @@ def link_line(line_id: str, data: dict) -> dict:
                                {i["name"].lower(): i["id"] for i in items})
     else:
         item_id = _uuid_or_none(data.get("item_id"), "รายการของ", {i["id"] for i in items})
+    item = next((i for i in items if i["id"] == item_id), None)
+    if item and unit_factor(ln.get("unit"), item) is None:                # ลัง on the bill, แพ็ก on the shelf: how many?
+        per = _num(data.get("per_unit"), "จำนวนต่อหน่วย", maximum=MAX_QTY, allow_zero=False)
+        if not per:
+            raise InvalidPurchase(unit_question(ln.get("unit"), item))
+        sizes = {**(item.get("unit_sizes") or {}), _text(ln.get("unit"), 20): int(per) if per == int(per) else per}
+        supabase.update("stock_items", {"id": f"eq.{item_id}"}, {"unit_sizes": sizes})
+        item = {**item, "unit_sizes": sizes}
+        items = [item if i["id"] == item_id else i for i in items]
     supabase.update("purchase_lines", {"id": f"eq.{line_id}"}, {"item_id": item_id, "not_stock": False})
     if item_id:
         _learn(item_id, ln["description"], {a.lower() for i in items for a in i["aliases"]})
@@ -860,7 +943,8 @@ def late_receipt(line: dict, bill: dict, item: dict, moves: list[dict]) -> Optio
         return None
     if any(m.get("purchase_line_id") == line["id"] for m in moves):
         return None
-    return {"item_id": item["id"], "move_date": str(bill["bill_date"])[:10], "kind": "in", "qty": line["quantity"], "purchase_line_id": line["id"],
+    return {"item_id": item["id"], "move_date": str(bill["bill_date"])[:10], "kind": "in", "qty": float(line["quantity"]) * (unit_factor(line.get("unit"), item) or 1),
+            "purchase_line_id": line["id"],
             "notes": f"จากบิล {bill.get('bill_no') or ''}".strip()}
 
 
@@ -916,11 +1000,11 @@ def prices(q: str = "") -> dict:
         b = ln.pop("purchase_bills", None) or {}
         flat.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name"),
                      "purpose": b.get("purpose") or "stock"})
-    items = supabase.select_all("stock_items", {"select": "id,name,unit,category,spec" + (",remark" if has_v31() else ""), "order": "name.asc"})
+    items = supabase.select_all("stock_items", {"select": "*", "order": "name.asc"})
     needle = _text(q, 80).lower()
     out = []
     for it in items:
-        rows = [r for r in flat if r["item_id"] == it["id"]]
+        rows = [to_stock_unit(r, it) for r in flat if r["item_id"] == it["id"]]
         if needle and needle not in " ".join([it["name"], it.get("category") or "", it.get("spec") or ""] + [r["description"] for r in rows] + [r["vendor"] or "" for r in rows]).lower():
             continue
         out.append({**it, **price_stats(rows), "history": rows[:30]})

@@ -28,7 +28,7 @@ from typing import Optional
 
 from app import purchasing, supabase
 from app.config import settings
-from app.purchasing import InvalidPurchase, NotFound, _uuid_or_none, detect_brand, items_with_aliases, line_text, match_item
+from app.purchasing import InvalidPurchase, NotFound, _uuid_or_none, detect_brand, items_with_aliases, line_text, match_item, unit_factor
 from app.stock import clean_item, compose_name, is_brand_free
 
 logger = logging.getLogger("vehicle_tracker.stock_suggest")
@@ -225,6 +225,10 @@ def decorate(lines: list[dict], items: list[dict]) -> list[dict]:
                         "sure": bool(raw.get("sure")) and bool(name) and not needs_brand}
         elif raw and raw.get("action") == "not_stock":
             view = {"action": "not_stock", "why": NOT_STOCK.get(raw.get("reason"), NOT_STOCK["other"]), "sure": bool(raw.get("sure"))}
+        if view and view["action"] in ("match", "new") and ln.get("unit"):
+            target = by_id.get(view.get("item_id")) if view["action"] == "match" else {"unit": view.get("unit")}
+            if target and unit_factor(ln.get("unit"), target) is None:      # ลัง on the bill, แพ็ก on the shelf: the size is asked on confirm
+                view = {**view, "sure": False, "unit_ask": f"บิลเป็น “{ln['unit']}” สต็อกนับเป็น “{target.get('unit')}” — ต้องบอกว่า 1 {ln['unit']} = กี่ {target.get('unit')}"}
         row = {k: v for k, v in ln.items() if k != "suggestion"}
         row["suggest"] = view
         row["pending"] = raw is None and view is None                    # not asked yet (or the last ask failed)
@@ -380,26 +384,26 @@ def act(line_id: str, data: dict) -> dict:
             raise InvalidPurchase("ใส่ชื่อรายการด้วย")
         same = next((i for i in items if i["name"].lower() == typed.lower()), None)
         if same:
-            return _link(ln, same["id"], items)
+            return _link(ln, same["id"], items, data.get("per_unit"))
         view = _view(ln, items) or {}
         kinds = sorted({i["kind"] for i in items if i.get("kind")})
         brands = [*(i.get("brand") for i in items if i.get("brand")), *purchasing.BRANDS]
         parts = parse_name(typed, view, kinds, brands)
-        return _new_item(ln, {**parts, "name": typed}, items)
+        return _new_item(ln, {**parts, "name": typed}, items, data.get("per_unit"))
     view = _view(ln, items)
     if not view:
         raise InvalidPurchase("ยังไม่มีคำแนะนำสำหรับบรรทัดนี้ — เลือกเองได้ที่ “อื่นๆ”")
     if view["action"] == "match":
-        return _link(ln, view["item_id"], items)
+        return _link(ln, view["item_id"], items, data.get("per_unit"))
     if view["action"] == "not_stock":
         return purchasing.link_line(line_id, {"not_stock": True})
     if view["needs_brand"]:
         raise InvalidPurchase("เลือกยี่ห้อก่อน")
-    return _new_item(ln, {k: view[k] for k in ("kind", "brand", "model", "spec", "category", "unit")}, items)
+    return _new_item(ln, {k: view[k] for k in ("kind", "brand", "model", "spec", "category", "unit")}, items, data.get("per_unit"))
 
 
-def _link(ln: dict, item_id: str, items: list[dict]) -> dict:
-    out = purchasing.link_line(ln["id"], {"item_id": item_id})
+def _link(ln: dict, item_id: str, items: list[dict], per_unit=None) -> dict:
+    out = purchasing.link_line(ln["id"], {"item_id": item_id, **({"per_unit": per_unit} if per_unit else {})})
     if ln.get("product_code"):                                          # the code column is a word of the item too
         purchasing._learn(item_id, ln["product_code"], {a.lower() for i in items for a in i["aliases"]})
     item = next((i for i in items if i["id"] == item_id), {})
@@ -408,13 +412,16 @@ def _link(ln: dict, item_id: str, items: list[dict]) -> dict:
     return out
 
 
-def _new_item(ln: dict, parts: dict, items: list[dict]) -> dict:
+def _new_item(ln: dict, parts: dict, items: list[dict], per_unit=None) -> dict:
+    if not per_unit and parts.get("unit") and unit_factor(ln.get("unit"), {"unit": parts["unit"]}) is None:
+        raise InvalidPurchase(purchasing.unit_question(ln.get("unit"), {"name": compose_name(parts.get("kind"), parts.get("brand"), parts.get("model"), parts.get("spec"))
+                                                                         or parts.get("name"), "unit": parts["unit"]}))
     values = clean_item({**{k: v for k, v in parts.items() if k != "name" or v}, "unit": parts.get("unit") or ln.get("unit")}, others=items)
     aliases = values.pop("aliases", [])
     row = supabase.insert("stock_items", [values])[0]
     if aliases:
         supabase.insert("stock_item_aliases", [{"item_id": row["id"], "alias": a} for a in aliases])
-    return _link(ln, row["id"], items + [{**row, "aliases": aliases}])
+    return _link(ln, row["id"], items + [{**row, "aliases": aliases}], per_unit)
 
 
 def accept_all(ids: list) -> dict:

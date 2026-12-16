@@ -218,7 +218,8 @@ function buWaitRow(ln) {
     const check = s.sure ? null : tag("t-check", "ตรวจดู");
     if (s.action === "match") {
       mid = el("div", {}, tag("t-old", "ของเดิม"), check, s.code ? el("span", { class: "buwait-code", text: s.code }) : null, el("span", { class: "buwait-name", text: s.name }),
-        s.why ? el("div", { class: "muted small buwait-why", text: s.why }) : null);
+        s.why ? el("div", { class: "muted small buwait-why", text: s.why }) : null,
+        s.unit_ask ? el("div", { class: "buwait-flag", text: s.unit_ask }) : null);
       acts = [btn("ใช่", () => buAccept(ln, { accept: true }), true), other];
     } else if (s.action === "not_stock") {
       mid = el("div", {}, tag("t-no", "ไม่เก็บสต็อก"), check, el("span", { class: "buwait-name light", text: s.why }));
@@ -233,7 +234,8 @@ function buWaitRow(ln) {
           ? el("div", { class: "buwait-flag" }, el("span", { text: "บิลไม่ได้บอกยี่ห้อ เลือก:" }),
               ...s.choices.map((b) => el("button", { class: "chip-btn", type: "button", text: b, onclick: () => buPickBrand(ln, b) })),
               el("button", { class: "chip-btn", type: "button", text: "อื่นๆ…", onclick: () => { const b = (prompt("ยี่ห้อ", "") || "").trim(); if (b) buPickBrand(ln, b); } }))
-          : (parts ? el("div", { class: "muted small buwait-why", text: parts }) : null));
+          : (parts ? el("div", { class: "muted small buwait-why", text: parts }) : null),
+        s.unit_ask ? el("div", { class: "buwait-flag", text: s.unit_ask }) : null);
       acts = [btn("ใช้ชื่อนี้", () => buAccept(ln, { accept: true }), true, s.needs_brand),
         btn("แก้ชื่อ", () => { bu.waitEdit = ln.id; renderWaiting(); }), other];
     }
@@ -241,8 +243,19 @@ function buWaitRow(ln) {
   return el("div", { class: `buwait-row${s && !s.sure ? " unsure" : ""}` }, ...left, mid, el("div", { class: "buwait-acts" }, ...acts.filter(Boolean)));
 }
 
+// PATCH one waiting line; a bill unit the item does not know (ลัง on the bill, แพ็ก on the shelf) is asked once and sent again (owner, 16 Dec 2026)
+async function buPatchLine(id, body) {
+  try { return await api(`/api/purchases/lines/${id}`, jsonOpts("PATCH", body)); }
+  catch (err) {
+    if (!String(err.message).startsWith("หน่วยไม่ตรง")) throw err;
+    const n = parseFloat(String(prompt(err.message, "") || "").replace(/,/g, ""));
+    if (!(n > 0)) throw new Error("ยังไม่ได้บันทึก — ต้องใส่จำนวนต่อหน่วยก่อน");
+    return api(`/api/purchases/lines/${id}`, jsonOpts("PATCH", { ...body, per_unit: n }));
+  }
+}
+
 async function buAccept(ln, body) {
-  try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", body)); await buLoadOptions(); }
+  try { bu.wait = await buPatchLine(ln.id, body); await buLoadOptions(); }
   catch (err) { showErr("buError", err.message); return; }
   showErr("buError", "");
   bu.waitEdit = null; bu.waitOther = null; bu.stock = null;
@@ -283,7 +296,7 @@ async function buLinkLine(ln, val, sel) {
   if (val === BU_NEW_ITEM) { sel.value = ""; openStockAdd({ fromLine: ln }); return; }
   if (!val) return;
   sel.disabled = true;
-  try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", { item_id: val })); await buLoadOptions(); }       // the item learned the text
+  try { bu.wait = await buPatchLine(ln.id, { item_id: val }); await buLoadOptions(); }       // the item learned the text
   catch (err) { sel.disabled = false; showErr("buError", err.message); return; }
   fill($("buWaitNote"), `จับคู่แล้ว: “${ln.description}”`);
   bu.stock = null;
@@ -1010,7 +1023,8 @@ const SK_MOVE_NAME = { in: "รับเข้า", out: "เบิกออก"
 async function openStockItem(item) {
   const d = { ...item, code: item.code || "", remark: item.remark || "", kind: item.kind || "", brand: item.brand || "", model: item.model || "", spec: item.spec || "",
     category: item.category || "", unit: item.unit || "", location: item.location || "", min_qty: item.min_qty ?? "", aliases: (item.aliases || []).join(", "),
-    track_out: item.track_out !== false, price_only: !!item.price_only };
+    track_out: item.track_out !== false, price_only: !!item.price_only,
+    unit_sizes: Object.entries(item.unit_sizes || {}).map(([k, v]) => `${k}=${v}`).join(", ") };
   const stockedNow = item.stocked !== false;
   const adj = stockedNow ? skAdjustBox(item) : null;
   const catBox = skChoice(d, "category", "หมวด", skCategories(), "หมวดใหม่…"), unitBox = skChoice(d, "unit", "หน่วย", skUnits(), "หน่วยใหม่…");
@@ -1029,6 +1043,7 @@ async function openStockItem(item) {
     el("details", { class: "skitem-sec" }, el("summary", { text: "รายละเอียด (ชื่อ หมวด หน่วย คำในบิล)" }),
       el("div", { class: "mfields" }, ...SK_FIELDS.map(([k, l, o]) => (k === "category" ? catBox : k === "unit" ? unitBox : mfield(d, k, l, o))),
         el("p", { class: "muted small wide", text: SK_SHORTHAND }),
+        mfield(d, "unit_sizes", "บิลมาเป็นหน่วยใหญ่ (เช่น ลัง=20 คือ 1 ลัง = 20 ของหน่วยข้างบน · คั่นด้วย ,)", { wide: true, maxlength: 200 }),
         mfield(d, "aliases", "คำที่เจอในบิลแล้วนับเป็นรายการนี้ (คั่นด้วย , — เช่น SC-N8; รุ่นเดียวกันหลายสเปคใช้คู่ เช่น TR-N2/3+12-18A)", { wide: true, maxlength: 2000 }))),
     el("div", { class: "skitem-sec" },
       check("track_out", "เบิกด้วยการติ๊ก", "(ไม่ติ๊ก = ของสิ้นเปลือง: ในใบเบิกเป็นช่อง “เหลือ” แทนช่องติ๊ก)"),
@@ -1045,6 +1060,7 @@ async function openStockItem(item) {
     const body = { ...Object.fromEntries(SK_FIELDS.map(([k]) => [k, d[k]])), min_qty: d.min_qty, track_out: !!d.track_out, price_only: !!d.price_only };
     if (d.kind) delete body.name;                                  // the server builds the standard name from the parts
     body.aliases = String(d.aliases || "").split(",").map((w) => w.trim()).filter(Boolean);
+    body.unit_sizes = String(d.unit_sizes || "");
     try {
       bu.stock = await api(`/api/stock/items/${item.id}`, jsonOpts("PATCH", body));
       bu.opts = null;                                  // the bill page's item list is stale now
@@ -1187,7 +1203,7 @@ async function openStockAdd({ fromLine = null } = {}) {
       createdId = (r.created_ids && r.created_ids[0]) || "made";
     }
     if (fromLine && createdId !== "made") {
-      bu.wait = await api(`/api/purchases/lines/${fromLine.id}`, jsonOpts("PATCH", { item_id: createdId }));
+      bu.wait = await buPatchLine(fromLine.id, { item_id: createdId });
       try { await buLoadOptions(); } catch (_) { bu.opts = null; }          // the list reloads when next needed
       fill($("buWaitNote"), `สร้างรายการใหม่และจับคู่แล้ว: “${fromLine.description}”`);
       renderWaiting();
