@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import users
-from app import accounting, attendance, calendar_plan, dashboard, machine_reports, tyre_store, documents, employees, events, fleet, history, home, loans, rates, logbook, logsource, machine_mechanics, machine_plan, machinery, mgr, mgr_jobs, purchasing, repair_followup, repair_requests, service_plan, shops, stock, summarize, supabase, tyres
+from app import accounting, attendance, calendar_plan, dashboard, machine_reports, tyre_store, documents, employees, events, fleet, history, home, loans, rates, logbook, logsource, machine_mechanics, machine_plan, machinery, mgr, mgr_jobs, purchasing, repair_followup, repair_requests, service_plan, shops, stock, stock_suggest, summarize, supabase, tyres
 from app.purchase_extraction import read_bill as read_purchase_bill
 from app.batch import build_draft
 from app.categorize import MAX_ITEMS, categorize
@@ -2023,7 +2023,9 @@ def api_purchase_save(payload: str = Form(...), files: list[UploadFile] = File(d
         raise HTTPException(400, "payload is not valid JSON")
     raws = _read_uploads(files, settings.max_files_per_batch)
     try:
-        return _buy_call(purchasing.save_bill, data, raws, allow_duplicates=allow_duplicates, extraction_model=EXTRACTION_MODEL)
+        out = _buy_call(purchasing.save_bill, data, raws, allow_duplicates=allow_duplicates, extraction_model=EXTRACTION_MODEL)
+        stock_suggest.suggest_soon()                          # รอจับคู่'s suggestions are ready by the time the page is opened
+        return out
     except purchasing.DuplicateBill as exc:
         return JSONResponse(status_code=409, content={"detail": exc.message, "duplicates": exc.found})
 
@@ -2048,6 +2050,25 @@ def api_purchase_unlinked(x_app_token: str = Header(default=""), token: str = Qu
     return _buy_call(purchasing.waiting_lines)
 
 
+@app.post("/api/purchases/unlinked/suggest")
+def api_purchase_unlinked_suggest(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """รอจับคู่: suggest the waiting lines of one more shop (the page calls this while some still have no suggestion)."""
+    _check_token(x_app_token, token)
+    try:
+        got = _buy_call(stock_suggest.suggest_waiting)
+    except RuntimeError:
+        logger.exception("stock suggest failed")
+        raise HTTPException(502, "ระบบแนะนำไม่สำเร็จ — เลือกเองได้ที่ “อื่นๆ” หรือลองใหม่ภายหลัง")
+    return {**_buy_call(purchasing.waiting_lines), **got}
+
+
+@app.post("/api/purchases/unlinked/accept")
+def api_purchase_unlinked_accept(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """รอจับคู่ › ยืนยันทั้งหมดที่แน่ใจ: do what the sure suggestions of these lines say."""
+    _check_token(x_app_token, token)
+    return _buy_call(stock_suggest.accept_all, body.get("ids"))
+
+
 @app.get("/api/purchases/{bill_id}")
 def api_purchase(bill_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)
@@ -2058,7 +2079,9 @@ def api_purchase(bill_id: str, x_app_token: str = Header(default=""), token: str
 def api_purchase_update(bill_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """Edit a saved purchase bill (header, lines, what it is); the photos are not touched."""
     _check_token(x_app_token, token)
-    return _buy_call(purchasing.update_bill, bill_id, body)
+    out = _buy_call(purchasing.update_bill, bill_id, body)
+    stock_suggest.suggest_soon()                              # the edited bill's lines are new lines: suggest them again
+    return out
 
 
 @app.delete("/api/purchases/{bill_id}")
@@ -2071,6 +2094,8 @@ def api_purchase_delete(bill_id: str, x_app_token: str = Header(default=""), tok
 @app.patch("/api/purchases/lines/{line_id}")
 def api_purchase_line(line_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)
+    if "accept" in body or "brand" in body:                   # รอจับคู่'s ✓ / a brand picked for a suggestion (app/stock_suggest.py)
+        return _buy_call(stock_suggest.act, line_id, body)
     return _buy_call(purchasing.link_line, line_id, body)
 
 

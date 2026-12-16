@@ -45,6 +45,9 @@ SCHEMA = {
                 "additionalProperties": False,
                 "properties": {
                     "description": {"type": "string", "description": "The item NAME only, in full, as printed in the description column (keep brand, model, size and spec that are part of the name, e.g. 'ลูกปืน 6205-2RS NSK'). Do NOT include the code / SKU / reference column (รหัส, รหัสสินค้า, Ref, Part No, barcode) or the row number: leave those out completely."},
+                    "product_code": {"type": "string", "description": "This line's code / part number from the code column (รหัสสินค้า, รหัส, Part No., Ref.) "
+                                     "exactly as printed, e.g. 'LC1D25M7'. \"\" when the bill has no such column, the cell is empty, or it is only a "
+                                     "barcode (a plain 8-13 digit number). Never the row number (ลำดับ)."},
                     "quantity": _num,
                     "unit": {**_str, "description": "ตัว / ชิ้น / เส้น / ลิตร / กล่อง / ม้วน / เมตร / ชุด ..."},
                     "unit_price": {**_num, "description": "Price of one unit as printed."},
@@ -52,7 +55,7 @@ SCHEMA = {
                     "line_total": {**_num, "description": "The amount of this line as printed (after its own discount)."},
                     "low_confidence_fields": {"type": "array", "items": {"type": "string", "enum": LINE_FIELDS}},
                 },
-                "required": ["description", "quantity", "unit", "unit_price", "discount", "line_total", "low_confidence_fields"],
+                "required": ["description", "product_code", "quantity", "unit", "unit_price", "discount", "line_total", "low_confidence_fields"],
             },
         },
         "low_confidence_fields": {"type": "array", "items": {"type": "string", "enum": HEADER_FIELDS}},
@@ -69,9 +72,11 @@ Rules:
 - One bill may be several images / pages: read them all as ONE bill (lines continue across pages; one header and total).
 - Item names: write each line's description as the full item name from the description column and nothing from the code
   columns. Many bills have a first column with a product code / SKU / reference number (รหัสสินค้า, รหัส, Ref., Part No.,
-  barcode) before the item name, and a row number (ลำดับ): ignore those columns, we do not use them. Keep the whole name
+  barcode) before the item name, and a row number (ลำดับ): keep those out of the description. Keep the whole name
   itself, including any brand, model number, size or spec that is part of the name (a bearing named "6205-2RS NSK" keeps
   its "6205-2RS NSK"; the code printed in the code column is not part of the name).
+- Put the code column's value in product_code instead (electrical shops often print the maker's real part number there,
+  e.g. "LC1D25M7" beside "แมกเนติก LC1-D25 220VAC"); "" when there is none or it is only a barcode. Never the row number.
 - Keep every line, in order, including services (ค่าแรง, ค่าขนส่ง). Do not merge or invent lines. Skip only lines that
   are clearly not purchases (signatures, notes, bank details).
 - Numbers: plain numbers without commas or currency. A quantity like "2 เส้น" -> quantity 2, unit "เส้น".

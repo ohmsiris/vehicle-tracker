@@ -133,8 +133,9 @@ async function openPurchaseBill(id, errId = "buError") {
   ], null);
 }
 
-// ---- รอจับคู่: a stock bill's lines that are not a stock item yet -- pick the item (the text is remembered for the next bill), make a new one,
-// or say it is not a shelf part at all (pipe fittings, valves, tools ...: it leaves this list; the bill itself can put it back)
+// ---- รอจับคู่: a stock bill's lines that are not a stock item yet. Each line comes with a suggestion (app/stock_suggest.py, owner 16 Dec 2026:
+// "filling in the boxes for each item gets confusing"): the item it is, a new item already named the standard way, or not a shelf part.
+// ใช่ / ใช้ชื่อนี้ does what it says; แก้ชื่อ = one box with the whole name; อื่นๆ = pick an item by hand / ไม่ใช่ของในสต็อก. Nothing changes until one is pressed.
 async function buLoadWaiting() {
   try { bu.wait = await api("/api/purchases/unlinked"); } catch (err) { bu.wait = null; showErr("buError", `โหลดรายการรอจับคู่ไม่สำเร็จ: ${err.message}`); }
   renderWaiting();
@@ -145,22 +146,128 @@ function renderWaiting() {
   $("buWaitBox").hidden = !lines.length || !bu.opts;
   if ($("buWaitBox").hidden) return;
   fill($("buWaitTitle"), `รอจับคู่ (${lines.length})`);
-  const WAIT_SHOW = 6, shown = bu.waitAll ? lines : lines.slice(0, WAIT_SHOW);
-  fill($("buWait"), ...shown.map((ln) => {
+  const sure = lines.filter((ln) => ln.suggest && ln.suggest.sure);
+  const pending = lines.filter((ln) => ln.pending).length;
+  const unsure = lines.filter((ln) => !ln.suggest || !ln.suggest.sure).length;
+  const WAIT_SHOW = 8;
+  const list = bu.waitUnsure ? lines.filter((ln) => !ln.suggest || !ln.suggest.sure) : lines;
+  const shown = bu.waitAll ? list : list.slice(0, WAIT_SHOW);
+  const status = pending && bu.wait.suggest
+    ? (bu.suggestErr ? `แนะนำไม่สำเร็จ: ${bu.suggestErr}` : `กำลังคิดชื่อให้ ${pending} รายการ…`) : "";
+  fill($("buWait"),
+    el("div", { class: "buwait-bar" },
+      el("span", { class: "muted small", text: status || (bu.wait.suggest ? "ตรวจคำแนะนำแล้วกดยืนยันทีละแถว หรือยืนยันทั้งหมดที่แน่ใจ" : "") }),
+      el("span", { class: "buwait-sp" }),
+      unsure ? el("button", { class: "btn small", type: "button", text: bu.waitUnsure ? "ดูทั้งหมด" : `ดูเฉพาะที่ต้องตรวจ (${unsure})`,
+        onclick: () => { bu.waitUnsure = !bu.waitUnsure; renderWaiting(); } }) : null,
+      sure.length ? el("button", { class: "btn small primary", type: "button", text: `ยืนยันทั้งหมดที่แน่ใจ (${sure.length})`,
+        onclick: (e) => buAcceptAll(sure, e.currentTarget) }) : null),
+    ...shown.map(buWaitRow),
+    list.length > WAIT_SHOW
+      ? el("button", { class: "linkbtn small buwait-more", type: "button", text: bu.waitAll ? "ย่อรายการ" : `ดูทั้งหมด ${list.length} รายการ`,
+          onclick: () => { bu.waitAll = !bu.waitAll; renderWaiting(); } })
+      : "");
+  if (pending && bu.wait.suggest && !bu.suggesting && !bu.suggestErr) buSuggestMore();
+}
+
+// the lines with no suggestion yet: one shop per call, until none is left (the server also starts this right after a bill is saved)
+async function buSuggestMore() {
+  bu.suggesting = true;
+  try {
+    for (let i = 0; i < 10; i++) {
+      const r = await api("/api/purchases/unlinked/suggest", jsonOpts("POST", {}));
+      bu.wait = r;
+      renderWaitingQuiet();
+      if (!r.left || !r.done) break;
+    }
+  } catch (err) { bu.suggestErr = err.message; }
+  bu.suggesting = false;
+  renderWaitingQuiet();
+}
+
+function renderWaitingQuiet() {                      // re-draw without losing a name being typed
+  if (bu.waitEdit && document.activeElement && document.activeElement.classList.contains("buwait-edit")) return;
+  renderWaiting();
+}
+
+function buWaitRow(ln) {
+  const s = ln.suggest;
+  const info = [ln.vendor || "ไม่ระบุร้าน", ln.quantity != null ? `${buQty(ln.quantity)} ${ln.unit || ""}`.trim() : null,
+    ln.unit_cost == null ? null : `${buMoney(ln.unit_cost)} ฿/${ln.unit || "หน่วย"}`, ln.product_code ? `รหัส ${ln.product_code}` : null].filter(Boolean).join(" · ");
+  const left = [el("span", { class: "small nowrap", text: buDmy(ln.bill_date) }),
+    el("div", { class: "buwait-desc" }, ln.description, el("div", { class: "muted small buwait-info", text: info }))];
+  const btn = (text, onclick, primary = false, disabled = false) => el("button", { class: `btn small${primary ? " primary" : ""}`, type: "button", text, onclick, disabled });
+  let mid, acts;
+  if (bu.waitEdit === ln.id) {                                       // แก้ชื่อ: the whole name in one box
+    const box = el("input", { class: "buwait-edit", type: "text", value: (s && s.action === "new" && s.name) || (s && s.action === "match" && s.name) || ln.description,
+      "aria-label": "ชื่อรายการ" });
+    const save = () => buAccept(ln, { accept: true, name: box.value });
+    box.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); if (e.key === "Escape") { bu.waitEdit = null; renderWaiting(); } });
+    setTimeout(() => { box.focus(); box.select(); }, 0);
+    mid = el("div", {}, box, el("div", { class: "muted small buwait-why", text: "พิมพ์ชื่อเต็มแบบเดียวกับรายการอื่น: ชนิด ยี่ห้อ รุ่น สเปค (ลูกปืน/สายพาน: ชนิด + ขนาด) — ถ้าตรงกับชื่อที่มีอยู่จะจับคู่กับรายการนั้น" }));
+    acts = [btn("บันทึก", save, true), btn("ยกเลิก", () => { bu.waitEdit = null; renderWaiting(); })];
+  } else if (bu.waitOther === ln.id || !s) {                         // pick by hand (also when there is no suggestion)
     const sel = buItemSelect({ item_id: "" }, (val) => buLinkLine(ln, val, sel));
-    return el("div", { class: "buwait-row" },
-      el("span", { class: "small nowrap", text: buDmy(ln.bill_date) }),
-      el("span", { class: "buwait-desc", text: ln.description }),
-      el("span", { class: "muted small", text: [ln.vendor || "ไม่ระบุร้าน", ln.unit_cost === null || ln.unit_cost === undefined ? null : `${buMoney(ln.unit_cost)} ฿/${ln.unit || "หน่วย"}`].filter(Boolean).join(" · ") }),
-      sel,
-      el("button", { class: "btn small", type: "button", text: "ไม่ใช่ของในสต็อก", onclick: (e) => buNotStock(ln, e.currentTarget) }));
-  }), lines.length > WAIT_SHOW
-    ? el("button", { class: "linkbtn small buwait-more", type: "button", text: bu.waitAll ? "ย่อรายการ" : `ดูทั้งหมด ${lines.length} รายการ`,
-        onclick: () => { bu.waitAll = !bu.waitAll; renderWaiting(); } })
-    : "");
+    mid = el("div", {}, ln.pending && bu.wait.suggest && !bu.suggestErr && bu.waitOther !== ln.id ? el("div", { class: "muted small", text: "กำลังคิดชื่อให้…" }) : null, sel);
+    acts = [btn("ตั้งชื่อเอง", () => { bu.waitEdit = ln.id; bu.waitOther = null; renderWaiting(); }),
+      btn("ไม่ใช่ของในสต็อก", (e) => buNotStock(ln, e.currentTarget)),
+      s ? btn("กลับ", () => { bu.waitOther = null; renderWaiting(); }) : null];
+  } else {
+    const other = btn("อื่นๆ ▾", () => { bu.waitOther = ln.id; bu.waitEdit = null; renderWaiting(); });
+    const tag = (cls, text) => el("span", { class: `tag buwait-tag ${cls}`, text });
+    const check = s.sure ? null : tag("t-check", "ตรวจดู");
+    if (s.action === "match") {
+      mid = el("div", {}, tag("t-old", "ของเดิม"), check, s.code ? el("span", { class: "buwait-code", text: s.code }) : null, el("span", { class: "buwait-name", text: s.name }),
+        s.why ? el("div", { class: "muted small buwait-why", text: s.why }) : null);
+      acts = [btn("ใช่", () => buAccept(ln, { accept: true }), true), other];
+    } else if (s.action === "not_stock") {
+      mid = el("div", {}, tag("t-no", "ไม่เก็บสต็อก"), check, el("span", { class: "buwait-name light", text: s.why }));
+      acts = [btn("ใช่", () => buAccept(ln, { accept: true }), true), btn("เก็บสต็อก ▾", () => { bu.waitOther = ln.id; renderWaiting(); })];
+    } else {
+      const parts = [s.category ? `หมวด ${s.category}` : null, s.brand && !s.name.includes(s.brand) ? `ยี่ห้อ ${s.brand}` : null, s.why || null].filter(Boolean).join(" · ");
+      mid = el("div", {}, tag("t-new", "รายการใหม่"), check,
+        s.needs_brand
+          ? el("span", { class: "buwait-name" }, `${s.kind} `, el("span", { class: "buwait-nobrand", text: "ไม่ทราบยี่ห้อ" }), ` ${[s.model, s.spec].filter(Boolean).join(" ")}`)
+          : el("span", { class: "buwait-name", text: s.name }),
+        s.needs_brand
+          ? el("div", { class: "buwait-flag" }, el("span", { text: "บิลไม่ได้บอกยี่ห้อ เลือก:" }),
+              ...s.choices.map((b) => el("button", { class: "chip-btn", type: "button", text: b, onclick: () => buPickBrand(ln, b) })),
+              el("button", { class: "chip-btn", type: "button", text: "อื่นๆ…", onclick: () => { const b = (prompt("ยี่ห้อ", "") || "").trim(); if (b) buPickBrand(ln, b); } }))
+          : (parts ? el("div", { class: "muted small buwait-why", text: parts }) : null));
+      acts = [btn("ใช้ชื่อนี้", () => buAccept(ln, { accept: true }), true, s.needs_brand),
+        btn("แก้ชื่อ", () => { bu.waitEdit = ln.id; renderWaiting(); }), other];
+    }
+  }
+  return el("div", { class: `buwait-row${s && !s.sure ? " unsure" : ""}` }, ...left, mid, el("div", { class: "buwait-acts" }, ...acts.filter(Boolean)));
+}
+
+async function buAccept(ln, body) {
+  try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", body)); await buLoadOptions(); }
+  catch (err) { showErr("buError", err.message); return; }
+  showErr("buError", "");
+  bu.waitEdit = null; bu.waitOther = null; bu.stock = null;
+  fill($("buWaitNote"), `บันทึกแล้ว: “${ln.description}”`);
+  renderWaiting();
+}
+
+async function buPickBrand(ln, brand) {
+  try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", { brand })); } catch (err) { showErr("buError", err.message); return; }
+  renderWaiting();
+}
+
+async function buAcceptAll(sure, b) {
+  if (!confirm(`ยืนยัน ${sure.length} รายการตามที่แนะนำใช่ไหม?`)) return;
+  b.disabled = true;
+  let r;
+  try { r = await api("/api/purchases/unlinked/accept", jsonOpts("POST", { ids: sure.map((ln) => ln.id) })); await buLoadOptions(); }
+  catch (err) { b.disabled = false; showErr("buError", err.message); return; }
+  bu.wait = r; bu.stock = null;
+  fill($("buWaitNote"), `ยืนยันแล้ว ${r.accepted} รายการ` + (r.failed.length ? ` · ไม่สำเร็จ ${r.failed.length}: ${r.failed.map((f) => `“${f.description}” (${f.error})`).join(", ")}` : ""));
+  renderWaiting();
 }
 
 async function buLinkLine(ln, val, sel) {
+
   if (val === BU_NEW_ITEM && isStaff() && !staffMayOpen("stock")) {          // บิลซื้อของ without สต็อก: a new item by name, through the bill line
     sel.value = "";
     const name = (prompt("ชื่อรายการใหม่ (ตั้งหมวด/รุ่นได้ทีหลังที่หน้าสต็อก)", ln.description) || "").trim();
@@ -364,7 +471,7 @@ function buRemoveJob(job, ask) {
 // "แก้ไขบิลนี้": the saved bill opens on the check page (its photos beside it); saving writes the changes back to the same bill
 async function buEditBill(b) {
   if (!bu.opts) { try { await buLoadOptions(); } catch (err) { showErr("buError", err.message); return; } }
-  const lines = b.lines.map((ln) => ({ ...buBlankLine(), description: ln.description, quantity: ln.quantity ?? "", unit: ln.unit || "", unit_price: ln.unit_price ?? "", line_total: ln.line_total ?? "",
+  const lines = b.lines.map((ln) => ({ ...buBlankLine(), description: ln.description, product_code: ln.product_code || "", quantity: ln.quantity ?? "", unit: ln.unit || "", unit_price: ln.unit_price ?? "", line_total: ln.line_total ?? "",
     item_id: ln.item_id || "", auto_item: ln.item_id || "", used_for: ln.used_for || "", unlinked_by_hand: !ln.item_id, low_confidence_fields: ln.low_confidence_fields || [],
     not_stock: !!ln.not_stock }));
   const review = { source: b.source, purpose: b.purpose || "stock", machine_id: b.machine_id || (b.purpose === "repair" ? BU_NOT_MACHINE : ""), machine_model: b.machine_model || "",
@@ -651,7 +758,7 @@ async function buSave(allowDuplicates = false) {
     subtotal: d.subtotal, vat_amount: d.vat_amount, discount: d.discount, total: d.total, notes: d.notes, receive_stock: d.receive_stock,
     purpose: d.purpose || "stock", machine_id: d.machine_id && d.machine_id !== BU_NOT_MACHINE ? d.machine_id : null, machine_model: d.machine_model || null,
     extraction: job.extraction,
-    lines: lines.map((ln) => ({ description: ln.description, quantity: ln.quantity, unit: ln.unit, unit_price: ln.unit_price, line_total: ln.line_total,
+    lines: lines.map((ln) => ({ description: ln.description, product_code: ln.product_code || null, quantity: ln.quantity, unit: ln.unit, unit_price: ln.unit_price, line_total: ln.line_total,
       item_id: ln.item_id || null, new_item: ln.new_item, learn: ln.learn, unlinked_by_hand: !!ln.unlinked_by_hand, used_for: ln.used_for || null,
       low_confidence_fields: ln.low_confidence_fields || [], not_stock: !!ln.not_stock && !ln.item_id && !ln.new_item })),
   };

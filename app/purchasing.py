@@ -148,7 +148,7 @@ def clean_line(ln: dict, *, items: set, machines: set) -> dict:
         new_item = {"name": name, "unit": _text(ln["new_item"].get("unit") or ln.get("unit"), 20) or None,
                     "category": _text(ln["new_item"].get("category"), 40) or None}
     return {
-        "description": description, "quantity": qty, "unit": _text(ln.get("unit"), 20) or None,
+        "description": description, "product_code": _text(ln.get("product_code"), 60) or None, "quantity": qty, "unit": _text(ln.get("unit"), 20) or None,
         "unit_price": unit_price, "line_total": total,
         "item_id": None if new_item else _uuid_or_none(ln.get("item_id"), "รายการของ", items),
         "new_item": new_item, "learn": bool(ln.get("learn")), "unlinked_by_hand": bool(ln.get("unlinked_by_hand")),
@@ -226,6 +226,11 @@ def word_regex(word: str):
     pre = r"(?<![A-Za-z0-9])" if chars[0].isascii() and chars[0].isalnum() else ""
     post = r"(?![A-Za-z0-9]|[-/]\d+(?![A-Za-z]))" if chars[-1].isascii() and chars[-1].isalnum() else ""
     return re.compile(pre + body + post, re.I)
+
+
+def line_text(ln: dict) -> str:
+    """What a line is matched by: its name and the bill's code column ("แมกเนติก LC1-D25 220VAC" + "LC1D25M7"). Pure."""
+    return " ".join(str(x) for x in (ln.get("description"), ln.get("product_code")) if x and str(x).strip())
 
 
 def match_item(description: Optional[str], items: list[dict]) -> Optional[dict]:
@@ -388,6 +393,23 @@ def has_v30() -> bool:
     return ok
 
 
+_probe120 = {"at": 0.0, "ok": False}
+
+
+def has_v120() -> bool:
+    """schema_v120.sql: a line's code column (product_code) and รอจับคู่'s suggestion (app/stock_suggest.py)."""
+    now = time.time()
+    if now - _probe120["at"] < 30:
+        return _probe120["ok"]
+    try:
+        supabase.select("purchase_lines", {"select": "product_code,suggestion", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe120.update(at=now, ok=ok)
+    return ok
+
+
 def options() -> dict:
     ready = supabase.configured() and has_v16()
     if not ready:
@@ -441,7 +463,7 @@ def draft_from_extraction(ex: dict, items: list[dict]) -> dict:
     supplier = shops.find_supplier(ex.get("vendor_name"))
     lines = []
     for ln in ex.get("line_items") or []:
-        m = match_item(ln.get("description"), items)
+        m = match_item(line_text(ln), items)
         lines.append({**ln, "item_id": m["id"] if m else None, "item_match": m})
     return {**ex, "vendor_id": supplier["id"] if supplier else None, "vendor_match": supplier["name"] if supplier else None, "line_items": lines,
             "vendor_usual": _vendor_usual(supplier["id"] if supplier else None), "vendor_vat": _vendor_vat(supplier["id"] if supplier else None)}
@@ -598,7 +620,7 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
     for n, ln in enumerate(clean["lines"]):
         item_id = _create_item(ln["new_item"], by_name) if ln["new_item"] else ln["item_id"]
         if not item_id and not ln["new_item"] and not ln["unlinked_by_hand"]:
-            hit = match_item(ln["description"], items)          # a line typed in by hand finds its item like a read one
+            hit = match_item(line_text(ln), items)               # a line typed in by hand finds its item like a read one
             item_id = hit["id"] if hit else None
         if item_id and (ln["learn"] or ln["new_item"]):
             _learn(item_id, ln["description"], taken)
@@ -606,7 +628,8 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
                      "not_stock": bool(ln.get("not_stock")) and not item_id,
                      "unit": ln["unit"], "unit_price": ln["unit_price"], "line_total": ln["line_total"], "unit_cost": ln["unit_cost"],
                      "unit_cost_ex_vat": ln["unit_cost_ex_vat"], "machine_id": ln["machine_id"], "used_for": ln["used_for"],
-                     "low_confidence_fields": ln["low_confidence_fields"], **({"brand": detect_brand(ln["description"])} if has_v31() else {})})
+                     "low_confidence_fields": ln["low_confidence_fields"], **({"brand": detect_brand(ln["description"])} if has_v31() else {}),
+                     **({"product_code": ln.get("product_code")} if has_v120() else {})})
     saved = supabase.insert("purchase_lines", rows)
     moves: list[dict] = []
     if clean["receive_stock"]:
@@ -862,6 +885,7 @@ def waiting_lines() -> dict:
     if not (supabase.configured() and has_v16()):
         return {"ready": False, "lines": []}
     rows = supabase.select_all("purchase_lines", {"select": "id,bill_id,description,quantity,unit,unit_cost,unit_cost_ex_vat,line_total,created_at,"
+                                                  + ("product_code,suggestion," if has_v120() else "")
                                                   + "purchase_bills(bill_date,vendor_id,vendor_name,bill_no" + (",purpose" if has_v30() else "") + ")",
                                                   "item_id": "is.null", "not_stock": "is.false", "order": "created_at.desc"})
     names = _vendor_names()
@@ -870,9 +894,13 @@ def waiting_lines() -> dict:
         b = ln.pop("purchase_bills", None) or {}
         if (b.get("purpose") or "stock") != "stock":
             continue
-        out.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name")})
+        out.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor_id": b.get("vendor_id"),
+                    "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name")})
     out.sort(key=lambda r: (str(r["bill_date"]), r.get("created_at") or ""), reverse=True)
-    return {"ready": True, "lines": out}
+    if not has_v120():
+        return {"ready": True, "lines": out, "suggest": False}
+    from app import stock_suggest                          # imports app.stock, which imports this module
+    return {"ready": True, "lines": stock_suggest.decorate(out, items_with_aliases()), "suggest": stock_suggest.available()}
 
 
 def prices(q: str = "") -> dict:
