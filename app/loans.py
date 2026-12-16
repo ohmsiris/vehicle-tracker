@@ -239,10 +239,19 @@ def preview(data: dict, today: date) -> dict:
     return s
 
 
+TH_SHORT_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.")
+
+
+def month_th(ym: str) -> str:
+    """'2027-01' -> 'ม.ค. 2570' (the pay month, พ.ศ. year), as the page shows months; anything else is returned as it is."""
+    m = MONTH_RE.match(str(ym or "").strip())
+    return f"{TH_SHORT_MONTHS[int(m.group(2)) - 1]} {int(m.group(1)) + 543}" if m and 1 <= int(m.group(2)) <= 12 else str(ym or "")
+
+
 def describe(loan: dict) -> str:
-    """The plan in a sentence, for lists: "เดือนละ 2,000 เริ่ม 2026-12"."""
+    """The plan in a sentence, for lists: "เดือนละ 2,000 เริ่ม ธ.ค. 2569" (the pay month of the first deduction)."""
     mode, first = loan.get("repay_mode"), str(loan.get("first_month") or "")[:7]
-    start = f" เริ่ม {first}" if first else ""
+    start = f" เริ่ม {month_th(first)}" if first else ""
     if mode == "monthly_fixed":
         return f"เดือนละ {float(loan['repay_amount']):,.0f}{start}"
     if mode == "months_equal":

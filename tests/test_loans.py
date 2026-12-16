@@ -144,7 +144,8 @@ def test_entries_are_checked_against_the_balance():
 
 
 def test_the_plan_is_described_in_a_sentence():
-    assert ln.describe(loan_row()) == "เดือนละ 2,000 เริ่ม 2026-11"
+    assert ln.describe(loan_row()) == "เดือนละ 2,000 เริ่ม พ.ย. 2569"
+    assert ln.month_th("2027-01") == "ม.ค. 2570" and ln.month_th("") == ""
     assert ln.describe(loan_row(repay_mode="flexible")) == "ไม่กำหนดงวด"
     assert "2,000 / 1,500" in ln.describe(loan_row(repay_mode="custom", schedule=[{"month": "2026-11", "amount": 2000}, {"month": "2026-12", "amount": 1500}]))
 
