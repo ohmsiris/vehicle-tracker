@@ -233,3 +233,20 @@ def test_confirm_all_takes_only_the_sure_ones(monkeypatch):
     monkeypatch.setattr(ss, "act", lambda line_id, data: calls.append(line_id))
     out = ss.accept_all(["a", "b", "c"])
     assert calls == ["a"] and out["accepted"] == 1 and out["failed"] == []
+
+
+def test_the_call_uses_the_opus_shape(monkeypatch):
+    sent = {}
+
+    class Client:
+        class beta:
+            class messages:
+                @staticmethod
+                def create(**kw):
+                    sent.update(kw)
+                    block = type("B", (), {"type": "text", "text": json.dumps({"lines": [entry()]})})()
+                    return type("R", (), {"content": [block]})()
+    monkeypatch.setattr("app.extraction.get_client", lambda: Client)
+    out = ss.ask([LINE], ITEMS, "ร้าน", [], [])
+    assert out[0]["model"] == "LC1D25M7"
+    assert "thinking" not in sent and sent["output_config"]["effort"] and sent["output_config"]["format"]["schema"] is ss.OUTPUT_SCHEMA

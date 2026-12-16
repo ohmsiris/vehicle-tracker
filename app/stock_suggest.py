@@ -34,7 +34,7 @@ from app.stock import clean_item, compose_name, is_brand_free
 logger = logging.getLogger("vehicle_tracker.stock_suggest")
 
 MODEL = "claude-opus-5-5"          # part numbers and makers' code systems: the most capable model (one call per shop, a few times a week)
-MAX_LINES_PER_CALL = 40
+MAX_LINES_PER_CALL = 25
 MAX_ATTEMPTS = 2
 
 BRAND_FROM = {"bill": "ยี่ห้อ: เขียนในบิล", "code": "ยี่ห้อ: ดูจากรหัสรุ่น", "shop": "ยี่ห้อ: ร้านนี้ขายยี่ห้อนี้ประจำ", "owner": "ยี่ห้อ: เลือกเอง", "none": ""}
@@ -254,15 +254,16 @@ def parse_name(name: str, hint: dict, kinds: list[str], brands: list[str]) -> di
 # ------------------------------------------------------------------ asking
 def ask(lines: list[dict], items: list[dict], shop: Optional[str], shop_lines: list[dict], not_stock_lines: list[str]) -> list[dict]:
     """One call for up to MAX_LINES_PER_CALL lines of one shop -> the raw answers in line order. Raises after MAX_ATTEMPTS."""
-    from app.extraction import get_client
+    from app.extraction import FALLBACK, get_client
     prompt = build_prompt(lines, items, shop, shop_lines, not_stock_lines)
     last: Optional[Exception] = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            response = get_client().messages.create(
-                model=MODEL, max_tokens=1000 + 250 * len(lines), thinking={"type": "disabled"},
+            # the same call shape as the other Opus readers (app/acc_suggest.py, app/doc_ai.py): Opus takes an effort, not thinking=disabled
+            response = get_client().beta.messages.create(
+                model=MODEL, max_tokens=16000, **FALLBACK,
                 system=SYSTEM_PROMPT, messages=[{"role": "user", "content": prompt}],
-                output_config={"format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
+                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
             )
             text = next(b.text for b in response.content if b.type == "text")
             by_line = {e["line"]: e for e in json.loads(text)["lines"]}
