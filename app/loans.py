@@ -239,19 +239,20 @@ def preview(data: dict, today: date) -> dict:
     return s
 
 
-TH_SHORT_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.")
-
-
-def month_th(ym: str) -> str:
-    """'2027-01' -> 'ม.ค. 2570' (the pay month, พ.ศ. year), as the page shows months; anything else is returned as it is."""
+def pay_day(ym: str) -> str:
+    """The day the salary of pay month `ym` goes out, as the page shows it: '2027-01' -> '01/02/2570' (PAY_DAY of the next month, พ.ศ.).
+    Owner, 16 Dec 2026: show the payout day, not the pay month -- "ม.ค." for money that comes out in ก.พ. was confusing."""
     m = MONTH_RE.match(str(ym or "").strip())
-    return f"{TH_SHORT_MONTHS[int(m.group(2)) - 1]} {int(m.group(1)) + 543}" if m and 1 <= int(m.group(2)) <= 12 else str(ym or "")
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return str(ym or "")
+    nxt = add_month(f"{m.group(1)}-{m.group(2)}", 1)
+    return f"{PAY_DAY:02d}/{nxt[5:7]}/{int(nxt[:4]) + 543}"
 
 
 def describe(loan: dict) -> str:
-    """The plan in a sentence, for lists: "เดือนละ 2,000 เริ่ม ธ.ค. 2569" (the pay month of the first deduction)."""
+    """The plan in a sentence, for lists: "เดือนละ 2,000 เริ่มหักเงินเดือนออก 01/02/2570" (the payout day of the first deduction)."""
     mode, first = loan.get("repay_mode"), str(loan.get("first_month") or "")[:7]
-    start = f" เริ่ม {month_th(first)}" if first else ""
+    start = f" เริ่มหักเงินเดือนออก {pay_day(first)}" if first else ""
     if mode == "monthly_fixed":
         return f"เดือนละ {float(loan['repay_amount']):,.0f}{start}"
     if mode == "months_equal":

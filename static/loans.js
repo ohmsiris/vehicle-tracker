@@ -18,6 +18,8 @@ function lnParseSub(sub) {
 
 const lnMoney = (n) => Number(n || 0).toLocaleString("th-TH", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const lnMonthLabel = (ym) => (ym ? beMonth(ym) : "");
+// the day the salary of pay month ym (26th - 25th) goes out: the 1st of the next month, "2027-01" -> "01/02/2570" (owner, 16 Dec 2026)
+const lnPayDay = (ym) => { if (!ym) return ""; const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return `01/${String(m % 12 + 1).padStart(2, "0")}/${(m === 12 ? y + 1 : y) + 543}`; };
 const LN_STATUS = { active: ["กำลังผ่อน", "warn"], closed: ["จ่ายครบแล้ว", "ok"], cancelled: ["ยกเลิก", ""] };
 const LN_STATE = { paid: ["จ่ายแล้ว", "ok"], partial: ["จ่ายบางส่วน", "warn"], due: ["ถึงกำหนด", "warn"], overdue: ["เลยกำหนด", "urgent"], future: ["ยังไม่ถึง", ""] };
 const lnBadge = (map, key) => el("span", { class: `badge ${map[key] ? map[key][1] : ""}`.trim(), text: map[key] ? map[key][0] : key });
@@ -89,7 +91,7 @@ function renderLoans() {
     el("td", { text: l.kind_label }), el("td", { class: "r", text: lnMoney(l.amount) }),
     el("td", { class: "r" }, el("strong", { text: lnMoney(l.balance) }), l.overdue ? el("div", { class: "small", style: "color:var(--bad)", text: `ค้างหัก ${lnMoney(l.overdue)}` }) : null),
     el("td", { class: "small", text: l.plan }),
-    el("td", { class: "small", text: l.next ? `${lnMonthLabel(l.next.month)} · ${lnMoney(l.next.amount)}` : l.status === "active" ? "—" : "" }),
+    el("td", { class: "small", text: l.next ? `${lnPayDay(l.next.month)} · ${lnMoney(l.next.amount)}` : l.status === "active" ? "—" : "" }),
     el("td", {}, l.status === "active" ? null : lnBadge(LN_STATUS, l.status))));
   const mine = ln.emp ? ln.all.find((l) => l.employee_id === ln.emp) : null;
   fill($("lnCount"), `พบ ${rows.length} สัญญา`, ln.emp ? el("span", { class: "muted", text: ` · เฉพาะ ${mine ? `${mine.code} ${mine.employee}` : "คนนี้"} ` }) : null,
@@ -240,8 +242,8 @@ async function previewLoan() {
     const p = await api("/api/loans/preview", jsonOpts("POST", d));
     if (d.repay_mode === "flexible") { box.replaceChildren(el("p", { class: "muted small", text: "ไม่กำหนดงวด — บันทึกการคืนเองเมื่อมีการหัก/คืน" })); return; }
     let left = p.total;
-    const rows = p.schedule.map((r) => { left = Math.round((left - r.amount) * 100) / 100; return el("tr", {}, el("td", { text: lnMonthLabel(r.month) }), el("td", { class: "r", text: lnMoney(r.amount) }), el("td", { class: "r", text: lnMoney(Math.max(left, 0)) })); });
-    box.replaceChildren(el("table", { class: "emptable lntable" }, el("thead", {}, el("tr", {}, ...["เดือนที่หัก", "ยอดหัก", "คงเหลือหลังหัก"].map((x) => el("th", { text: x })))), el("tbody", {}, ...rows)),
+    const rows = p.schedule.map((r) => { left = Math.round((left - r.amount) * 100) / 100; return el("tr", {}, el("td", { text: lnPayDay(r.month) }), el("td", { class: "r", text: lnMoney(r.amount) }), el("td", { class: "r", text: lnMoney(Math.max(left, 0)) })); });
+    box.replaceChildren(el("table", { class: "emptable lntable" }, el("thead", {}, el("tr", {}, ...["เงินเดือนออก", "ยอดหัก", "คงเหลือหลังหัก"].map((x) => el("th", { text: x })))), el("tbody", {}, ...rows)),
       p.unscheduled ? el("p", { class: "small", style: "color:var(--warn)", text: `ยอดที่ยังไม่ได้กำหนดงวด ${lnMoney(p.unscheduled)} บาท` }) : null);
   } catch (err) {
     box.replaceChildren(el("p", { class: "small", style: "color:var(--bad)", text: err.message }));
@@ -297,14 +299,14 @@ function renderLoan() {
     l.status === "active" ? btn("แก้ไขแผนการคืน", () => openLoanDialog(null, l), "primary") : null);
   const card = (title, ...rows) => el("section", { class: "card tkcard" }, el("h3", { text: title }), ...rows.filter(Boolean));
   const sched = l.schedule.length
-    ? el("div", { class: "tablewrap" }, el("table", { class: "emptable lntable" }, el("thead", {}, el("tr", {}, ...["เดือนที่หัก", "ยอดที่ต้องหัก", "จ่ายแล้ว", "สถานะ"].map((x) => el("th", { text: x })))),
-      el("tbody", {}, ...l.schedule.map((r) => el("tr", {}, el("td", { text: lnMonthLabel(r.month) }), el("td", { class: "r", text: lnMoney(r.amount) }), el("td", { class: "r", text: r.paid ? lnMoney(r.paid) : "" }), el("td", {}, lnBadge(LN_STATE, r.state)))))))
+    ? el("div", { class: "tablewrap" }, el("table", { class: "emptable lntable" }, el("thead", {}, el("tr", {}, ...["เงินเดือนออก", "ยอดที่ต้องหัก", "จ่ายแล้ว", "สถานะ"].map((x) => el("th", { text: x })))),
+      el("tbody", {}, ...l.schedule.map((r) => el("tr", {}, el("td", { text: lnPayDay(r.month) }), el("td", { class: "r", text: lnMoney(r.amount) }), el("td", { class: "r", text: r.paid ? lnMoney(r.paid) : "" }), el("td", {}, lnBadge(LN_STATE, r.state)))))))
     : el("p", { class: "muted small", text: l.repay_mode === "flexible" ? "ไม่กำหนดงวด — บันทึกการคืนเองเมื่อมีการหัก/คืน" : "ไม่มีงวดที่ต้องหัก" });
   const entries = l.entries.length ? el("ul", { class: "hlist" }, ...l.entries.map((e) => el("li", { class: "hrow" },
-    el("span", { class: "hrow-main", text: `${beDate(e.entry_date)} · ${{ repay: "คืน", add: "กู้เพิ่ม", adjust: "ปรับยอด" }[e.kind]} ${lnMoney(e.amount)}${e.method_label ? ` (${e.method_label}${e.pay_month ? ` ${lnMonthLabel(e.pay_month)}` : ""})` : ""}${e.note ? ` — ${e.note}` : ""}` }),
+    el("span", { class: "hrow-main", text: `${beDate(e.entry_date)} · ${{ repay: "คืน", add: "กู้เพิ่ม", adjust: "ปรับยอด" }[e.kind]} ${lnMoney(e.amount)}${e.method_label ? ` (${e.method_label}${e.pay_month ? ` ออก ${lnPayDay(e.pay_month)}` : ""})` : ""}${e.note ? ` — ${e.note}` : ""}` }),
     el("button", { class: "hlink", type: "button", text: "ลบ", onclick: () => deleteEntry(e) })))) : el("p", { class: "muted small", text: "ยังไม่มีรายการคืน" });
   fill($("loanBody"),
-    card("แผนการคืน", kvAll("วิธีคืน", l.mode_label), kvAll("รายละเอียด", l.plan), kvAll("เริ่มหัก", l.first_month ? lnMonthLabel(l.first_month) : ""), kvAll("ครั้งต่อไป", l.next ? `${lnMonthLabel(l.next.month)} · ${lnMoney(l.next.amount)} บาท` : ""),
+    card("แผนการคืน", kvAll("วิธีคืน", l.mode_label), kvAll("รายละเอียด", l.plan), kvAll("เริ่มหัก", l.first_month ? `เงินเดือนออก ${lnPayDay(l.first_month)}` : ""), kvAll("ครั้งต่อไป", l.next ? `เงินเดือนออก ${lnPayDay(l.next.month)} · ${lnMoney(l.next.amount)} บาท` : ""),
       kvAll("อ้างอิงบันทึกข้อความ", l.memo_ref), kvAll("ผู้อนุมัติ", l.approved_by), kvAll("หมายเหตุ", l.notes),
       el("div", { class: "tk-link" }, el("button", { class: "btn small", type: "button", text: "ข้อมูลพนักงาน", onclick: () => goHash(`#employee=${l.employee_id}`) }))),
     card("ตารางการหัก", sched),
