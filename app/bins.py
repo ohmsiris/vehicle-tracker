@@ -13,6 +13,9 @@
 import re
 from datetime import date, datetime, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
+
+BANGKOK = ZoneInfo("Asia/Bangkok")
 
 SIZES = [100, 120, 130, 150, 160, 200, 300, 400, 450, 500, 800, 850]
 MODELS = ["V", "S", "C", "T", "L", ""]
@@ -112,12 +115,13 @@ def set_for_customer(customer_id: int, branch: str, wanted: list[dict], other: O
     """The office's list of a shop's bins: new bins are created, a bin from another shop is MOVED here (kept in bin_moves), a bin no
     longer listed goes back to "not at a shop". The shop's bins text is rebuilt."""
     from app import supabase
+    from app.customers import ce_iso
     now = datetime.now(timezone.utc).isoformat()
     today = date.today().isoformat()
     want = {}
     for b in wanted or []:
         c = clean(b)
-        want[(c["model"], c["size"], c["num"])] = {**c, "since": (b.get("since") or None)}
+        want[(c["model"], c["size"], c["num"])] = {**c, "since": ce_iso(b.get("since"))}
     current = {(b["model"], b["size"], b["num"]): b for b in for_customers([customer_id]).get(int(customer_id), [])}
     moved = []
     for key, b in want.items():
@@ -157,6 +161,25 @@ def _rebuild_text(customer_id: int) -> None:
         return
     have = for_customers([customer_id]).get(int(customer_id), [])
     supabase.update("sale_route_customers", {"id": f"eq.{int(customer_id)}"}, {"bins": text_for(have, c[0].get("bins_other"))})
+
+
+# --------------------------------------------------------------------------------------------- a bin comes back (owner, 17 Dec 2026)
+def return_bin(bin_id: int, who: str = "office", on: Optional[str] = None, note: str = "เก็บคืน") -> dict:
+    """เก็บคืน: the bin is back at the plant. It leaves the shop (customer_id null, since = the day it came back), the move is kept in
+    bin_moves as "เก็บคืน", and the shop's bins text (phone / printed sheet) is rebuilt. เลิกส่ง returns all the shop's bins this way."""
+    from app import supabase
+    got = supabase.select("bins", {"select": "id,model,size,num,number,customer_id", "id": f"eq.{int(bin_id)}", "limit": "1"})
+    if not got:
+        raise BinError("ไม่พบถังนี้")
+    b = got[0]
+    if not b.get("customer_id"):
+        raise BinError(f"ถัง {code(b)} ไม่ได้อยู่ที่ร้านไหนแล้ว")
+    day = on or datetime.now(timezone.utc).astimezone(BANGKOK).date().isoformat()
+    supabase.update("bins", {"id": f"eq.{b['id']}"}, {"customer_id": None, "since": day})
+    supabase.insert("bin_moves", [{"bin_id": b["id"], "from_customer": b["customer_id"], "to_customer": None,
+                                   "at": datetime.now(timezone.utc).isoformat(), "who": who, "note": note}])
+    _rebuild_text(b["customer_id"])
+    return {"ok": True, "code": code(b), "from": b["customer_id"]}
 
 
 # --------------------------------------------------------------------------------------------- the one-time import (scripts/import_bins.py)

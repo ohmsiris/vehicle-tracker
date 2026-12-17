@@ -3980,6 +3980,17 @@ def api_sales_routes_bin_find(q: str = "", branch: str = "สระบุรี"
     return {"bins": found}
 
 
+@app.post("/api/sales-routes/bins/{bin_id}/return")
+def api_sales_routes_bin_return(bin_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """เก็บคืน: the bin is back at the plant (kept in its history)."""
+    from app import bins
+    _check_token(x_app_token, token)
+    try:
+        return bins.return_bin(bin_id, _who(x_app_token or token) or "office")
+    except bins.BinError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.post("/api/sales-routes/{route_id}/customers")
 def api_sales_route_add_customer(route_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import route_sales

@@ -984,6 +984,18 @@ def _make_room(route_id: int, seq: int, skip_id: Optional[int] = None) -> None:
             supabase.update("sale_route_customers", {"id": f"eq.{r['id']}"}, {"seq": r["seq"] + 1})
 
 
+def _close_gap(route_id: int, seq: int) -> None:
+    """A shop left the route (เลิกส่ง): everyone after it moves up one, so the list stays 1, 2, 3 ... (owner, 17 Dec 2026). Sales lines are
+    kept by customer id, so old sheets are not affected."""
+    from app import supabase
+    rows = supabase.select_all("sale_route_customers", {"select": "id,seq", "route_id": f"eq.{int(route_id)}", "active": "eq.true",
+                                                        "seq": f"gt.{int(seq)}", "order": "seq.asc"})
+    if any(r["seq"] == seq for r in rows):
+        return
+    for r in rows:
+        supabase.update("sale_route_customers", {"id": f"eq.{r['id']}"}, {"seq": r["seq"] - 1})
+
+
 def add_customer(route_id: int, body: dict) -> dict:
     """The owner / bookkeeper adds a customer to a route (drivers cannot -- owner, 10 Nov 2026)."""
     from app import supabase
@@ -1055,7 +1067,7 @@ def _reprice(route_id: int, customer_id: int, products: set) -> int:
 
 def update_customer(customer_id: int, body: dict) -> dict:
     from app import supabase
-    c = supabase.select("sale_route_customers", {"select": "id,route_id,seq,prices", "id": f"eq.{int(customer_id)}", "limit": "1"})
+    c = supabase.select("sale_route_customers", {"select": "id,route_id,seq,prices,active", "id": f"eq.{int(customer_id)}", "limit": "1"})
     if not c:
         raise RouteSalesError("ไม่พบลูกค้านี้")
     values = _clean_customer(body)
@@ -1070,6 +1082,11 @@ def update_customer(customer_id: int, body: dict) -> dict:
     if values:
         values["approved"] = True
         supabase.update("sale_route_customers", {"id": f"eq.{int(customer_id)}"}, values)
+        if values.get("active") is False and c[0].get("active", True):
+            _close_gap(c[0]["route_id"], values.get("seq") or c[0]["seq"])
+            from app import bins as bn
+            for b in bn.for_customers([c[0]["id"]]).get(c[0]["id"], []):      # เลิกส่ง = the shop's bins are back (owner, 17 Dec 2026)
+                bn.return_bin(b["id"], body.get("_who") or "office", note="เก็บคืน (เลิกส่ง)")
         if "prices" in values:
             new = newly_priced(c[0].get("prices") or {}, values["prices"])
             if new:
