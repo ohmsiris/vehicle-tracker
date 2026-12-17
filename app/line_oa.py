@@ -15,7 +15,8 @@ How it works (design settled with the owner 17 Dec 2026, start mode "answer what
   * The owner answers on the page; IceBox pushes the answer to the customer and (ticked) keeps it in the answer list -- that is how he
     trains it. A customer's location pin is checked against the stored GPS routes (app/gps_near.py) so he sees which รถสาย passes there.
   * Nudges go to the owner's WORK LINE (linked once with a code from the page), daytime only (DAY_FROM..DAY_TO); a question that comes
-    in at night is told in the morning, and always shows on the IceBox home page.
+    in at night is told in the morning, and always shows on the IceBox home page. He can answer straight from LINE by replying to the
+    nudge (owner, 17 Dec 2026): see owner_reply(). His linked LINE is never answered by the bot as a customer.
   * Off switches: the whole bot (oa_settings bot_on) and one customer (oa_customers.bot_on, while the owner chats himself).
 
 Railway variables: LINE_OA_CHANNEL_SECRET, LINE_OA_ACCESS_TOKEN (the OA's Messaging API channel). Messages the owner types in the LINE
@@ -105,16 +106,27 @@ def reply(token: str, text: str) -> bool:
 
 def push(user_id: str, text: str) -> bool:
     """A push message (counts toward the OA's monthly quota). True when LINE took it."""
-    if not user_id or not access_token() or not text.strip():
+    if not text.strip():
         return False
+    return push_bubbles(user_id, _chunks(text)) is not None
+
+
+def push_bubbles(user_id: str, messages: list[dict]) -> Optional[list]:
+    """One push of up to 5 bubbles (one message toward the quota). LINE's id of each bubble sent, in order ([] when LINE did not say);
+    None when it failed."""
+    if not user_id or not access_token() or not messages:
+        return None
     try:
-        r = _post("/message/push", {"to": user_id, "messages": _chunks(text)})
+        r = _post("/message/push", {"to": user_id, "messages": messages[:5]})
         if r.status_code == 200:
-            return True
+            try:
+                return [str(m.get("id")) for m in (r.json() or {}).get("sentMessages") or [] if m.get("id")]
+            except Exception:  # noqa: BLE001 -- sent; only the ids are missing
+                return []
         logger.warning("line_oa: push refused %s %s", r.status_code, r.text[:200])
     except Exception:  # noqa: BLE001
         logger.exception("line_oa: push failed")
-    return False
+    return None
 
 
 def loading(user_id: str) -> None:
@@ -208,6 +220,10 @@ def handle(events: list) -> int:
             kind, text, lat, lng = message_text(msg)
             if kind == "text" and _link_owner(uid, text, ev.get("replyToken")):
                 continue
+            if uid == setting("notify_user_id"):
+                if kind == "text":                          # the owner answering a nudge from his work LINE
+                    owner_reply(text, msg.get("quotedMessageId"), ev.get("replyToken"))
+                continue                                    # never answered by the bot as if he were a customer
             _touch_customer(uid)
             saved = supabase.insert("oa_messages", [{"user_id": uid, "direction": "in", "kind": kind, "text": text, "lat": lat, "lng": lng,
                                                      "line_message_id": msg.get("id"), "at": _iso_ms(ev.get("timestamp")), "raw": ev}],
@@ -459,21 +475,89 @@ def decide(kb: list, history: list, open_asks: list, cust: dict) -> dict:
 
 
 # ------------------------------------------------------------------ nudging the owner
+NUDGE_IDS = 100                # LINE ids of recent nudge bubbles kept, so a quoted reply finds its ask
+
+
 def notify_owner(asks: list) -> bool:
-    """One push to the owner's linked LINE about new asks; marks them told. Daytime callers only."""
+    """One push to the owner's linked LINE about new asks: a bubble per ask (up to 4) so he can answer one by replying to it, then
+    the page link. Marks them told. Daytime callers only."""
     to = setting("notify_user_id")
     if not to or not asks:
         return False
     label = {"question": "ถาม", "order": "ออเดอร์", "route": "ลูกค้ารถสาย"}
-    lines = [f"แชทลูกค้า รอคุณตอบ {len(asks)} เรื่อง"]
-    for a in asks[:5]:
-        lines.append(f"- {a.get('display_name') or 'ลูกค้า'} ({label.get(a.get('kind'), '')}): {(a.get('question') or '')[:80]}")
-    lines.append(PAGE_LINK)
-    ok = push(to, "\n".join(lines))
-    if ok:
-        for a in asks:
-            supabase.update("oa_asks", {"id": f"eq.{a['id']}"}, {"notified_at": now().isoformat()})
-    return ok
+    shown = asks[:4]
+    bubbles = [{"type": "text", "text": f"#{a['id']} {a.get('display_name') or 'ลูกค้า'} ({label.get(a.get('kind'), '')})\n"
+                                        f"{(a.get('question') or '')[:300]}"} for a in shown]
+    more = f"และอีก {len(asks) - len(shown)} เรื่อง\n" if len(asks) > len(shown) else ""
+    bubbles.append({"type": "text", "text": f"{more}ตอบลูกค้าได้จากที่นี่: กดค้างที่ข้อความของเรื่องนั้น เลือก ตอบกลับ แล้วพิมพ์คำตอบ\n"
+                                            f"(หรือพิมพ์ #เลข นำหน้าคำตอบ)\n{PAGE_LINK}"})
+    ids = push_bubbles(to, bubbles)
+    if ids is None:
+        return False
+    if ids:
+        known = setting("nudge_ids") or {}
+        known = known if isinstance(known, dict) else {}
+        for a, mid in zip(shown, ids):
+            known[mid] = a["id"]
+        set_setting("nudge_ids", dict(list(known.items())[-NUDGE_IDS:]))
+    for a in asks:
+        supabase.update("oa_asks", {"id": f"eq.{a['id']}"}, {"notified_at": now().isoformat()})
+    return True
+
+
+def owner_reply(text: str, quoted: Optional[str], token: Optional[str]) -> Optional[dict]:
+    """The owner writes to the OA from his linked work LINE: his answer to one ask, sent to that customer. Which ask: the nudge bubble
+    he replied to, else a leading #id, else the only one open. A question's answer goes into คลังคำตอบ (as the page's default); an
+    order or new route customer only gets the message, and stays open for him to confirm on the page. He gets a short reply saying
+    what happened. Never raises."""
+    try:
+        text = (text or "").strip()
+        asks = supabase.select("oa_asks", {"select": "*", "status": "eq.open", "order": "id.asc"})
+        ask = None
+        if quoted:
+            want = (setting("nudge_ids") or {}).get(str(quoted))
+            ask = next((a for a in asks if a["id"] == want), None)
+            if want is not None and ask is None:
+                reply(token or "", "เรื่องนี้ตอบหรือปิดไปแล้วค่ะ")
+                return None
+        if ask is None:
+            head, _, rest = text.partition(" ")
+            if head.startswith("#") and head[1:].isdigit():
+                ask = next((a for a in asks if a["id"] == int(head[1:])), None)
+                if ask is None:
+                    reply(token or "", f"ไม่พบเรื่อง {head} ที่รอตอบค่ะ")
+                    return None
+                text = rest.strip()
+        if ask is None:
+            if not asks:
+                reply(token or "", "ตอนนี้ไม่มีเรื่องที่รอตอบค่ะ")
+                return None
+            if len(asks) > 1:
+                names = _names({a["user_id"] for a in asks})
+                lines = [f"#{a['id']} {names.get(a['user_id']) or 'ลูกค้า'}: {(a.get('question') or '')[:60]}" for a in asks[:8]]
+                reply(token or "", "มีหลายเรื่องที่รอตอบ กดค้างที่ข้อความของเรื่องนั้นแล้วเลือก ตอบกลับ หรือพิมพ์ #เลข นำหน้าคำตอบค่ะ\n"
+                      + "\n".join(lines))
+                return None
+            ask = asks[0]
+        if not text:
+            reply(token or "", "พิมพ์คำตอบด้วยค่ะ")
+            return None
+        name = _names({ask["user_id"]}).get(ask["user_id"]) or "ลูกค้า"
+        if ask["kind"] == "question":
+            done = answer_ask(ask["id"], {"text": text, "keep": True})
+            log("owner_line_answer", ask["id"], after={"text": text})
+            reply(token or "", f"ส่งให้ {name} แล้ว และเก็บเข้าคลังคำตอบแล้วค่ะ")
+            return done
+        sent = send_to(ask["user_id"], text)
+        log("owner_line_message", ask["id"], after={"text": text})
+        reply(token or "", f"ส่งให้ {name} แล้วค่ะ ออเดอร์ยังเปิดอยู่ ยืนยันหรือปิดได้ในหน้าแชทลูกค้า")
+        return sent
+    except OAError as e:
+        reply(token or "", f"ส่งไม่สำเร็จ: {e}")
+    except Exception:  # noqa: BLE001
+        logger.exception("line_oa: owner reply failed")
+        reply(token or "", "ส่งไม่สำเร็จ ลองตอบในหน้าแชทลูกค้าค่ะ")
+    return None
 
 
 def job() -> None:
