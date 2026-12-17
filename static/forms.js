@@ -154,7 +154,7 @@ function fmRenderCheck() {
   if (d.error) return fill(box, head, el("p", { class: "error", text: `โหลดไม่สำเร็จ: ${d.error}` }));
   if (!d.month) return fill(box, head, el("p", { class: "muted", text: "กำลังโหลด…" }));
   const sel = el("select", { "aria-label": "งวดเดือน", onchange: (e) => fmLoadCheck(e.currentTarget.value) },
-    ...(d.months || []).map((m) => el("option", { value: m.month, text: `งวด ${m.label} · เบิกวันที่ 15`, selected: m.month === d.month })));
+    ...(d.months || []).map((m) => el("option", { value: m.month, text: `${m.label} · เบิกวันที่ 15`, selected: m.month === d.month })));
   const ticks = el("div", { class: "fm-ticks" },
     el("span", { class: "small muted", text: "ช่องในใบ:" }),
     ...(d.always || []).map((t) => el("label", { class: "fm-tick" }, el("input", { type: "checkbox", checked: true, disabled: true }), el("span", { text: t }))),
