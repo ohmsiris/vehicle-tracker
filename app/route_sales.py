@@ -847,10 +847,9 @@ def office_day(route_id: int, day: date) -> dict:
     clash = bn.clashes_for(custs, have)
     for c in custs:
         c["bins_clash"] = clash.get(c["id"], [])
-    dropped_bins = bn.at_dropped_shops(r[0]["id"])
     return {"route": r[0], "day": day.isoformat(), "today": now.date().isoformat(), "customers": custs,
             "owed_before": {k: v for k, v in before.items() if abs(v) >= 1}, "sheet": sheet, "days_with_sheet": days,
-            "products": [{"key": k, "label": lab, "short": SHORT[k]} for k, lab in PRODUCTS], "notes": NOTES, "dropped_bins": dropped_bins,
+            "products": [{"key": k, "label": lab, "short": SHORT[k]} for k, lab in PRODUCTS], "notes": NOTES,
             "km_start": _last_km(r[0]["id"], day), "driver_selling": bool(d and d["status"] == "open" and day == now.date())}
 
 
@@ -1085,6 +1084,9 @@ def update_customer(customer_id: int, body: dict) -> dict:
         supabase.update("sale_route_customers", {"id": f"eq.{int(customer_id)}"}, values)
         if values.get("active") is False and c[0].get("active", True):
             _close_gap(c[0]["route_id"], values.get("seq") or c[0]["seq"])
+            from app import bins as bn
+            for b in bn.for_customers([c[0]["id"]]).get(c[0]["id"], []):      # เลิกส่ง = the shop's bins are back (owner, 17 Dec 2026)
+                bn.return_bin(b["id"], body.get("_who") or "office", note="เก็บคืน (เลิกส่ง)")
         if "prices" in values:
             new = newly_priced(c[0].get("prices") or {}, values["prices"])
             if new:

@@ -452,21 +452,7 @@ function ssCustomersTab() {
       el("span", { class: "grow" }),
       el("span", { class: "small muted", text: "ใบงานเปล่า:" }),
       el("button", { class: "btn", type: "button", text: "Excel", onclick: () => ssSheetXlsx(d.route.id, "") })),
-    binOut, ssDroppedBins(), table);
-}
-
-// bins still at shops the route dropped (เลิกส่ง) -- collect them here (owner, 17 Dec 2026)
-function ssDroppedBins() {
-  const list = ss_.data.dropped_bins || [];
-  if (!list.length) return null;
-  return el("div", { class: "card ss-binfound" },
-    el("b", { text: `ร้านที่เลิกส่งแล้ว แต่ถังยังอยู่ที่ร้าน (${list.length})` }),
-    ...list.map((b) => el("div", { class: "ss-dropbin" },
-      el("span", { class: "ss-binchip", text: b.code }),
-      el("span", { text: ` ${b.shop || ""}${b.since ? ` · ยืมตั้งแต่ ${ssDmy(b.since)}` : ""} ` }),
-      el("button", { class: "btn small", type: "button", text: "เก็บคืน", onclick: async () => {
-        if (await ssReturnBin(b)) await ssLoadDay();
-      } }))));
+    binOut, table);
 }
 
 // เก็บคืน: the bin is back at the plant (today), kept in the bin's history
@@ -590,13 +576,9 @@ async function ssEditCustomer(c) {
     close(); await ssLoadDay();
   };
   const drop = async () => {
-    if (!confirm(`เลิกส่ง "${c.name}"? (เอาออกจากรายชื่อสาย ประวัติการขายยังอยู่)`)) return;
-    const have = c.bins_list || [];
-    const back = have.length && confirm(`ถัง ${have.map((b) => b.code).join(", ")} — เก็บคืนมาแล้วหรือยัง?\n\nOK = เก็บคืนแล้ว (ถังกลับโรง)\nCancel = ถังยังอยู่ที่ร้าน (เก็บคืนทีหลังได้ที่แท็บรายชื่อลูกค้า)`);
-    try {
-      if (back) for (const b of have) await api(`/api/sales-routes/bins/${b.id}/return`, jsonOpts("POST", {}));
-      await api(`/api/sales-routes/customers/${c.id}`, jsonOpts("PATCH", { active: false }));
-    } catch (err) { alert(err.message); return; }
+    const have = (c.bins_list || []).map((b) => b.code).join(", ");
+    if (!confirm(`เลิกส่ง "${c.name}"? (เอาออกจากรายชื่อสาย ประวัติการขายยังอยู่${have ? ` — ถัง ${have} กลับโรง (เก็บคืน)` : ""})`)) return;
+    try { await api(`/api/sales-routes/customers/${c.id}`, jsonOpts("PATCH", { active: false })); } catch (err) { alert(err.message); return; }
     close(); await ssLoadDay();
   };
   const saveBtn = el("button", { class: "btn primary", type: "button", text: c ? "บันทึก" : "เพิ่มลูกค้า", onclick: (e) => save(e.target) });

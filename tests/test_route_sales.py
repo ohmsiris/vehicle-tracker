@@ -287,7 +287,8 @@ def test_only_the_test_route_can_be_wiped_from_a_phone(monkeypatch):
     assert gone == [("sale_lines", "eq.32"), ("sale_days", "eq.32"), ("sale_orders", "eq.32")]
 
 
-def test_dropping_a_shop_moves_the_ones_after_it_up(monkeypatch):
+def test_dropping_a_shop_moves_the_ones_after_it_up_and_returns_its_bins(monkeypatch):
+    from app import bins as bn
     from app import route_sales as rs
     from app import supabase
     custs = [{"id": i, "route_id": 15, "seq": i, "active": True, "prices": {}} for i in range(1, 6)]
@@ -296,6 +297,8 @@ def test_dropping_a_shop_moves_the_ones_after_it_up(monkeypatch):
         return [dict(c) for c in custs if f"eq.{c['id']}" == params.get("id")]
 
     def select_all(table, params):
+        if table == "bins":
+            return []
         gt = int(params["seq"][3:])
         return sorted([dict(c) for c in custs if c["active"] and c["seq"] > gt and f"eq.{c['route_id']}" == params["route_id"]],
                       key=lambda c: c["seq"])
@@ -308,5 +311,9 @@ def test_dropping_a_shop_moves_the_ones_after_it_up(monkeypatch):
     monkeypatch.setattr(supabase, "select", select)
     monkeypatch.setattr(supabase, "select_all", select_all)
     monkeypatch.setattr(supabase, "update", update)
+    returned = []
+    monkeypatch.setattr(bn, "for_customers", lambda ids: {3: [{"id": 70, "code": "V200-2082"}]})
+    monkeypatch.setattr(bn, "return_bin", lambda bin_id, who, note: returned.append((bin_id, note)))
     rs.update_customer(3, {"active": False})
     assert [(c["id"], c["seq"]) for c in custs if c["active"]] == [(1, 1), (2, 2), (4, 3), (5, 4)]
+    assert returned == [(70, "เก็บคืน (เลิกส่ง)")]       # เลิกส่ง = the shop's bins are back

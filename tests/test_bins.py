@@ -62,12 +62,20 @@ def test_return_bin_takes_it_off_the_shop_and_keeps_the_move(monkeypatch):
                  [{"id": 171, "route_id": 3, "name": "ร้าน", "active": False, "bins": "V200-2082"}])
     for name in ("select", "select_all", "update", "insert"):
         monkeypatch.setattr(supabase, name, getattr(db, name))
-    assert [b["code"] for b in bn.at_dropped_shops(3)] == ["V200-2082"]
     out = bn.return_bin(7, "เจ้าของ", "2026-12-17")
     assert out["code"] == "V200-2082"
     assert db.bins[0]["customer_id"] is None and db.bins[0]["since"] == "2026-12-17"
     assert db.moves == [{"bin_id": 7, "from_customer": 171, "to_customer": None, "at": db.moves[0]["at"], "who": "เจ้าของ", "note": "เก็บคืน"}]
     assert db.custs[0]["bins"] is None
-    assert bn.at_dropped_shops(3) == []
     with pytest.raises(bn.BinError):
         bn.return_bin(7)
+
+
+def test_dates_are_kept_in_ce():
+    from datetime import date
+    from app.customers import be_date, ce_iso
+    assert ce_iso("2569-05-27") == "2026-05-27"
+    assert ce_iso("2026-05-27") == "2026-05-27"
+    assert ce_iso("") is None and ce_iso("27/05/2569") is None
+    assert be_date(date(2569, 5, 27)) == "2026-05-27"
+    assert be_date("27/05/2569") == "2026-05-27"
