@@ -135,7 +135,7 @@ function hmProfitCard(p) {
 }
 
 // ------------------------------------------------------------------ row 2: the two charts
-// The width a chart is drawn at = the width of the box it sits in (not of the window: the menu takes 252 px of it), so the SVG is
+// The width a chart is drawn at = the width of the box it sits in (not of the window: the menu takes 280 px of it), so the SVG is
 // never scaled down and its 11 px labels stay 11 px. Before the page is on screen there is no box to measure: a middle size.
 function hmChartW() {
   const box = $("homeCharts"), w = box ? box.clientWidth : 0;

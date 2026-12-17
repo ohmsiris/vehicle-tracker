@@ -42,12 +42,26 @@ def bin_tokens(text: Optional[str]) -> set:
     return {(m.group(2), str(int(m.group(3)))) for m in re.finditer(r"([A-Za-z]*)\s*(\d{2,3})\s*-\s*(\d+)", text or "")}
 
 
+def ce_iso(v) -> Optional[str]:
+    """'2569-05-27' (a พ.ศ. year typed or read as ค.ศ.) -> '2026-05-27'; a ค.ศ. date stays. Anything else -> None. Dates are kept in ค.ศ.
+    (owner, 17 Dec 2026: 96 bins had their ยืมตั้งแต่ saved as 2569)."""
+    m = re.fullmatch(r"\s*(\d{4})-(\d{2})-(\d{2})\s*", str(v or ""))
+    if not m:
+        return None
+    y = int(m.group(1))
+    y = y - 543 if y > 2400 else y
+    try:
+        return date(y, int(m.group(2)), int(m.group(3))).isoformat()
+    except ValueError:
+        return None
+
+
 def be_date(x) -> Optional[str]:
     """'20/09/2568' (พ.ศ.) / a date -> '2025-09-20'."""
     if isinstance(x, datetime):
-        return x.date().isoformat()
+        x = x.date()
     if isinstance(x, date):
-        return x.isoformat()
+        return ce_iso(x.isoformat())
     m = re.fullmatch(r"\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*", str(x or ""))
     if not m:
         return None
@@ -320,7 +334,7 @@ def save_contact(customer_id: int, body: dict) -> dict:
     for k in CONTACT:
         if k in body:
             v = re.sub(r"\s+", " ", str(body.get(k) or "")).strip()
-            values[k] = (v[:300] or None) if k != "loan_date" else (v if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else None)
+            values[k] = (v[:300] or None) if k != "loan_date" else ce_iso(v)
     values["updated_at"] = datetime.utcnow().isoformat() + "Z"
     supabase.update("customer_register", {"branch": f"eq.{reg['branch']}", "cust_no": f"eq.{reg['cust_no']}"}, values)
     return {"cust_no": reg["cust_no"]}

@@ -500,6 +500,19 @@ def _mins(n: int) -> str:
     return f"{n // 60} ชม. {n % 60} นาที" if n >= 60 else f"{n} นาที"
 
 
+def todo_oa(o: dict) -> list[dict]:
+    """o = line_oa.home_count(): LINE OA customers waiting on the owner (owner, 17 Dec 2026: remind me in the program)."""
+    if not o or o.get("ready") is False:
+        return []
+    out = []
+    if o.get("question"):
+        out.append(item("oa", "warn", f"ลูกค้า LINE รอคุณตอบ {o['question']} เรื่อง", link="#oa", link_label="แชทลูกค้า"))
+    if o.get("order"):
+        out.append(item("oa", "warn", f"ออเดอร์ / ลูกค้ารถสายใหม่จาก LINE {o['order']} ราย", detail="บอทรับเรื่องไว้ ยังไม่ได้ยืนยัน",
+                        link="#oa", link_label="แชทลูกค้า"))
+    return out
+
+
 def todo_gps_stops(g: dict, today: date) -> list[dict]:
     """g = gps_routes.yesterday_stops(): the trucks that stood LONG_STOP_MIN or more away from the owner's geofences, or stopped where
     their last 30 days never went (owner, 7 Dec 2026: "does he stop for long?"). Yesterday's only: an older day is old news."""
@@ -884,6 +897,12 @@ def _src_foh_clean(today: date, fresh: bool) -> dict:
     return _cached("foh_clean", HOME_SECONDS, foh_clean.home_data, fresh)
 
 
+def _src_oa(today: date, fresh: bool) -> dict:
+    """แชทลูกค้า: what the LINE OA's customers wait on the owner for ({"ready": False} before schema_v123 runs)."""
+    from app import line_oa
+    return _cached("oa", HOME_SECONDS, line_oa.home_count, fresh)
+
+
 def _src_gps_stops(today: date, fresh: bool) -> dict:
     """Yesterday's flagged stops from the stored GPS days ({"ready": False} before schema_v114 runs); Cartrack is not asked."""
     from app import gps_routes
@@ -1034,7 +1053,7 @@ HOME_SOURCES: dict[str, Callable[[date, bool], object]] = {
     "requests": _src_requests, "vehicles": _src_vehicles, "tickets": _src_tickets, "routine": _src_routine, "sheets": _src_sheets,
     "route_days": _src_route_days, "tax": _src_tax, "repair_bills": _src_repair_bills, "licences": _src_licences, "plan": _src_plan,
     "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books, "gps": _src_gps,
-    "gps_stops": _src_gps_stops, "foh_clean": _src_foh_clean}
+    "gps_stops": _src_gps_stops, "foh_clean": _src_foh_clean, "oa": _src_oa}
 TREND_SOURCES: dict[str, Callable[[date, bool], object]] = {"route_days": _src_route_days, "books": _src_books}
 
 
@@ -1101,6 +1120,7 @@ def build_home(src: dict, today: date, now: datetime) -> dict:
         ("gps_box", ("gps",), lambda g: todo_gps_box(g, today)),
         ("gps_stops", ("gps_stops",), lambda g: todo_gps_stops(g, today)),
         ("foh_clean", ("foh_clean",), lambda f: todo_foh_clean(f, now)),
+        ("oa", ("oa",), todo_oa),
         ("stale_data", (), lambda: todo_stale_data(sales_through, meters, today, sales_part)),
         ("next7", ("tickets", "routine", "plan", "machines"), lambda t, r, pl, m: todo_next7(t, r["rules"], r["made"], pl, m, today)),
     ]
