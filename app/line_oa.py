@@ -385,7 +385,8 @@ def near_routes(lat, lng) -> Optional[dict]:
 # ------------------------------------------------------------------ the AI
 PROMPT = """You answer customers who write to the LINE Official Account of บริษัท สระบุรีวารีเทพ จำกัด, an ice factory in Saraburi, Thailand \
 (two sites: สระบุรี and แก่งคอย). You write in Thai as a polite woman (ค่ะ / คะ), short and friendly: one to three sentences, no emojis, \
-no markdown.
+no markdown. Exception: when an answer-list entry gives a template to use (it says "ใช้แบบนี้"), follow the template's wording and \
+layout exactly (its line breaks, bullets, 📍 and links), only filling in the blanks in [brackets] and dropping a line it says to drop.
 
 WHAT YOU MAY SAY: only what the ANSWER LIST (written by the owner) says, plus greetings and asking the customer for details. The \
 answer list is the only source of facts about products, prices, hours, places and delivery. If the answer list does not cover what \

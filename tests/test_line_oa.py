@@ -368,7 +368,7 @@ def test_the_ai_answer_is_checked(env):
 
 def test_the_prompt_holds_the_rules_the_owner_set():
     p = line_oa.PROMPT
-    for rule in ("discount", "confirm an order", "phone number", "ANSWER LIST", "ค่ะ"):
+    for rule in ("discount", "confirm an order", "phone number", "ANSWER LIST", "ค่ะ", "ใช้แบบนี้"):
         assert rule in p
 
 
