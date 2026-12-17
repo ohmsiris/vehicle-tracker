@@ -643,6 +643,23 @@ def bill_odometers(events: list[dict]) -> list[dict]:
             for ev in events if ev.get("vehicle_id") and ev.get("event_date") and ev.get("mileage")]
 
 
+def bill_reading_rows(events: list[dict], readings: list[dict]) -> list[dict]:
+    """The bills' mileage as rows of the truck page's ข้อมูลระยะทาง list (owner, 17 Dec 2026): one per bill day and km, opened and
+    edited on the bill (event_id), never deleted from the list. A figure already typed as a reading that day is not listed twice."""
+    typed = {(str(r.get("end_date"))[:10], r.get("km")) for r in readings if r.get("kind") == "odometer"}
+    out: dict = {}
+    for ev in events:
+        if not (ev.get("event_date") and ev.get("mileage")):
+            continue
+        key = (str(ev["event_date"])[:10], ev["mileage"])
+        if key in typed or key in out:
+            continue
+        manual = ev.get("source") == "manual"
+        out[key] = {"kind": "odometer", "end_date": key[0], "start_date": None, "km": ev["mileage"], "event_id": ev.get("id"),
+                    "source": "manual" if manual else "bill", "notes": "จากสมุดงานซ่อม" if manual else "จากบิล"}
+    return list(out.values())
+
+
 # --------------------------------------------------------------- the maths
 def parse_date(value) -> Optional[date]:
     if isinstance(value, date):
@@ -1521,7 +1538,8 @@ def vehicle_detail(vehicle_id: str, *, today: Optional[date] = None) -> dict:
     choices = [{**g, "months": group_months(g)} for g in sorted(groups.values(), key=lambda g: g.get("sort_order", 99))]
     return {"as_of": today.isoformat(), "simulated": today != real_today, "ready": ready, "vehicle": {k: v.get(k) for k in ("id", "plate_number", "vehicle_number", "nickname", "branch", "vehicle_class", "make", "model", "odometer_broken",
                                                                                                        "history_current_on")},
-            **plan, "group_code": code, "groups": choices, "history": history, "readings": readings,
+            **plan, "group_code": code, "groups": choices, "history": history,
+            "readings": sorted(readings + bill_reading_rows(events, readings), key=lambda r: str(r.get("end_date")), reverse=True),
             "top_ups": top_up_counts(top_ups, today, rule_set), "leak_days": LEAK_DAYS, "leak_count": LEAK_COUNT}
 
 
@@ -2035,8 +2053,9 @@ def never_done(rows: list[dict], items: list[str]) -> list[dict]:
     """The items a truck has no record of. `sure` is True on the trucks whose history is complete (the green tick): there, "no record"
     means it was never done, not that the bill is missing. Shown grey beside the reminders; not counted in them. The unsure ones only
     go into a job card's "ถึงรอบบำรุง" dialog (owner, 10 Dec 2026: #6 1ฒถ 2090 had no tick, so its never-recorded items were missing).
-    `blank` marks a truck with no record of ANY item: it has nothing due, so without it the job board would show nothing for it at
-    all (owner, 17 Dec 2026: #37 81-4648 has never done anything; he made a เช็คระยะ job for it and its card had no list to add from)."""
+    `no_oil` marks a truck with no engine-oil change on record: the rounds start from the oil change, so it often has nothing due and
+    the job board showed nothing for it (owner, 17 Dec 2026: #37 81-4648 has bills for its clutch and radiator but no service; he made
+    a เช็คระยะ job for it and its card had no list to add from)."""
     return [{"vehicle_id": r["id"], "item_key": it["key"], "label": it["label"], "sure": bool(r.get("history_current_on")),
-             "blank": all(i["state"] == "unknown" for i in r["items"]), "truck": _truck_label(r), "branch": r.get("branch")} for r in rows
+             "no_oil": all(i["state"] == "unknown" for i in r["items"] if i["key"] == "engine_oil"), "truck": _truck_label(r), "branch": r.get("branch")} for r in rows
             if r.get("has_plan") for it in r["items"] if it["state"] == "unknown" and it["key"] in items]

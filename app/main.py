@@ -2474,6 +2474,40 @@ def api_gps_near_now(lat: float, lng: float, x_app_token: str = Header(default="
         raise HTTPException(422, str(exc))
 
 
+@app.get("/api/gps/cp")
+def api_gps_cp(start: str = "", end: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """รอบเข้า CP (owner 17 Dec 2026): when the trucks reached CP, by round, against the queue table and the day's CP invoices -- from
+    the stored stops (app/gps_cp.py). Default: the pay month (26th-25th). The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from datetime import date as _date
+    from app import gps_cp
+    try:
+        s = _date.fromisoformat(start) if start else None
+        e = _date.fromisoformat(end) if end else None
+    except ValueError:
+        raise HTTPException(422, "วันที่ไม่ถูกต้อง")
+    try:
+        return gps_cp.report(s, e)
+    except gps_cp.CpError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.put("/api/gps/cp/settings")
+def api_gps_cp_settings(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ตารางคิว CP: the queue (truck + time per round), how often a morning truck comes back, the trips expected, the minutes counted
+    late, the leave-the-plant windows. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import gps_cp
+    try:
+        return gps_cp.save_settings(body, _who(x_app_token or token))
+    except gps_cp.CpError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @app.get("/api/gps/map-config")
 def api_gps_map_config(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """Which map the GPS page draws on (owner, 07/12/2026: Google Maps): the Google Maps browser key from GOOGLE_MAPS_KEY, or ""
@@ -3140,6 +3174,41 @@ def api_advance_reopen(sheet_id: int, x_app_token: str = Header(default=""), tok
     from app import advances, mgr
     _check_owner(x_app_token, token)
     return _adv_call(advances.reopen, sheet_id, mgr.today_th(), True)
+
+
+def _check_call(fn, *args, **kwargs):
+    from app import advance_check
+    if not supabase.configured():
+        raise HTTPException(503, "ระบบยังไม่พร้อม")
+    try:
+        return fn(*args, **kwargs)
+    except advance_check.CheckError as exc:
+        raise HTTPException(400, str(exc))
+    except supabase.SupabaseError:
+        logger.exception("advance check sheet")
+        raise HTTPException(502, "โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+
+
+@app.get("/api/advances/check-sheet")
+def api_advance_check(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ใบตรวจก่อนรับเงินเบิก (app/advance_check.py, owner 17 Dec 2026): per branch how many drivers draw this pay month and who does not."""
+    from app import advance_check, mgr
+    _check_token(x_app_token, token)
+    return _check_call(advance_check.view, month, mgr.today_th())
+
+
+@app.get("/api/advances/check-sheet.xlsx")
+def api_advance_check_file(month: str = "", fields: str | None = None, x_app_token: str = Header(default=""),
+                           token: str = Query(default="")) -> Response:
+    """The paper: a tab a branch, a row a driver who draws; ล้างรถ plus the ticked columns (fields=water,mileage,licence; none = ล้างรถ only)."""
+    from urllib.parse import quote
+
+    from app import advance_check, mgr
+    _check_token(x_app_token, token)
+    data, name = _check_call(advance_check.file, month, mgr.today_th(), fields)
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=check.xlsx; filename*=UTF-8''{quote(name)}",
+                             "Cache-Control": "private, no-store"})
 
 
 @app.get("/api/advances/{sheet_id}/form.xlsx")

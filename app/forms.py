@@ -29,10 +29,14 @@ MAX_BLANK = 10                                   # blank-name sheets in one prin
 TITLE = "ใบลงเวลา ผลิต สระบุรี"
 
 # The forms page's list. `menu`/`api` = the gate the form already has (the person needs that menu; the owner has all); `kind`: timeslip
-# (made on this page), xlsx (downloaded straight from `url`), page (made on its own page, `hash`).
+# (made on this page), check (the drivers' ใบตรวจก่อนรับเงินเบิก, made on this page for a pay month from the เบิกกลางเดือน sheets:
+# app/advance_check.py), xlsx (downloaded straight from `url`), page (made on its own page, `hash`).
 FORMS = [
     {"key": "timeslip", "title": TITLE, "kind": "timeslip", "menu": "attendance", "api": "/api/attendance",
      "what": "ใบละคน ชื่อและรหัสพิมพ์ไว้ เขียนรอบเดือนให้แล้ว · A4 หนึ่งแผ่นได้ 2 ใบ ตัดตามเส้นประ · มีใบเปล่าสำหรับคนใหม่"},
+    {"key": "advance_check", "title": "ใบตรวจก่อนรับเงินเบิก (พนักงานขับรถ)", "kind": "check", "menu": "advances", "api": "/api/advances",
+     "url": "/api/advances/check-sheet.xlsx", "file": "ใบตรวจก่อนรับเงินเบิก.xlsx",
+     "what": "Excel แท็บละสาขา · เฉพาะคนขับที่เบิกในงวดนั้น เรียงตามรถ · ล้างรถ และเลือกช่อง น้ำกลั่น / เลขไมล์ / ใบขับขี่"},
     {"key": "route_sheet", "title": "ใบงานคนขับ (รถสาย)", "kind": "xlsx", "menu": "sales_sheets", "api": "/api/sales-routes",
      "url": "/api/sales-routes/all/sheet.xlsx", "hash": "#sales-sheets", "file": "ใบงานคนขับ ทุกสาย ใบเปล่า.xlsx",
      "what": "Excel ใบเปล่า ทุกสาย (สายละแท็บ) · ใบของวันใดวันหนึ่งพิมพ์จากหน้าใบขายรถสาย"},

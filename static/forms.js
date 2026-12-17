@@ -8,7 +8,8 @@
 //   * The other forms IceBox already makes link to where they are made; each keeps its own menu (shown greyed with the menu it needs).
 // The print comes back as an HTML file: written into a new window to print, or saved as a file.
 
-const fm_ = { data: null, month: null, slip: null, seq: 0, picked: new Set(), blank: 1, pickOpen: false };
+const fm_ = { data: null, month: null, slip: null, seq: 0, picked: new Set(), blank: 1, pickOpen: false,
+  check: null, checkMonth: null, checkFields: null, checkSeq: 0 };
 const FM_MAX_BLANK = 10;               // blank-name sheets in one print (app/forms.py MAX_BLANK)
 
 const fmHeaders = () => ({ "X-App-Token": state.token, ...(hrPinValue() ? { "X-HR-Pin": hrPinValue() } : {}) });
@@ -29,6 +30,7 @@ async function openForms(sub = "") {
   fm_.data = d;
   if (!fm_.month || !(d.months || []).some((m) => m.month === fm_.month)) fm_.month = d.month;
   fmRender();
+  if (fmCheckForm().can) fmLoadCheck();
   if (fmSlipForm().can) await fmLoadSlip();
 }
 
@@ -55,14 +57,16 @@ function fmGoMonth(month) {
 
 // ------------------------------------------------------------------ the page
 function fmRender() {
-  const others = (fm_.data.forms || []).filter((f) => f.key !== "timeslip");
+  const others = (fm_.data.forms || []).filter((f) => f.kind !== "timeslip" && f.kind !== "check");
   fill($("fmBody"),
     el("section", { class: "card fm-card", id: "fmSlip" }),
+    el("section", { class: "card fm-card", id: "fmCheck" }),
     el("section", { class: "card fm-card" },
       el("h3", { text: "แบบฟอร์มอื่นที่ทำจาก IceBox" }),
       el("p", { class: "muted small", text: "แต่ละอย่างทำในหน้าของมันเอง — กดเพื่อไปหน้านั้น หรือดาวน์โหลดได้เลย" }),
       el("div", { class: "fm-list" }, ...others.map(fmOther))));
   fmRenderSlip();
+  fmRenderCheck();
 }
 
 function fmOther(f) {
@@ -121,6 +125,56 @@ function fmPeople(people) {
     el("summary", { class: "small", text: n ? `เลือกแล้ว ${n} คน — เอาติ๊กออกทั้งหมดเพื่อพิมพ์ทุกคน` : `รายชื่อ ${people.length} คน (ติ๊กเพื่อพิมพ์เฉพาะบางคน)` }),
     n ? el("button", { class: "btn small fm-quiet", type: "button", text: "ล้างที่เลือก", onclick: () => { fm_.picked = new Set(); fmRenderSlip(); } }) : null,
     el("div", { class: "fm-people" }, ...rows));
+}
+
+// ------------------------------------------------------------------ ใบตรวจก่อนรับเงินเบิก (app/advance_check.py, owner 17 Dec 2026)
+// the drivers who draw the mid-month advance of a pay month, a tab a branch; ล้างรถ always, the other boxes ticked here
+const fmCheckForm = () => (fm_.data.forms || []).find((f) => f.kind === "check") || { can: false };
+
+async function fmLoadCheck(month = fm_.checkMonth) {
+  const seq = ++fm_.checkSeq;
+  fm_.check = { ...(fm_.check || {}), loading: true };
+  fmRenderCheck();
+  let d;
+  try { d = await api(`/api/advances/check-sheet${month ? `?month=${encodeURIComponent(month)}` : ""}`); }
+  catch (err) { if (seq === fm_.checkSeq) { fm_.check = { error: err.message }; fmRenderCheck(); } return; }
+  if (seq !== fm_.checkSeq) return;
+  fm_.check = d;
+  fm_.checkMonth = d.month;
+  if (!fm_.checkFields) fm_.checkFields = new Set((d.choices || []).filter((c) => c.on).map((c) => c.key));
+  fmRenderCheck();
+}
+
+function fmRenderCheck() {
+  const box = $("fmCheck");
+  if (!box || !fm_.data) return;
+  const f = fmCheckForm(), d = fm_.check || {};
+  const head = el("div", { class: "fm-shead" }, el("h3", { text: f.title || "ใบตรวจก่อนรับเงินเบิก" }), el("span", { class: "muted small", text: f.what || "" }));
+  if (!f.can) return fill(box, head, el("p", { class: "muted small", text: `ต้องมีเมนู “${f.needs || "เบิกกลางเดือน"}” — ขอเจ้าของเพิ่มเมนูให้` }));
+  if (d.error) return fill(box, head, el("p", { class: "error", text: `โหลดไม่สำเร็จ: ${d.error}` }));
+  if (!d.month) return fill(box, head, el("p", { class: "muted", text: "กำลังโหลด…" }));
+  const sel = el("select", { "aria-label": "งวดเดือน", onchange: (e) => fmLoadCheck(e.currentTarget.value) },
+    ...(d.months || []).map((m) => el("option", { value: m.month, text: `${m.label} · เบิกวันที่ 15`, selected: m.month === d.month })));
+  const ticks = el("div", { class: "fm-ticks" },
+    el("span", { class: "small muted", text: "ช่องในใบ:" }),
+    ...(d.always || []).map((t) => el("label", { class: "fm-tick" }, el("input", { type: "checkbox", checked: true, disabled: true }), el("span", { text: t }))),
+    ...(d.choices || []).map((c) => el("label", { class: "fm-tick" },
+      el("input", { type: "checkbox", checked: fm_.checkFields.has(c.key),
+        onchange: (e) => { if (e.currentTarget.checked) fm_.checkFields.add(c.key); else fm_.checkFields.delete(c.key); } }),
+      el("span", { text: c.label }))));
+  const total = (d.branches || []).reduce((n, b) => n + b.count, 0);
+  const lines = (d.branches || []).map((b) => el("div", { class: "fm-cbranch" },
+    el("b", { text: `${b.branch}: ${b.count} คน` }),
+    b.left_out.length ? el("span", { class: "muted small", text: `ไม่ได้เบิก (ไม่อยู่ในใบ) ${b.left_out.length} คน: ${b.left_out.join(", ")}` }) : null));
+  const url = () => `/api/advances/check-sheet.xlsx?month=${encodeURIComponent(d.month)}&fields=${encodeURIComponent([...fm_.checkFields].join(",") || "none")}`;
+  fill(box, head,
+    el("div", { class: "fm-month" }, el("label", { class: "small", text: "งวด" }), sel, d.loading ? el("span", { class: "muted small", text: "กำลังโหลด…" }) : null),
+    ticks,
+    el("div", { class: "fm-clist" }, ...lines),
+    (d.missing || []).length ? el("p", { class: "muted small", text: `ยังไม่มีใบเบิกกลางเดือนของ ${d.missing.join(" / ")} งวดนี้ — เปิดหน้าเบิกกลางเดือนก่อน` }) : null,
+    el("div", { class: "fm-acts" },
+      el("button", { class: "btn primary", type: "button", text: "ดาวน์โหลด Excel", disabled: !total || d.loading,
+        title: "แท็บละสาขา · A4 แนวตั้ง", onclick: (e) => fmDownload(url(), f.file, e.currentTarget) })));
 }
 
 // the section's PIN (the same as the พนักงาน pages): asked here, kept for this visit

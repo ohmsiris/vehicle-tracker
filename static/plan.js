@@ -497,7 +497,8 @@ function truckPlanNodes(d) {
       el("span", { text: r.kind === "gps" ? `${beDate(r.start_date)} – ${beDate(r.end_date)}` : beDate(r.end_date) }),
       el("strong", { text: r.kind === "gps" ? `GPS ${plKm(r.km)}` : `เลขไมล์ ${plKm(r.km)}` }),
       el("span", { class: "muted small", text: r.notes || "" }),
-      el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: () => deleteReading(r) })))) : null;
+      r.event_id ? el("a", { class: "btn small", href: `#event=${r.event_id}`, text: "ดู / แก้ไข" })      // a bill's mileage: edited on the bill
+        : el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: () => deleteReading(r) })))) : null;
   const simBanner = d.simulated ? el("div", { class: "edit-banner", text: `กำลังดูล่วงหน้า ณ ${beDate(d.as_of)} (จำลองเฉยๆ ไม่ได้บันทึกอะไร) — เลื่อนแถบที่หน้า “แผนซ่อมบำรุง” กลับมาวันนี้เพื่อเลิกจำลอง` }) : null;
   const anomaly = d.odometer_anomaly ? el("div", { class: "warnings" }, el("strong", { text: "ข้อมูลไมล์ผิดปกติ" }), el("p", { class: "small", text: `${d.odometer_anomaly.text} — ค่าประมาณของรถคันนี้อาจไม่แม่น ตรวจเลขไมล์และบิลที่ขาดไป` })) : null;
   return [head, simBanner, groupBar, anomaly, el("p", { class: "muted small", text: `ระยะทางต่อวัน: ${plKmPerDay(d.km_per_day)}${odo}` }), planCalc(d), planChart(d), tyreBox(), history, readings];      // ยาง (tyres.js) sits under the table

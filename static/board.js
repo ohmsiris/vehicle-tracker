@@ -192,11 +192,11 @@ async function loadDueStrip() {
     byTruck.get(it.vehicle_id).items.push(it);
   }
   for (const n of r.never || []) {
-    // a truck with no record of anything has nothing due, but its job card still gets the list (owner, 17 Dec 2026: #37 81-4648)
-    if (!board.dueOf.has(n.vehicle_id) && n.blank) board.dueOf.set(n.vehicle_id, { vehicle_id: n.vehicle_id, truck: null, items: [], never: [] });
+    // a truck with nothing due still gets the never-recorded list on its job card (owner, 17 Dec 2026: #37 81-4648)
+    if (!board.dueOf.has(n.vehicle_id)) board.dueOf.set(n.vehicle_id, { vehicle_id: n.vehicle_id, truck: null, items: [], never: [] });
     if (board.dueOf.has(n.vehicle_id)) board.dueOf.get(n.vehicle_id).never.push(n);
-    // ... and, when its history is complete (green tick), a small card of its own: it has never had anything done
-    if (n.blank && n.sure !== false && !busy.has(n.vehicle_id) && !byTruck.has(n.vehicle_id)) {
+    // ... and one with no oil change on record and a complete history (green tick) a small card of its own: it has never had a service
+    if (n.no_oil && n.sure !== false && !busy.has(n.vehicle_id) && !byTruck.has(n.vehicle_id)) {
       byTruck.set(n.vehicle_id, { due: true, blank: true, vehicle_id: n.vehicle_id, truck: n.truck, branch: n.branch, items: [], never: [] });
     }
     // the small cards only carry what is surely never done (green tick); "no record" on a truck without the tick may be a missing bill
@@ -220,11 +220,11 @@ const inJob = (r, label) => dueKey(r.problem).includes(dueKey(label));
 function dueButton(r) {
   const d = board.dueOf && board.dueOf.get(r.vehicle_id);
   if (!d || (!d.items.length && !d.never.length)) return null;
-  if (!d.items.length) {                                   // never had anything done: the button opens the never-recorded list
+  if (!d.items.length) {                                   // nothing due: the button opens the never-recorded list
     const left = d.never.filter((n) => !inJob(r, n.label));
     const what = d.never.every((n) => n.sure !== false) ? "ไม่เคยมีบันทึก" : "ไม่มีบันทึก";
     if (!left.length) return el("button", { class: "badge ok duebtn", type: "button", title: "ทุกรายการอยู่ในงานนี้แล้ว", text: `${what} ✓ อยู่ในงานแล้ว`, onclick: () => openDueDialog(r) });
-    return el("button", { class: "badge never duebtn", type: "button", title: "รถคันนี้ยังไม่มีบันทึกการบำรุงรายการใดเลย — กดเพื่อคัดลอกหรือเพิ่มลงในงานนี้",
+    return el("button", { class: "badge never duebtn", type: "button", title: "รายการบำรุงที่รถคันนี้ยังไม่มีบันทึก — กดเพื่อคัดลอกหรือเพิ่มลงในงานนี้",
       text: `${what} ${left.length} รายการ · ${left[0].label}${left.length > 1 ? " …" : ""}`, onclick: () => openDueDialog(r) });
   }
   const left = d.items.filter((i) => !inJob(r, i.label));
@@ -297,7 +297,7 @@ function renderDueStrip() {
     const late = d.items.some((i) => i.stage !== "soon");
     const card = el("div", { class: `duecard${late ? " late" : ""}`, title: "ลากลงไปที่ “รอซ่อม” เพื่อเข้าคิว" },
       el("div", { class: "duecard-top" }, el("a", { href: `#truck=${d.vehicle_id}`, text: d.truck }), d.branch ? el("span", { class: "muted small", text: d.branch }) : null),
-      d.blank ? el("div", { class: "muted small", text: "ยังไม่เคยมีบันทึกการบำรุงเลย" }) : null,
+      d.blank ? el("div", { class: "muted small", text: "ยังไม่เคยมีบันทึกเปลี่ยนน้ำมันเครื่อง" }) : null,
       el("div", { class: "duecard-items small" }, ...d.items.slice(0, 3).map((i) => el("span", { class: `badge ${i.stage === "soon" ? "warn" : "urgent"}`, text: `${i.label} · ${dueText(i)}` })),
         ...d.never.slice(0, Math.max(0, 3 - d.items.length)).map((n) => el("span", { class: "badge never", title: "ประวัติครบ (✓) แต่ไม่เคยมีบันทึกรายการนี้", text: `${n.label} · ไม่เคยทำ` })),
         d.items.length + d.never.length > 3 ? el("span", { class: "muted small", text: `+${d.items.length + d.never.length - 3}` }) : null),
@@ -323,7 +323,7 @@ function renderDueStrip() {
 async function queueDue(d) {
   const veh = state.vehicles.find((v) => v.id === d.vehicle_id);
   if (!veh) { showBoardError("ไม่พบรถคันนี้ในรายชื่อรถ"); return; }
-  // a truck that has never had anything done goes in as เช็คระยะ; its job card then lists every item to add (owner, 17 Dec 2026)
+  // a truck that has never had a service goes in as เช็คระยะ; its job card then lists every item to add (owner, 17 Dec 2026)
   const problem = d.items.length ? DUE_PREFIX + d.items.map((i) => i.label).join(", ") : "เช็คระยะ";
   const already = board.active.filter((r) => r.vehicle_id === d.vehicle_id);
   if (already.length && !confirm(`รถคันนี้มีงานที่ยังไม่ปิดอยู่แล้ว ${already.length} งาน:\n${already.map((r) => `• ${r.problem}`).join("\n")}\n\nเพิ่ม “${problem}” อีกงานใช่ไหม?`)) return;
