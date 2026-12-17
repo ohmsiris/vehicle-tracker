@@ -621,6 +621,23 @@ def bill_odometers(events: list[dict]) -> list[dict]:
             for ev in events if ev.get("vehicle_id") and ev.get("event_date") and ev.get("mileage")]
 
 
+def bill_reading_rows(events: list[dict], readings: list[dict]) -> list[dict]:
+    """The bills' mileage as rows of the truck page's ข้อมูลระยะทาง list (owner, 17 Dec 2026): one per bill day and km, opened and
+    edited on the bill (event_id), never deleted from the list. A figure already typed as a reading that day is not listed twice."""
+    typed = {(str(r.get("end_date"))[:10], r.get("km")) for r in readings if r.get("kind") == "odometer"}
+    out: dict = {}
+    for ev in events:
+        if not (ev.get("event_date") and ev.get("mileage")):
+            continue
+        key = (str(ev["event_date"])[:10], ev["mileage"])
+        if key in typed or key in out:
+            continue
+        manual = ev.get("source") == "manual"
+        out[key] = {"kind": "odometer", "end_date": key[0], "start_date": None, "km": ev["mileage"], "event_id": ev.get("id"),
+                    "source": "manual" if manual else "bill", "notes": "จากสมุดงานซ่อม" if manual else "จากบิล"}
+    return list(out.values())
+
+
 # --------------------------------------------------------------- the maths
 def parse_date(value) -> Optional[date]:
     if isinstance(value, date):
@@ -1498,7 +1515,8 @@ def vehicle_detail(vehicle_id: str, *, today: Optional[date] = None) -> dict:
     choices = [{**g, "months": group_months(g)} for g in sorted(groups.values(), key=lambda g: g.get("sort_order", 99))]
     return {"as_of": today.isoformat(), "simulated": today != real_today, "ready": ready, "vehicle": {k: v.get(k) for k in ("id", "plate_number", "vehicle_number", "nickname", "branch", "vehicle_class", "make", "model", "odometer_broken",
                                                                                                        "history_current_on")},
-            **plan, "group_code": code, "groups": choices, "history": history, "readings": readings,
+            **plan, "group_code": code, "groups": choices, "history": history,
+            "readings": sorted(readings + bill_reading_rows(events, readings), key=lambda r: str(r.get("end_date")), reverse=True),
             "top_ups": top_up_counts(top_ups, today, rule_set), "leak_days": LEAK_DAYS, "leak_count": LEAK_COUNT}
 
 

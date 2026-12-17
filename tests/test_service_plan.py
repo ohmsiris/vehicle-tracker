@@ -582,6 +582,18 @@ def test_every_bill_mileage_counts_as_an_odometer_reading_even_if_no_line_is_a_p
     assert sp.bill_odometers(events) == [{"vehicle_id": VID, "kind": "odometer", "end_date": "2026-05-28", "km": 199_694}]
 
 
+def test_bill_mileage_is_listed_in_the_trucks_readings_once_and_opens_the_bill():
+    events = [{"id": 1, "vehicle_id": VID, "event_date": "2026-12-10", "mileage": 515_476, "source": "bill"},
+              {"id": 2, "vehicle_id": VID, "event_date": "2026-12-10", "mileage": 515_476, "source": "bill"},     # two bills, same visit
+              {"id": 3, "vehicle_id": VID, "event_date": "2026-11-01", "mileage": 512_000, "source": "manual"},
+              {"id": 4, "vehicle_id": VID, "event_date": "2026-11-16", "mileage": 513_919, "source": "bill"},     # already typed that day
+              {"id": 5, "vehicle_id": VID, "event_date": "2026-10-01", "mileage": None, "source": "bill"}]
+    typed = [{"kind": "odometer", "end_date": "2026-11-16", "km": 513_919}]
+    rows = sp.bill_reading_rows(events, typed)
+    assert [(r["end_date"], r["km"], r["event_id"], r["notes"]) for r in rows] == [
+        ("2026-12-10", 515_476, 1, "จากบิล"), ("2026-11-01", 512_000, 3, "จากสมุดงานซ่อม")]
+
+
 # ------------------------------------------------------------------ the small trucks' wheel-bearing grease
 @pytest.mark.parametrize("line,hit", [
     ("เปลี่ยนซีลล้อหน้า", True), ("เปลี่ยนลูกปืนล้อหลัง", True), ("ซีลล้อ", True), ("ลูกปืนล้อ SKF", True),
