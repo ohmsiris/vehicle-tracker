@@ -530,9 +530,11 @@ def _event_key(e: dict):
 def _paged(path: str, params: dict, key: Callable[[dict], object], get: Optional[Callable] = None) -> list[dict]:
     """Every row of a paged Cartrack list. The page parameter's name ("page") is a guess the account has not confirmed (7 Dec 2026),
     so the loop stops when the page number does not move on, when a page is empty or brings nothing new, at the last page, or after
-    MAX_PAGES -- and a row seen twice is kept once."""
+    MAX_PAGES -- and a row seen twice is kept once. Cartrack itself sometimes sends the same event twice in one page (17 Dec 2026,
+    KK #4: 296 rows, one repeated) and its total counts both, so a repeat inside a page counts toward the total; a row a later page
+    repeats from an earlier one (pages that moved) does not, so a cut day still fails."""
     get = get or _get
-    out, seen, last_no, last_meta = [], set(), None, {}
+    out, seen, last_no, last_meta, received = [], set(), None, {}, 0
     for page in range(1, MAX_PAGES + 1):
         body = get(path, {**params, "limit": str(PAGE_LIMIT), "page": str(page)})
         rows = cartrack.rows_of(body)
@@ -543,8 +545,11 @@ def _paged(path: str, params: dict, key: Callable[[dict], object], get: Optional
         if not rows or (cur is not None and last_no is not None and cur <= last_no):
             break
         new = 0
+        earlier = set(seen)
         for r in rows:
             k = key(r)
+            if k not in earlier:
+                received += 1
             if k in seen:
                 continue
             seen.add(k)
@@ -563,8 +568,8 @@ def _paged(path: str, params: dict, key: Callable[[dict], object], get: Optional
     cur, last = _int(last_meta.get("current_page")), _int(last_meta.get("last_page"))
     if cur is not None and last is not None and cur < last:
         raise cartrack.CartrackError(f"Cartrack ส่งมาไม่ครบ (หน้า {cur} จาก {last}) — ยังไม่บันทึกวันนี้")
-    if last_meta.get("total") is not None and _int(last_meta.get("total")) is not None and len(out) < _int(last_meta["total"]):
-        raise cartrack.CartrackError(f"Cartrack ส่งมาไม่ครบ ({len(out)} จาก {_int(last_meta['total'])} รายการ) — ยังไม่บันทึกวันนี้")
+    if last_meta.get("total") is not None and _int(last_meta.get("total")) is not None and received < _int(last_meta["total"]):
+        raise cartrack.CartrackError(f"Cartrack ส่งมาไม่ครบ ({received} จาก {_int(last_meta['total'])} รายการ) — ยังไม่บันทึกวันนี้")
     return out
 
 

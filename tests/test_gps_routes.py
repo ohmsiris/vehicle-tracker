@@ -181,6 +181,18 @@ def test_paging_stops_when_the_page_number_does_not_move_on_and_keeps_a_row_once
     got = g._paged("/trips", {}, key=lambda r: r["trip_id"], get=two)
     assert len(got) == 1207 and len({r["trip_id"] for r in got}) == 1207
 
+    # Cartrack repeats an event inside one page and counts it in the total (17 Dec 2026, KK #4: 295 distinct of 296): kept once, no error
+    rep = [{"trip_id": i} for i in range(295)] + [{"trip_id": 7}]
+    got = g._paged("/trips", {}, key=lambda r: r["trip_id"], get=lambda p, q: {"data": rep, "meta": {"current_page": 1, "last_page": 1, "total": 296}})
+    assert len(got) == 295
+
+    def moved(path, params):                      # page 2 repeats 5 rows of page 1 and so misses 5: still a cut day
+        p = int(params["page"])
+        rows = list(range(1000)) if p == 1 else list(range(995, 1202))
+        return {"data": [{"trip_id": i} for i in rows], "meta": {"current_page": p, "last_page": 2, "total": 1207}}
+    with pytest.raises(cartrack.CartrackError):
+        g._paged("/trips", {}, key=lambda r: r["trip_id"], get=moved)
+
     calls = []
 
     def no_meta(path, params):                    # no page numbers, the same rows again and again
