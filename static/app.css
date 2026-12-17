@@ -37,7 +37,7 @@
   --radius: 14px;
   --radius-sm: 10px;
   --topbar-h: 58px;
-  --side-w: 252px;
+  --side-w: 280px;                 /* wide enough that every menu name stays on one line, also bold (open page) and with a count badge */
 }
 
 [data-theme="dark"] {
@@ -371,6 +371,8 @@ i.soon, .mgdue.soon { margin-left: auto; font-style: normal; font-size: 11px; fo
   color: var(--text-2); font: inherit; font-size: 14px; border-radius: var(--radius-sm); cursor: pointer; text-align: left;
   transition: background .15s, color .15s;
 }
+.sideitem > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* menu names never wrap (owner rule) */
+.sideitem > .ico, .sideitem > .navbadge { flex-shrink: 0; }
 .sideitem:hover { background: var(--bg); color: var(--text); }
 .sideitem.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
@@ -1381,7 +1383,7 @@ dialog.bu-viewer { width: min(96vw, 1100px); max-width: none; padding: 12px; }
 .hm-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .hm-title { margin: 0; font-size: 20px; line-height: 1.3; }
 .hm-sub { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.hm { display: grid; gap: 12px; container-type: inline-size; }       /* the rows fold to one column by the width of THIS box, not of the window: the menu takes 252 px */
+.hm { display: grid; gap: 12px; container-type: inline-size; }       /* the rows fold to one column by the width of THIS box, not of the window: the menu takes 280 px */
 .hm-two { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 #homeCharts { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }       /* the two charts share the row evenly, so their text is the same size */
 .hm-side { display: grid; gap: 10px; align-content: start; min-width: 0; }
