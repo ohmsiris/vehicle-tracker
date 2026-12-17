@@ -1136,6 +1136,82 @@ table.gp-near .gp-n-acts { text-align: right; white-space: nowrap; }
 }
 .gp-mlabel { display: none; }
 @media (max-width: 700px) { .gp-mlabel { display: inline; } }
+/* รอบเข้า CP (#gps=cp, gpcp.js), owner 17 Dec 2026: when each แก่งคอย truck reached CP and left, by round, against the queue table */
+:root { --gc-in: #2f5bea; --gc-drive: #9aa3b5; --gc-scale: #c27c0e; --gc-slot: #15895a; --gc-win: rgba(21, 137, 90, .08); --gc-unseen: #c4c8d2; }
+[data-theme="dark"] { --gc-in: #6b8cff; --gc-drive: #5d6578; --gc-scale: #e0a23c; --gc-slot: #46c284; --gc-win: rgba(70, 194, 132, .10); --gc-unseen: #4a5060; }
+main:has(#gpsView:not([hidden]) .gc-table) { max-width: 1840px; }
+.gc-sel { width: auto; margin: 0; }
+.gc-kpis { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.gc-kpi-unit { font-size: 13px; font-weight: 500; color: var(--muted); }
+.gc-cardhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
+.gc-cardhead h3 { margin: 0; font-size: 17px; }
+.gc-cardhead .btn { margin: 0; }
+.gc-pad { padding: 8px 16px 2px; }
+.gc-ganttwrap { overflow-x: auto; }
+.gc-gantt, .gc-chart { display: block; width: 100%; min-width: 900px; height: auto; font-family: inherit; }
+.gc-grid { stroke: var(--line); stroke-width: 1; }
+.gc-ax { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.gc-ax.bad { fill: var(--bad); }
+.gc-lb { fill: var(--text); font-size: 15px; font-weight: 700; }
+.gc-win { fill: var(--gc-win); }
+.gc-slot { stroke: var(--gc-slot); stroke-width: 2.5; stroke-dasharray: 4 3; }
+.gc-drive { fill: var(--gc-drive); }
+.gc-scale { fill: var(--gc-scale); }
+.gc-in { fill: var(--gc-in); opacity: .92; }
+.gc-in.bad { fill: var(--bad); }
+.gc-bt { fill: #fff; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; }
+.gc-bt2 { fill: #fff; font-size: 11px; opacity: .9; pointer-events: none; }
+.gc-none { fill: var(--surface-2); stroke: var(--line); stroke-dasharray: 4 3; }
+rect.gc-nodata { fill: var(--warn-soft); stroke: var(--warn-line); stroke-dasharray: 4 3; }
+.gc-bar { fill: var(--gc-in); }
+.gc-bar.unseen { fill: var(--gc-unseen); }
+.gc-over { fill: var(--bad); }
+.gc-sw { display: inline-block; width: 22px; height: 10px; border-radius: 3px; }
+.gc-sw.drive { height: 5px; background: var(--gc-drive); }
+.gc-sw.scale { background: var(--gc-scale); }
+.gc-sw.in { background: var(--gc-in); }
+.gc-sw.late { background: var(--bad); }
+.gc-sw.slot { width: 0; height: 14px; border-left: 2.5px dashed var(--gc-slot); border-radius: 0; }
+.gc-sw.win { background: var(--gc-win); border: 1px solid var(--gc-slot); }
+table.gc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.gc-table th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 8px 8px; border-bottom: 1px solid var(--line-strong); }
+table.gc-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.gc-table tr.gc-r1 > * { border-top: 2px solid var(--line-strong); }
+table.gc-table th.gc-dh { color: var(--text); font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+table.gc-table th.gc-dh:hover { color: var(--accent); }
+table.gc-table th.gc-dh .gc-bad { white-space: normal; max-width: 90px; }
+.gc-inv { white-space: nowrap; }
+.gc-rd { font-weight: 600; white-space: nowrap; }
+.gc-cnt { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 15px; }
+.gc-first { white-space: nowrap; }
+td.gc-na { color: var(--muted); }
+td.gc-nodata { color: var(--warn); background: var(--warn-soft); }
+td.gc-empty { color: var(--bad); }
+.gc-v { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; padding: 2px 0; font-variant-numeric: tabular-nums; }
+.gc-v.bad b { color: var(--bad); }
+.gc-rn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; align-self: center; }
+.gc-lv { color: var(--muted); font-size: 12px; }
+.gc-du { color: var(--text-2); }
+.gc-late { font-size: 12px; }
+.gc-late:empty { display: none; }
+.gc-ok { color: var(--ok); font-weight: 600; }
+.gc-bad { color: var(--bad); font-weight: 600; }
+.gc-warn { color: var(--warn); font-weight: 600; }
+.gc-queue > summary { cursor: pointer; padding: 2px 0; }
+.gc-qgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px 28px; margin: 14px 0 10px; }
+.gc-qround h4 { margin: 0 0 8px; font-size: 15px; }
+.gc-qlist { display: grid; gap: 6px; margin-bottom: 8px; }
+.gc-qrow { display: flex; align-items: center; gap: 8px; }
+.gc-qrow .gc-qtruck { flex: 1 1 auto; min-width: 0; margin: 0; }
+.gc-qrow .gc-qtime { width: 80px; flex: none; margin: 0; text-align: center; }
+.gc-qrow .btn { margin: 0; }
+.gc-qnum { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; color: var(--text-2); }
+.gc-qnum input { margin: 0; }
+.gc-qwin { display: inline-flex; align-items: center; gap: 4px; }
+.gc-qwin input { width: 100%; min-width: 0; text-align: center; }
+.gc-qnum:has(.gc-qwin) { grid-template-columns: 1fr 170px; }
+.gc-qhint { margin-bottom: 10px; }
 /* รายวัน: summary, the strip of stored days, the stops */
 .gp-sum { padding: 14px 18px; }
 .gp-sum-title { margin-bottom: 8px; }

@@ -155,6 +155,7 @@ TABLES: dict[str, str] = {
     "foh_clean_photos": "id.asc",                          # (schema_v117, owner 14 Dec 2026)
     "foh_clean_misses": "id.asc",                          # (schema_v117, owner 14 Dec 2026)
     "foh_clean_settings": "key.asc",                       # (schema_v117, owner 14 Dec 2026)
+    "gps_cp_settings": "key.asc",                          # รอบเข้า CP: ตารางคิว and the trips expected (schema_v122, owner 17 Dec 2026)
 }
 # the tables whose rows point at a file in Storage (storage_path, byte_size): bill photos and purchase-bill photos
 FILE_TABLES = ("event_attachments", "purchase_attachments")

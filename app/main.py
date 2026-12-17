@@ -2474,6 +2474,40 @@ def api_gps_near_now(lat: float, lng: float, x_app_token: str = Header(default="
         raise HTTPException(422, str(exc))
 
 
+@app.get("/api/gps/cp")
+def api_gps_cp(start: str = "", end: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """รอบเข้า CP (owner 17 Dec 2026): when the trucks reached CP, by round, against the queue table and the day's CP invoices -- from
+    the stored stops (app/gps_cp.py). Default: the pay month (26th-25th). The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from datetime import date as _date
+    from app import gps_cp
+    try:
+        s = _date.fromisoformat(start) if start else None
+        e = _date.fromisoformat(end) if end else None
+    except ValueError:
+        raise HTTPException(422, "วันที่ไม่ถูกต้อง")
+    try:
+        return gps_cp.report(s, e)
+    except gps_cp.CpError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.put("/api/gps/cp/settings")
+def api_gps_cp_settings(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ตารางคิว CP: the queue (truck + time per round), how often a morning truck comes back, the trips expected, the minutes counted
+    late, the leave-the-plant windows. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import gps_cp
+    try:
+        return gps_cp.save_settings(body, _who(x_app_token or token))
+    except gps_cp.CpError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @app.get("/api/gps/map-config")
 def api_gps_map_config(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """Which map the GPS page draws on (owner, 07/12/2026: Google Maps): the Google Maps browser key from GOOGLE_MAPS_KEY, or ""
