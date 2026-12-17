@@ -238,7 +238,7 @@ def test_the_truck_page_shows_top_ups_in_its_history(monkeypatch):
 
 def test_the_plan_reads_bills_without_fluid_action_until_v105_is_run(monkeypatch):
     monkeypatch.setattr(sp, "has_v105", lambda: False)
-    assert sp.event_select() == "id,vehicle_id,event_date,mileage,source,bill_line_items(description,quantity,unit)"
+    assert sp.event_select() == "id,vehicle_id,event_date,mileage,source,notes,bill_line_items(description,quantity,unit)"
     monkeypatch.setattr(sp, "has_v105", lambda: True)
     assert sp.event_select().endswith("bill_line_items(description,quantity,unit,fluid_action)")
 
@@ -557,3 +557,32 @@ def test_the_switch_disables_while_saving_shows_its_error_and_keeps_the_reset_in
     assert got["busyMine"] == ["fl-cell at-cat busy", [["span", "กำลังบันทึก…"]]]
     assert got["failed"] == [["alert", "บันทึกไม่สำเร็จ: x"]]
     assert got["notReady"] == [[True, True], 0]
+
+
+def test_jobs_recorded_by_hand_that_are_not_plan_items_show_in_the_history():
+    # owner, 17 Dec 2026: #51's "ตั้งเบรกมือ / ตั้งเบรก 4 ล้อ / คลัทช์ยัน ตั้งใหม่" recorded in สมุดงานซ่อม did not show on the truck's history
+    hand = ev([L("ตั้งเบรกมือ"), L("ตั้งเบรก 4 ล้อ"), L("ถ่ายน้ำมันเครื่อง"), L("น้ำมันเพาเวอร์ (เติม)"), L("  ")], day="2026-12-17", source="manual", eid="m1", km=430_000)
+    dealer = {**ev([L("แหวนรองน๊อตแคร้ง"), L("บริการล้างรถฟรี")], source="manual", eid="d1"), "notes": "ประวัติจากศูนย์บริการ (รายงานประวัติการซ่อม)"}
+    got = sp.manual_jobs([hand, ev(CHOMROM), dealer], sp.BIG)               # a bill's parts lines (ผ้าเบรคหน้า, ค่าแรงซ่อม) are not jobs, nor a dealer report's: left out
+    assert [(r["label"], r["done_date"], r["odometer_km"], r["source"], r["event_id"]) for r in got] == [
+        ("ตั้งเบรกมือ", "2026-12-17", 430_000, "manual", "m1"), ("ตั้งเบรก 4 ล้อ", "2026-12-17", 430_000, "manual", "m1")]
+    hits, tops = sp.bill_reads([hand], {VID: sp.BIG})                         # the oil change and the top-up still come through bill_reads, once
+    assert [h["item_key"] for h in hits] == ["engine_oil"] and [t["item_key"] for t in tops] == ["power_steering"]
+
+
+def test_the_truck_page_lists_a_hand_recorded_job(monkeypatch):
+    monkeypatch.setattr(sp, "today_th", lambda: TODAY)
+    monkeypatch.setattr(sp, "_vehicles", lambda **k: [{"id": VID, "vehicle_class": sp.BIG, "vehicle_number": "51", "plate_number": "2ฒฉ 3729"}])
+    monkeypatch.setattr(sp, "has_v10", lambda: False)
+    monkeypatch.setattr(sp, "has_v105", lambda: True)
+    monkeypatch.setattr(sp, "_groups", lambda: {})
+    monkeypatch.setattr(sp, "_vehicle_groups", lambda: {})
+    monkeypatch.setattr(sp, "_plan_settings", lambda: {"soon_days": 10})
+    monkeypatch.setattr(sp, "_snoozes", lambda: {})
+    monkeypatch.setattr(sp.supabase, "select_all", lambda table, params: [ev([L("เปลี่ยนลูกหมากเกียร์")], day="2026-11-20", source="manual", eid="m2"),
+                                                                           ev([L("ถ่ายน้ำมันเครื่อง")], day="2026-11-10", eid="b1")])
+    from app import tyres
+    monkeypatch.setattr(tyres, "has_v36", lambda: False)
+    d = sp.vehicle_detail(VID)
+    assert [(h["label"], h["done_date"], h.get("event_id")) for h in d["history"]] == [
+        ("เปลี่ยนลูกหมากเกียร์", "2026-11-20", "m2"), ("น้ำมันเครื่อง", "2026-11-10", "b1")]

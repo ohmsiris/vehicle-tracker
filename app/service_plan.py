@@ -609,6 +609,28 @@ def bill_reads(events: list[dict], rule_sets: Optional[dict] = None) -> tuple[li
     return out, [t for t in tops if (t["vehicle_id"], t["item_key"], t["done_date"]) not in seen]
 
 
+def manual_jobs(events: list[dict], rule_set: Optional[str] = None) -> list[dict]:
+    """The jobs recorded by hand (สมุดงานซ่อม, source manual) that are not a plan item -- "ตั้งเบรกมือ", "เปลี่ยนลูกหมากเกียร์" -- as rows for the
+    truck's history (owner, 17 Dec 2026: "manual items dont show up here? if its not like PM"). One row per line, the line's own words; they
+    never count in the plan. A line that is a plan item or a fluid is already in the history through bill_reads. Bills are left out: their
+    parts and labour lines (กาว, ค่าแรง) are not jobs -- and so are the dealer's history reports (saved as manual, notes start with
+    history.IMPORT_MARK): every gasket and washer of an Isuzu visit is a line there."""
+    from app.history import IMPORT_MARK
+    out = []
+    for ev in events:
+        if ev.get("source") != "manual" or not ev.get("vehicle_id") or not ev.get("event_date"):
+            continue
+        if str(ev.get("notes") or "").startswith(IMPORT_MARK):
+            continue
+        for line in ev.get("bill_line_items") or []:
+            text = re.sub(r"\s+", " ", strip_type_word(line.get("description"))[0]).strip()
+            if not text or classify_items(text, rule_set) or fluid_keys(text, rule_set):
+                continue
+            out.append({"vehicle_id": ev["vehicle_id"], "item_key": "other", "label": text, "done_date": ev["event_date"],
+                        "odometer_km": ev.get("mileage"), "source": "manual", "event_id": ev.get("id"), "other": True})
+    return out
+
+
 def bill_hits(events: list[dict], rule_sets: Optional[dict] = None) -> list[dict]:
     """The items done (bill_reads without the top-ups)."""
     return bill_reads(events, rule_sets)[0]
@@ -1339,7 +1361,7 @@ def has_v105() -> bool:
 
 def event_select() -> str:
     """The maintenance_events select the plan reads bills with: each line's text, and what tells a top-up from a change."""
-    return "id,vehicle_id,event_date,mileage,source,bill_line_items(description,quantity,unit" + (",fluid_action" if has_v105() else "") + ")"
+    return "id,vehicle_id,event_date,mileage,source,notes,bill_line_items(description,quantity,unit" + (",fluid_action" if has_v105() else "") + ")"
 
 
 def _bill_events() -> list[dict]:
@@ -1505,6 +1527,7 @@ def vehicle_detail(vehicle_id: str, *, today: Optional[date] = None) -> dict:
     plan = vehicle_plan(v, group=groups.get(code), records=records + hits, readings=readings + bill_odometers(events), overrides=overrides, today=today, with_chart=True,
                         soon_days=_plan_settings()["soon_days"], snoozes=_snoozes().get(vehicle_id))
     history = [{**r, "label": item_label(r["item_key"], rule_set)} for r in records + hits + top_ups]      # a top-up shows as "เติม", never resets the item
+    history += manual_jobs(events, rule_set)                                                                # other jobs done by hand (not plan items)
     try:                                               # the tyre changes too (ยาง section), so the history shows everything done to the truck
         from app import tyres
         if tyres.has_v36():
