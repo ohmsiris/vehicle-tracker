@@ -631,8 +631,8 @@ def test_never_done_is_sure_only_for_trucks_with_the_green_tick():
             {"id": "b", "has_plan": True, "history_current_on": None, "items": [{"key": "gearbox_oil", "label": "น้ำมันเกียร์", "state": "unknown"}]},
             {"id": "c", "has_plan": False, "history_current_on": None, "items": [{"key": "gearbox_oil", "label": "น้ำมันเกียร์", "state": "unknown"}]}]
     assert sp.never_done(rows, ["gearbox_oil", "engine_oil"]) == [
-        {"vehicle_id": "a", "item_key": "gearbox_oil", "label": "น้ำมันเกียร์", "sure": True},
-        {"vehicle_id": "b", "item_key": "gearbox_oil", "label": "น้ำมันเกียร์", "sure": False}]
+        {"vehicle_id": "a", "item_key": "gearbox_oil", "label": "น้ำมันเกียร์", "sure": True, "blank": False, "truck": "รถ", "branch": None},
+        {"vehicle_id": "b", "item_key": "gearbox_oil", "label": "น้ำมันเกียร์", "sure": False, "blank": True, "truck": "รถ", "branch": None}]
     assert sp.never_done(rows, ["engine_oil"]) == []
 
 
