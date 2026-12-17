@@ -285,3 +285,28 @@ def test_only_the_test_route_can_be_wiped_from_a_phone(monkeypatch):
     monkeypatch.setattr(supabase, "select", lambda table, params: [{"id": 32, "branch": "ทดสอบ"}])
     assert rs.reset_test_route({"route_id": 32}) == {"days": 2}
     assert gone == [("sale_lines", "eq.32"), ("sale_days", "eq.32"), ("sale_orders", "eq.32")]
+
+
+def test_dropping_a_shop_moves_the_ones_after_it_up(monkeypatch):
+    from app import route_sales as rs
+    from app import supabase
+    custs = [{"id": i, "route_id": 15, "seq": i, "active": True, "prices": {}} for i in range(1, 6)]
+
+    def select(table, params):
+        return [dict(c) for c in custs if f"eq.{c['id']}" == params.get("id")]
+
+    def select_all(table, params):
+        gt = int(params["seq"][3:])
+        return sorted([dict(c) for c in custs if c["active"] and c["seq"] > gt and f"eq.{c['route_id']}" == params["route_id"]],
+                      key=lambda c: c["seq"])
+
+    def update(table, where, values):
+        for c in custs:
+            if f"eq.{c['id']}" == where["id"]:
+                c.update(values)
+
+    monkeypatch.setattr(supabase, "select", select)
+    monkeypatch.setattr(supabase, "select_all", select_all)
+    monkeypatch.setattr(supabase, "update", update)
+    rs.update_customer(3, {"active": False})
+    assert [(c["id"], c["seq"]) for c in custs if c["active"]] == [(1, 1), (2, 2), (4, 3), (5, 4)]

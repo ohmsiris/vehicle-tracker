@@ -847,9 +847,10 @@ def office_day(route_id: int, day: date) -> dict:
     clash = bn.clashes_for(custs, have)
     for c in custs:
         c["bins_clash"] = clash.get(c["id"], [])
+    dropped_bins = bn.at_dropped_shops(r[0]["id"])
     return {"route": r[0], "day": day.isoformat(), "today": now.date().isoformat(), "customers": custs,
             "owed_before": {k: v for k, v in before.items() if abs(v) >= 1}, "sheet": sheet, "days_with_sheet": days,
-            "products": [{"key": k, "label": lab, "short": SHORT[k]} for k, lab in PRODUCTS], "notes": NOTES,
+            "products": [{"key": k, "label": lab, "short": SHORT[k]} for k, lab in PRODUCTS], "notes": NOTES, "dropped_bins": dropped_bins,
             "km_start": _last_km(r[0]["id"], day), "driver_selling": bool(d and d["status"] == "open" and day == now.date())}
 
 
@@ -984,6 +985,18 @@ def _make_room(route_id: int, seq: int, skip_id: Optional[int] = None) -> None:
             supabase.update("sale_route_customers", {"id": f"eq.{r['id']}"}, {"seq": r["seq"] + 1})
 
 
+def _close_gap(route_id: int, seq: int) -> None:
+    """A shop left the route (เลิกส่ง): everyone after it moves up one, so the list stays 1, 2, 3 ... (owner, 17 Dec 2026). Sales lines are
+    kept by customer id, so old sheets are not affected."""
+    from app import supabase
+    rows = supabase.select_all("sale_route_customers", {"select": "id,seq", "route_id": f"eq.{int(route_id)}", "active": "eq.true",
+                                                        "seq": f"gt.{int(seq)}", "order": "seq.asc"})
+    if any(r["seq"] == seq for r in rows):
+        return
+    for r in rows:
+        supabase.update("sale_route_customers", {"id": f"eq.{r['id']}"}, {"seq": r["seq"] - 1})
+
+
 def add_customer(route_id: int, body: dict) -> dict:
     """The owner / bookkeeper adds a customer to a route (drivers cannot -- owner, 10 Nov 2026)."""
     from app import supabase
@@ -1055,7 +1068,7 @@ def _reprice(route_id: int, customer_id: int, products: set) -> int:
 
 def update_customer(customer_id: int, body: dict) -> dict:
     from app import supabase
-    c = supabase.select("sale_route_customers", {"select": "id,route_id,seq,prices", "id": f"eq.{int(customer_id)}", "limit": "1"})
+    c = supabase.select("sale_route_customers", {"select": "id,route_id,seq,prices,active", "id": f"eq.{int(customer_id)}", "limit": "1"})
     if not c:
         raise RouteSalesError("ไม่พบลูกค้านี้")
     values = _clean_customer(body)
@@ -1070,6 +1083,8 @@ def update_customer(customer_id: int, body: dict) -> dict:
     if values:
         values["approved"] = True
         supabase.update("sale_route_customers", {"id": f"eq.{int(customer_id)}"}, values)
+        if values.get("active") is False and c[0].get("active", True):
+            _close_gap(c[0]["route_id"], values.get("seq") or c[0]["seq"])
         if "prices" in values:
             new = newly_priced(c[0].get("prices") or {}, values["prices"])
             if new:

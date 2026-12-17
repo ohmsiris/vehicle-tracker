@@ -13,6 +13,9 @@
 import re
 from datetime import date, datetime, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
+
+BANGKOK = ZoneInfo("Asia/Bangkok")
 
 SIZES = [100, 120, 130, 150, 160, 200, 300, 400, 450, 500, 800, 850]
 MODELS = ["V", "S", "C", "T", "L", ""]
@@ -157,6 +160,36 @@ def _rebuild_text(customer_id: int) -> None:
         return
     have = for_customers([customer_id]).get(int(customer_id), [])
     supabase.update("sale_route_customers", {"id": f"eq.{int(customer_id)}"}, {"bins": text_for(have, c[0].get("bins_other"))})
+
+
+# --------------------------------------------------------------------------------------------- a bin comes back (owner, 17 Dec 2026)
+def return_bin(bin_id: int, who: str = "office", on: Optional[str] = None) -> dict:
+    """เก็บคืน: the bin is back at the plant. It leaves the shop (customer_id null, since = the day it came back), the move is kept in
+    bin_moves as "เก็บคืน", and the shop's bins text (phone / printed sheet) is rebuilt. Works for a shop that was dropped (เลิกส่ง) too."""
+    from app import supabase
+    got = supabase.select("bins", {"select": "id,model,size,num,number,customer_id", "id": f"eq.{int(bin_id)}", "limit": "1"})
+    if not got:
+        raise BinError("ไม่พบถังนี้")
+    b = got[0]
+    if not b.get("customer_id"):
+        raise BinError(f"ถัง {code(b)} ไม่ได้อยู่ที่ร้านไหนแล้ว")
+    day = on or datetime.now(timezone.utc).astimezone(BANGKOK).date().isoformat()
+    supabase.update("bins", {"id": f"eq.{b['id']}"}, {"customer_id": None, "since": day})
+    supabase.insert("bin_moves", [{"bin_id": b["id"], "from_customer": b["customer_id"], "to_customer": None,
+                                   "at": datetime.now(timezone.utc).isoformat(), "who": who, "note": "เก็บคืน"}])
+    _rebuild_text(b["customer_id"])
+    return {"ok": True, "code": code(b), "from": b["customer_id"]}
+
+
+def at_dropped_shops(route_id: int) -> list[dict]:
+    """Bins still tied to this route's dropped shops (เลิกส่ง, not yet collected): the office can เก็บคืน them from the route page."""
+    from app import supabase
+    shops = {c["id"]: c["name"] for c in supabase.select_all("sale_route_customers", {"select": "id,name", "route_id": f"eq.{int(route_id)}",
+                                                                                       "active": "eq.false", "order": "id.asc"})}
+    out = []
+    for cid, rows in for_customers(list(shops)).items():
+        out += [{**b, "shop": shops.get(cid)} for b in rows]
+    return out
 
 
 # --------------------------------------------------------------------------------------------- the one-time import (scripts/import_bins.py)
