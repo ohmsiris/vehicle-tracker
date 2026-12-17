@@ -43,8 +43,8 @@ def test_the_owner_may_use_every_form_and_each_names_its_own_gate():
     assert [f["key"] for f in got["forms"]][0] == "timeslip" and all(f["can"] and f["needs"] is None for f in got["forms"])
     for f in forms.FORMS:                                                     # the gate named is the one the form's own page already has
         assert f["api"] in users.MENUS[f["menu"]]["api"], f["key"]
-        assert f["kind"] in ("timeslip", "xlsx", "page") and (f["kind"] == "timeslip" or f.get("hash") or f.get("url"))
-        assert f.get("url", "").startswith(f["api"]) or f["kind"] != "xlsx"
+        assert f["kind"] in ("timeslip", "check", "xlsx", "page") and (f["kind"] == "timeslip" or f.get("hash") or f.get("url"))
+        assert f.get("url", "").startswith(f["api"]) or f["kind"] not in ("xlsx", "check")
     assert not any("/api/payroll" in f["api"] or f["menu"] in users.PAY_MENUS for f in forms.FORMS)   # nothing that shows pay
 
 

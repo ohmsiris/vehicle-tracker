@@ -3854,6 +3854,11 @@ main:has(#advancesView:not([hidden]) .adv-check) { max-width: 1840px; }
 .fm-row:first-child { border-top: 0; }
 .fm-row.off b { color: var(--text-2); }
 .fm-what { display: grid; gap: 2px; min-width: 0; flex: 1 1 260px; }
+.fm-ticks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.fm-tick { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.fm-tick input { width: 18px; height: 18px; }
+.fm-clist { display: grid; gap: 4px; }
+.fm-cbranch { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 
 /* ============ ทำความสะอาดหน้าโรง (#foh-clean, fohclean.js, owner 14 Dec 2026): the month grid, the confirm queue, the items ============ */
 .fc-card h3 { margin: 0 0 8px; }

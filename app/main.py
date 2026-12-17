@@ -3176,6 +3176,41 @@ def api_advance_reopen(sheet_id: int, x_app_token: str = Header(default=""), tok
     return _adv_call(advances.reopen, sheet_id, mgr.today_th(), True)
 
 
+def _check_call(fn, *args, **kwargs):
+    from app import advance_check
+    if not supabase.configured():
+        raise HTTPException(503, "ระบบยังไม่พร้อม")
+    try:
+        return fn(*args, **kwargs)
+    except advance_check.CheckError as exc:
+        raise HTTPException(400, str(exc))
+    except supabase.SupabaseError:
+        logger.exception("advance check sheet")
+        raise HTTPException(502, "โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+
+
+@app.get("/api/advances/check-sheet")
+def api_advance_check(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ใบตรวจก่อนรับเงินเบิก (app/advance_check.py, owner 17 Dec 2026): per branch how many drivers draw this pay month and who does not."""
+    from app import advance_check, mgr
+    _check_token(x_app_token, token)
+    return _check_call(advance_check.view, month, mgr.today_th())
+
+
+@app.get("/api/advances/check-sheet.xlsx")
+def api_advance_check_file(month: str = "", fields: str | None = None, x_app_token: str = Header(default=""),
+                           token: str = Query(default="")) -> Response:
+    """The paper: a tab a branch, a row a driver who draws; ล้างรถ plus the ticked columns (fields=water,mileage,licence; none = ล้างรถ only)."""
+    from urllib.parse import quote
+
+    from app import advance_check, mgr
+    _check_token(x_app_token, token)
+    data, name = _check_call(advance_check.file, month, mgr.today_th(), fields)
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=check.xlsx; filename*=UTF-8''{quote(name)}",
+                             "Cache-Control": "private, no-store"})
+
+
 @app.get("/api/advances/{sheet_id}/form.xlsx")
 def api_advance_form(sheet_id: int, filled: int = 0, x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
     """The printable paper: blank (filled=0) or with the amounts (filled=1)."""
