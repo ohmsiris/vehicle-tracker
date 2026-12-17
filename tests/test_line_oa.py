@@ -128,7 +128,7 @@ def env(monkeypatch):
 
 
 def ev(text=None, uid="U1", mid="m1", token="r1", **msg):
-    message = {"type": "text", "id": mid, "text": text} if text is not None else {"id": mid, **msg}
+    message = {"type": "text", "id": mid, "text": text, **msg} if text is not None else {"id": mid, **msg}
     return {"type": "message", "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000), "source": {"type": "user", "userId": uid}, "replyToken": token, "message": message}
 
 
@@ -376,3 +376,107 @@ def test_the_pay_month_starts_on_the_26th():
     assert line_oa.period_start(datetime(2026, 12, 17, 9, tzinfo=line_oa.THAI)).date().isoformat() == "2026-11-26"
     assert line_oa.period_start(datetime(2026, 12, 27, 9, tzinfo=line_oa.THAI)).date().isoformat() == "2026-12-26"
     assert line_oa.period_start(datetime(2026, 1, 5, 9, tzinfo=line_oa.THAI)).date().isoformat() == "2025-12-26"
+
+
+# ------------------------------------------------------------------ answering from the owner's work LINE (owner, 17 Dec 2026)
+def _ask_waiting(env, question, uid="U1", mid="q"):
+    env["ai"].append(ans("ขอตรวจสอบนะคะ", "ask_owner", question))
+    line_oa.handle([ev(question, uid=uid, mid=mid)])
+    return env["db"].t["oa_asks"][-1]
+
+
+@pytest.fixture
+def owner(env, monkeypatch):
+    """The owner's work LINE is linked; LINE gives each nudge bubble an id."""
+    line_oa.set_setting("notify_user_id", "UOWNER")
+    count = {"n": 0}
+
+    class Resp:
+        status_code, text = 200, ""
+
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            if "messages" in (self.body or {}) and "to" in self.body:
+                out = []
+                for _ in self.body["messages"]:
+                    count["n"] += 1
+                    out.append({"id": f"L{count['n']}", "quoteToken": "q"})
+                return {"sentMessages": out}
+            return {"displayName": "หญิง"}
+
+    def post(url, json=None, **kw):
+        env["sent"].append((url.rsplit("/v2/bot", 1)[1], json))
+        return Resp(json)
+
+    monkeypatch.setattr(line_oa.httpx, "post", post)
+    return env
+
+
+def test_replying_to_the_nudge_answers_that_customer_and_keeps_the_answer(owner):
+    ask = _ask_waiting(owner, "งาน 30 คนกี่กระสอบ")
+    nudge = sends(owner, "push")[-1]
+    assert nudge["to"] == "UOWNER" and "งาน 30 คนกี่กระสอบ" in nudge["messages"][0]["text"]
+    owner["sent"].clear()
+    line_oa.handle([ev("ประมาณ 1-2 กระสอบค่ะ", uid="UOWNER", mid="o1", token="ro", quotedMessageId="L1")])
+    assert sends(owner, "push") == [{"to": "U1", "messages": [{"type": "text", "text": "ประมาณ 1-2 กระสอบค่ะ"}]}]
+    assert sends(owner, "reply")[0]["replyToken"] == "ro" and "ส่งให้" in sends(owner, "reply")[0]["messages"][0]["text"]
+    db = owner["db"].t
+    assert db["oa_asks"][0]["status"] == "answered" and db["oa_kb"][-1]["answer"] == "ประมาณ 1-2 กระสอบค่ะ"
+    assert db["oa_kb"][-1]["question"] == ask["question"]
+    assert [m["direction"] for m in db["oa_messages"] if m["user_id"] == "UOWNER"] == []      # never stored as a customer's line
+    assert [m for m in db["oa_messages"] if m["direction"] == "owner"][0]["user_id"] == "U1"
+
+
+def test_with_one_ask_open_a_plain_message_answers_it(owner):
+    _ask_waiting(owner, "มีน้ำแข็งแห้งไหม")
+    owner["sent"].clear()
+    line_oa.handle([ev("ไม่มีค่ะ", uid="UOWNER", mid="o1")])
+    assert sends(owner, "push")[0]["to"] == "U1" and owner["db"].t["oa_asks"][0]["status"] == "answered"
+
+
+def test_with_several_open_he_is_asked_which_or_uses_a_number(owner):
+    _ask_waiting(owner, "q1", uid="U1", mid="a")
+    second = _ask_waiting(owner, "q2", uid="U2", mid="b")
+    owner["sent"].clear()
+    line_oa.handle([ev("คำตอบ", uid="UOWNER", mid="o1")])
+    assert sends(owner, "push") == [] and "#" in sends(owner, "reply")[0]["messages"][0]["text"]
+    assert all(a["status"] == "open" for a in owner["db"].t["oa_asks"])
+    owner["sent"].clear()
+    line_oa.handle([ev(f"#{second['id']} ส่งได้ค่ะ", uid="UOWNER", mid="o2")])
+    assert sends(owner, "push") == [{"to": "U2", "messages": [{"type": "text", "text": "ส่งได้ค่ะ"}]}]
+    assert [a["status"] for a in owner["db"].t["oa_asks"]] == ["open", "answered"]
+
+
+def test_a_reply_to_a_nudge_already_answered_sends_nothing(owner):
+    _ask_waiting(owner, "q1")
+    line_oa.handle([ev("ตอบแล้ว", uid="UOWNER", mid="o1", quotedMessageId="L1")])
+    owner["sent"].clear()
+    line_oa.handle([ev("อีกครั้ง", uid="UOWNER", mid="o2", quotedMessageId="L1")])
+    assert sends(owner, "push") == [] and "ปิดไปแล้ว" in sends(owner, "reply")[0]["messages"][0]["text"]
+
+
+def test_an_order_only_gets_the_message_and_stays_open(owner):
+    owner["ai"].append(ans("รับทราบค่ะ", "order", "งานบวช 12 กระสอบ"))
+    line_oa.handle([ev("สั่ง 12 กระสอบ", mid="a")])
+    assert owner["db"].t["oa_asks"][0]["kind"] == "order"
+    owner["sent"].clear()
+    line_oa.handle([ev("เดี๋ยวโทรกลับนะคะ", uid="UOWNER", mid="o1")])
+    assert sends(owner, "push")[0]["to"] == "U1"
+    assert owner["db"].t["oa_asks"][0]["status"] == "open" and len(owner["db"].t["oa_kb"]) == 2
+
+
+def test_the_owner_with_nothing_open_is_told_so_and_the_bot_never_answers_him(owner):
+    line_oa.handle([ev("สวัสดี", uid="UOWNER", mid="o1")])
+    assert sends(owner, "push") == [] and "ไม่มีเรื่อง" in sends(owner, "reply")[0]["messages"][0]["text"]
+    assert owner["db"].t["oa_messages"] == [] and owner["db"].t["oa_customers"] == []
+
+
+def test_the_quoted_nudge_picks_the_ask_even_with_several_open(owner):
+    _ask_waiting(owner, "q1", uid="U1", mid="a")           # nudge bubbles L1 (the ask), L2 (how to answer)
+    _ask_waiting(owner, "q2", uid="U2", mid="b")           # L3, L4
+    owner["sent"].clear()
+    line_oa.handle([ev("ตอบ q2", uid="UOWNER", mid="o1", quotedMessageId="L3")])
+    assert sends(owner, "push") == [{"to": "U2", "messages": [{"type": "text", "text": "ตอบ q2"}]}]
+    assert [a["status"] for a in owner["db"].t["oa_asks"]] == ["open", "answered"]
