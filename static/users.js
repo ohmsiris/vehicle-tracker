@@ -27,6 +27,26 @@ function applyMe() {
   const keep = new Set(me.nav || []);
   document.querySelectorAll("#sidebar .sideitem:not(.side-out)").forEach((b) => { b.hidden = !keep.has(b.id); });
   document.querySelectorAll("#sidebar .side-group").forEach((g) => { g.hidden = !g.querySelector(".sideitem:not([hidden])"); });
+  tidySideSeps();
+}
+
+// A divider only shows between two shown menus: with menus hidden, the ones left at the top, the bottom or next to another
+// divider are hidden too (17 Dec 2026: a bookkeeper with only จดเลขไมล์ under รถ saw three empty lines above it).
+function tidySideSeps() {
+  document.querySelectorAll("#sidebar .side-items").forEach((nav) => {
+    let seenItem = false;
+    let lastSep = null;
+    for (const el of nav.children) {
+      if (el.classList.contains("side-sep")) {
+        el.hidden = !seenItem || !!lastSep;                     // nothing shown above it yet, or right after another divider
+        if (!el.hidden) lastSep = el;
+      } else if (!el.hidden) {
+        seenItem = true;
+        lastSep = null;
+      }
+    }
+    if (lastSep) lastSep.hidden = true;                         // nothing shown below it
+  });
 }
 
 // Signing in with a name on a browser that had the owner's access code must not lose that code (owner, 10 Nov 2026): it is kept
