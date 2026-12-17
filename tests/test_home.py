@@ -638,6 +638,7 @@ def sources(**over):
                       "trucks": [{"vehicle_id": "v5", "truck": "5", "branch": "สระบุรี",
                                   "stops": [{"start_ts": "2026-11-20T10:15:00+07:00", "minutes": 80, "place": "x", "long": True, "off_route": None}]}]},
         "foh_clean": {"ready": False},
+        "oa": {"ready": False},
         "books": books}
     return {**src, **over}
 
@@ -885,3 +886,11 @@ def test_yesterdays_long_or_off_route_stops_are_one_todo_linking_to_the_routes_p
     assert out[0]["detail"] == "#5 สระบุรี 10:15 จอดนาน 1 ชม. 20 นาที, 13:05 นอกเส้นทาง 20 นาที — ดูเส้นทางรถ"
     assert h.todo_gps_stops({**g, "day": "2026-11-19"}, TODAY) == []                     # not yesterday: old news
     assert h.todo_gps_stops({"ready": False, "trucks": []}, TODAY) == []
+
+
+def test_line_oa_customers_waiting_show_on_home():
+    assert h.todo_oa({"ready": False}) == []
+    assert h.todo_oa({"question": 0, "order": 0}) == []
+    items = h.todo_oa({"question": 2, "order": 1})
+    assert [i["title"] for i in items] == ["ลูกค้า LINE รอคุณตอบ 2 เรื่อง", "ออเดอร์ / ลูกค้ารถสายใหม่จาก LINE 1 ราย"]
+    assert all(i["link"] == "#oa" for i in items)

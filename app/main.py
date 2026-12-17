@@ -4069,6 +4069,111 @@ def api_line_person(body: dict = Body(...), x_app_token: str = Header(default=""
         raise HTTPException(400, str(exc))
 
 
+# --------------------------------------------------------------------------------------------- แชทลูกค้า: the วารีเทพ LINE OA (app/line_oa.py)
+# A separate LINE channel from the NongTick group recorder above (owner, 17 Dec 2026): customers who write to the company's Official
+# Account are answered from the owner's answer list, and the rest waits for him on the page. LINE's signature gates the webhook; every
+# other endpoint is the owner's alone (no MENUS entry).
+@app.post("/api/line-oa/webhook")
+async def api_line_oa_webhook(request: Request, background: BackgroundTasks,
+                              x_line_signature: str = Header(default="", alias="X-Line-Signature")) -> dict:
+    from app import line_oa
+    body = await request.body()
+    if not line_oa.signature_ok(body, x_line_signature):
+        raise HTTPException(400, "invalid signature")
+    try:
+        events = (json.loads(body or b"{}") or {}).get("events") or []
+    except ValueError:
+        events = []
+    if events:
+        background.add_task(line_oa.handle, events)
+    return {"status": "ok"}
+
+
+def _oa_call(fn, *args, **kwargs):
+    from app import line_oa
+    try:
+        return fn(*args, **kwargs)
+    except line_oa.OAError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/oa")
+def api_oa(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return line_oa.overview()
+
+
+@app.get("/api/oa/chat/{user_id}")
+def api_oa_chat(user_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return _oa_call(line_oa.chat, user_id)
+
+
+@app.post("/api/oa/chat/{user_id}/send")
+def api_oa_send(user_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return _oa_call(line_oa.send_to, user_id, body.get("text"))
+
+
+@app.put("/api/oa/chat/{user_id}/bot")
+def api_oa_customer_bot(user_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return _oa_call(line_oa.set_bot, bool(body.get("on")), user_id)
+
+
+@app.put("/api/oa/bot")
+def api_oa_bot(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return _oa_call(line_oa.set_bot, bool(body.get("on")))
+
+
+@app.post("/api/oa/asks/{ask_id}/answer")
+def api_oa_answer(ask_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return _oa_call(line_oa.answer_ask, ask_id, body)
+
+
+@app.post("/api/oa/asks/{ask_id}/dismiss")
+def api_oa_dismiss(ask_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return _oa_call(line_oa.dismiss_ask, ask_id)
+
+
+@app.post("/api/oa/kb")
+def api_oa_kb_add(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return _oa_call(line_oa.save_kb, body)
+
+
+@app.put("/api/oa/kb/{kb_id}")
+def api_oa_kb_edit(kb_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return _oa_call(line_oa.save_kb, body, kb_id)
+
+
+@app.post("/api/oa/notify/code")
+def api_oa_link_code(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return line_oa.link_code()
+
+
+@app.delete("/api/oa/notify")
+def api_oa_unlink(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_oa
+    _check_owner(x_app_token, token)
+    return line_oa.unlink()
+
+
 # --------------------------------------------------------------------------------------------- ทำความสะอาดหน้าโรง (app/foh_clean.py)
 # The FOH cleaning record from the shift-leader group's captions (owner, 14 Dec 2026): the owner's alone -- no MENUS entry, every endpoint
 # _check_owner, so staff never see it. Nothing here sends anything to LINE.
