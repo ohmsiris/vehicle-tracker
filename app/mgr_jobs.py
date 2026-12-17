@@ -229,6 +229,11 @@ def tick() -> int:
         foh_clean.job()             # ทำความสะอาดหน้าโรง: the group's cleaning captions -> records, every 5 min (own thread; never raises)
     except Exception:
         logger.exception("foh clean hook failed")
+    try:
+        from app import line_oa
+        line_oa.job()               # แชทลูกค้า: tell the owner in the daytime about customer questions that came at night (never raises)
+    except Exception:
+        logger.exception("line oa hook failed")
     book_route_sales()
     book_app_payroll()
     try:
