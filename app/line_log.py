@@ -6,6 +6,10 @@ The NongTick LINE channel's webhook points here (POST /api/line/webhook). Every 
 photos / files / voice / video are downloaded at once (LINE keeps their content only for a while) into the PRIVATE storage bucket
 under line/<YYYY-MM-DD>/. Nothing is ever sent back to LINE: no reply, no push.
 
+Since 17 Dec 2026 (owner: "yes, record silently") the route drivers also write to NongTick one-to-one: the sheet number of each shop
+as they reach it. Those are stored here like the rest (still nothing is sent), and a linked driver's message is handed to
+app/shop_pins.py (ตำแหน่งร้าน) as it comes in.
+
 Railway variables: LINE_CHANNEL_SECRET (checks that a call really comes from LINE) and LINE_CHANNEL_ACCESS_TOKEN (sender names, photo
 download). LINE_LOG=0 stops the recording (LINE still gets its 200).
 """
@@ -176,6 +180,9 @@ def record(events: list) -> int:
                 logger.exception("line_log: media download failed")
             if rid is not None and extra:
                 supabase.update("line_messages", {"id": f"eq.{rid}"}, extra)
+            if row.get("source_type") == "user":
+                from app import shop_pins
+                shop_pins.on_line_message(row)              # ตำแหน่งร้าน: a route driver's shop check-in (never raises)
         except Exception:  # noqa: BLE001 -- one bad event never stops the rest
             logger.exception("line_log: could not store an event")
     return n

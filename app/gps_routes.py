@@ -606,9 +606,12 @@ def _trips(day: date, regs: dict) -> dict:
     return assign(_paged("/trips", _window(day), key=lambda r: r.get("trip_id")), regs, day)
 
 
-def _track(reg: str, day: date, trips: list[dict]) -> tuple[str, int, int, Optional[list]]:
-    """(encoded track, positions sent, points kept, stops from the motion events)."""
+def _track(reg: str, day: date, trips: list[dict], sink: Optional[list] = None) -> tuple[str, int, int, Optional[list]]:
+    """(encoded track, positions sent, points kept, stops from the motion events). sink: the raw events are also put in it (ตำแหน่งร้าน
+    places the drivers' shop check-ins on them, app/shop_pins.py; they are not stored)."""
     events = _paged(f"/vehicles/{quote(reg, safe='')}/events", _window(day), key=_event_key)
+    if sink is not None:
+        sink.extend(events)
     return (*track_of(events), event_stops(events, trips))
 
 
@@ -642,13 +645,14 @@ def fetch_day(day: date, *, partial_ok: bool = False) -> dict:
     from app import supabase
     regs = reg_map()
     trips = _trips(day, regs)
-    tracks, failed = {}, []
+    tracks, failed, events = {}, [], {}
     for vid in trips:
         reg = _reg_of(regs, vid)
         if not reg:
             continue
         try:
-            tracks[vid] = _track(reg, day, trips[vid])
+            events[vid] = []
+            tracks[vid] = _track(reg, day, trips[vid], events[vid])
         except CartrackError as exc:
             logger.warning("gps: track of %s on %s failed: %s", reg, day, exc)
             failed.append(reg)
@@ -658,6 +662,8 @@ def fetch_day(day: date, *, partial_ok: bool = False) -> dict:
     n = sum(len(v) for v in trips.values())
     supabase.insert("cartrack_days", [{"day": day.isoformat(), "trips": n, "trucks": len(trips), "fetched_at": datetime.now(THAI_TZ).isoformat()}],
                     on_conflict="day")
+    from app import shop_pins
+    shop_pins.after_gps_day(day, events)                    # ตำแหน่งร้าน: the drivers' shop check-ins of the day (never raises)
     return {"day": day.isoformat(), "trips": n, "trucks": len(trips), "tracks": len(tracks), "failed": failed}
 
 

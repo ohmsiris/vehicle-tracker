@@ -255,6 +255,7 @@ function gpGoogleFailed() {
   gp.map.destroy();
   gp.map = null; gp.mapP = null; gp.liveLayer = null; gp.dayLayer = null; gp.nearLayer = null; gp.nearTrackLayer = null; gp.near.fitted = false; gp.near.pins = [];
   gp.liveMarkers.clear(); gp.stopMarkers = []; gp.liveFitted = false;
+  gs.layer = null; gs.markers.clear(); gs.fitted = "";
   if (!$("gpsView").hidden) gpMapReady().then(gpMapDraw);
 }
 
@@ -471,6 +472,7 @@ function gpMapReady() {
       gp.nearLayer = map.group();
       gp.nearTrackLayer = map.group();                      // the picked truck's day: redrawn without touching the pins (an open popup stays open)
       map.click(gpNearClick);
+      map.click(gsMapClick);                                // ตำแหน่งร้าน: วางหมุด / ย้ายหมุด
       gp.map = map;
       return map;
     })
@@ -484,11 +486,12 @@ function gpMapDraw(map) {
   if (gp.tab === "live" && gp.live) { gpUseLayer("live"); gpRenderLive(); }
   else if (gp.tab === "day" && gp.dayData && gp.dayData.vehicle_id === gp.vid && gp.dayData.day === gp.day) { gpUseLayer("day"); gpDayMap(gp.dayData); }
   else if (gp.tab === "near") { gpUseLayer("near"); gpNearMap(); }
+  else if (gp.tab === "shops") gsDrawMap(map);
 }
 
 function gpUseLayer(which) {
   if (!gp.map) return;
-  const layers = { live: [gp.liveLayer], day: [gp.dayLayer], near: [gp.nearTrackLayer, gp.nearLayer] };
+  const layers = { live: [gp.liveLayer], day: [gp.dayLayer], near: [gp.nearTrackLayer, gp.nearLayer], shops: [gs.layer] };
   for (const [k, gs] of Object.entries(layers)) if (k !== which) for (const g of gs) if (g) gp.map.show(g, false);
   for (const g of layers[which] || []) if (g) gp.map.show(g, true);
 }
@@ -511,6 +514,7 @@ function gpWire() {
   });
   $("gpTabNear").addEventListener("click", () => goHash(gp.near.lat != null ? gpNearLink(gp.near.lat, gp.near.lng) : "#gps=near"));
   $("gpTabCp").addEventListener("click", () => goHash(gc.start ? gcLink(gc.start, gc.end) : "#gps=cp"));
+  $("gpTabShops").addEventListener("click", () => goHash(gsLink(gs.route, gs.day)));
   // leaving the page (any other address) stops the 30-second refresh; coming back to the browser tab refreshes at once
   window.addEventListener("hashchange", () => { if (!/^#gps(=|$)/.test(location.hash)) gpStopTimer(); });
   document.addEventListener("visibilitychange", () => {
@@ -519,19 +523,28 @@ function gpWire() {
 }
 
 function gpPaintTabs() {
-  for (const [id, tab] of [["gpTabLive", "live"], ["gpTabDay", "day"], ["gpTabNear", "near"], ["gpTabCp", "cp"]]) {
+  for (const [id, tab] of [["gpTabLive", "live"], ["gpTabDay", "day"], ["gpTabNear", "near"], ["gpTabCp", "cp"], ["gpTabShops", "shops"]]) {
     $(id).classList.toggle("active", gp.tab === tab);
     $(id).setAttribute("aria-selected", String(gp.tab === tab));
   }
 }
 
 // #gps -> ตอนนี้; #gps=<vehicle_id>/<YYYY-MM-DD> -> that truck's day (today when the date is missing);
-// #gps=near[/<lat>,<lng>[/<days>/<radius m>]] -> ค้นหาจุด; #gps=cp[/<start>/<end>] -> รอบเข้า CP (gpcp.js)
+// #gps=near[/<lat>,<lng>[/<days>/<radius m>]] -> ค้นหาจุด; #gps=cp[/<start>/<end>] -> รอบเข้า CP (gpcp.js);
+// #gps=shops[/<route_id>[/<day>]] -> ตำแหน่งร้าน (gpshops.js)
 async function openGps(arg) {
   if (typeof isStaff === "function" && isStaff()) return;          // owner only (route() has already sent staff home)
   gpWire();
   showView("gps");
   const m = /^([^/]+)(?:\/(.*))?$/.exec(arg || "");
+  if (!(m && m[1] === "shops")) gsClose();
+  if (m && m[1] === "shops") {                                      // ตำแหน่งร้าน (gpshops.js): its own layer on the same map
+    gp.tab = "shops";
+    gpStopTimer();
+    gpPaintTabs();
+    showErr("gpError", "");
+    return gsOpen(m[2] || "");
+  }
   if (m && m[1] === "cp") {                                         // รอบเข้า CP (gpcp.js): no map
     gp.tab = "cp";
     gpStopTimer();

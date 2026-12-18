@@ -2508,6 +2508,80 @@ def api_gps_cp_settings(body: dict = Body(...), x_app_token: str = Header(defaul
         raise HTTPException(422, str(exc))
 
 
+def _pins_call(fn):
+    """ตำแหน่งร้าน (app/shop_pins.py): owner only, its Thai errors as 422."""
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import shop_pins
+    try:
+        return fn(shop_pins)
+    except shop_pins.PinError as exc:
+        raise HTTPException(422, str(exc))
+
+
+def _pins_day(day: str):
+    from datetime import date as _date
+    try:
+        return _date.fromisoformat(day) if day else None
+    except ValueError:
+        raise HTTPException(422, "วันที่ไม่ถูกต้อง")
+
+
+@app.get("/api/gps/shops")
+def api_gps_shops(route_id: int = 0, day: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ตำแหน่งร้าน (owner 17-18 Dec 2026): a route's shops, where the driver's LINE check-ins put them, the pins confirmed, and one day's
+    check-ins against the truck's GPS. The owner's alone."""
+    _check_owner(x_app_token, token)
+    d = _pins_day(day)
+    return _pins_call(lambda sp: sp.report(route_id or None, d))
+
+
+@app.post("/api/gps/shops/confirm")
+def api_gps_shops_confirm(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ยืนยัน: the shops' ready spots become their pins ({"customer_ids": [...]}). The owner's alone."""
+    _check_owner(x_app_token, token)
+    return _pins_call(lambda sp: sp.confirm(body.get("customer_ids") or [], _who(x_app_token or token)))
+
+
+@app.put("/api/gps/shops/pin")
+def api_gps_shops_pin(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ย้ายหมุด ({"customer_id", "lat", "lng"}) or ล้างหมุด (no lat / lng). The owner's alone."""
+    _check_owner(x_app_token, token)
+    try:
+        cid = int(body.get("customer_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "ไม่ได้เลือกร้าน")
+    return _pins_call(lambda sp: sp.set_pin(cid, body.get("lat"), body.get("lng"), _who(x_app_token or token)))
+
+
+@app.put("/api/gps/shops/checkin/{checkin_id}")
+def api_gps_shops_checkin(checkin_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """เลือกร้าน for a driver's message ({"customer_id"}), or set it aside ({"ignored": true}). The owner's alone."""
+    _check_owner(x_app_token, token)
+    return _pins_call(lambda sp: sp.edit_checkin(checkin_id, body, _who(x_app_token or token)))
+
+
+@app.put("/api/gps/shops/driver")
+def api_gps_shops_driver(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """A driver's LINE account -> their route ({"user_id", "route_id", "display_name"}; route_id null unlinks). The owner's alone."""
+    _check_owner(x_app_token, token)
+    return _pins_call(lambda sp: sp.link_driver(body.get("user_id"), body.get("route_id"), body.get("display_name"), _who(x_app_token or token)))
+
+
+@app.post("/api/gps/shops/regps")
+def api_gps_shops_regps(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """อ่าน GPS: that route's truck's day read from Cartrack now (today too) and its check-ins placed again. The owner's alone."""
+    _check_owner(x_app_token, token)
+    d = _pins_day(str(body.get("day") or ""))
+    if d is None:
+        raise HTTPException(422, "ไม่ได้เลือกวัน")
+    try:
+        rid = int(body.get("route_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "ไม่ได้เลือกรถสาย")
+    return _pins_call(lambda sp: sp.regps(rid, d))
+
+
 @app.get("/api/gps/map-config")
 def api_gps_map_config(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """Which map the GPS page draws on (owner, 07/12/2026: Google Maps): the Google Maps browser key from GOOGLE_MAPS_KEY, or ""

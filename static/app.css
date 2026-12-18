@@ -4193,3 +4193,54 @@ table.oa-kb tr.oa-off td { color: var(--muted); text-decoration: line-through; }
 table.oa-kb tr.oa-off td.oa-kbact { text-decoration: none; }
 .oa-new { background: var(--ok-soft); color: var(--ok); font-size: 12px; padding: 1px 8px; border-radius: 999px; margin-left: 6px; }
 main:has(#oaView:not([hidden])) { max-width: 1840px; }        /* แชทลูกค้า: the waiting questions and the chats side by side on a big screen */
+
+/* ตำแหน่งร้าน (gpshops.js, owner 18 Dec 2026): the map left, the route's shops right, the day's messages below */
+main:has(#gpsView.gs-on:not([hidden])) { max-width: 2400px; }
+#gpsView.gs-on { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 16px; align-items: start; }
+#gpsView.gs-on > * { grid-column: 1 / -1; }
+#gpsView.gs-on > #gpMapBox { grid-column: 1; }
+#gpsView.gs-on > #gpBody { grid-column: 2; }
+#gpsView.gs-on .gp-map { height: 680px; }
+@media (min-width: 2200px) { #gpsView.gs-on .gp-map { height: 860px; } .gs-scroll { max-height: 830px; } }
+@media (max-width: 1100px) { #gpsView.gs-on { display: block; } }
+.gs-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .gs-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.kpi.info { border-top-color: var(--accent); background: linear-gradient(180deg, var(--accent-soft), var(--surface) 70%); }
+.kpi.info .kpi-value { color: var(--accent); }
+.kpi.warn .kpi-value { color: var(--warn); }
+.gs-bar { display: flex; height: 8px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; margin-top: 6px; }
+.gs-bar .ok { background: var(--ok); } .gs-bar .info { background: var(--accent); }
+.gs-drivers h3, .gs-list h3, .gs-msgs h3 { margin: 0 0 8px; font-size: 16px; }
+.gs-sender { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.gs-move { margin-bottom: 12px; }
+.gs-listhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.gs-scroll { max-height: 650px; overflow: auto; }
+.gs-scroll2 { max-height: 560px; overflow: auto; }
+.gs-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.gs-table th, .gs-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.gs-table thead th { position: sticky; top: 0; background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 600; z-index: 1; }
+.gs-table td.r, .gs-table th.r { text-align: right; }
+.gs-row { cursor: pointer; }
+.gs-row:hover td, .gs-row.active td { background: var(--accent-soft); }
+.gs-seq { width: 36px; text-align: right !important; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gs-act { text-align: right !important; white-space: nowrap; }
+.gs-today { color: var(--accent); font-size: 12px; font-weight: 600; }
+.gs-tm { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gs-msgs tr { cursor: pointer; }
+.gs-msgs tr.warn td { background: var(--warn-soft); }
+.gs-msgs tr.ignored td { opacity: .55; }
+.gs-pick { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gs-pill { display: inline-block; white-space: nowrap; border-radius: 999px; padding: 1px 10px; font-size: 12.5px; font-weight: 600; background: var(--surface-2); color: var(--text-2); }
+.gs-pill.ok { background: var(--ok-soft); color: var(--ok); }
+.gs-pill.info { background: var(--accent-soft); color: var(--accent); }
+.gs-pill.bad { background: var(--bad-soft); color: var(--bad); }
+.gs-pill.none { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.gs-mk { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 999px; font-size: 11px;
+  font-weight: 700; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); font-variant-numeric: tabular-nums; cursor: pointer; background: var(--muted); }
+.gs-mk.pin { background: var(--ok); }
+.gs-mk.ready { background: var(--accent); }
+.gs-mk.clash { background: #fff; color: var(--bad); border: 2px dashed var(--bad); }
+.gs-mk.few { background: var(--surface); color: var(--text-2); border-color: var(--text-2); }
+.gp-pinwrap .gs-mk, .gp-pinwrap .gs-dot { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); }
+.gs-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #9aa0ab; border: 2px solid #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
+.gp-key .gs-mk { min-width: 18px; height: 18px; font-size: 10px; }

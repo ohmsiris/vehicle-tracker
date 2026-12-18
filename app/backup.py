@@ -162,6 +162,8 @@ TABLES: dict[str, str] = {
     "oa_kb": "id.asc",
     "oa_asks": "id.asc",
     "oa_log": "id.asc",
+    "shop_checkin_drivers": "user_id.asc",                 # ตำแหน่งร้าน: drivers' LINE accounts -> route (schema_v124, owner 18 Dec 2026)
+    "shop_checkins": "id.asc",                             # ตำแหน่งร้าน: the drivers' shop check-ins, placed on the GPS (schema_v124)
 }
 # the tables whose rows point at a file in Storage (storage_path, byte_size): bill photos and purchase-bill photos
 FILE_TABLES = ("event_attachments", "purchase_attachments")
