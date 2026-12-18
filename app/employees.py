@@ -22,6 +22,18 @@ BRANCHES = fleet.BRANCHES
 STATUSES = ("active", "resigned")
 DRIVER_POSITION = "พนักงานขับรถ"                  # a position that starts with this is a driver: it gets a row in `drivers` (who drives which truck)
 POSITION_PRESETS = ["ผลิต", "พนักงานขับรถสาย", "พนักงานขับรถหน้าโรง", "เด็กรถ", "ช่าง", "แพ็ค", "หัวหน้างาน", "ผู้ช่วยหัวหน้างาน", "เสมียนออฟฟิศ", "ล้างกระสอบ", "นับกระสอบ", "อีเวนต์"]
+# ---- the กะ a role works, by branch (owner, 18 Dec 2026: "กะ / เวลาทำงาน should be a selection ... it should choose for me"): the form offers
+# these by name. Saraburi ผลิต work day or night, or in the โรงซอง on its own two shifts, 00:00-12:00 and 08:00-20:00 (the same hours as the
+# main day shift: the name tells them apart, so it is kept); the หน้าโรง หัวหน้างาน and their ผู้ช่วย work the three
+# factory shifts (as app/line_shift.py SHIFTS). A role not listed keeps the times people of it already use, and ตั้งเวลาเอง.
+FOH_SHIFTS = (("กะเช้า", "07:00", "16:00"), ("กะบ่าย", "15:00", "00:00"), ("กะดึก", "23:00", "08:00"))
+NAMED_SHIFTS = {("สระบุรี", "ผลิต"): (("กะกลางวัน", "08:00", "20:00"), ("กะกลางคืน", "20:00", "08:00"),
+                                     ("โรงซอง กะเที่ยงคืน", "00:00", "12:00"), ("โรงซอง กะกลางวัน", "08:00", "20:00")),
+                ("สระบุรี", "หัวหน้างาน"): FOH_SHIFTS, ("สระบุรี", "ผู้ช่วยหัวหน้างาน"): FOH_SHIFTS}
+# Kaeng Khoi ผลิต are two teams named after their leaders, swapping day and night on the 1st and the 16th of every month: the first team named
+# works the day in the half-month starting at the date (owner, 18 Dec 2026: "every 16th 1st, อาเล rn is day 08:00-20:00, ขนม 20:00-08:00").
+TEAM_SHIFTS = {("แก่งคอย", "ผลิต"): (("กะอาเล", "กะขนม"), date(2026, 12, 16))}
+TEAM_DAY, TEAM_NIGHT = ("08:00", "20:00"), ("20:00", "08:00")
 NEEDS_V21 = "ยังใช้ส่วนพนักงานไม่ได้ — ต้องรันไฟล์ schema_v21.sql และ schema_v22.sql ใน Supabase ก่อน"
 PREFIXES = ("นาย", "นาง", "นางสาว")
 GENDERS = ("ชาย", "หญิง")
@@ -161,6 +173,49 @@ def _uuid_or_none(value) -> Optional[str]:
         raise InvalidEmployee("รหัสไม่ถูกต้อง")
 
 
+def _half_month(d: date) -> int:
+    return (d.year * 12 + d.month - 1) * 2 + (1 if d.day >= 16 else 0)
+
+
+def team_now(branch, position, name, on: Optional[date] = None) -> Optional[dict]:
+    """Pure. A Kaeng Khoi ผลิต team's shift on `on` (default today): {"when": กลางวัน / กลางคืน, "start", "end", "until": the last day
+    before the next swap}; None for a name that is not a team of this branch and position."""
+    t = TEAM_SHIFTS.get((branch or "", position or ""))
+    if not t or name not in t[0]:
+        return None
+    on = on or today_th()
+    day_team = t[0][(_half_month(on) - _half_month(t[1])) % 2]
+    until = date(on.year, on.month, 15) if on.day < 16 else (date(on.year + (on.month == 12), on.month % 12 + 1, 1) - timedelta(days=1))
+    when, (start, end) = ("กลางวัน", TEAM_DAY) if name == day_team else ("กลางคืน", TEAM_NIGHT)
+    return {"when": when, "start": start, "end": end, "until": until.isoformat()}
+
+
+def shift_choices(branch, position, on: Optional[date] = None) -> dict:
+    """Pure. The named shifts the form offers for this branch and position: {"named": [{name, start, end}], "teams": [{name, when, start,
+    end, until}]} (both empty: the role has none -- the form offers the times in use)."""
+    key = (branch or "", position or "")
+    teams = TEAM_SHIFTS.get(key)
+    return {"named": [{"name": n, "start": a, "end": b} for n, a, b in NAMED_SHIFTS.get(key, ())],
+            "teams": [{"name": n, **team_now(branch, position, n, on)} for n in (teams[0] if teams else ())]}
+
+
+def name_for_times(branch, position, start, end) -> Optional[str]:
+    """Pure. The named shift these times are (08:00-20:00 of a Saraburi ผลิต = กะกลางวัน, the first one with them), else None."""
+    st, en = str(start or "")[:5], str(end or "")[:5]
+    return next((n for n, a, b in NAMED_SHIFTS.get((branch or "", position or ""), ()) if (a, b) == (st, en)), None)
+
+
+def shift_name_of(row: dict) -> Optional[str]:
+    """Pure. The name shown for someone's กะ: their team, or the named shift their times are."""
+    name = row.get("shift_name")
+    if name and team_now(row.get("branch"), row.get("position"), name):
+        return name
+    named = {n: (a, b) for n, a, b in NAMED_SHIFTS.get((row.get("branch") or "", row.get("position") or ""), ())}
+    if name in named and named[name] == (str(row.get("shift_start") or "")[:5], str(row.get("shift_end") or "")[:5]):
+        return name                                            # โรงซอง กะกลางวัน and กะกลางวัน share their hours
+    return name_for_times(row.get("branch"), row.get("position"), row.get("shift_start"), row.get("shift_end"))
+
+
 def clean_employee(data: dict, *, existing: Optional[dict] = None, others: list[dict], today: Optional[date] = None) -> dict:
     """The fields to write for an add (existing=None) or an edit (only the keys sent). `others` = every other employee (code must be unique).
     The status is not editable here -- ลาออก / กลับเข้าทำงาน have their own steps."""
@@ -240,12 +295,30 @@ def clean_employee(data: dict, *, existing: Optional[dict] = None, others: list[
         if a is not None and a == b:
             raise InvalidEmployee("เวลาเข้ากะและเวลาเลิกกะต้องไม่เป็นเวลาเดียวกัน")
         values["shift_start"], values["shift_end"] = attendance.clock_text(a), attendance.clock_text(b)
+    if "shift_name" in data:                                   # a named กะ picked on the form ("" = ตั้งเวลาเอง / ไม่กำหนด)
+        values["shift_name"] = _clean(data.get("shift_name"), 40) or None
+    elif "shift_start" in values and (existing or {}).get("shift_name"):
+        values["shift_name"] = None                            # times set on their own: the old name no longer holds
     final = {**(existing or {}), **values}
-    if ("shift_start" in values or "position" in values) and final.get("shift_start"):
+    if final.get("shift_name") and ({"shift_name", "position", "branch"} & values.keys()):
+        br, pos, name = final.get("branch"), final.get("position"), final["shift_name"]
+        named = {n: (a, b) for n, a, b in NAMED_SHIFTS.get((br or "", pos or ""), ())}
+        if team_now(br, pos, name):                            # a Kaeng Khoi team: its times change every half-month, so none are kept
+            values["shift_start"] = values["shift_end"] = None
+        elif name in named:                                    # a named shift has its own times
+            values["shift_start"], values["shift_end"] = named[name]
+        elif "shift_name" in data:
+            raise InvalidEmployee(f"ไม่มี “{name}” สำหรับ {pos or 'ตำแหน่งนี้'} สาขา{br or ''} — เลือกกะใหม่")
+        else:                                                  # moved to a role / branch without that shift: the name goes, times stay
+            values["shift_name"] = None
+        final = {**final, **values}
+    if ("shift_start" in values or "position" in values or "shift_name" in values) and (final.get("shift_start") or final.get("shift_name")):
         from app import attendance
         if attendance.is_free_hours(final.get("position")):   # เด็กรถ / drivers work free hours: no shift (a position change clears it)
             values["shift_start"] = values["shift_end"] = None
-            final = {**final, "shift_start": None, "shift_end": None}
+            if final.get("shift_name"):
+                values["shift_name"] = None
+            final = {**final, **values}
     if final.get("end_date") and final.get("start_date") and final["end_date"] < final["start_date"]:
         raise InvalidEmployee("วันเริ่มงานต้องไม่หลังวันที่ลาออก")
     if final.get("probation_end") and final.get("start_date") and final["probation_end"] < final["start_date"]:
@@ -283,7 +356,8 @@ def present(row: dict, drivers: dict[str, dict]) -> dict:
             "end_date": row.get("end_date"), "end_reason": row.get("end_reason") or "", "phone": row.get("phone") or "",
             "driver_id": row.get("driver_id"), "driver_name": driver["name"] if driver else "", "notes": row.get("notes") or "",
             "pay_group": row.get("pay_group") or "company", "probation_end": row.get("probation_end"),
-            "shift_start": str(row.get("shift_start") or "")[:5] or None, "shift_end": str(row.get("shift_end") or "")[:5] or None}
+            "shift_start": str(row.get("shift_start") or "")[:5] or None, "shift_end": str(row.get("shift_end") or "")[:5] or None,
+            "shift_name": shift_name_of(row), "shift_now": team_now(row.get("branch"), row.get("position"), row.get("shift_name"))}
 
 
 # ------------------------------------------------------------------ the database
@@ -302,6 +376,33 @@ def has_v21() -> bool:
         ok = False
     _probe.update(at=now, ok=ok)
     return ok
+
+
+_probe129 = {"at": 0.0, "ok": False}
+NEEDS_V129 = "ยังเลือกกะอาเล / กะขนมไม่ได้ — ต้องรันไฟล์ schema_v129.sql ใน Supabase ก่อน"
+
+
+def has_v129() -> bool:
+    """True once schema_v129.sql (employees.shift_name) has been run (probed, cached 30 s)."""
+    now = time.time()
+    if now - _probe129["at"] < 30:
+        return _probe129["ok"]
+    try:
+        supabase.select("employees", {"select": "shift_name", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe129.update(at=now, ok=ok)
+    return ok
+
+
+def _fit_v129(values: dict) -> dict:
+    """Before schema_v129 the name of a กะ cannot be kept: a named shift is still saved by its times, a team cannot be saved."""
+    if "shift_name" in values and not has_v129():
+        if values["shift_name"] and values.get("shift_start") is None:
+            raise InvalidEmployee(NEEDS_V129)
+        values = {k: v for k, v in values.items() if k != "shift_name"}
+    return values
 
 
 def _require() -> None:
@@ -363,7 +464,15 @@ def form_hints() -> dict:
     _require()
     from app import attendance, rates
     current = rates.current_summary(rates.all_rates(), today_th()) if rates.has_v25() else {}
-    return {**form_hints_of(_all(), current), "free_positions": list(attendance.FREE_HOURS)}
+    return {**form_hints_of(_all(), current), "free_positions": list(attendance.FREE_HOURS), "named": named_hints()}
+
+
+def named_hints(on: Optional[date] = None) -> dict:
+    """The named shifts of every branch and position that has them, for the form: {branch: {position: shift_choices}}."""
+    out: dict = {}
+    for br, pos in [*NAMED_SHIFTS, *TEAM_SHIFTS]:
+        out.setdefault(br, {})[pos] = shift_choices(br, pos, on)
+    return out
 
 
 def list_employees() -> dict:
@@ -489,7 +598,7 @@ def sync_driver(row: dict) -> Optional[str]:
 
 def create_employee(data: dict) -> dict:
     _require()
-    values = clean_employee(data, others=_all())
+    values = _fit_v129(clean_employee(data, others=_all()))
     row = supabase.insert("employees", [values])[0]
     sync_driver(row)
     return present(_get(row["id"]), _drivers())
@@ -498,7 +607,7 @@ def create_employee(data: dict) -> dict:
 def edit_employee(employee_id: str, data: dict) -> dict:
     _require()
     existing = _get(employee_id)
-    values = clean_employee(data, existing=existing, others=[o for o in _all() if o["id"] != existing["id"]])
+    values = _fit_v129(clean_employee(data, existing=existing, others=[o for o in _all() if o["id"] != existing["id"]]))
     if values:
         supabase.update("employees", {"id": f"eq.{existing['id']}"}, values)
     row = _get(existing["id"])

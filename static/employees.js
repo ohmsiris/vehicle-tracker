@@ -251,7 +251,7 @@ function renderEmployee() {
       kvAll("เบอร์โทร", "", e.phone ? el("span", { class: "kv-v" }, el("span", { text: `${e.phone} ` }), callLink(e.phone, "", true)) : null),
       kvAll("คนขับในระบบรถ", e.driver_name)),
     card("การทำงาน", kvAll("สถานะ", off ? "ลาออกแล้ว" : "ทำงานอยู่"),
-      kvAll("กะ / เวลาทำงาน", empIsFree(e.position) ? "เวลาไม่แน่นอน (ไม่ตั้งกะ)" : e.shift_start && e.shift_end ? `${empShiftWord(e.shift_start)} ${e.shift_start}–${e.shift_end} (${empShiftHours(e.shift_start, e.shift_end)})` : "ไม่กำหนด (ใช้เวลากะปกติของสาขา)"),
+      kvAll("กะ / เวลาทำงาน", empShiftText(e)),
       kvAll("วันเริ่มงาน", e.start_date ? beDate(e.start_date) : ""),
       kvAll("อายุงาน", tenure(e.start_date, e.end_date) + (off ? "" : e.start_date ? " (ถึงวันนี้)" : "")),
       off ? kvAll("วันที่ลาออก", e.end_date ? beDate(e.end_date) : "") : null, off ? kvAll("เหตุผล", e.end_reason) : null, kvAll("หมายเหตุ", e.notes)),
@@ -369,7 +369,7 @@ function empSuggestCode() {
   const box = $("emdCode"), hint = $("emdCodeHint");
   const adding = !$("emdSave").dataset.id;
   const cur = box.value.trim().toUpperCase();
-  const prefix = empCodePrefix($("emdBranch").value, $("emdPosition").value);
+  const prefix = empCodePrefix($("emdBranch").value, empPos());
   if (!prefix || (!adding && /\d/.test(cur))) { hint.replaceChildren(); return; }   // editing: only a code with no number yet
   const next = empNextCode(prefix);
   if (adding && (!/\d/.test(cur) || cur === box.dataset.suggested)) {   // empty, just "SB-PD", or our own earlier suggestion
@@ -402,42 +402,107 @@ async function empLoadHints() {
   try { emp.hints = await api("/api/employees/form-hints"); } catch (err) { emp.hints = null; }
   return emp.hints;
 }
-// the กะ choices: the shift times people of this branch and position use (most common first), any time of this person's own, ตั้งเวลาเอง
-function empFillShift(keepStart, keepEnd) {
-  const pos = $("emdPosition").value.trim(), br = $("emdBranch").value;
+// ตำแหน่ง is a list (owner, 18 Dec 2026: "for position, it should be a dropdown"): the usual positions and any other in use; ตำแหน่งอื่น…
+// opens a box for one that is not on it yet (it joins the list once someone holds it)
+const EMP_POS_OTHER = "__other";
+function empFillPositions(sel, other, current, blank) {
+  const list = [...new Set([...(emp.positions || []), ...(current ? [current] : [])])];
+  sel.replaceChildren(el("option", { value: "", text: blank }), ...list.map((p) => el("option", { value: p, text: p })),
+    el("option", { value: EMP_POS_OTHER, text: "ตำแหน่งอื่น…" }));
+  sel.value = current || "";
+  other.value = "";
+  other.hidden = true;
+}
+function empPosPicked(sel, other) {
+  other.hidden = sel.value !== EMP_POS_OTHER;
+  if (!other.hidden) other.focus();
+}
+const empPosOf = (sel, other) => (sel.value === EMP_POS_OTHER ? other.value.trim() : sel.value);
+const empPos = () => empPosOf($("emdPosition"), $("emdPosOther"));
+
+// the กะ choices (owner, 18 Dec 2026: "it should choose for me"): a role with named shifts offers them (Saraburi ผลิต กลางวัน / กลางคืน /
+// โรงซอง, หัวหน้างาน and ผู้ช่วย เช้า / บ่าย / ดึก), Kaeng Khoi ผลิต its two teams (กะอาเล / กะขนม, day and night swapping on the 1st and the
+// 16th); any other role the shift times people of it use (most common first). Then any time of this person's own, and ตั้งเวลาเอง. A new
+// person of a role with only one shift gets it straight away.
+function empNamedOf(br, pos) {
+  return (emp.hints && emp.hints.named && emp.hints.named[br] && emp.hints.named[br][pos]) || { named: [], teams: [] };
+}
+const empDM = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "");
+const empTeamText = (t) => `${t.name} — ตอนนี้กะ${t.when} ${t.start}–${t.end} (ถึง ${empDM(t.until)} แล้วสลับ)`;
+function empFillShift(keepStart, keepEnd, keepName, onlyOffered = false) {
+  const pos = empPos(), br = $("emdBranch").value;
   const free = empIsFree(pos);
   $("emdShiftRow").hidden = free;
   $("emdShiftFree").hidden = !free;
   if (free) return;
+  const named = empNamedOf(br, pos);
   const h = (emp.hints && emp.hints.shifts && emp.hints.shifts[br]) || {};
-  const presets = [...(h[pos] || h["*"] || [])];
-  if (keepStart && keepEnd && !presets.some((p) => p.start === keepStart && p.end === keepEnd)) presets.unshift({ start: keepStart, end: keepEnd, count: 0 });
+  const used = h[pos] || [];
+  const count = (a, b) => (used.find((p) => p.start === a && p.end === b) || {}).count || 0;
+  const label = (name, a, b, n) => `${name || empShiftWord(a)} ${a}–${b} (${empShiftHours(a, b)})${n ? ` · ${n} คนใช้เวลานี้` : ""}`;
+  const choices = [];                                      // [value, text]
+  if (named.teams.length) {
+    for (const t of named.teams) choices.push([`team:${t.name}`, empTeamText(t)]);
+  } else if (named.named.length) {
+    const times = (n) => named.named.filter((x) => x.start === n.start && x.end === n.end).length;   // โรงซอง กะกลางวัน shares กะกลางวัน's hours
+    for (const n of named.named) choices.push([`n:${n.name}`, label(n.name, n.start, n.end, times(n) > 1 ? 0 : count(n.start, n.end))]);
+  } else {
+    for (const p of (used.length ? used : h["*"] || [])) choices.push([`${p.start}-${p.end}`, label("", p.start, p.end, p.count)]);
+  }
+  const byTimes = named.named.find((n) => n.start === keepStart && n.end === keepEnd);
+  const keepNamed = named.named.find((n) => n.name === keepName && n.start === keepStart && n.end === keepEnd) || byTimes;
+  let keep = keepName && named.teams.some((t) => t.name === keepName) ? `team:${keepName}` : keepNamed ? `n:${keepNamed.name}`
+    : keepStart && keepEnd ? `${keepStart}-${keepEnd}` : "";
+  const offered = choices.some(([v]) => v === keep);
+  if (onlyOffered && !offered) keep = "";                 // a new role or branch: the old choice stays only if the new one offers it
+  else if (keep && !offered) choices.unshift([keep, `${label("", keepStart, keepEnd, 0)} — เวลาของคนนี้`]);
   const sel = $("emdShift");
   sel.replaceChildren(el("option", { value: "", text: "— ไม่กำหนด (ใช้เวลากะปกติของสาขา) —" }),
-    ...presets.map((p) => el("option", { value: `${p.start}-${p.end}`, text: `${empShiftWord(p.start)} ${p.start}–${p.end} (${empShiftHours(p.start, p.end)})${p.count ? ` · ${p.count} คนใช้เวลานี้` : ""}` })),
-    el("option", { value: "own", text: "ตั้งเวลาเอง…" }));
-  sel.value = keepStart && keepEnd ? `${keepStart}-${keepEnd}` : "";
+    ...choices.map(([value, text]) => el("option", { value, text })),
+    named.teams.length ? null : el("option", { value: "own", text: "ตั้งเวลาเอง…" }));
+  const adding = !$("emdSave").dataset.id;
+  sel.value = keep || (adding && choices.length === 1 && (named.named.length || named.teams.length || used.length === 1) ? choices[0][0] : "");
   empShiftChanged();
 }
 function empShiftChanged() {
   const v = $("emdShift").value;
   $("emdShiftOwn").hidden = v !== "own";
-  if (v && v !== "own") { const [a, b] = v.split("-"); $("emdShiftStart").value = a; $("emdShiftEnd").value = b; }
-  const a = v === "own" ? $("emdShiftStart").value : v ? v.split("-")[0] : "", b = v === "own" ? $("emdShiftEnd").value : v ? v.split("-")[1] : "";
-  $("emdShiftCap").textContent = a && b ? `เข้า ${a} เลิก ${b} = ${empShiftHours(a, b)}` : v === "own" ? "ใส่เวลาเข้าและเลิกกะ" : "";
+  const team = v.startsWith("team:");
+  const t = empShiftTimes(v);
+  if (t) { $("emdShiftStart").value = t[0]; $("emdShiftEnd").value = t[1]; }
+  const [a, b] = v === "own" ? [$("emdShiftStart").value, $("emdShiftEnd").value] : t || ["", ""];
+  $("emdShiftCap").textContent = team ? "สลับกลางวัน / กลางคืนทุกวันที่ 1 และ 16 ของเดือน" : a && b ? `เข้า ${a} เลิก ${b} = ${empShiftHours(a, b)}` : v === "own" ? "ใส่เวลาเข้าและเลิกกะ" : "";
 }
+// {name, start, end} to save (null: the role has no shift)
 function empShiftValue() {
   if ($("emdShiftRow").hidden) return null;
   const v = $("emdShift").value;
-  if (!v) return ["", ""];
-  if (v === "own") return [$("emdShiftStart").value, $("emdShiftEnd").value];
-  return v.split("-");
+  if (!v) return { name: "", start: "", end: "" };
+  if (v.startsWith("team:")) return { name: v.slice(5), start: "", end: "" };
+  const [a, b] = v !== "own" && empShiftTimes(v) || [$("emdShiftStart").value, $("emdShiftEnd").value];   // a choice of the old branch / role: its times
+  const n = v.startsWith("n:") && empShiftTimes(v) ? v.slice(2) : (empNamedOf($("emdBranch").value, empPos()).named.find((x) => x.start === a && x.end === b) || {}).name;
+  return { name: n || "", start: a, end: b };
+}
+// the times of a choice: "08:00-20:00", or a named shift "n:กะกลางวัน" (null: none, a team, ตั้งเวลาเอง)
+function empShiftTimes(v) {
+  if (v.startsWith("n:")) {
+    const n = empNamedOf($("emdBranch").value, empPos()).named.find((x) => x.name === v.slice(2));
+    return n ? [n.start, n.end] : null;
+  }
+  return /^\d\d:\d\d-\d\d:\d\d$/.test(v) ? v.split("-") : null;
+}
+// the กะ line on the person's page
+function empShiftText(e) {
+  if (empIsFree(e.position)) return "เวลาไม่แน่นอน (ไม่ตั้งกะ)";
+  if (e.shift_now) return `${empTeamText({ name: e.shift_name, ...e.shift_now })}`;
+  if (e.shift_start && e.shift_end) return `${e.shift_name || empShiftWord(e.shift_start)} ${e.shift_start}–${e.shift_end} (${empShiftHours(e.shift_start, e.shift_end)})`;
+  return "ไม่กำหนด (ใช้เวลากะปกติของสาขา)";
 }
 // the usual daily rate of this branch and position (a trial wage while on probation), filled in for a new person unless typed over
 function empRateHint() {
   const box = $("emdRate"), hint = $("emdRateHint");
   if ($("emdRateRow").hidden) { hint.replaceChildren(); return; }
-  const pos = $("emdPosition").value.trim(), br = $("emdBranch").value;
+  const pos = empPos(), br = $("emdBranch").value;
   const r = emp.hints && emp.hints.rates && emp.hints.rates[br] && emp.hints.rates[br][pos];
   if (!r || (!r.normal && !r.probation)) { hint.textContent = pos ? `ยังไม่มีค่าแรงของ ${pos} ${br} ให้เทียบ` : ""; return; }
   const prob = !!$("emdProb").value;
@@ -451,7 +516,6 @@ async function openEmpDialog(e) {
   const isNew = !e;
   $("empDlgTitle").textContent = isNew ? "เพิ่มพนักงาน" : "แก้ไขข้อมูลพนักงาน";
   $("emdBranch").replaceChildren(...emp.branches.map((b) => el("option", { value: b, text: b })));
-  $("emdPosList").replaceChildren(...emp.positions.map((p) => el("option", { value: p })));
   $("emdCode").value = e ? e.code : "";
   $("emdName").value = e ? e.full_name : "";
   $("emdPrefix").value = e ? e.prefix : "";
@@ -459,7 +523,7 @@ async function openEmpDialog(e) {
   $("emdNameHint").textContent = "";
   $("emdNick").value = e ? e.nickname : "";
   $("emdBranch").value = e ? e.branch : (emp.branches[0] || "");
-  $("emdPosition").value = e ? e.position : "";
+  empFillPositions($("emdPosition"), $("emdPosOther"), e ? e.position : "", "— เลือกตำแหน่ง —");
   $("emdStart").value = e && e.start_date ? e.start_date : "";
   $("emdStart").max = todayISO();
   $("emdStartCap").textContent = dateCaption($("emdStart").value);
@@ -473,7 +537,7 @@ async function openEmpDialog(e) {
   $("emdRateRow").hidden = !!e;                              // a rate of someone already here is changed on their page ("+ ปรับค่าจ้าง")
   $("emdShiftStart").value = e && e.shift_start ? e.shift_start : "";
   $("emdShiftEnd").value = e && e.shift_end ? e.shift_end : "";
-  empFillShift(e && e.shift_start, e && e.shift_end);
+  empFillShift(e && e.shift_start, e && e.shift_end, e && e.shift_name);
   $("emdRateHint").replaceChildren();
   showErr("emdError", "");
   $("emdSave").dataset.id = e ? e.id : "";
@@ -481,18 +545,18 @@ async function openEmpDialog(e) {
   empSuggestCode();
   $("empDialog").showModal();
   if (!emp.hints) await empLoadHints();                     // the suggestions come a moment later the first time
-  if ($("empDialog").open && $("emdSave").dataset.id === (e ? e.id : "")) { empFillShift(e && e.shift_start, e && e.shift_end); empRateHint(); }
+  if ($("empDialog").open && $("emdSave").dataset.id === (e ? e.id : "")) { empFillShift(e && e.shift_start, e && e.shift_end, e && e.shift_name); empRateHint(); }
   else empRateHint();
 }
 
 async function saveEmployee() {
   const id = $("emdSave").dataset.id;
   const body = {
-    code: $("emdCode").value, full_name: $("emdName").value, prefix: $("emdPrefix").value, gender: $("emdGender").value, nickname: $("emdNick").value, branch: $("emdBranch").value, position: $("emdPosition").value,
+    code: $("emdCode").value, full_name: $("emdName").value, prefix: $("emdPrefix").value, gender: $("emdGender").value, nickname: $("emdNick").value, branch: $("emdBranch").value, position: empPos(),
     start_date: $("emdStart").value || null, phone: $("emdPhone").value, notes: $("emdNotes").value, probation_end: $("emdProb").value || "", pay_group: $("emdPay").value,
   };
   const shift = empShiftValue();
-  if (shift) { body.shift_start = shift[0] || ""; body.shift_end = shift[1] || ""; }
+  if (shift) Object.assign(body, { shift_name: shift.name, shift_start: shift.start, shift_end: shift.end });
   $("emdSave").disabled = true;
   try {
     const saved = await api(id ? `/api/employees/${id}` : "/api/employees", jsonOpts(id ? "PATCH" : "POST", body));
@@ -529,9 +593,7 @@ function openRoleDialog() {
   const e = emp.current;
   $("emoTitle").textContent = `เปลี่ยนตำแหน่ง — ${empLabel(e)}`;
   $("emoNow").textContent = `ตอนนี้: ${e.position || "ยังไม่ระบุตำแหน่ง"} · สาขา${e.branch} — ตำแหน่งเดิมจะถูกเก็บไว้ใน “ประวัติตำแหน่ง”`;
-  const positions = [...new Set([...(emp.positions || []), ...(emp.all || []).map((x) => x.position).filter(Boolean)])];
-  fill($("emoPositions"), ...positions.map((p) => el("option", { value: p })));
-  $("emoPosition").value = "";
+  empFillPositions($("emoPosition"), $("emoPosOther"), "", "— เลือกตำแหน่งใหม่ —");
   fill($("emoBranch"), ...(emp.branches || [e.branch]).map((b) => el("option", { value: b, text: b })));
   $("emoBranch").value = e.branch;
   $("emoDate").value = todayISO();
@@ -546,7 +608,7 @@ async function submitRoleChange() {
   $("emoSave").disabled = true;
   try {
     emp.current = await api(`/api/employees/${emp.current.id}/role`, jsonOpts("POST", {
-      position: $("emoPosition").value, branch: $("emoBranch").value,
+      position: empPosOf($("emoPosition"), $("emoPosOther")), branch: $("emoBranch").value,
       change_date: $("emoDate").value || null, reason: $("emoReason").value }));
     $("empRoleDialog").close();
     emp.loaded = false;
@@ -624,14 +686,16 @@ function initEmployees() {
   $("emBack").addEventListener("click", () => goHash("#employees"));
   $("emdCancel").addEventListener("click", () => $("empDialog").close());
   $("emdSave").addEventListener("click", saveEmployee);
-  for (const [id, ev] of [["emdPosition", "input"], ["emdPosition", "change"], ["emdBranch", "change"], ["emdCode", "input"]]) $(id).addEventListener(ev, empSuggestCode);
+  $("emdPosition").addEventListener("change", () => empPosPicked($("emdPosition"), $("emdPosOther")));
+  $("emoPosition").addEventListener("change", () => empPosPicked($("emoPosition"), $("emoPosOther")));
+  for (const [id, ev] of [["emdPosition", "change"], ["emdPosOther", "input"], ["emdBranch", "change"], ["emdCode", "input"]]) $(id).addEventListener(ev, empSuggestCode);
   // a new position or branch: its shifts and its usual rate (the shift chosen is kept when it is one of the new choices)
-  for (const [id, ev] of [["emdPosition", "change"], ["emdBranch", "change"]]) $(id).addEventListener(ev, () => {
+  for (const [id, ev] of [["emdPosition", "change"], ["emdPosOther", "change"], ["emdBranch", "change"]]) $(id).addEventListener(ev, () => {
     const cur = empShiftValue();
-    empFillShift(cur && cur[0], cur && cur[1]);
+    empFillShift(cur && cur.start, cur && cur.end, cur && cur.name, true);
     empRateHint();
   });
-  $("emdPosition").addEventListener("input", empRateHint);
+  $("emdPosOther").addEventListener("input", empRateHint);
   $("emdProb").addEventListener("change", empRateHint);
   $("emdRate").addEventListener("input", empRateHint);
   $("emdShift").addEventListener("change", empShiftChanged);

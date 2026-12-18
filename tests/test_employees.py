@@ -397,3 +397,57 @@ def test_a_slip_printed_with_the_burmese_name_is_still_the_same_person():
     from app.timeslip import name_same
     assert name_same("ชมพู่ (Su Su Aung)", "ชมพู่") is True
     assert name_same("ชมพู่(Mr.SU SU AUNG)", "ชมพู่ (Su Su Aung)") is True
+
+
+def test_kaeng_khoi_teams_swap_day_and_night_on_the_1st_and_the_16th():
+    """Owner, 18 Dec 2026: every 16th and 1st; from 16/12 อาเล is day 08:00-20:00, ขนม night 20:00-08:00."""
+    now = lambda name, d: em.team_now("แก่งคอย", "ผลิต", name, d)
+    assert now("กะอาเล", date(2026, 12, 18)) == {"when": "กลางวัน", "start": "08:00", "end": "20:00", "until": "2026-12-31"}
+    assert now("กะขนม", date(2026, 12, 31))["when"] == "กลางคืน"
+    assert now("กะอาเล", date(2027, 1, 1))["when"] == "กลางคืน" and now("กะอาเล", date(2027, 1, 15))["until"] == "2027-01-15"
+    assert now("กะขนม", date(2027, 1, 1)) == {"when": "กลางวัน", "start": "08:00", "end": "20:00", "until": "2027-01-15"}
+    assert now("กะอาเล", date(2027, 1, 16))["when"] == "กลางวัน"
+    assert now("กะอาเล", date(2026, 12, 15))["when"] == "กลางคืน"           # the half-month before
+    assert em.team_now("สระบุรี", "ผลิต", "กะอาเล", date(2026, 12, 18)) is None
+    c = em.shift_choices("แก่งคอย", "ผลิต", date(2026, 12, 18))
+    assert [t["name"] for t in c["teams"]] == ["กะอาเล", "กะขนม"] and c["named"] == []
+    assert [n["name"] for n in em.shift_choices("สระบุรี", "ผลิต")["named"]] == ["กะกลางวัน", "กะกลางคืน", "โรงซอง กะเที่ยงคืน", "โรงซอง กะกลางวัน"]
+    assert [n["name"] for n in em.shift_choices("สระบุรี", "ผู้ช่วยหัวหน้างาน")["named"]] == ["กะเช้า", "กะบ่าย", "กะดึก"]
+    assert em.shift_choices("สระบุรี", "แพ็ค") == {"named": [], "teams": []}
+
+
+def test_a_named_shift_sets_its_times_and_a_team_keeps_none():
+    v = em.clean_employee(make(shift_name="โรงซอง กะกลางวัน", shift_start="", shift_end=""), others=[], today=TODAY)
+    assert (v["shift_name"], v["shift_start"], v["shift_end"]) == ("โรงซอง กะกลางวัน", "08:00", "20:00")
+    v = em.clean_employee(make(shift_name="กะกลางคืน", shift_start="", shift_end=""), others=[], today=TODAY)
+    assert (v["shift_name"], v["shift_start"], v["shift_end"]) == ("กะกลางคืน", "20:00", "08:00")
+    v = em.clean_employee(make(branch="แก่งคอย", code="sb-kk200", shift_name="กะขนม", shift_start="08:00", shift_end="17:00"), others=[], today=TODAY)
+    assert (v["shift_name"], v["shift_start"], v["shift_end"]) == ("กะขนม", None, None)
+    with pytest.raises(em.InvalidEmployee, match="กะขนม"):
+        em.clean_employee(make(shift_name="กะขนม"), others=[], today=TODAY)          # not a Saraburi shift
+    # moved to a role without that shift: the name goes, the times stay; times set by hand clear the name
+    old = {"id": "x", "branch": "สระบุรี", "position": "ผลิต", "shift_name": "กะกลางวัน", "shift_start": "08:00:00", "shift_end": "20:00:00"}
+    assert em.clean_employee({"position": "แพ็ค"}, existing=old, others=[], today=TODAY) == {"position": "แพ็ค", "shift_name": None}
+    assert em.clean_employee({"shift_start": "07:00", "shift_end": "19:00"}, existing=old, others=[], today=TODAY) == \
+        {"shift_start": "07:00", "shift_end": "19:00", "shift_name": None}
+    assert em.clean_employee({"position": "เด็กรถ"}, existing=old, others=[], today=TODAY) == \
+        {"position": "เด็กรถ", "shift_name": None, "shift_start": None, "shift_end": None}
+
+
+def test_the_shift_shown_is_the_team_or_the_named_shift_the_times_are():
+    assert em.shift_name_of({"branch": "สระบุรี", "position": "ผลิต", "shift_start": "00:00:00", "shift_end": "12:00:00"}) == "โรงซอง กะเที่ยงคืน"
+    assert em.shift_name_of({"branch": "สระบุรี", "position": "ผลิต", "shift_start": "08:00:00", "shift_end": "20:00:00"}) == "กะกลางวัน"
+    assert em.shift_name_of({"branch": "สระบุรี", "position": "ผลิต", "shift_name": "โรงซอง กะกลางวัน", "shift_start": "08:00:00", "shift_end": "20:00:00"}) == "โรงซอง กะกลางวัน"
+    assert em.shift_name_of({"branch": "สระบุรี", "position": "ผลิต", "shift_name": "โรงซอง กะกลางวัน", "shift_start": "20:00", "shift_end": "08:00"}) == "กะกลางคืน"
+    assert em.shift_name_of({"branch": "สระบุรี", "position": "หัวหน้างาน", "shift_start": "23:00", "shift_end": "08:00"}) == "กะดึก"
+    assert em.shift_name_of({"branch": "สระบุรี", "position": "ผลิต", "shift_start": "11:00", "shift_end": "20:00"}) is None
+    assert em.shift_name_of({"branch": "แก่งคอย", "position": "ผลิต", "shift_name": "กะอาเล"}) == "กะอาเล"
+
+
+def test_before_schema_v129_a_named_shift_saves_by_its_times_and_a_team_cannot_be_saved(monkeypatch):
+    monkeypatch.setattr(em, "has_v129", lambda: False)
+    assert em._fit_v129({"shift_name": "กะกลางวัน", "shift_start": "08:00", "shift_end": "20:00"}) == {"shift_start": "08:00", "shift_end": "20:00"}
+    with pytest.raises(em.InvalidEmployee, match="schema_v129"):
+        em._fit_v129({"shift_name": "กะอาเล", "shift_start": None, "shift_end": None})
+    monkeypatch.setattr(em, "has_v129", lambda: True)
+    assert em._fit_v129({"shift_name": "กะอาเล", "shift_start": None})["shift_name"] == "กะอาเล"

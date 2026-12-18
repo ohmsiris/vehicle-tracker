@@ -1500,8 +1500,8 @@
   <label for="emdBranch">สาขา</label>
   <select id="emdBranch"></select>
   <label for="emdPosition">ตำแหน่ง / แผนก</label>
-  <input id="emdPosition" type="text" maxlength="60" autocomplete="off" list="emdPosList">
-  <datalist id="emdPosList"></datalist>
+  <select id="emdPosition"></select>
+  <input id="emdPosOther" type="text" maxlength="60" autocomplete="off" placeholder="พิมพ์ชื่อตำแหน่ง" hidden>
   <div id="emdShiftRow"><label for="emdShift">กะ / เวลาทำงาน <span class="muted small">(หน้าเวลาทำงานจับคู่สแกนตามนี้)</span></label>
     <select id="emdShift"></select>
     <div id="emdShiftOwn" class="emd-two" hidden>
@@ -1611,8 +1611,8 @@
   <h3 id="emoTitle">เปลี่ยนตำแหน่ง</h3>
   <p class="muted small" id="emoNow"></p>
   <label for="emoPosition">ตำแหน่งใหม่</label>
-  <input id="emoPosition" type="text" maxlength="60" list="emoPositions" autocomplete="off" placeholder="พิมพ์ หรือเลือกจากรายการ">
-  <datalist id="emoPositions"></datalist>
+  <select id="emoPosition"></select>
+  <input id="emoPosOther" type="text" maxlength="60" autocomplete="off" placeholder="พิมพ์ชื่อตำแหน่ง" hidden>
   <label for="emoBranch">สาขา</label>
   <select id="emoBranch"></select>
   <label for="emoDate">วันที่มีผล</label>

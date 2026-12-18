@@ -953,5 +953,10 @@ def set_schedule(data: dict) -> dict:
     emp = employees._get(eid)
     if start is not None and is_free_hours(emp.get("position")):
         raise InvalidAttendance("เด็กรถและพนักงานขับรถทำงานเวลาไม่แน่นอน — ตั้งเวลากะไม่ได้ (ไม่เช็คทำงานไม่ครบเวลา และไม่มี OT)")
-    supabase.update("employees", {"id": f"eq.{emp['id']}"}, {"shift_start": clock_text(start), "shift_end": clock_text(end)})
+    values = {"shift_start": clock_text(start), "shift_end": clock_text(end)}
+    if employees.has_v129():                                  # the name follows the times (08:00-20:00 of a Saraburi ผลิต = กะกลางวัน)
+        same = employees.shift_name_of({**emp, **values})       # the same hours again keep their name (โรงซอง กะกลางวัน stays itself)
+        values["shift_name"] = same if same and same == emp.get("shift_name") else \
+            employees.name_for_times(emp.get("branch"), emp.get("position"), values["shift_start"], values["shift_end"])
+    supabase.update("employees", {"id": f"eq.{emp['id']}"}, values)
     return {"employee_id": emp["id"], "start": clock_text(start), "end": clock_text(end), "minutes": schedule_minutes(clock_text(start), clock_text(end))}
