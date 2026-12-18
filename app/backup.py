@@ -50,6 +50,7 @@ TABLES: dict[str, str] = {
     "vehicle_tyre_specs": "vehicle_id.asc",
     "tyres": "id.asc",
     "tyre_stock_moves": "id.asc",
+    "tyre_log": "id.asc",                                  # tyres cancelled as entered by mistake (schema_v128, owner 18 Dec 2026)
     "acc_accounts": "code.asc",
     "acc_entries": "id.asc",
     "acc_lines": "id.asc",

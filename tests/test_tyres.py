@@ -240,13 +240,53 @@ def test_pick_lists_shops_only_from_bills_that_sold_or_patched_a_tyre():
     assert ty.pick_lists([{"vendor": "ชมรมย์การช่าง"}], bills[3:5])["vendors"] == ["ชมรมย์การช่าง", "ช่างเอ๋"]
 
 
-def test_deleting_a_tyre_refreshes_the_pick_lists(monkeypatch):
-    from app import supabase
-    tid = "11111111-1111-1111-1111-111111111111"
+def test_cancelling_a_mistaken_spare_returns_it_and_puts_the_old_tyre_back_on(monkeypatch):
+    from app import supabase, tyre_store
+    import app.service_plan as sp
+    tid, vid, oid = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
+    new = {"id": tid, "vehicle_id": vid, "position": "FL", "size": "205/70R15", "brand": "Bridgestone", "source": "spare", "fitted_on": "2026-12-18", "removed_on": None}
+    old = {"id": oid, "vehicle_id": vid, "position": "FL", "size": "205/70R15", "brand": "Maxxis", "source": "new", "fitted_on": "2025-02-01",
+           "removed_on": "2026-12-18", "removed_to": "redo", "removed_reason": "worn", "created_at": "2025-02-01T00:00:00Z"}
+    calls = {"insert": [], "delete": [], "update": []}
+    def select(table, params):
+        if table == "tyres":
+            return [new]
+        if table == "vehicles":
+            return [{"id": vid, "vehicle_class": "รถเล็ก", "make": "ISUZU", "model": "D-Max 2.5", "nickname": None}]
+        if table == "vehicle_tyre_specs":
+            return [{"vehicle_id": vid, "front_size": "205/70R15", "rear_size": "225/75R14"}]
+        if table == "tyre_stock_moves":
+            return [{"size": "205/70R15", "fit": "D-Max", "state": "redo"}]
+        return []
     monkeypatch.setattr(ty, "has_v36", lambda: True)
-    monkeypatch.setattr(supabase, "select", lambda table, params: [{"id": tid, "vehicle_id": "v1"}])
-    monkeypatch.setattr(supabase, "delete", lambda table, params: None)
-    monkeypatch.setattr(ty, "vehicle_tyres", lambda vid: {"vehicle": vid})
+    monkeypatch.setattr(tyre_store, "has_v40", lambda: True)
+    monkeypatch.setattr(tyre_store, "has_v126", lambda: True)
+    monkeypatch.setattr(sp, "today_th", lambda: date(2026, 12, 18))
+    monkeypatch.setattr(supabase, "select", select)
+    monkeypatch.setattr(supabase, "select_all", lambda table, params: [old, new])
+    monkeypatch.setattr(supabase, "insert", lambda table, rows, **kw: calls["insert"].append((table, rows)) or rows)
+    monkeypatch.setattr(supabase, "delete", lambda table, params: calls["delete"].append((table, params)))
+    monkeypatch.setattr(supabase, "update", lambda table, match, values: calls["update"].append((table, match, values)))
+    monkeypatch.setattr(ty, "vehicle_tyres", lambda v: {"vehicle": v})
     ty._choices.update(at=1e18, data={"vendors": ["old"]})
-    assert ty.delete_tyre(tid) == {"vehicle": "v1"}
-    assert ty._choices["data"] is None
+    assert ty.delete_tyre(tid) == {"vehicle": vid}
+    assert ty._choices["data"] is None                                          # the pick lists are made again
+    log = [r for t, rows in calls["insert"] if t == "tyre_log" for r in rows]
+    assert log[0]["tyre"]["id"] == tid and log[0]["restored"]["back_on"] == oid      # the cancel is on record
+    moves = [r for t, rows in calls["insert"] if t == "tyre_stock_moves" for r in rows]
+    assert [(m["qty"], m["fit"], m["state"]) for m in moves] == [(1, "D-Max", "ready"), (-1, "D-Max", "redo")]   # spare back; old rim out of รอใส่ยางใหม่
+    assert calls["delete"] == [("tyres", {"id": f"eq.{tid}"})]
+    assert calls["update"] == [("tyres", {"id": f"eq.{oid}"}, {"removed_on": None, "removed_km": None, "removed_reason": None, "removed_to": None})]
+
+
+def test_cancelling_a_mistaken_tyre_puts_back_the_one_the_same_job_took_off():
+    old = {"id": "o", "position": "FL", "fitted_on": "2025-01-01", "removed_on": "2026-12-18", "created_at": "2025-01-01T00:00:00Z"}
+    older = {"id": "o2", "position": "FL", "fitted_on": "2023-01-01", "removed_on": "2025-01-01", "created_at": "2023-01-01T00:00:00Z"}
+    new = {"id": "n", "position": "FL", "fitted_on": "2026-12-18", "removed_on": None}
+    other = {"id": "x", "position": "FR", "fitted_on": "2026-12-18", "removed_on": None}
+    assert ty.cancel_plan(new, [older, old, new, other])["id"] == "o"
+    assert ty.cancel_plan(new, [older, new]) is None                           # nothing came off that wheel that day: the wheel is left empty
+    assert ty.cancel_plan({**new, "position": "?"}, [old, new]) is None        # a tyre with no wheel took nothing off
+    assert ty.cancel_plan({**new, "removed_on": "2026-12-20"}, [old, new]) is None
+    twin = {"id": "t", "position": "FL", "fitted_on": "2026-12-18", "removed_on": None}
+    assert ty.cancel_plan(new, [old, new, twin]) is None                       # another tyre is on that wheel: never two on one wheel

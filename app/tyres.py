@@ -513,18 +513,59 @@ def edit_tyre(tyre_id: str, data: dict) -> dict:
     return vehicle_tyres(v["id"])
 
 
+def cancel_plan(t: dict, rows: list[dict]) -> Optional[dict]:
+    """A tyre entered by mistake is taken back: which earlier tyre goes back on its wheel -- the one the same job took off that wheel
+    (same truck, same wheel, removed the day this one went on), the latest of them; none when the wheel has another tyre on it."""
+    if not t.get("fitted_on") or t.get("removed_on") or t["position"] == UNKNOWN:
+        return None
+    if any(r["id"] != t["id"] and r["position"] == t["position"] and not r.get("removed_on") for r in rows):
+        return None
+    took = [r for r in rows if r["id"] != t["id"] and r["position"] == t["position"] and str(r.get("removed_on") or "") == str(t["fitted_on"])]
+    return sorted(took, key=lambda r: str(r.get("created_at") or ""))[-1] if took else None
+
+
 def delete_tyre(tyre_id: str) -> dict:
+    """ลบ (บันทึกผิด): take back a tyre entered by mistake, as if it never went on -- a spare it took from ยางสำรอง goes back to the store,
+    and the tyre the same job took off that wheel goes back on (and out of the store again if it had been put there). The row is kept in
+    tyre_log (schema_v128), so the cancel itself is on record."""
+    from app import tyre_store
     _require()
     try:
         tid = str(uuid.UUID(str(tyre_id)))
     except ValueError:
         raise NotFound()
-    rows = supabase.select("tyres", {"select": "id,vehicle_id", "id": f"eq.{tid}", "limit": "1"})
+    rows = supabase.select("tyres", {"select": "*", "id": f"eq.{tid}", "limit": "1"})
     if not rows:
         raise NotFound()
+    t = rows[0]
+    v = _vehicle(t["vehicle_id"])
+    spec = _spec(v["id"])
+    prev = cancel_plan(t, _rows(v["id"]))
+    store = tyre_store.has_v40() and tyre_store.has_v126()
+    from app.service_plan import today_th
+    day = today_th().isoformat()
+    label = LABELS.get(t["position"], t["position"])
+    give_back = store and t.get("source") == "spare" and bool(tyre_store.store_size(t.get("size")))
+    take_out = None                                     # the store line the earlier tyre went into when it came off
+    if store and prev and prev.get("removed_to") in ("spare", "redo"):
+        went = supabase.select("tyre_stock_moves", {"select": "size,fit,state", "tyre_id": f"eq.{prev['id']}", "kind": "eq.from_truck",
+                                                    "order": "created_at.desc", "limit": "1"})
+        take_out = went[0] if went else {"size": tyre_store.store_size(prev.get("size")), "fit": tyre_store.wheel_fit(v, spec, prev["position"]),
+                                         "state": "ready" if prev["removed_to"] == "spare" else "redo"}
+        take_out = take_out if take_out["size"] else None
+    supabase.insert("tyre_log", [{"vehicle_id": v["id"], "action": "cancel", "tyre": t,
+                                  "restored": {"spare_returned": give_back, "back_on": prev["id"] if prev else None, "store_taken_back": take_out}}])
+    if give_back:
+        tyre_store._move(tyre_store.store_size(t.get("size")), 1, "from_truck", day, fit=tyre_store.wheel_fit(v, spec, t["position"]), vehicle_id=v["id"],
+                         brand=t.get("brand"), notes=f"คืนสต็อก: ลบยาง{label}ที่บันทึกผิด")
     supabase.delete("tyres", {"id": f"eq.{tid}"})
+    if prev:
+        supabase.update("tyres", {"id": f"eq.{prev['id']}"}, {"removed_on": None, "removed_km": None, "removed_reason": None, "removed_to": None})
+    if take_out:
+        tyre_store._move(take_out["size"], -1, "to_truck", day, fit=take_out["fit"], state=take_out["state"], vehicle_id=v["id"], tyre_id=prev["id"],
+                         brand=prev.get("brand"), notes=f"กลับขึ้น{label}: ยกเลิกยางที่บันทึกผิด")
     forget_choices()                                    # its shop / brand / size may no longer be used anywhere
-    return vehicle_tyres(rows[0]["vehicle_id"])
+    return vehicle_tyres(v["id"])
 
 
 def history_rows(rows: list[dict]) -> list[dict]:

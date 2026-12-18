@@ -148,11 +148,27 @@ function tyrePanel(d, v) {
       : el("p", { class: "muted small", text: "ยังไม่มีข้อมูลยางล้อนี้" }),
     el("div", { class: "ty-actions" },
       el("button", { class: "btn small primary", type: "button", text: "เปลี่ยนยางล้อนี้", onclick: () => openTyreChange({ positions: [w.position] }) }),
-      t ? el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: () => openTyreEdit(t) }) : null),
+      t ? el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: () => openTyreEdit(t) }) : null,
+      t ? el("button", { class: "btn small danger", type: "button", text: "ลบ (บันทึกผิด)", title: "ยกเลิกยางเส้นนี้ที่บันทึกผิด", onclick: () => tyCancel(t) }) : null),
     w.history.length ? el("div", { class: "ty-hist small" }, el("strong", { text: "ยางเส้นก่อน ๆ" }),
       ...w.history.map((h) => el("div", { class: "muted", text: [`${h.fitted_on ? beDate(h.fitted_on) : "?"} → ${h.removed_on ? beDate(h.removed_on) : "?"}`, h.brand, h.size,
         h.fitted_km != null && h.removed_km != null ? `${baht(h.removed_km - h.fitted_km)} กม.` : null,
         h.removed_reason ? `ถอดเพราะ${TY_REASONS[h.removed_reason] || h.removed_reason}` : null, h.removed_to ? TY_DEST[h.removed_to] : null].filter(Boolean).join(" · ") }))) : null);
+}
+
+// ลบ (บันทึกผิด): take back a tyre entered by mistake (owner 18 Dec 2026) -- the server puts a store spare back in ยางสำรอง, puts the tyre
+// the same job took off that wheel back on, and keeps a record of the cancel (tyre_log)
+async function tyCancel(t) {
+  const label = [t.brand, t.size, t.fitted_on ? `ใส่ ${beDate(t.fitted_on)}` : null].filter(Boolean).join(" · ");
+  const lines = [`ลบยางเส้นนี้ที่บันทึกผิดใช่ไหม?`, label,
+    t.source === "spare" ? "· ยางสำรองเส้นนี้จะกลับเข้าสต็อกยางสำรอง" : null,
+    "· ถ้างานเดียวกันถอดยางเส้นเดิมของล้อนี้ออก ยางเส้นเดิมจะกลับขึ้นล้อ",
+    "(ถ้าเปลี่ยนยางจริง ให้ใช้ “เปลี่ยนยางล้อนี้” หรือ “งานยาง”)"].filter(Boolean);
+  if (!confirm(lines.join("\n"))) return false;
+  if (!(await tyreCall(`/api/tyres/${t.id}`, { method: "DELETE" }))) return false;
+  ty.sel = null;
+  drawTyres();
+  return true;
 }
 
 const TY_REASONS = { worn: "ดอกหมด", burst: "แตก / บวม", puncture: "ตะปู / ฉีก", age: "ครบอายุ", other: "อื่นๆ" };
@@ -446,10 +462,7 @@ function openTyreEdit(t) {
   bindDateField(date, cap);
   const km = tyInput(t.fitted_km, { inputmode: "numeric" }), size = tyInput(t.size, { list: "tySizeList" }), brand = tyInput(t.brand, { list: "tyBrandList" });
   const price = tyInput(t.price, { inputmode: "decimal" }), vendor = tyInput(t.vendor, { list: "tyVendorList" }), notes = tyInput(t.notes, { maxlength: "300" });
-  const del = el("button", { class: "btn small danger", type: "button", text: "ลบยางเส้นนี้", onclick: async () => {
-    if (!confirm("ลบข้อมูลยางเส้นนี้ใช่ไหม? (ใช้เมื่อบันทึกผิด — ถ้าเปลี่ยนยางให้ใช้ “เปลี่ยนยางล้อนี้”)")) return;
-    if (await tyreCall(`/api/tyres/${t.id}`, { method: "DELETE" })) { $("tyDialog").close(); ty.sel = null; drawTyres(); }
-  } });
+  const del = el("button", { class: "btn small danger", type: "button", text: "ลบ (บันทึกผิด)", onclick: async () => { if (await tyCancel(t)) $("tyDialog").close(); } });
   tyreDialog("แก้ไขยาง", el("div", { class: "ty-fields" },
     tyField("วันที่ใส่", date, cap), tyField("เลขไมล์ตอนใส่", km), tyField("ขนาด", size), tyField("ยี่ห้อ / รุ่น", brand),
     tyField("ราคาต่อเส้น (฿)", price), tyField("ร้าน", vendor), tyField("หมายเหตุ", notes), el("div", {}, del), tyLists()),
