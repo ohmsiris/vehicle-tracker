@@ -189,3 +189,18 @@ def test_it_only_travels_with_the_oil_change_if_the_oil_change_is_reminded_about
 def test_a_snoozed_or_unstarted_item_is_not_added():
     r = row(records=[rec("engine_oil", "2026-09-01")])                             # the flush has no starting date
     assert [x["item_key"] for x in collect([r], items=("engine_oil", "engine_flush"))] == ["engine_oil"]
+
+
+def test_old_reading_without_measured_rate_counts_group_km_per_day():
+    """#26, 18/12/2026: one bill reading at the oil change 6 months back, no GPS, no other reading. It showed
+    "เหลือ ≈ 20,000 กม." (nothing driven since). The days after the reading go by the group's km per day, as "about"."""
+    from datetime import date
+    from app.service_plan import item_status
+    item = {"key": "engine_oil", "label": "น้ำมันเครื่อง", "group": "engine", "interval_km": 20000, "interval_months": 6, "cap_months": 6}
+    last = {"date": date(2026, 6, 18), "odometer_km": 503368, "source": "bill"}
+    odo = {"date": date(2026, 6, 18), "km": 503368}
+    s = item_status(item, last, None, odo, date(2026, 12, 18), est_kmpd=100.0)
+    assert s["km_left"] is None and s["km_basis"] is None
+    assert s["est_km_left"] == 20000 - 100 * 183 and s["read_km_left"] == 20000
+    same_day = item_status(item, last, None, odo, date(2026, 6, 18), est_kmpd=100.0)      # read today: the real figure stays
+    assert same_day["km_left"] == 20000

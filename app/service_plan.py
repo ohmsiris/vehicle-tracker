@@ -828,6 +828,11 @@ def item_status(item: dict, last: Optional[dict], kmpd: Optional[float], odo_now
             basis = "gps" if gap == 0 else "estimate"
         elif kmpd:
             km_since += kmpd * max((today - odo_now["date"]).days, 0)
+        elif est_kmpd and odo_now["date"] < today:     # an old reading and nothing measured since: NOT "nothing driven since" --
+            gone = est_kmpd * (today - odo_now["date"]).days       # the group's km per day for the days after it, shown as "about"
+            out["est_km_since"] = round(km_since + gone)
+            out["est_km_left"] = round(item["interval_km"] - km_since - gone)
+            km_since = basis = None
     elif kmpd:
         km_since, basis = kmpd * days, "estimate"
     out["read_km_left"] = read_left
@@ -840,7 +845,7 @@ def item_status(item: dict, last: Optional[dict], kmpd: Optional[float], odo_now
         used.append(km_since / item["interval_km"])
         if kmpd:
             candidates.append((today + timedelta(days=math.ceil(out["km_left"] / kmpd)), "km"))
-    elif est_kmpd:
+    elif est_kmpd and out["est_km_left"] is None:
         out["est_km_since"] = round(est_kmpd * days)
         out["est_km_left"] = round(item["interval_km"] - est_kmpd * days)
     out["progress"] = round(max(used), 3)
@@ -958,6 +963,11 @@ def item_status_by_time(item: dict, last: Optional[dict], kmpd: Optional[float],
         km_since, basis = odo_now["km"] - last["odometer_km"], "odometer"
         if kmpd:                                       # the reading may be a few days old: carry the distance forward
             km_since += kmpd * max((today - odo_now["date"]).days, 0)
+        elif est_kmpd and item.get("interval_km") and odo_now["date"] < today:    # old reading, nothing measured: "about"
+            gone = est_kmpd * (today - odo_now["date"]).days
+            out["est_km_since"] = round(km_since + gone)
+            out["est_km_left"] = round(item["interval_km"] - km_since - gone)
+            km_since = basis = None
     elif kmpd:
         km_since, basis = kmpd * days, "estimate"
     candidates, used = [], []
@@ -973,7 +983,7 @@ def item_status_by_time(item: dict, last: Optional[dict], kmpd: Optional[float],
             candidates.append((today + timedelta(days=math.ceil(out["km_left"] / kmpd)), "km"))
         elif out["km_left"] <= 0:
             candidates.append((today, "km"))
-    elif item.get("interval_km") and est_kmpd:         # no real distance: "about", from what the group assumes
+    elif item.get("interval_km") and est_kmpd and out["est_km_left"] is None:       # no real distance: "about", from what the group assumes
         out["est_km_since"] = round(est_kmpd * days)
         out["est_km_left"] = round(item["interval_km"] - est_kmpd * days)
     if used:
