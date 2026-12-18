@@ -65,8 +65,58 @@ def test_sizes_stay_on_their_axle_in_a_job():
 
 
 def test_a_count_returns_what_is_missing_or_extra():
-    assert ts.count_diffs({"225/75R14": 1, "205/70R15": 3, "7.50R16": 2}, {"225/75R14": 2, "205/70R15": 3}) == [
-        {"size": "225/75R14", "counted": 1, "expected": 2, "diff": -1}, {"size": "7.50R16", "counted": 2, "expected": 0, "diff": 2}]
+    counted = {("225/75R14", "D-Max"): 1, ("205/70R15", "D-Max"): 3, ("7.50R16", "Hino"): 2, ("225/75R14", "Revo"): 2}
+    on_hand = {("225/75R14", "D-Max"): 2, ("205/70R15", "D-Max"): 3, ("225/75R14", "Revo"): 2}
+    assert ts.count_diffs(counted, on_hand) == [{"size": "225/75R14", "fit": "D-Max", "counted": 1, "expected": 2, "diff": -1},
+                                                {"size": "7.50R16", "fit": "Hino", "counted": 2, "expected": 0, "diff": 2}]
+
+
+DMAX = {"id": "v21", "vehicle_number": "21", "plate_number": "1ฒฒ 1987", "make": "ISUZU", "model": "D-Max 2.5"}
+DMAX2 = {"id": "v1", "vehicle_number": "1", "plate_number": "1ฒถ 8966", "make": "ISUZU", "model": "D-Max 1.9"}
+REVO = {"id": "v55", "vehicle_number": "55", "plate_number": "3ฒฆ-8584", "make": "TOYOTA", "model": "Hilux Revo 2.4"}
+NLR = {"id": "v50", "vehicle_number": "50", "plate_number": "2ฒฉ 3728", "make": "ISUZU", "model": "NLR"}
+OLD = {"id": "vb", "vehicle_number": "บพ 1093", "plate_number": "บพ 1093", "make": "TOYOTA", "model": None, "nickname": "หัวน้ำเงิน"}
+SMALL = {"front_size": "205/70R15", "rear_size": "225/75R14"}
+
+
+def test_a_wheel_belongs_to_its_model_line_unless_the_truck_has_its_own():
+    assert [ts.model_fit(v) for v in (DMAX, DMAX2, REVO, NLR, OLD)] == ["D-Max", "D-Max", "Revo", "NLR", "หัวน้ำเงิน"]
+    own = {**SMALL, "rear_fit": "D-Max #21 เพลาลอย"}
+    assert ts.wheel_fit(DMAX, own, "FL") == "D-Max" and ts.wheel_fit(DMAX, own, "RR") == "D-Max #21 เพลาลอย"
+    assert ts.wheel_fit(DMAX, own, "?") == "D-Max #21 เพลาลอย"                       # a wheel not known counts as a rear one
+    assert ts.wheel_fit(REVO, SMALL, "RL") == "Revo"
+
+
+def test_which_trucks_a_line_fits_and_the_trucks_of_that_model_it_does_not():
+    specs = [{"vehicle_id": "v21", **SMALL, "rear_fit": "D-Max #21 เพลาลอย"}, {"vehicle_id": "v1", **SMALL}, {"vehicle_id": "v55", **SMALL},
+             {"vehicle_id": "v50", "front_size": "225/75R15", "rear_size": "225/75R15"}]
+    t = ts.fit_trucks([DMAX, DMAX2, REVO, NLR], specs)
+    assert sorted(t) == [("205/70R15", "D-Max"), ("205/70R15", "Revo"), ("225/75R14", "D-Max"), ("225/75R14", "D-Max #21 เพลาลอย"),
+                         ("225/75R14", "Revo"), ("225/75R15", "NLR")]
+    assert ts.fits_text("D-Max", t[("225/75R14", "D-Max")]) == "ล้อหลัง #1 (ยกเว้น #21)"
+    assert ts.fits_text("D-Max", t[("205/70R15", "D-Max")]) == "ล้อหน้า #1 #21"
+    assert ts.fits_text("NLR", t[("225/75R15", "NLR")]) == "ทุกล้อ #50"
+    many = {"front": [], "rear": [{**DMAX2, "id": f"x{i}", "vehicle_number": str(i)} for i in range(8)], "except": [DMAX]}
+    assert ts.fits_text("D-Max", many) == "ล้อหลัง D-Max 8 คัน (ยกเว้น #21)"
+
+
+def test_balances_and_the_rims_waiting_oldest_first():
+    moves = [{"size": "205/70R15", "fit": "D-Max", "state": "ready", "qty": 4, "moved_on": "2026-12-18"},
+             {"size": "205/70R15", "fit": "D-Max", "state": "redo", "qty": 2, "moved_on": "2026-12-18"},
+             {"size": "205/70R15", "fit": "D-Max", "state": "redo", "qty": 1, "moved_on": "2026-12-20"},
+             {"size": "205/70R15", "fit": "D-Max", "state": "redo", "qty": -1, "moved_on": "2026-12-21"},
+             {"size": "205/70R15", "fit": "D-Max", "state": "ready", "qty": 1, "moved_on": "2026-12-21"}]
+    assert ts.balances(moves) == {("205/70R15", "D-Max", "ready"): 5, ("205/70R15", "D-Max", "redo"): 2}
+    assert [(u["since"], u["days"]) for u in ts.redo_units(moves, date(2026, 12, 22))] == [("2026-12-18", 4), ("2026-12-20", 2)]
+
+
+def test_a_tyre_bill_line_is_suggested_from_its_size():
+    redo = {("205/70R15", "D-Max"): 2}
+    trucks = {("225/75R14", "D-Max"): 29, ("225/75R14", "Revo"): 3, ("205/70R15", "D-Max"): 30}
+    assert ts.suggest_bill_line("เอาล้อมา 205/70R15 BRIDGESTONE", 2, redo, trucks) == {"action": "refit", "size": "205/70R15", "fit": "D-Max", "qty": 2}
+    assert ts.suggest_bill_line("ยาง 225/75 R14 Duraturn", "4", redo, trucks) == {"action": "purchase", "size": "225/75R14", "fit": "D-Max", "qty": 4}
+    assert ts.suggest_bill_line("ค่าถอดใส่", None, redo, trucks) == {"action": "skip", "size": "", "fit": "", "qty": 1}
+    assert ts.suggest_bill_line("ยาง 7.50-16", 1, redo, trucks)["fit"] == ""                    # a size no truck uses: the owner picks the line
 
 
 def test_store_sizes_include_big_truck_bias_sizes():

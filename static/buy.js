@@ -794,7 +794,11 @@ async function buSave(allowDuplicates = false) {
   if (editing) { buLeaveReview(); return; }
   buRemoveJob(job, false);
   bu.notice = `บันทึกบิลแล้ว: ${d.new_vendor || d.vendor_name || "ไม่ระบุร้าน"} · ${buDmy(d.bill_date)}`;
+  // a tyre bill (โชคพัฒนา "เอาล้อมา"): straight on to ยางสำรอง, where its lines wait to be matched (new tyres on the waiting rims / new
+  // wheels), suggested from the sizes on the bill -- unless more bills are still waiting to be checked here (owner 18 Dec 2026)
+  if (d.purpose === "tyres") bu.notice += " · บิลยาง: จับคู่เข้าสต็อกที่หน้า ยางสำรอง";
   buLeaveReview();
+  if (d.purpose === "tyres" && !bu.jobs.length) goHash("#tyre-stock");
 }
 
 // ================================================================== สต็อก (#stock)

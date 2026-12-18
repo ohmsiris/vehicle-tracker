@@ -156,7 +156,7 @@ function tyrePanel(d, v) {
 }
 
 const TY_REASONS = { worn: "ดอกหมด", burst: "แตก / บวม", puncture: "ตะปู / ฉีก", age: "ครบอายุ", other: "อื่นๆ" };
-const TY_DEST = { spare: "เก็บเป็นยางสำรอง", scrap: "ทิ้ง" };
+const TY_DEST = { spare: "เก็บเป็นยางสำรอง", redo: "เก็บกระทะ รอใส่ยางใหม่", scrap: "ทิ้ง" };
 
 // one tyre coming off: why, and where it goes (ช่างเอ๋ decides fix-and-keep or throw away)
 function tyRemovalRow(t, label, store) {
@@ -429,11 +429,16 @@ function openTyreSpec() {
   wheels.value = String(s.wheels);
   const radial = el("input", { type: "checkbox", checked: !!s.radial }), tubeless = el("input", { type: "checkbox", checked: !!s.tubeless });
   const notes = tyInput(s.notes, { maxlength: "300" });
-  tyreDialog("ขนาดยาง", el("div", { class: "ty-fields" },
+  // ยางสำรอง line of each axle: empty = the model's own (D-Max / Revo / NLR); set only when this truck's rims differ (#21's floating rear axle)
+  const own = ty.d.model_fit || "";
+  const frontFit = tyInput(s.front_fit, { placeholder: own || "เช่น D-Max", maxlength: "40" }), rearFit = tyInput(s.rear_fit, { placeholder: own || "เช่น D-Max", maxlength: "40" });
+  tyreDialog("ขนาดยาง", el("div", {}, el("div", { class: "ty-fields" },
     tyField("ขนาดยางหน้า", front), tyField("ขนาดยางหลัง", rear), tyField("จำนวนล้อ", wheels), tyField("หมายเหตุ", notes),
     el("label", { class: "check" }, radial, " เรเดียล"), el("label", { class: "check" }, tubeless, " ไม่มียางใน (Tubeless)")),
+    el("p", { class: "muted small", text: `ยางสำรองกลุ่มไหน — ว่าง = ${own || "ตามรุ่นรถ"} · ใส่ชื่อเองเฉพาะรถที่กระทะไม่เหมือนรุ่นเดียวกัน (เช่น “D-Max #21 เพลาลอย”)` }),
+    el("div", { class: "ty-fields" }, tyField("ยางสำรองล้อหน้า", frontFit), tyField("ยางสำรองล้อหลัง", rearFit))),
     (err) => tyreCall(`/api/vehicles/${ty.v.vehicle_id}/tyre-spec`, jsonOpts("PUT", { front_size: front.value, rear_size: rear.value, wheels: wheels.value,
-      radial: radial.checked, tubeless: tubeless.checked, notes: notes.value }), err));
+      radial: radial.checked, tubeless: tubeless.checked, notes: notes.value, front_fit: frontFit.value, rear_fit: rearFit.value }), err));
 }
 
 function openTyreEdit(t) {

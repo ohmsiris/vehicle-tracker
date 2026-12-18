@@ -59,7 +59,7 @@ TABLES: dict[str, str] = {
     "hr_suggestions": "created_at.asc",
     "sales_lines": "id.asc",
     "driver_sales_monthly": "id.asc",
-    "tyre_stock_sizes": "size.asc",
+    "tyre_stock_sizes": "size.asc,fit.asc",
     "service_groups": "code.asc",
     "vehicle_plans": "vehicle_id.asc",
     "service_records": "id.asc",

@@ -2146,22 +2146,64 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .ty-removal { display: grid; grid-template-columns: minmax(0, 1fr) 150px 170px; gap: 6px; align-items: center; padding: 6px 10px; background: var(--flag-bg); border-radius: var(--radius-sm); }
 @media (max-width: 720px) { .ty-job-row, .ty-removal { grid-template-columns: 1fr; } .ty-job-extra { grid-column: 1; } }
 
-/* ---- รถ › ยางสำรอง (tyrestock.js) */
-.tst-card { padding: 14px 18px; }
-.tst-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+/* ---- รถ › ยางสำรอง (tyrestock.js): lines by size + truck model, รอใส่ยางใหม่, tyre bills (owner 18 Dec 2026) */
+main:has(#tyreStockView:not([hidden])) { max-width: 1680px; }      /* ยางสำรอง: the lines and the bills/รอใส่ยางใหม่ column side by side */
+.tst-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 14px; }
+.tst-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+.tst-kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
+.tst-kpi-l { color: var(--text-2); font-weight: 600; }
+.tst-kpi-n { font-size: 28px; font-weight: 700; line-height: 1.15; }
+.tst-kpi-s { color: var(--muted); }
+.tst-kpi.good .tst-kpi-n { color: var(--ok); }
+.tst-kpi.amber { background: var(--warn-soft); border-color: var(--warn-line); }
+.tst-kpi.amber .tst-kpi-n, .tst-kpi.amber .tst-kpi-s { color: var(--warn); }
+.tst-kpi.bad { background: var(--bad-soft); }
+.tst-kpi.bad .tst-kpi-n { color: var(--bad); }
+.tst-cols { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.tst-card { padding: 16px 20px; margin-bottom: 16px; }
+.tst-card h3 { margin: 0 0 2px; }
+.tst-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .tst-head h3 { margin: 0; }
-.tst-table { width: 100%; border-collapse: collapse; }
-.tst-table th, .tst-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-.tst-table th { font-size: 12px; color: var(--muted); font-weight: 600; }
-.tst-table .num { text-align: right; }
-.tst-table tr.low td { background: var(--bad-soft); }
+.tst-size { border-top: 1px solid var(--line); padding: 12px 0 6px; }
+.tst-size:first-of-type { border-top: 0; }
+.tst-size-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.tst-size-h strong { font-size: 18px; }
+.tst-line { display: grid; grid-template-columns: minmax(120px, 190px) 40px minmax(90px, 220px) minmax(150px, 1fr) auto; align-items: center; gap: 12px;
+  padding: 7px 10px; border-radius: var(--radius-sm); }
+.tst-line:nth-child(even) { background: var(--surface-2); }
+.tst-line.low { background: var(--bad-soft); }
+.tst-line.zero .tst-n, .tst-line.zero .tst-fit { color: var(--muted); }
+.tst-fit { font-weight: 600; }
+.tst-n { font-size: 22px; text-align: right; }
+.tst-fits { color: var(--text-2); }
+.tst-line .linkbtn { text-align: right; }
+.tst-dots { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.tst-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--ok); }
+.tst-dot.missing { background: transparent; border: 2px dashed var(--bad); }
+.tst-wait { background: var(--warn-soft); border-color: var(--warn-line); }
+.tst-wait-note { color: var(--text-2); margin: 2px 0 6px; }
+.tst-wrow { display: flex; align-items: center; gap: 12px; justify-content: space-between; background: var(--surface); border: 1px solid var(--warn-line);
+  border-radius: var(--radius-sm); padding: 9px 14px; margin-top: 8px; }
+.tst-wrow strong { font-size: 16px; }
+.tst-bill { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 12px; margin-top: 8px; display: grid; gap: 4px; }
+.tst-bill.suggested { background: var(--flag-bg); border-color: var(--flag-line); }
+.tst-bill-do { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tst-bill-extra { display: flex; gap: 6px; }
+.tst-bill-extra[hidden] { display: none; }
+.tst-bill select, .tst-bill input { font: inherit; font-size: 13.5px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.tst-bill input[list] { width: 110px; }
+.tst-bill input[inputmode] { width: 52px; }
 .tst-moves { display: grid; gap: 2px; }
-.tst-move { display: grid; grid-template-columns: 110px 44px 110px minmax(0, 1fr); gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.tst-move { display: grid; grid-template-columns: 82px 34px minmax(0, 150px) minmax(0, 1fr) auto; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
 .tst-move .plus { color: var(--ok); }
 .tst-move .minus { color: var(--bad); }
+.tst-move .amb, .tst-state { color: var(--warn); }
 .tst-count { display: grid; gap: 6px; margin-top: 8px; }
-.tst-count-row { display: grid; grid-template-columns: 140px 90px 120px; gap: 8px; align-items: center; }
-@media (max-width: 600px) { .tst-move { grid-template-columns: 90px 40px minmax(0, 1fr); } .tst-move > :last-child { grid-column: 1 / -1; } .tst-count-row { grid-template-columns: 1fr 70px 90px; } }
+.tst-count-row { display: grid; grid-template-columns: 220px 90px 120px; gap: 8px; align-items: center; }
+.tst-count-row.extra { grid-template-columns: 140px 140px 120px; }
+@media (max-width: 1200px) { .tst-cols { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .tst-kpis { grid-template-columns: 1fr 1fr; } .tst-line { grid-template-columns: 1fr 40px; } .tst-line .tst-dots, .tst-line .tst-fits { grid-column: 1 / -1; } }
+@media (max-width: 600px) { .tst-move { grid-template-columns: 82px 34px minmax(0, 1fr); } .tst-move > :nth-child(n+4) { grid-column: 1 / -1; } .tst-count-row, .tst-count-row.extra { grid-template-columns: 1fr 70px 90px; } }
 
 /* ---- รถ › จดเลขไมล์ (odometers.js) */
 .odo-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; padding: 12px 16px; }

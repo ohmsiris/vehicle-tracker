@@ -142,6 +142,9 @@ def clean_spec(data: dict) -> dict:
             out[key] = None if data[key] is None else bool(data[key])
     if "notes" in data:
         out["notes"] = _text(data.get("notes"), 300)
+    for key in ("front_fit", "rear_fit"):                # ยางสำรอง line of this axle when it differs from the model's (#21's floating rear axle; v126)
+        if key in data:
+            out[key] = _text(data.get(key), 40) or None
     return out
 
 
@@ -413,7 +416,9 @@ def vehicle_tyres(vehicle_id: str, *, today: Optional[date] = None) -> dict:
         choices = fleet_choices()
     except supabase.SupabaseError:                      # the lists are a help, never a reason the tyres cannot be shown
         choices = {"vendors": [IN_HOUSE_MECHANIC], "brands": [], "sizes": []}
-    return {"ready": True, **wheel_view(_spec(v["id"]), v, rows, today, _km_now(v["id"])), "bills": bill_tyres(events, placed), "choices": choices}
+    from app import tyre_store
+    return {"ready": True, **wheel_view(_spec(v["id"]), v, rows, today, _km_now(v["id"])), "bills": bill_tyres(events, placed), "choices": choices,
+            "model_fit": tyre_store.model_fit(v)}
 
 
 def save_spec(vehicle_id: str, data: dict) -> dict:
@@ -438,9 +443,9 @@ def record_change(vehicle_id: str, data: dict) -> dict:
     removal = data.get("removed") if isinstance(data.get("removed"), dict) else None
     for old in replaced:
         if tyre_store.has_v40() and (removal or {}).get(old["id"]):
-            tyre_store.remove_into(old, tyre_store.clean_removal(removal[old["id"]], old.get("size"), LABELS.get(old["position"], "")), tyre["fitted_on"], tyre["fitted_km"], v["id"])
+            tyre_store.remove_into(old, tyre_store.clean_removal(removal[old["id"]], old.get("size"), LABELS.get(old["position"], "")), tyre["fitted_on"], tyre["fitted_km"], v, spec)
         elif tyre_store.has_v40():
-            raise InvalidTyre(f"ยางเดิมที่{LABELS.get(old['position'], '')}: เลือกว่าเปลี่ยนเพราะอะไร และเก็บเป็นยางสำรองหรือทิ้ง")
+            raise InvalidTyre(f"ยางเดิมที่{LABELS.get(old['position'], '')}: เลือกว่าเปลี่ยนเพราะอะไร และเก็บเป็นยางสำรอง รอใส่ยางใหม่ หรือทิ้ง")
         else:
             supabase.update("tyres", {"id": f"eq.{old['id']}"}, {"removed_on": tyre["fitted_on"], "removed_km": tyre["fitted_km"]})
     sizes = tyre.pop("sizes")

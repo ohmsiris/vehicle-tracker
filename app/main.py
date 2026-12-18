@@ -1705,6 +1705,33 @@ def api_tyre_stock_count(body: dict = Body(...), x_app_token: str = Header(defau
     return _tyre_call(tyre_store.count_stock, body)
 
 
+@app.post("/api/tyre-stock/redo")
+def api_tyre_stock_redo(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """A rim goes to รอใส่ยางใหม่ (its tyre is finished; the shop will put a new one on)."""
+    _check_token(x_app_token, token)
+    return _tyre_call(tyre_store.send_redo, body)
+
+
+@app.post("/api/tyre-stock/refit")
+def api_tyre_stock_refit(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The new tyre is on a waiting rim (no bill to match): รอใส่ยางใหม่ -> พร้อมใช้."""
+    _check_token(x_app_token, token)
+    return _tyre_call(tyre_store.refit, body)
+
+
+@app.post("/api/tyre-stock/bill-lines/{line_id}")
+def api_tyre_stock_bill_line(line_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """A tyre-bill line into the store: new tyres on waiting rims / new wheels / not a wheel."""
+    _check_token(x_app_token, token)
+    return _tyre_call(tyre_store.link_bill_line, line_id, body)
+
+
+@app.delete("/api/tyre-stock/bill-lines/{line_id}")
+def api_tyre_stock_bill_line_undo(line_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    _check_token(x_app_token, token)
+    return _tyre_call(tyre_store.unlink_bill_line, line_id)
+
+
 @app.post("/api/tyre-stock/min")
 def api_tyre_stock_min(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)
