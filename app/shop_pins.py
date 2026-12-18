@@ -243,11 +243,17 @@ def shop_state(checks: list[dict], pin: Optional[tuple]) -> dict:
 _linked = {"at": 0.0, "rows": None}
 
 
-def linked(fresh: bool = False) -> list[dict]:
-    """shop_checkin_drivers (kept LINKED_SECONDS: the LINE webhook asks on every message)."""
+def _known(fresh: bool = False) -> list[dict]:
+    """Every row of shop_checkin_drivers: linked drivers and accounts marked ไม่ใช่คนขับ (kept LINKED_SECONDS: the LINE webhook asks
+    on every message)."""
     if fresh or _linked["rows"] is None or time.monotonic() - _linked["at"] > LINKED_SECONDS:
         _linked.update(rows=supabase.select("shop_checkin_drivers", {"select": "*", "order": "created_at.asc"}), at=time.monotonic())
     return _linked["rows"]
+
+
+def linked(fresh: bool = False) -> list[dict]:
+    """The drivers linked to a route (not the accounts marked ไม่ใช่คนขับ)."""
+    return [d for d in _known(fresh) if d.get("route_id") is not None and not d.get("not_driver")]
 
 
 def _route(route_id: int) -> dict:
@@ -416,7 +422,7 @@ def senders(routes: list[dict]) -> list[dict]:
     since = (datetime.now(THAI_TZ) - timedelta(days=30)).isoformat()
     rows = supabase.select_all("line_messages", {"select": "user_id,display_name,event_at", "source_type": "eq.user",
                                                  "event_at": f"gte.{since}", "order": "id.desc"})
-    done = {d["user_id"] for d in linked()}
+    done = {d["user_id"] for d in _known()}                 # linked, or marked ไม่ใช่คนขับ
     out, seen = [], set()
     for r in rows:
         uid = r.get("user_id")
@@ -570,19 +576,25 @@ def edit_checkin(checkin_id: int, data: dict, who: str) -> dict:
     return {"ok": True}
 
 
-def link_driver(user_id: str, route_id, display_name: Optional[str], who: str) -> dict:
-    """A driver's LINE account -> their route (route_id None = unlinked; check-ins already copied stay)."""
+def link_driver(user_id: str, route_id, display_name: Optional[str], who: str, not_driver: bool = False) -> dict:
+    """A driver's LINE account -> their route (route_id None = unlinked; check-ins already copied stay). not_driver: the account is
+    not a route driver (the owner's own, office staff): hidden from the link box for good."""
     _require()
     uid = str(user_id or "").strip()
     if not re.fullmatch(r"U[0-9a-f]{32}", uid):
         raise PinError("บัญชีไลน์ไม่ถูกต้อง")
+    if not_driver:
+        supabase.insert("shop_checkin_drivers", [{"user_id": uid, "route_id": None, "not_driver": True,
+                                                  "display_name": (display_name or "")[:80] or None, "created_by": who}], on_conflict="user_id")
+        _known(fresh=True)
+        return {"ok": True}
     if route_id in (None, ""):
         supabase.delete("shop_checkin_drivers", {"user_id": f"eq.{uid}"})
     else:
         _route(int(route_id))
-        supabase.insert("shop_checkin_drivers", [{"user_id": uid, "route_id": int(route_id), "display_name": (display_name or "")[:80] or None,
-                                                  "created_by": who}], on_conflict="user_id")
-    linked(fresh=True)
+        supabase.insert("shop_checkin_drivers", [{"user_id": uid, "route_id": int(route_id), "not_driver": False,
+                                                  "display_name": (display_name or "")[:80] or None, "created_by": who}], on_conflict="user_id")
+    _known(fresh=True)
     if route_id not in (None, ""):
         collect(uid)
     return {"ok": True}

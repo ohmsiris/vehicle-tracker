@@ -150,3 +150,16 @@ def test_the_endpoints_are_owner_only(monkeypatch):
     assert c.post("/api/gps/shops/confirm", json={"customer_ids": [1]}, headers={"x-app-token": "nope"}).status_code == 403
     assert c.put("/api/gps/shops/pin", json={"customer_id": 1}, headers={"x-app-token": "nope"}).status_code == 403
     assert c.put("/api/gps/shops/driver", json={}, headers={"x-app-token": "nope"}).status_code == 403
+
+
+def test_an_account_marked_not_a_driver_is_hidden_and_never_read(monkeypatch):
+    rows = {"shop_checkin_drivers": [{"user_id": "Uaaa", "route_id": 14, "not_driver": False},
+                                     {"user_id": "Uohm", "route_id": None, "not_driver": True}],
+            "line_messages": [{"user_id": "Uohm", "display_name": "Ohm", "event_at": "2026-12-18T01:00:00+00:00"},
+                              {"user_id": "Unew", "display_name": "สมชาย", "event_at": "2026-12-18T01:00:00+00:00"},
+                              {"user_id": "Uaaa", "display_name": "ปรีชา", "event_at": "2026-12-18T01:00:00+00:00"}]}
+    monkeypatch.setattr(sp.supabase, "select", lambda table, params=None: list(rows.get(table, [])))
+    monkeypatch.setattr(sp.supabase, "select_all", lambda table, params, page=1000: list(rows.get(table, [])))
+    assert [d["user_id"] for d in sp.linked(fresh=True)] == ["Uaaa"]
+    assert [s["user_id"] for s in sp.senders([])] == ["Unew"]
+    sp._linked.update(rows=None, at=0.0)

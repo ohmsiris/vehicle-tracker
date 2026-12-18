@@ -2563,9 +2563,11 @@ def api_gps_shops_checkin(checkin_id: int, body: dict = Body(...), x_app_token: 
 
 @app.put("/api/gps/shops/driver")
 def api_gps_shops_driver(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
-    """A driver's LINE account -> their route ({"user_id", "route_id", "display_name"}; route_id null unlinks). The owner's alone."""
+    """A driver's LINE account -> their route ({"user_id", "route_id", "display_name"}; route_id null unlinks; "not_driver": true hides an
+    account that is not a driver). The owner's alone."""
     _check_owner(x_app_token, token)
-    return _pins_call(lambda sp: sp.link_driver(body.get("user_id"), body.get("route_id"), body.get("display_name"), _who(x_app_token or token)))
+    return _pins_call(lambda sp: sp.link_driver(body.get("user_id"), body.get("route_id"), body.get("display_name"), _who(x_app_token or token),
+                                                bool(body.get("not_driver"))))
 
 
 @app.post("/api/gps/shops/regps")

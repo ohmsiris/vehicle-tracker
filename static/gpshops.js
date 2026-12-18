@@ -114,7 +114,9 @@ function gsDrivers() {
       el("button", { class: "btn small primary", type: "button", text: "ผูกกับรถสาย", onclick: () => {
         if (!sel.value) { showErr("gpError", "เลือกรถสายก่อน"); return; }
         gsSave("/api/gps/shops/driver", "PUT", { user_id: s.user_id, route_id: Number(sel.value), display_name: s.display_name });
-      } }));
+      } }),
+      el("button", { class: "linkbtn small", type: "button", text: "ไม่ใช่คนขับ", title: "ซ่อนบัญชีนี้ (เช่น บัญชีของเจ้าของหรือพนักงานออฟฟิศ) ข้อความของเขาไม่นับเป็นการส่งเลขร้าน",
+        onclick: () => gsSave("/api/gps/shops/driver", "PUT", { user_id: s.user_id, not_driver: true, display_name: s.display_name }) }));
   });
   return el("div", { class: "card gs-drivers" },
     el("h3", { text: "คนที่ส่งไลน์หาน้องติ๊ก (ยังไม่ได้ผูกกับรถสาย)" }),
