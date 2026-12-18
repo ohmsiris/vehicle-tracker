@@ -32,6 +32,47 @@ function renderAppSettings() {
   fill($("stSuppliers"), ...st.data.shops.filter((s) => kind(s) === "supplier").map(shopCard), newShopCard("supplier"));
   if (!$("stGps").firstChild) fill($("stGps"), gpsCard());
   if ($("stLine") && !$("stLine").firstChild) loadLinePeople();
+  if ($("stLineMedia") && !$("stLineMedia").firstChild) loadLineMedia();
+}
+
+// รูปและวิดีโอในกลุ่ม LINE (owner only, 18 Dec 2026): files older than 7 days are cleaned up once a day from 10:00 (app/line_media.py).
+// Still kept: every photo / video of a cleaning record รอตรวจ and of its day; checked cleaning photos are kept smaller. One off switch.
+async function loadLineMedia() {
+  const box = $("stLineMedia");
+  let r;
+  try { r = await api("/api/line/media-cleanup"); } catch (err) { fill(box, el("p", { class: "muted small", text: err.message })); return; }
+  if (!r.ready) { fill(box, el("p", { class: "error", text: r.message || "ยังใช้ไม่ได้" })); return; }
+  const on = el("input", { type: "checkbox", checked: !!r.on });
+  const said = el("span", { class: "muted small" });
+  on.addEventListener("change", async () => {
+    on.disabled = true;
+    try { await api("/api/line/media-cleanup", jsonOpts("PUT", { on: on.checked })); said.textContent = "บันทึกแล้ว"; }
+    catch (err) { said.textContent = err.message; on.checked = !on.checked; }
+    on.disabled = false;
+  });
+  const now = el("button", { class: "btn small", type: "button", text: "ล้างตอนนี้" });
+  now.addEventListener("click", async () => {
+    now.disabled = true;
+    try { const t = await api("/api/line/media-cleanup/run", jsonOpts("POST", {})); now.textContent = t.started ? "เริ่มแล้ว — กลับมาดูอีกครั้งภายหลัง" : "กำลังล้างอยู่"; }
+    catch (err) { now.textContent = err.message; now.disabled = false; }
+  });
+  fill(box, el("section", { class: "card stshop" },
+    el("div", { class: "strow head" }, el("label", { class: "inline" }, on, `ลบรูปและวิดีโอที่เก่ากว่า ${r.keep_days} วัน (วันละครั้ง หลัง ${r.run_hour}:00 น.)`), said),
+    el("ul", { class: "small" },
+      el("li", { text: "ข้อความ เวลา และชื่อคนโพสต์ไม่ถูกลบ ลบเฉพาะไฟล์" }),
+      el("li", { text: "ไม่ลบ: รูปและวิดีโอของงานทำความสะอาดที่ยังรอตรวจ และทุกรูปของวันนั้น จนกว่าจะตรวจเสร็จ" }),
+      el("li", { text: "รูปงานทำความสะอาดที่ตรวจแล้ว เก็บเป็นรูปขนาดเล็ก" })),
+    el("div", { class: "pl-set-actions" }, el("span", { class: "muted small", text: lineMediaLast(r.last, r.running) }), now)));
+}
+
+function lineMediaLast(x, running) {
+  if (running) return "กำลังล้างอยู่";
+  if (!x) return "ยังไม่เคยล้าง";
+  const when = `${x.at.slice(8, 10)}/${x.at.slice(5, 7)}/${x.at.slice(0, 4)} ${x.at.slice(11, 16)} น.`;
+  if (x.failed) return `ล้างล่าสุด ${when} — ไม่สำเร็จ: ${x.failed}`;
+  const mb = (n) => (n / 1048576).toFixed(1);
+  return `ล้างล่าสุด ${when} — ลบ ${x.removed} ไฟล์ · ย่อรูปงานที่ตรวจแล้ว ${x.made_small} รูป (${mb(x.bytes_before)} → ${mb(x.bytes_after)} MB)`
+    + ` · เก็บไว้เพราะรอตรวจ ${x.kept_waiting} ไฟล์${x.errors ? ` · ผิดพลาด ${x.errors} ครั้ง` : ""}`;
 }
 
 // ชื่อใน LINE กลุ่มหัวหน้ากะ (owner only, 3 Dec 2026): who each poster is, so the timetable can read the shift of a day from WHEN they

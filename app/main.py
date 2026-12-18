@@ -4164,6 +4164,35 @@ def api_line_log(limit: int = 100, x_app_token: str = Header(default=""), token:
     return line_log.recent(limit)
 
 
+# the group's photos / videos older than 7 days are cleaned up once a day (app/line_media.py, owner 18 Dec 2026). Owner only.
+@app.get("/api/line/media-cleanup")
+def api_line_media_cleanup(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_media
+    _check_owner(x_app_token, token)
+    return line_media.view()
+
+
+@app.put("/api/line/media-cleanup")
+def api_line_media_cleanup_set(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_media
+    _check_owner(x_app_token, token)
+    if not isinstance(body.get("on"), bool):
+        raise HTTPException(400, "on ต้องเป็น true / false")
+    try:
+        return line_media.set_on(body["on"])
+    except supabase.SupabaseError as exc:
+        raise HTTPException(503, str(exc))
+
+
+@app.post("/api/line/media-cleanup/run")
+def api_line_media_cleanup_run(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import line_media
+    _check_owner(x_app_token, token)
+    if not line_media.ready():
+        raise HTTPException(503, line_media.NEEDS_V127)
+    return {"started": line_media.start()}
+
+
 # who is who in the group (app/line_shift.py, owner 3 Dec 2026): a LINE poster -> an employee, so the timetable can read his shift from
 # when he posts. Owner only; the list shows the posters nobody has named yet.
 @app.get("/api/line/people")

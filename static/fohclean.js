@@ -33,6 +33,7 @@ const FC_FROM = { post: "เวลาโพสต์", owner: "เจ้าข�
 const FC_FLAGS = { caption_unsent: "ข้อความถูกยกเลิกในไลน์", photo_unsent: "มีรูปถูกยกเลิกในไลน์" };
 const FC_LINE_SINCE = "2026-12-01";                // the group is recorded from 01/12/2026 (foh_clean.LINE_SINCE)
 const FC_NO_FILE = "ไฟล์ยังไม่มา";
+const FC_GONE = "ลบไฟล์แล้ว (เก็บ 7 วัน)";        // the 7-day clean-up of the group's files (app/line_media.py)
 
 // ------------------------------------------------------------------ dates and small helpers (pure)
 const fcDMY = (iso) => (iso ? `${String(iso).slice(8, 10)}/${String(iso).slice(5, 7)}/${String(iso).slice(0, 4)}` : "");
@@ -209,6 +210,7 @@ async function fcDownload(path, btn) {
 function fcNoFile() { return el("span", { class: "fc-thumb fc-nofile", text: FC_NO_FILE }); }
 
 function fcThumb(p) {
+  if (p.gone) return el("span", { class: "fc-thumb fc-nofile", text: FC_GONE });
   if (!p.arrived) return fcNoFile();
   const video = p.kind === "video";
   const img = el("img", { src: fcPhotoUrl(p.line_row_id, true), alt: video ? "วิดีโอ" : "รูป", loading: "lazy" });

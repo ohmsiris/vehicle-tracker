@@ -230,6 +230,11 @@ def tick() -> int:
     except Exception:
         logger.exception("foh clean hook failed")
     try:
+        from app import line_media
+        line_media.job()            # the LINE group's photos / videos older than 7 days, once a day from 10:00 (own thread; never raises)
+    except Exception:
+        logger.exception("line media hook failed")
+    try:
         from app import line_oa
         line_oa.job()               # แชทลูกค้า: tell the owner in the daytime about customer questions that came at night (never raises)
     except Exception:

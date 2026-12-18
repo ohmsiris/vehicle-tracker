@@ -56,6 +56,7 @@ THUMB_PX = 360
 THUMB_DIR = "foh-clean/thumbs"
 NEEDS_V117 = "ต้องรัน schema_v117.sql ใน Supabase ก่อน จึงจะใช้บันทึกทำความสะอาดหน้าโรงได้"
 NO_FILE = "ไฟล์ยังไม่มา"
+GONE_FILE = "ลบไฟล์แล้ว (เก็บ 7 วัน)"           # removed by the 7-day clean-up (app/line_media.py); never a waiting record's
 OWNER = "เจ้าของ"
 
 STATUSES = {"now": "บันทึก", "later": "ภายหลัง", "not_tracked": "ไม่บันทึก", "mechanic": "ช่าง", "elsewhere": "ที่อื่น"}
@@ -973,7 +974,7 @@ def _rules() -> list[dict]:
 
 REC_COLS = ("id,line_row_id,match_key,task_key,areas,area_named,area_unknown,day,done_at,done_at_from,ai_done_at,source,status,no_photo,"
             "line_user_id,poster,worker_id,caption,note,reason,fix,flags,decided_at,decided_by,created_at,updated_at")
-MSG_COLS = ("id,event_at,event_type,source_type,group_id,user_id,display_name,message_type,message_id,text,media_path,"
+MSG_COLS = ("id,event_at,event_type,source_type,group_id,user_id,display_name,message_type,message_id,text,media_path,media_cleanup,"
             "album:raw->message->imageSet->>id,unsend_id:raw->unsend->>messageId")
 
 
@@ -999,6 +1000,7 @@ def _msg(m: dict) -> dict:
     return {"id": m["id"], "at": to_bkk(m.get("event_at")), "poster": m.get("user_id") or m.get("display_name") or "", "user_id": m.get("user_id"),
             "name": clean_name(m.get("display_name")), "type": m.get("message_type"), "event": m.get("event_type"), "text": m.get("text") or "",
             "album": m.get("album") or None, "arrived": bool(m.get("media_path")), "message_id": m.get("message_id"),
+            "gone": m.get("media_cleanup") == "gone",
             "unsend_id": m.get("unsend_id")}
 
 
@@ -1317,7 +1319,7 @@ def _record_out(r: dict, photos: list[dict], media: dict, emps: dict, idx: dict)
     for p in sorted(photos, key=lambda p: (str(media.get(p["line_row_id"], {}).get("event_at") or ""), p["line_row_id"])):
         m = media.get(p["line_row_id"], {})
         shown.append({"line_row_id": p["line_row_id"], "kind": p.get("kind") or m.get("message_type") or "image", "arrived": bool(m.get("media_path")),
-                      "at": iso_bkk(to_bkk(m.get("event_at"))) if m.get("event_at") else None, "attached_by": p.get("attached_by") or "auto",
+                      "gone": m.get("media_cleanup") == "gone", "at": iso_bkk(to_bkk(m.get("event_at"))) if m.get("event_at") else None, "attached_by": p.get("attached_by") or "auto",
                       "detached": bool(p.get("detached")), "unsent": bool(p.get("unsent"))})
     live = [p for p in shown if not p["detached"]]
     waiting_file = any(not p["arrived"] for p in live)
@@ -1343,7 +1345,7 @@ def records_out(rows: list[dict], rules: Optional[list[dict]] = None) -> list[di
     ids = [r["id"] for r in rows]
     photos = [p for part in _chunks(ids) for p in sb.select_all("foh_clean_photos", {"select": "*", "clean_id": _in(part), "order": "id.asc"})]
     lids = sorted({p["line_row_id"] for p in photos})
-    media = {m["id"]: m for part in _chunks(lids) for m in sb.select("line_messages", {"select": "id,message_type,media_path,event_at", "id": _in(part)})}
+    media = {m["id"]: m for part in _chunks(lids) for m in sb.select("line_messages", {"select": "id,message_type,media_path,media_cleanup,event_at", "id": _in(part)})}
     emps = _employees() if any(r.get("worker_id") for r in rows) else {}
     idx = rules_index(rules if rules is not None else _rules())
     by: dict[int, list[dict]] = {}
@@ -1431,7 +1433,8 @@ def day_photos_view(day, poster: str = "") -> dict:
     msgs = [x for x in (_msg(m) for m in rows) if x["at"]]
     out = day_photos(d, msgs, poster)
     return {"day": d.isoformat(), "photos": [{"line_row_id": m["id"], "kind": m["type"], "at": iso_bkk(m["at"]), "poster": m["name"],
-                                              "same_poster": bool(poster) and poster in (m["poster"], m["name"]), "arrived": m["arrived"]} for m in out]}
+                                              "same_poster": bool(poster) and poster in (m["poster"], m["name"]), "arrived": m["arrived"],
+                                              "gone": m["gone"]} for m in out]}
 
 
 # ------------------------------------------------------------------ the owner's decisions
@@ -1759,7 +1762,7 @@ def photo(line_row_id: int, thumb: bool = False) -> tuple[bytes, str]:
     _require()
     sb = _sb()
     gid = settings()["group_id"]
-    rows = sb.select("line_messages", {"select": "id,event_at,group_id,source_type,event_type,message_type,message_id,media_path",
+    rows = sb.select("line_messages", {"select": "id,event_at,group_id,source_type,event_type,message_type,message_id,media_path,media_cleanup",
                                        "id": f"eq.{int(line_row_id)}"})
     m = rows[0] if rows else None
     if not m or not gid or m.get("group_id") != gid or m.get("source_type") != "group" or m.get("message_type") not in ("image", "video"):
@@ -1771,6 +1774,14 @@ def photo(line_row_id: int, thumb: bool = False) -> tuple[bytes, str]:
             raise NotFound("ไม่พบรูปนี้")
     if not m.get("media_path"):
         raise NotFound(NO_FILE)
+    if m.get("media_cleanup") == "gone":
+        stored = next((p["thumb_path"] for p in att if p.get("thumb_path")), None) if thumb else None
+        if stored:
+            try:
+                return sb.storage_download(stored, bucket=sb.PRIVATE_BUCKET), "image/jpeg"
+            except sb.SupabaseError:
+                pass
+        raise NotFound(GONE_FILE)
     video = m.get("message_type") == "video"
     if thumb and video:
         return video_placeholder(), "image/jpeg"

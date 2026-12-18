@@ -235,5 +235,14 @@ def storage_delete(paths: list[str], bucket: str = STORAGE_BUCKET) -> None:
         logger.exception("storage cleanup failed")
 
 
+def storage_remove(paths: list[str], bucket: str = STORAGE_BUCKET) -> None:
+    """Removes stored files and RAISES when Storage refuses (storage_delete above is best-effort and stays quiet). A path that is not
+    there is no error (already removed)."""
+    if not paths:
+        return
+    resp = _client().request("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": list(paths)})
+    _check(resp, f"storage remove of {len(paths)} file(s)")
+
+
 def public_url(path: str) -> str:
     return f"{settings.supabase_url}/storage/v1/object/public/{STORAGE_BUCKET}/{quote(path)}"

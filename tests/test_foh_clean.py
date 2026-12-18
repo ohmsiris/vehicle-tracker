@@ -1089,6 +1089,26 @@ def test_the_photo_endpoint_serves_only_attached_group_photos(client, db):
 
 
 
+def test_a_file_removed_by_the_7_day_clean_up_says_so(client, db):
+    # app/line_media.py (owner 18 Dec 2026): the row stays, the file goes; the page says ลบแล้ว, not ยังไม่มา; a stored thumbnail still shows
+    db.t["line_messages"] = [msg(1, "2026-12-13T07:20", "อุ๊", "image"), msg(6, "2026-12-13T07:10", "อุ๊", "video"),
+                             msg(2, "2026-12-13T07:21", "อุ๊", "text", "ทำความสะอาดห้องน้ำค่ะ")]
+    for m in db.t["line_messages"]:
+        if m.get("media_path"):
+            db.files[("customer-files", m["media_path"])] = _jpeg()
+    fc.scan(date(2026, 12, 13))
+    get = lambda i, q="": client.get(f"/api/foh-clean/photo/{i}?token=secret{q}")             # noqa: E731
+    assert get(1, "&thumb=1").status_code == 200                                                # the thumbnail is stored now
+    for m in db.t["line_messages"]:
+        if m["id"] in (1, 6):
+            m["media_cleanup"] = "gone"
+    assert get(1).status_code == 404 and get(1).json()["detail"] == fc.GONE_FILE
+    assert get(1, "&thumb=1").status_code == 200
+    assert get(6).status_code == 404 and get(6).json()["detail"] == fc.GONE_FILE
+    shown = fc.records_out(db.recs(match_key="toilet"))[0]
+    assert sorted(p["gone"] for p in shown["photos"]) == [True, True]
+
+
 def test_a_video_is_served_by_byte_ranges(client, db, monkeypatch):
     # review 14 Dec 2026 (S2): Safari plays a <video> only from a server that answers Range (206 + Content-Range)
     monkeypatch.setattr(fc, "_video_cache", {})
