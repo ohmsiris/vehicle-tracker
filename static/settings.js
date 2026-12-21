@@ -33,6 +33,48 @@ function renderAppSettings() {
   if (!$("stGps").firstChild) fill($("stGps"), gpsCard());
   if ($("stLine") && !$("stLine").firstChild) loadLinePeople();
   if ($("stLineMedia") && !$("stLineMedia").firstChild) loadLineMedia();
+  if ($("stAmrPull") && !$("stAmrPull").firstChild) loadAmrPull();
+}
+
+// มิเตอร์ไฟ AMR (owner only, 21 Dec 2026): the 15-minute readings are fetched from PEA's AMR site once a day from 06:00
+// (app/amr_pull.py). The logins are Railway variables, never shown here. One off switch; ดึงตอนนี้ reads every meter again.
+async function loadAmrPull() {
+  const box = $("stAmrPull");
+  let r;
+  try { r = await api("/api/electricity/amr-pull"); } catch (err) { fill(box, el("p", { class: "muted small", text: err.message })); return; }
+  if (!r.ready) { fill(box, el("p", { class: "error", text: r.message || "ยังใช้ไม่ได้" })); return; }
+  const on = el("input", { type: "checkbox", checked: !!r.on });
+  const said = el("span", { class: "muted small" });
+  on.addEventListener("change", async () => {
+    on.disabled = true;
+    try { await api("/api/electricity/amr-pull", jsonOpts("PUT", { on: on.checked })); said.textContent = "บันทึกแล้ว"; }
+    catch (err) { said.textContent = err.message; on.checked = !on.checked; }
+    on.disabled = false;
+  });
+  const now = el("button", { class: "btn small", type: "button", text: "ดึงตอนนี้", disabled: !r.logins });
+  now.addEventListener("click", async () => {
+    now.disabled = true;
+    try { const t = await api("/api/electricity/amr-pull/run", jsonOpts("POST", {})); now.textContent = t.started ? "เริ่มแล้ว — กลับมาดูอีกครั้งใน 2-3 นาที" : "กำลังดึงอยู่"; }
+    catch (err) { now.textContent = err.message; now.disabled = false; }
+  });
+  const when = (at) => `${at.slice(8, 10)}/${at.slice(5, 7)}/${at.slice(0, 4)} ${at.slice(11, 16)} น.`;
+  const lines = [];
+  if (!r.logins) {
+    lines.push(el("li", { class: "error", text: "ยังไม่ได้ใส่รหัส AMR ใน Railway: AMR_USER_1 / AMR_PASS_1, AMR_USER_2 / AMR_PASS_2, AMR_USER_3 / AMR_PASS_3 (มิเตอร์ละชุด)" }));
+    if (r.reach) lines.push(el("li", { class: r.reach.ok ? "" : "error", text: r.reach.ok ? `เซิร์ฟเวอร์เปิดเว็บ AMR ได้ (ตรวจ ${when(r.reach.at)})` : `เซิร์ฟเวอร์เปิดเว็บ AMR ไม่ได้ (ตรวจ ${when(r.reach.at)})` }));
+  }
+  for (const m of (r.last && r.last.meters) || []) {
+    const name = `${m.ca ? m.ca.slice(-3) : "รหัสชุดที่ " + m.n}${m.branch ? " " + m.branch : ""}`;
+    if (!m.ok) { lines.push(el("li", { class: "error", text: `${name} — ไม่สำเร็จ: ${m.error || ""}` })); continue; }
+    const t = m.through ? `ข้อมูลถึง ${m.through.slice(8, 10)}/${m.through.slice(5, 7)}/${m.through.slice(0, 4)} ${m.through.slice(11, 16)} น.` : "ยังไม่มีข้อมูลใหม่";
+    lines.push(el("li", { text: `${name} — ${t} · อ่าน ${m.months.length} เดือน` }));
+  }
+  for (const g of r.gaps || []) lines.push(el("li", { class: "error", text: `${g.ca.slice(-3)} เดือน ${g.month.slice(5, 7)}/${g.month.slice(0, 4)} ขาด ${g.missing.toLocaleString()} ช่วง (เว็บ AMR ก็ไม่มี)` }));
+  const last = r.running ? "กำลังดึงอยู่" : !r.last ? "ยังไม่เคยดึง" : `ดึงล่าสุด ${when(r.last.at)}${r.last.ok ? "" : " — ยังไม่ครบ"}`;
+  fill(box, el("section", { class: "card stshop" },
+    el("div", { class: "strow head" }, el("label", { class: "inline" }, on, `ดึงข้อมูลมิเตอร์ราย 15 นาทีจากเว็บ AMR ของ กฟภ. (วันละครั้ง หลัง ${r.run_hour}:00 น.)`), said),
+    el("ul", { class: "small" }, ...lines),
+    el("div", { class: "pl-set-actions" }, el("span", { class: "muted small", text: last }), now)));
 }
 
 // รูปและวิดีโอในกลุ่ม LINE (owner only, 18 Dec 2026): files older than 7 days are cleaned up once a day from 10:00 (app/line_media.py).

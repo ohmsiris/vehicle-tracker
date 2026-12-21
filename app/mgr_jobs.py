@@ -239,6 +239,11 @@ def tick() -> int:
         line_oa.job()               # แชทลูกค้า: tell the owner in the daytime about customer questions that came at night (never raises)
     except Exception:
         logger.exception("line oa hook failed")
+    try:
+        from app import amr_pull
+        amr_pull.job()              # มิเตอร์ไฟ AMR: the month's 15-minute readings from PEA's site, once a day from 06:00 (own thread; never raises)
+    except Exception:
+        logger.exception("amr pull hook failed")
     book_route_sales()
     book_app_payroll()
     try:
