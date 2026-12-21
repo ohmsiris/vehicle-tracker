@@ -286,7 +286,7 @@ function hmRenderCharts() {
 const HM_PART = {
   "todo.repair_danger": "งานซ่อมด่วน", "todo.at_shop_long": "รถอยู่อู่นาน", "todo.awaiting_bill": "งานซ่อมรอบิล", "todo.open_long": "แจ้งซ่อมค้างนาน",
   "todo.licence_expired": "เอกสารหมดอายุ", "todo.licence_soon": "เอกสารใกล้หมดอายุ", "todo.oil_due": "รอบถ่ายน้ำมันเครื่อง", "todo.my_overdue": "บอร์ดของฉัน",
-  "todo.sales_sheets": "ใบขายรถสาย", "todo.machines": "เครื่องจักร", "todo.stale_data": "ข้อมูลที่ยังไม่มา", "todo.next7": "7 วันข้างหน้า",
+  "todo.sales_sheets": "ใบขายรถสาย", "todo.machines": "เครื่องจักร", "todo.stale_data": "ข้อมูลที่ยังไม่มา", "todo.amr_pull": "มิเตอร์ไฟ AMR", "todo.next7": "7 วันข้างหน้า",
   "tiles.route_sales": "ยอดขายรถสาย", "tiles.kk_invoice": "ใบกำกับภาษีแก่งคอย", "tiles.phone_sales": "ขายวันนี้ (มือถือ)", "tiles.at_shop": "รถอยู่ที่อู่",
   "tiles.repair_mtd": "ค่าซ่อมรถ", "tiles.payables": "ค้างจ่ายร้านค้า", profit: "กำไร", fresh: "ข้อมูลถึงวันไหน", "fresh.feeds": "วันที่ของข้อมูล",
   "fresh.meters_sbr": "มิเตอร์ไฟ สระบุรี", "fresh.meters_kk": "มิเตอร์ไฟ แก่งคอย", "fresh.program_sbr": "โปรแกรมขายหน้าโรง สระบุรี",

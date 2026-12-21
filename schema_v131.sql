@@ -1,34 +1,30 @@
--- schema_v131.sql -- อะไหล่รถ: which truck a car-parts shop's part went on (app/truck_parts.py, owner 21 Dec 2026). Run AFTER schema_v130. Idempotent.
---   A บิลซื้อของ of type "อะไหล่รถ (ไม่ระบุคัน)" names no truck. IceBox works out, every time the page is opened, which in-house job of
---   สมุดงานซ่อม each piece went on (kind of part, the truck's model, close days) -- none of that is stored. Only what a person decided is:
---   truck_part_links     one decision about one bill line (deleted with the line: a bill edited or deleted starts again)
---                          truck   `pieces` of the line went on vehicle_id (on the job event_id when one was picked, else on used_on)
---                          not     the automatic match of this line with the job event_id is wrong: never offered again
---                          shared  the line is ของใช้รวม (oil, grease): tied to no truck, never flagged
---                          spare   the owner knows it is kept as a spare: out of the waiting count
---   truck_part_settings  key 'auto' = false turns the automatic matching off (the one switch on the page)
--- New tables: row-level security on, no policies (only the server's service key reads them); listed in app/backup.py.
-create table if not exists truck_part_links (
-    id               uuid primary key default gen_random_uuid(),
-    purchase_line_id uuid not null references purchase_lines (id) on delete cascade,
-    kind             text not null check (kind in ('truck', 'not', 'shared', 'spare')),
-    vehicle_id       uuid references vehicles (id) on delete cascade,
-    event_id         uuid references maintenance_events (id) on delete cascade,
-    pieces           int check (pieces is null or pieces between 1 and 50),
-    used_on          date,
-    created_by       text not null default '',
-    created_at       timestamptz not null default now(),
-    check (kind <> 'truck' or vehicle_id is not null),
-    check (kind <> 'not' or event_id is not null)
-);
-create index if not exists truck_part_links_line on truck_part_links (purchase_line_id);
-create index if not exists truck_part_links_event on truck_part_links (event_id);
-
-create table if not exists truck_part_settings (
+-- schema_v131.sql -- the morning AMR robot: PEA's 15-minute meter readings fetched by IceBox itself (app/amr_pull.py, owner 21 Dec 2026).
+-- Run AFTER schema_v130. Idempotent.
+--   PEA has no API for its AMR system; once a day from 06:00 IceBox signs in to the AMR web site with each meter's own login (Railway
+--   variables AMR_USER_n / AMR_PASS_n, never stored here) and saves the monthly kWh report into elec_amr_readings, the table the hand
+--   exports went to.
+--   elec_settings      key / value: amr_pull_on (the one off switch; missing = on), amr_pull_last (the last run, per meter),
+--                      amr_pull_gaps ({ca: {month: slots}}: months the site itself did not have in full -- flagged, not asked again),
+--                      amr_pull_reach (with no login set: can the server open the site's login page)
+--   amr_month_slots()  how many 15-minute slots each meter has per month (Bangkok time), so the robot knows which months are not
+--                      complete. One jsonb value, like amr_days().
+-- New table: row-level security on, no policies (only the server's service key reads it); listed in app/backup.py.
+-- ---------------------------------------------------------------------------
+create table if not exists elec_settings (
     key        text primary key,
-    value      jsonb not null,
+    value      jsonb not null default 'null',
     updated_at timestamptz not null default now()
 );
+alter table elec_settings enable row level security;
 
-alter table truck_part_links enable row level security;
-alter table truck_part_settings enable row level security;
+create or replace function amr_month_slots(p_from date default '2000-01-01')
+returns jsonb language sql stable as $$
+  select coalesce(jsonb_agg(jsonb_build_object('ca', ca_no, 'month', m, 'slots', n) order by ca_no, m), '[]'::jsonb) from (
+    select ca_no, to_char(slot_start at time zone 'Asia/Bangkok', 'YYYY-MM') m, count(*) n
+    from elec_amr_readings
+    where slot_start >= (p_from::timestamp at time zone 'Asia/Bangkok')
+    group by 1, 2
+  ) x
+$$;
+alter function public.amr_month_slots(date) set search_path = public, pg_temp;
+revoke all on function public.amr_month_slots(date) from public, anon, authenticated;

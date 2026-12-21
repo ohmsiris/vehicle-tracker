@@ -640,6 +640,7 @@ def sources(**over):
         "foh_clean": {"ready": False},
         "oa": {"ready": False},
         "truck_parts": {"ready": False},
+        "amr_pull": {"ready": False},
         "books": books}
     return {**src, **over}
 

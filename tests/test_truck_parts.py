@@ -206,7 +206,7 @@ def db(monkeypatch):
     fake = FakeDb()
     for name in ("select_all", "select", "insert", "delete"):
         monkeypatch.setattr(tp.supabase, name, getattr(fake, name))
-    monkeypatch.setattr(tp, "has_v131", lambda: True)
+    monkeypatch.setattr(tp, "has_v132", lambda: True)
     return fake
 
 
@@ -245,6 +245,6 @@ def test_the_page_the_job_and_the_home_line(db):
 
 
 def test_before_the_schema_file_is_run_nothing_breaks(monkeypatch):
-    monkeypatch.setattr(tp, "has_v131", lambda: False)
-    assert tp.view(TODAY, True) == {"ready": False, "needs": tp.NEEDS_V131} and tp.event_parts("e", TODAY) == {"parts": [], "total": 0}
+    monkeypatch.setattr(tp, "has_v132", lambda: False)
+    assert tp.view(TODAY, True) == {"ready": False, "needs": tp.NEEDS_V132} and tp.event_parts("e", TODAY) == {"parts": [], "total": 0}
     assert tp.home_data(TODAY) == {"ready": False}

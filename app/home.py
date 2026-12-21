@@ -465,6 +465,32 @@ def todo_stale_data(sales_through: Optional[date], meters: dict, today: date, sa
     return out
 
 
+# ------------------------------------------------------------------ the morning AMR robot (pure)
+def todo_amr_pull(a: dict, now: datetime) -> list[dict]:
+    """a = amr_pull.home_data(): this morning's fetch of the meter readings from PEA's AMR site (owner, 21 Dec 2026). A meter that
+    could not be read, a morning with no run, and months the site itself has holes in are flagged here -- never at night."""
+    if not a or a.get("ready") is False or not a.get("on") or not a.get("logins"):
+        return []
+    link = {"link": "#settings", "link_label": "ตั้งค่า › มิเตอร์ไฟ AMR"}
+    out, last = [], a.get("last") or {}
+    today = now.date().isoformat()
+    if last.get("day") == today:
+        bad = [m for m in last.get("meters") or [] if not m.get("ok")]
+        if bad:
+            out.append(item("amr_pull", "warn", f"ดึงมิเตอร์ไฟ AMR ไม่สำเร็จ {len(bad)} มิเตอร์",
+                            detail=" · ".join(f"{(m.get('ca') or '')[-3:] or 'รหัสชุดที่ ' + str(m.get('n'))}: {m.get('error') or ''}" for m in bad), **link))
+        elif last.get("failed"):
+            out.append(item("amr_pull", "warn", "ดึงมิเตอร์ไฟ AMR ไม่สำเร็จ", detail="โปรแกรมขัดข้องระหว่างดึง จะลองใหม่อีกครั้ง", **link))
+    elif now.hour >= (a.get("run_hour") or 6) + 1:
+        out.append(item("amr_pull", "warn", "วันนี้ยังไม่ได้ดึงมิเตอร์ไฟ AMR", detail=f"ดึงล่าสุด {dmy(date.fromisoformat(last['day']))}" if last.get("day") else "ยังไม่เคยดึง", **link))
+    gaps = a.get("gaps") or []
+    if gaps:
+        out.append(item("amr_pull", "warn", f"มิเตอร์ไฟ AMR ข้อมูลไม่ครบ {len(gaps)} เดือน",
+                        detail=" · ".join([f"{g['ca'][-3:]} {month_text(g['month'])} ขาด {g['missing']:,} ช่วง" for g in gaps[:4]] + _more(len(gaps) - 4, "เดือน"))
+                               + " — เว็บ AMR ของ กฟภ. ก็ไม่มี", **link))
+    return out
+
+
 # ------------------------------------------------------------------ GPS boxes that do not add up (pure)
 GPS_CHECK_DAYS = 3          # a stuck night older than this is old news: the ตั้งค่า card still lists the week
 
@@ -915,9 +941,15 @@ def _src_oa(today: date, fresh: bool) -> dict:
 
 
 def _src_truck_parts(today: date, fresh: bool) -> dict:
-    """อะไหล่รถ: the pieces waiting too long for a job ({"ready": False} before schema_v131 runs)."""
+    """อะไหล่รถ: the pieces waiting too long for a job ({"ready": False} before schema_v132 runs)."""
     from app import truck_parts
     return _cached("truck_parts", SLOW_SECONDS, lambda: truck_parts.home_data(today), fresh)
+
+
+def _src_amr_pull(today: date, fresh: bool) -> dict:
+    """มิเตอร์ไฟ AMR: the morning fetch's switch, last run and gaps ({"ready": False} before schema_v131 runs)."""
+    from app import amr_pull
+    return _cached("amr_pull", HOME_SECONDS, amr_pull.home_data, fresh)
 
 
 def _src_gps_stops(today: date, fresh: bool) -> dict:
@@ -1070,7 +1102,7 @@ HOME_SOURCES: dict[str, Callable[[date, bool], object]] = {
     "requests": _src_requests, "vehicles": _src_vehicles, "tickets": _src_tickets, "routine": _src_routine, "sheets": _src_sheets,
     "route_days": _src_route_days, "tax": _src_tax, "repair_bills": _src_repair_bills, "licences": _src_licences, "plan": _src_plan,
     "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books, "gps": _src_gps,
-    "gps_stops": _src_gps_stops, "foh_clean": _src_foh_clean, "oa": _src_oa,
+    "gps_stops": _src_gps_stops, "foh_clean": _src_foh_clean, "oa": _src_oa, "amr_pull": _src_amr_pull,
     "truck_parts": _src_truck_parts}
 TREND_SOURCES: dict[str, Callable[[date, bool], object]] = {"route_days": _src_route_days, "books": _src_books}
 
@@ -1141,6 +1173,7 @@ def build_home(src: dict, today: date, now: datetime) -> dict:
         ("oa", ("oa",), todo_oa),
         ("truck_parts", ("truck_parts",), todo_truck_parts),
         ("stale_data", (), lambda: todo_stale_data(sales_through, meters, today, sales_part)),
+        ("amr_pull", ("amr_pull",), lambda a: todo_amr_pull(a, now)),
         ("next7", ("tickets", "routine", "plan", "machines"), lambda t, r, pl, m: todo_next7(t, r["rules"], r["made"], pl, m, today)),
     ]
     items = [i for key, needs, fn in todo for i in p.build(f"todo.{key}", needs, fn, [])]

@@ -15,7 +15,7 @@ the factory). This module ties the two together so a part that was bought and ne
 Oil, grease and the like are bought for many trucks (ของใช้รวม): never tied to one truck, never flagged.
 
 Nothing of a match is stored: it is worked out from the bills and the jobs every time (match), oldest bill first, so a job typed a week
-late still finds its part. Only what a person decided is stored (truck_part_links, schema_v131):
+late still finds its part. Only what a person decided is stored (truck_part_links, schema_v132):
   truck   this many pieces went on this truck (on this job, when one is picked)
   not     the automatic match of this line with this job is wrong -- never offered again
   shared  the line is ของใช้รวม
@@ -38,7 +38,7 @@ OLD_DAYS = 14                        # a piece still waiting after this many day
 LOOK_BACK_DAYS = 400                 # bills older than this are out of the page
 MANY = 50                            # "200 ตัว" of bolts is one lot, not 200 pieces to follow
 KINDS = ("truck", "not", "shared", "spare")
-NEEDS_V131 = "ต้องรันไฟล์ schema_v131.sql ใน Supabase ก่อน"
+NEEDS_V132 = "ต้องรันไฟล์ schema_v132.sql ใน Supabase ก่อน"
 IN_HOUSE_WORDS = ("ซ่อมในโรงงาน", "ในโรงงาน", "ช่างเอ๋")
 IMPORT_MARK = "ประวัติจากศูนย์บริการ"
 
@@ -489,7 +489,7 @@ def clean_link(data: dict, part: dict, *, owner: bool, vehicles: dict, events: d
 _probe = {"at": 0.0, "ok": False}
 
 
-def has_v131() -> bool:
+def has_v132() -> bool:
     now = time.time()
     if now - _probe["at"] < 30:
         return _probe["ok"]
@@ -509,8 +509,8 @@ def auto_on() -> bool:
 
 
 def set_auto(on: bool) -> dict:
-    if not has_v131():
-        raise InvalidPart(NEEDS_V131)
+    if not has_v132():
+        raise InvalidPart(NEEDS_V132)
     supabase.insert("truck_part_settings", [{"key": "auto", "value": bool(on), "updated_at": datetime.now(timezone.utc).isoformat()}],
                     on_conflict="key")
     return {"auto": bool(on)}
@@ -558,8 +558,8 @@ def _matched(today: date) -> tuple[dict, list[dict], bool]:
 def view(today: date, owner: bool) -> dict:
     """บิลซื้อของ › อะไหล่รถ: the tiles and every part, newest bill first."""
     from app import accounting
-    if not has_v131():
-        return {"ready": False, "needs": NEEDS_V131}
+    if not has_v132():
+        return {"ready": False, "needs": NEEDS_V132}
     data, parts, auto = _matched(today)
     month = accounting.period_of(today)["month"]
     names = _vendor_names() if data["bills"] else {}
@@ -575,8 +575,8 @@ def view(today: date, owner: bool) -> dict:
 
 
 def event_parts(event_id: str, today: date) -> dict:
-    """The parts whose pieces went on one job, for the job's own page: {"parts": [...], "total": baht}. Empty before schema_v131."""
-    if not has_v131():
+    """The parts whose pieces went on one job, for the job's own page: {"parts": [...], "total": baht}. Empty before schema_v132."""
+    if not has_v132():
         return {"parts": [], "total": 0}
     data, parts, _auto = _matched(today)
     bills = {b["id"]: b for b in data["bills"]}
@@ -610,8 +610,8 @@ def _part(parts: list[dict], line_id: str) -> dict:
 def line_choices(line_id: str, today: date, owner: bool) -> dict:
     """One line for the "เลือกคัน / เปลี่ยนคัน" box: where its pieces are now, the in-house jobs it could be for (the model's trucks
     first, nearest day first) and every truck."""
-    if not has_v131():
-        raise InvalidPart(NEEDS_V131)
+    if not has_v132():
+        raise InvalidPart(NEEDS_V132)
     lid = _uuid(line_id, "บรรทัด")
     data, parts, _auto = _matched(today)
     p = _part(parts, lid)
@@ -635,8 +635,8 @@ def line_choices(line_id: str, today: date, owner: bool) -> dict:
 def decide(line_id: str, body: dict, who: str, today: date, owner: bool) -> dict:
     """Save what a person decided about a line. action: truck / not / shared / spare (clean_link); "auto" forgets everything decided
     about the line (the matching takes over again); "remove" takes one decision back (link_id)."""
-    if not has_v131():
-        raise InvalidPart(NEEDS_V131)
+    if not has_v132():
+        raise InvalidPart(NEEDS_V132)
     lid = _uuid(line_id, "บรรทัด")
     data, parts, _auto = _matched(today)
     p = _part(parts, lid)
@@ -660,8 +660,8 @@ def decide(line_id: str, body: dict, who: str, today: date, owner: bool) -> dict
 
 
 def home_data(today: date) -> dict:
-    """For the owner's home page: the pieces bought over OLD_DAYS days ago that no job has used ({"ready": False} before schema_v131)."""
-    if not has_v131():
+    """For the owner's home page: the pieces bought over OLD_DAYS days ago that no job has used ({"ready": False} before schema_v132)."""
+    if not has_v132():
         return {"ready": False}
     _data, parts, _auto = _matched(today)
     old = [p for p in parts if p["old"]]

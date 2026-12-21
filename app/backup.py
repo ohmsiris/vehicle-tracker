@@ -61,7 +61,7 @@ TABLES: dict[str, str] = {
     "sales_lines": "id.asc",
     "driver_sales_monthly": "id.asc",
     "tyre_stock_sizes": "size.asc,fit.asc",
-    "truck_part_links": "id.asc",                          # อะไหล่รถ: what a person decided about a part (schema_v131, owner 21 Dec 2026)
+    "truck_part_links": "id.asc",                          # อะไหล่รถ: what a person decided about a part (schema_v132, owner 21 Dec 2026)
     "truck_part_settings": "key.asc",
     "service_groups": "code.asc",
     "vehicle_plans": "vehicle_id.asc",
@@ -147,6 +147,7 @@ TABLES: dict[str, str] = {
     "pay_closing_archive": "id.asc",                       # a form's exported figures as they were, kept when it is exported again
     "line_messages": "id.asc",                             # the LINE group chat, stored silently (schema_v107, owner 1 Dec 2026)
     "line_settings": "key.asc",                            # the LINE photos' 7-day clean-up: off switch, last run (schema_v127, owner 18 Dec 2026)
+    "elec_settings": "key.asc",                            # the morning AMR robot: off switch, last run, gaps (schema_v131, owner 21 Dec 2026)
     "line_people": "user_id.asc",                          # who is who in the LINE group: poster -> employee (schema_v110, owner 3 Dec 2026)
     "pay_forms": "form.asc",                               # the form keys an export is recorded under (schema_v103: แก่งคอย's kk)
     "advance_sheets": "id.asc",                            # เบิกกลางเดือน: one sheet a pay month and form (schema_v112, owner 7 Dec 2026)
