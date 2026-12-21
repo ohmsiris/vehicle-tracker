@@ -249,3 +249,46 @@ def test_a_tyre_shop_typed_or_read_off_the_photo_is_the_known_shop_not_a_new_sup
     assert pu._new_vendor_id("บจก. โชคพัฒนาสระบุรี เซอร์วิส", "tyres", SHOPS) == "r1" and not made
     assert pu._new_vendor_id("ร้านยางอื่น", "tyres", SHOPS) == "new" and made == ["ร้านยางอื่น"]
     assert pu._new_vendor_id("โชคพัฒนา", "stock", SHOPS) == "new"                      # a factory bill keeps making suppliers as before
+
+
+# ------------------------------------------------------------- truck parts with no truck: a car-parts shop's invoice (owner, 21 Dec 2026)
+PANJA_SHOPS = SHOPS + [{"id": "s2", "name": "หจก. ปัญจบวรอะไหล่", "kind": "supplier", "aliases": ["ปัญจบวร", "PANJABOWORN"]}]
+
+
+def test_a_truck_parts_bill_is_for_the_trucks_never_the_store_room_and_keeps_its_due_date_and_line_discounts():
+    assert "truck_parts" in pu.PURPOSES and len(pu.PURPOSES["truck_parts"]) <= 24                 # the tab's name fits one line
+    assert [s["id"] for s in pu._vendor_pool("truck_parts", PANJA_SHOPS)] == ["s1", "s2", "r1"]  # a parts shop, or an อู่ that sells parts
+    out = clean(bill(purpose="truck_parts", vat_mode="excluded", total=1590.88, due_date="2027-01-16", machine_id=MACHINE, receive_stock=True, lines=[
+        {"description": "กรองเครื่อง TO VIGO REVO", "product_code": "TO90915-YZZD2", "quantity": 2, "unit": "EA", "unit_price": 230, "discount_pct": 16,
+         "line_total": 386.40, "item_id": ITEM, "learn": True},
+        {"description": "กรองโซล่า TO REVO 10/1ลัง", "product_code": "TO23390-0L070", "quantity": 2, "unit": "EA", "unit_price": 655, "discount_pct": "16"}]))
+    assert out["purpose"] == "truck_parts" and out["machine_id"] is None and out["receive_stock"] is False
+    assert out["bill"]["due_date"] == "2027-01-16" and out["bill"]["total"] == 1590.88
+    a, b = out["lines"]
+    assert a["item_id"] is None and a["not_stock"] is True and a["learn"] is False and a["unlinked_by_hand"] is True     # no factory store item
+    assert a["discount_pct"] == 16 and a["unit_price"] == 230 and a["line_total"] == 386.40 and a["product_code"] == "TO90915-YZZD2"
+    assert b["discount_pct"] == 16 and b["line_total"] == 1100.40                                 # no amount typed: quantity x price less the discount
+    assert a["unit_cost"] == pytest.approx(386.40 * 1.07 / 2, abs=0.01) and a["unit_cost_ex_vat"] == pytest.approx(193.20, abs=0.01)
+
+
+def test_a_due_date_is_optional_a_real_date_and_never_a_buddhist_year():
+    assert clean(bill())["bill"]["due_date"] is None and clean(bill(due_date=""))["bill"]["due_date"] is None
+    assert clean(bill())["lines"][0]["discount_pct"] is None
+    for bad, frag in (("2570-01-17", "พ.ศ."), ("17/01/2027", "ครบกำหนด")):
+        with pytest.raises(pu.InvalidPurchase, match=frag):
+            clean(bill(due_date=bad))
+    with pytest.raises(pu.InvalidPurchase):
+        clean(bill(lines=[{"description": "กรอง", "quantity": 1, "unit_price": 100, "discount_pct": 120}]))
+
+
+def test_before_schema_v130_a_truck_parts_bill_says_so_and_other_bills_leave_the_new_column_out(monkeypatch):
+    monkeypatch.setattr(pu, "has_v130", lambda: False)
+    row = {"due_date": "2027-01-16", "total": 10}
+    pu._fit_v130(row, {"purpose": "stock"})
+    assert row == {"total": 10}
+    with pytest.raises(pu.InvalidPurchase, match="schema_v130"):
+        pu._fit_v130({}, {"purpose": "truck_parts"})
+    monkeypatch.setattr(pu, "has_v130", lambda: True)
+    row = {"due_date": "2027-01-16"}
+    pu._fit_v130(row, {"purpose": "truck_parts"})
+    assert row == {"due_date": "2027-01-16"}

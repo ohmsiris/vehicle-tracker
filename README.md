@@ -772,6 +772,13 @@ before it is checked, so an unchecked bill is in no truck history and no mainten
   repair entry in the machine's history (`machine_events.purchase_bill_id`, deleted with the bill).
 - **📚 รายการอะไหล่อ้างอิง (ไม่นับเงิน)**: a parts list kept to know a machine MODEL's parts and prices (e.g. a MYCOM 8WB-HE overhaul list). It belongs to every machine of that model
   (`purchasing.model_matches`), counts no money anywhere (not in the bills total, not in the home page's spending, not in the store), but its prices are kept to compare.
+- **อะไหล่รถ (ไม่ระบุคัน)** (`truck_parts`, `schema_v130.sql`, owner 21 Dec 2026): a car-parts shop's invoice (หจก. ปัญจบวรอะไหล่) -- it names no truck and no
+  mileage, the in-house mechanic fits the parts. Money counts as truck repairs (6100, never factory parts), it is owed to the shop on เจ้าหนี้ร้านค้า (payee
+  "หจก. ปัญจบวรอะไหล่ (มี VAT)", found again by its invoice number), nothing goes into the factory store room and no line is matched to a store item. The bill keeps
+  its **ครบกำหนดจ่าย** (`purchase_bills.due_date`) and each line the shop's code (`product_code`) and **ส่วนลด %** (`purchase_lines.discount_pct`: `unit_price` is the
+  price before it, `line_total` the amount after it). Like ยางสำรอง, the shop can also be a repair shop (`purchasing.TRUCK_PURPOSES`). Tying each part to the
+  in-house job that used it (สมุดงานซ่อม) is the next step, not built yet.
+
 The machine page has **ราคาและอะไหล่ทั้งหมด** (`GET /api/machines/{id}/prices`): every line of its repair bills, of other bills marked for it, and of its model's reference lists, with the
 machine's money spent (reference lists not counted).
 

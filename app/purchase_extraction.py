@@ -31,6 +31,8 @@ SCHEMA = {
         "bill_no": {**_str, "description": "Bill / receipt / tax invoice number (เลขที่)."},
         "date": {**_str, "description": "Bill date as YYYY-MM-DD in the Gregorian calendar. Thai bills often use the Buddhist "
                                         "Era (e.g. 2568 or 68): subtract 543 (2568 -> 2025). null if not readable."},
+        "due_date": {**_str, "description": "Payment due date (ครบกำหนด / วันครบกำหนด / Due date) as YYYY-MM-DD in the Gregorian calendar "
+                                            "(Buddhist Era minus 543). null when the bill prints none."},
         "vat_mode": {"type": "string", "enum": ["included", "excluded", "none"],
                      "description": "excluded = the lines are before VAT and 7% VAT is added at the bottom; included = prices "
                                     "already include VAT (ราคารวมภาษีแล้ว) ; none = no VAT on this bill."},
@@ -52,20 +54,23 @@ SCHEMA = {
                     "unit": {**_str, "description": "ตัว / ชิ้น / เส้น / ลิตร / กล่อง / ม้วน / เมตร / ชุด ..."},
                     "unit_price": {**_num, "description": "Price of one unit as printed."},
                     "discount": {**_num, "description": "Discount on this line in baht, if any."},
+                    "discount_pct": {**_num, "description": "Discount on this line in percent when the bill has a ส่วนลด / Discount column "
+                                     "printed as a percentage (e.g. '20%' -> 20). null when there is none."},
                     "line_total": {**_num, "description": "The amount of this line as printed (after its own discount)."},
                     "low_confidence_fields": {"type": "array", "items": {"type": "string", "enum": LINE_FIELDS}},
                 },
-                "required": ["description", "product_code", "quantity", "unit", "unit_price", "discount", "line_total", "low_confidence_fields"],
+                "required": ["description", "product_code", "quantity", "unit", "unit_price", "discount", "discount_pct", "line_total", "low_confidence_fields"],
             },
         },
         "low_confidence_fields": {"type": "array", "items": {"type": "string", "enum": HEADER_FIELDS}},
     },
-    "required": ["vendor_name", "vendor_tax_id", "vendor_phone", "bill_no", "date", "vat_mode", "subtotal", "discount",
+    "required": ["vendor_name", "vendor_tax_id", "vendor_phone", "bill_no", "date", "due_date", "vat_mode", "subtotal", "discount",
                  "vat_amount", "total", "line_items", "low_confidence_fields"],
 }
 
 SYSTEM_PROMPT = """You read purchase bills, receipts and tax invoices of a Thai ice factory buying parts and supplies for
-its machines (bearings, belts, motors, pumps, breakers, contactors, pipes, fittings, oil, grease, tools, chemicals ...).
+its machines (bearings, belts, motors, pumps, breakers, contactors, pipes, fittings, oil, grease, tools, chemicals ...)
+and spare parts for its delivery trucks from car-parts shops (filters, belts, mirrors, clutch parts, engine oil ...).
 The bills are in Thai, often handwritten (บิลเงินสด) or printed by small shops. Extract exactly what is written.
 
 Rules:
@@ -80,6 +85,8 @@ Rules:
 - Keep every line, in order, including services (ค่าแรง, ค่าขนส่ง). Do not merge or invent lines. Skip only lines that
   are clearly not purchases (signatures, notes, bank details).
 - Numbers: plain numbers without commas or currency. A quantity like "2 เส้น" -> quantity 2, unit "เส้น".
+- A parts shop's invoice with the columns ราคาต่อหน่วย, ส่วนลด (a percentage), ราคาสุทธิต่อหน่วย, จำนวนเงิน: unit_price is the
+  price before the discount (ราคาต่อหน่วย), discount_pct the percentage, line_total the amount column (after the discount).
 - If a line's amount is missing but quantity and unit price are there, leave line_total null (it will be computed).
 - Dates: convert Buddhist Era to Gregorian (subtract 543). Two-digit years like 68 mean 2568 BE = 2025.
 - The vendor is the SELLER (the shop that issued the bill), not the buyer.

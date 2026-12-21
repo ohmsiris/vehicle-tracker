@@ -161,6 +161,7 @@ def truck_entry(event: dict, lines: list[dict], vehicle: Optional[dict]) -> Opti
 
 def purchase_entry(bill: dict) -> Optional[dict]:
     """A factory purchase bill -> one entry: machine repair (5500) or parts & supplies (5510), VAT to Input VAT, owed to the shop.
+    Bought for the trucks with no truck named: spare tyres -> truck tyres (6110), a parts shop's invoice (อะไหล่รถ) -> truck repairs (6100).
     A reference-only bill (a price list, no money) makes no entry."""
     if bill.get("purpose") == "reference":
         return None
@@ -170,14 +171,14 @@ def purchase_entry(bill: dict) -> Optional[dict]:
     vat = _money(bill.get("vat_amount")) if bill.get("vat_mode") in ("excluded", "included") else 0.0
     vat = min(vat, total)
     purpose = bill.get("purpose")
-    account = {"repair": "5500", "tyres": "6110"}.get(purpose or "", "5510")        # spare truck tyres (no truck yet): truck tyres, not factory parts
+    account = {"repair": "5500", "tyres": "6110", "truck_parts": "6100"}.get(purpose or "", "5510")        # for the trucks (no truck named): never factory parts
     branch = bill.get("branch")
     lines = [_line(account, round(total - vat, 2), branch=branch, machine_id=bill.get("machine_id"))]
     if vat:
         lines.append(_line("1400", vat, branch=branch))
     lines.append(_line("2100", credit=total, branch=branch))
     return {"entry_date": str(bill["bill_date"])[:10], "branch": branch, "source": "purchase", "source_id": bill["id"], "party": bill.get("vendor_name"),
-            "description": {"repair": "ซ่อมเครื่องจักร", "tyres": "ยางรถ / ยางสำรอง"}.get(purpose or "", "ซื้ออะไหล่ / วัสดุโรงงาน"), "doc_type": "tax_invoice" if vat else "bill",
+            "description": {"repair": "ซ่อมเครื่องจักร", "tyres": "ยางรถ / ยางสำรอง", "truck_parts": "อะไหล่รถ (ไม่ระบุคัน)"}.get(purpose or "", "ซื้ออะไหล่ / วัสดุโรงงาน"), "doc_type": "tax_invoice" if vat else "bill",
             "doc_no": bill.get("bill_no"), "lines": lines}
 
 
