@@ -26,6 +26,23 @@ def test_production_splits_meters_into_tube_bags_and_blocks():
     assert pr["bags"] == 200 * h / 2.0 and pr["blocks"] == 50 * n
 
 
+def test_a_day_without_the_thrifty_machine_counts_at_the_other_machines_kwh_per_bag():
+    from datetime import timedelta
+    p = {**P, "meters": {"A": {**P["meters"]["A"], "down": {"below_kw": 150.0, "kwh_per_bag": 4.0}}, "B": P["meters"]["B"]}}
+    start, end = uc.month_bounds("2026-02")
+    n = (end - start).days + 1
+    days = _days(n, 110.0, 210.0)                     # A never reaches 150 kW: every day is a "down" day
+    pr = uc.production(days, "2026-02", p)
+    h = n * 24
+    assert pr["tube_kwh"] == 200 * h                  # kWh unchanged
+    assert pr["bags"] == 100 * h / 4.0 + 100 * h / 2.0
+    for d in days:                                    # the first half of the month: one 15 minutes at 200 kW = all machines on
+        if d["ca"] == "A" and d["day"] < (start + timedelta(days=n // 2)).isoformat():
+            d["k"] = [200.0] + [110.0] * 95
+    pr = uc.production(days, "2026-02", p)
+    assert uc.production(_days(n, 110.0, 210.0), "2026-02", P)["bags"] > pr["bags"] > uc.production(_days(n, 110.0, 210.0), "2026-02", p)["bags"]
+
+
 def test_compute_sends_salt_to_block_bags_to_tube_and_shares_the_rest_by_weight():
     prod = {"bags": 800.0, "blocks": 100.0, "block_kwh": 1000.0, "tube_kwh": 1000.0, "background_kwh": 0.0, "metered_kwh": 2000.0}
     # tube 800 x 25 = 20,000 kg ; block 100 x 200 = 20,000 kg -> half each by weight

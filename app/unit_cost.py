@@ -7,6 +7,9 @@ and what each machine is known to draw and make:
     meter 615 carries tube machines 2, 3 and 5. Each meter also has a background load (lights, pumps, cold room ...).
   * tube bags = (meter kWh - background - บ่อซอง) / kWh per bag of the machines on that meter (measured: #1 2.28, #2 1.88, #3 1.33,
     #4 ~1.35, #5 1.95 -> 1.72 on 615, 1.82 on 916, weighted by how much each runs). Checked against the on/off sheets: within ~8%.
+  * #3 (the thrifty one, 1.33) is down now and then (freezer cracked ~20 Nov 2026, owner 21 Dec): a day on 615 whose highest 15 minutes
+    stays under `down.below_kw` cannot have had all three machines on, so its tube kWh counts at `down.kwh_per_bag` (#2 + #5 only, 1.92).
+    Detected from the meter each day: nothing to switch back when #3 returns.
   * blocks = 27 rows x 24 cans, about half harvested a day when the บ่อซอง run all day (owner's figure, "in theory"), x ~190 kg.
 Costs come from the books for the same company month and are split:
   * electricity: by kWh -- the บ่อซอง's kWh to block, the tube machines' to tube, the background by weight made
@@ -21,7 +24,8 @@ from datetime import date, timedelta
 
 PARAMS = {
     "สระบุรี": {
-        "meters": {"020019229615": {"name": "615", "background_kw": 70.0, "kwh_per_bag": 1.72, "block": False},
+        "meters": {"020019229615": {"name": "615", "background_kw": 70.0, "kwh_per_bag": 1.72, "block": False,
+                                    "down": {"below_kw": 400.0, "kwh_per_bag": 1.92}},   # #3 not running that day: #2 + #5 only
                    "020019227916": {"name": "916", "background_kw": 38.0, "kwh_per_bag": 1.82, "block": True}},
         "block_kw": 154.0, "block_run": 0.97, "cans": 27 * 24, "harvest_share": 0.5, "block_kg": 190.0, "bag_kg": 25.0,
     },
@@ -69,11 +73,17 @@ def production(days: list[dict], month: str, p: dict) -> dict:
     n_days = (end - start).days + 1
     kwh = defaultdict(float)
     hours = defaultdict(float)
+    tube_day = defaultdict(lambda: [0.0, 0.0])      # ca -> [tube kWh on normal days, on "down" days] (only for meters with a `down` rule)
     for d in days:
         if d["ca"] not in p["meters"] or not (start.isoformat() <= d["day"] <= end.isoformat()):
             continue
-        kwh[d["ca"]] += sum(float(x) for x in d["k"]) / 4
+        k = [float(x) for x in d["k"]]
+        kwh[d["ca"]] += sum(k) / 4
         hours[d["ca"]] += len(d["s"]) / 4
+        m = p["meters"][d["ca"]]
+        if m.get("down") and k:
+            fixed = (m["background_kw"] + (p["block_kw"] * p["block_run"] if m["block"] else 0.0)) * len(k) / 4
+            tube_day[d["ca"]][max(k) < m["down"]["below_kw"]] += max(sum(k) / 4 - fixed, 0.0)
     if not hours or min(hours.get(ca, 0) for ca in p["meters"]) < n_days * 24 * 0.5:
         return {}
     scale = {ca: n_days * 24 / hours[ca] for ca in p["meters"]}          # meters missing a few days: scale to the whole month
@@ -89,7 +99,9 @@ def production(days: list[dict], month: str, p: dict) -> dict:
         out["background_kwh"] += bg
         out["block_kwh"] += blk
         out["tube_kwh"] += tube
-        out["bags"] += tube / m["kwh_per_bag"]
+        nd, dn = tube_day.get(ca, (0.0, 0.0))
+        down = dn / (nd + dn) if nd + dn else 0.0               # share of the tube kWh made on days the meter says a machine was down
+        out["bags"] += tube * ((1 - down) / m["kwh_per_bag"] + (down / m["down"]["kwh_per_bag"] if down else 0.0))
     out["blocks"] = p["cans"] * p["harvest_share"] * p["block_run"] * n_days
     return {k: round(v, 3 if k == "coverage" else 1) for k, v in out.items()}
 
@@ -216,7 +228,8 @@ def summary(branch: str = "สระบุรี") -> dict:
                f"น้ำแข็งซอง: บ่อ 27 แถว × 24 ซอง = {p['cans']} ซอง · เก็บได้ประมาณครึ่งหนึ่งต่อวันถ้าเดินตลอด · ก้อนละ ~{p['block_kg']:.0f} กก. (ตัวเลขทางทฤษฎีจากเจ้าของ)",
                f"บ่อซอง 2 เครื่อง ใช้ไฟรวม ~{p['block_kw']:.0f} kW เดิน ~{p['block_run'] * 100:.0f}% ของเวลา (วัดจากมิเตอร์ + ใบบันทึกเปิด-ปิดเครื่อง)",
                "น้ำแข็งหลอด: ถุงละ 25 กก. · จำนวนถุงคิดจากหน่วยไฟของมิเตอร์ ÷ ไฟต่อถุงของเครื่องที่อยู่บนมิเตอร์นั้น (615: 1.72, 916: 1.82 kWh/ถุง) "
-               "หักไฟพื้นฐาน (615 ~70 kW, 916 ~38 kW) และบ่อซองออกก่อน · เทียบกับใบบันทึกเปิด-ปิดเครื่องคลาด ~8%",
+               "หักไฟพื้นฐาน (615 ~70 kW, 916 ~38 kW) และบ่อซองออกก่อน · เทียบกับใบบันทึกเปิด-ปิดเครื่องคลาด ~8% · "
+               "วันที่มิเตอร์ 615 ไม่ถึง 400 kW เลย = เครื่อง 3 ไม่ได้เดิน → วันนั้นคิด 1.92 kWh/ถุง (เครื่อง 2 + 5)",
                "ค่าไฟแบ่งตามหน่วยไฟ · เกลือ → ซอง · ถุง → หลอด · ซ่อมที่ผูกกับเครื่อง → ตามเครื่อง · ค่าแรง น้ำ เคมี อะไหล่ บริหาร ค่าส่ง → ตามน้ำหนักที่ผลิต",
                "ค่าส่ง = น้ำมันทั้งหมดของเดือน (บัตร + เงินสด) + ค่าแรงคนขับ + ซ่อมรถ + ยาง + ภาษีรถ ÷ น้ำหนักที่ผลิตทั้งหมด → คิดต่อถุง / ต่อก้อนตามน้ำหนัก "
                "(ถ้าซองส่วนใหญ่ลูกค้ามารับเอง หรือไปกับรถคันใหญ่เป็นเที่ยวๆ ค่าส่งจริงของซองจะต่ำกว่านี้)",
