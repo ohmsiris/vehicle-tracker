@@ -41,7 +41,13 @@ NEEDS_V30 = "ต้องรัน schema_v30.sql ใน Supabase ก่อน �
 # What a bill is (schema_v30): bought for the store room; a machine's repair (money counts, a repair entry of that machine is made); a parts list kept only to
 # know the parts of a machine model -- no money counts anywhere (not in spending, not in the store, not on a machine).
 # Truck tyres with no truck (schema_v111, owner 6 Dec 2026): spare tyres bought, not on any truck yet -- owed to the shop, booked to tyres (6110).
-PURPOSES = {"stock": "ซื้อเข้าสต็อก", "repair": "ซ่อมเครื่องจักร", "reference": "รายการอะไหล่อ้างอิง (ไม่นับเงิน)", "tyres": "ยางสำรอง / ยางรถ (ไม่ระบุคัน)"}
+# Truck parts with no truck (schema_v130, owner 21 Dec 2026): a parts shop's invoice (หจก. ปัญจบวรอะไหล่) names no truck -- the in-house mechanic fits
+# the parts. Owed to the shop, booked to truck repairs (6100), never to factory parts and never into the store room.
+PURPOSES = {"stock": "ซื้อเข้าสต็อก", "repair": "ซ่อมเครื่องจักร", "reference": "รายการอะไหล่อ้างอิง (ไม่นับเงิน)", "tyres": "ยางสำรอง / ยางรถ (ไม่ระบุคัน)",
+            "truck_parts": "อะไหล่รถ (ไม่ระบุคัน)"}
+TRUCK_PURPOSES = ("tyres", "truck_parts")      # for the trucks, not the factory: no store-room item, no machine; the shop can be a repair shop
+NEEDS_V130 = "ต้องรัน schema_v130.sql ใน Supabase ก่อน จึงจะบันทึกบิลอะไหล่รถได้"
+MAX_DISCOUNT_PCT = 100
 
 
 class InvalidPurchase(ValueError):
@@ -92,6 +98,20 @@ def _date(value, *, today: date) -> date:
     return d
 
 
+def _due_date(value) -> Optional[str]:
+    """ครบกำหนดจ่าย as printed on a credit bill (optional): a real date in ค.ศ., else nothing -- a due date is never guessed."""
+    text = str(value or "").strip()[:10]
+    if not text:
+        return None
+    try:
+        d = date.fromisoformat(text)
+    except ValueError:
+        raise InvalidPurchase("วันครบกำหนดจ่ายไม่ถูกต้อง")
+    if d.year >= BUDDHIST_YEAR_FLOOR:
+        raise InvalidPurchase(f"วันครบกำหนดจ่าย: ปี {d.year} ดูเหมือนเป็น พ.ศ. — ใส่ปี ค.ศ. ({d.year - 543})")
+    return d.isoformat()
+
+
 def _uuid_or_none(value, what: str, known: Optional[set] = None) -> Optional[str]:
     if value in (None, ""):
         return None
@@ -138,8 +158,9 @@ def clean_line(ln: dict, *, items: set, machines: set) -> dict:
     qty = _num(ln.get("quantity"), "จำนวน", maximum=MAX_QTY, allow_zero=False)
     unit_price = _num(ln.get("unit_price"), "ราคาต่อหน่วย", maximum=MAX_MONEY)
     total = _num(ln.get("line_total"), "ราคารวมของบรรทัด", maximum=MAX_MONEY)
+    discount_pct = _num(ln.get("discount_pct"), "ส่วนลด %", maximum=MAX_DISCOUNT_PCT) or None
     if total is None and qty and unit_price is not None:
-        total = round(qty * unit_price, 2)
+        total = round(qty * unit_price * (1 - (discount_pct or 0) / 100), 2)      # the line's own discount (ส่วนลด 20%) is off its amount
     new_item = None
     if isinstance(ln.get("new_item"), dict):
         name = _text(ln["new_item"].get("name"), 120)
@@ -150,6 +171,8 @@ def clean_line(ln: dict, *, items: set, machines: set) -> dict:
     return {
         "description": description, "product_code": _text(ln.get("product_code"), 60) or None, "quantity": qty, "unit": _text(ln.get("unit"), 20) or None,
         "unit_price": unit_price, "line_total": total,
+        # the shop's own discount on this line in % (ปัญจบวร prints ราคาต่อหน่วย, ส่วนลด 20%, ราคาสุทธิ): kept as printed; line_total is already after it
+        "discount_pct": discount_pct,
         "item_id": None if new_item else _uuid_or_none(ln.get("item_id"), "รายการของ", items),
         "new_item": new_item, "learn": bool(ln.get("learn")), "unlinked_by_hand": bool(ln.get("unlinked_by_hand")),
         # "ไม่ใช่ของในสต็อก" (บิลซื้อของ › รอจับคู่): kept through an edit of the bill while the line still has no item
@@ -187,7 +210,7 @@ def clean_bill(data: dict, *, today: date, vendors: set, items: set, machines: s
     source = "manual" if data.get("source") == "manual" else "bill"
     purpose = data.get("purpose") or "stock"
     if purpose not in PURPOSES:
-        raise InvalidPurchase("เลือกว่าบิลนี้คืออะไร (ซื้อเข้าสต็อก / ซ่อมเครื่อง / อ้างอิง / ยางสำรอง)")
+        raise InvalidPurchase("เลือกว่าบิลนี้คืออะไร (ซื้อเข้าสต็อก / ซ่อมเครื่อง / อ้างอิง / ยางสำรอง / อะไหล่รถ)")
     # a repair bill names its machine when it is one of the machines; a motor or pump rewound at a shop (หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า,
     # owner 6 Dec 2026: "but it's a motor/pump?") is no machine on the list: still a repair (5500), only in no machine's history
     machine_id = _uuid_or_none(data.get("machine_id"), "เครื่อง", machines) if purpose == "repair" else None
@@ -197,7 +220,7 @@ def clean_bill(data: dict, *, today: date, vendors: set, items: set, machines: s
     if machine_id:
         for ln in lines:                                       # every line of a repair bill is for that machine
             ln["machine_id"] = ln["machine_id"] or machine_id
-    if purpose == "tyres":                                     # spare truck tyres are not store-room items: never linked, never made one
+    if purpose in TRUCK_PURPOSES:                              # spare truck tyres / truck parts are not store-room items: never linked, never made one
         for ln in lines:
             ln.update(item_id=None, new_item=None, learn=False, not_stock=True, unlinked_by_hand=True)   # unlinked_by_hand: no auto-match on save
     return {
@@ -208,6 +231,7 @@ def clean_bill(data: dict, *, today: date, vendors: set, items: set, machines: s
             "subtotal": _num(data.get("subtotal"), "ยอดก่อน VAT", maximum=MAX_MONEY), "vat_amount": _num(data.get("vat_amount"), "VAT", maximum=MAX_MONEY),
             "discount": _num(data.get("discount"), "ส่วนลด", maximum=MAX_MONEY), "total": total,
             "notes": _text(data.get("notes"), 500) or None, "source": source,
+            "due_date": _due_date(data.get("due_date")),
         },
         "new_vendor": new_vendor, "lines": lines, "receive_stock": bool(data.get("receive_stock")) and purpose == "stock",
     }
@@ -477,6 +501,33 @@ def has_v120() -> bool:
     return ok
 
 
+_probe130 = {"at": 0.0, "ok": False}
+
+
+def has_v130() -> bool:
+    """schema_v130.sql: the อะไหล่รถ bill type, a bill's due date and a line's discount %."""
+    now = time.time()
+    if now - _probe130["at"] < 30:
+        return _probe130["ok"]
+    try:
+        supabase.select("purchase_bills", {"select": "due_date", "limit": "1"})
+        supabase.select("purchase_lines", {"select": "discount_pct", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe130.update(at=now, ok=ok)
+    return ok
+
+
+def _fit_v130(bill: dict, clean: dict) -> None:
+    """Before schema_v130.sql: an อะไหล่รถ bill is refused with the reason, the new columns are left out of the write."""
+    if has_v130():
+        return
+    if clean["purpose"] == "truck_parts":
+        raise InvalidPurchase(NEEDS_V130)
+    bill.pop("due_date", None)
+
+
 def options() -> dict:
     ready = supabase.configured() and has_v16()
     if not ready:
@@ -539,13 +590,13 @@ def draft_from_extraction(ex: dict, items: list[dict]) -> dict:
 def _vendor_pool(purpose: Optional[str], all_shops: list[dict]) -> list[dict]:
     """The shops a bill can be from: the suppliers; a spare-tyre bill also the tyre / repair shops (โชคพัฒนา is a repair shop, owner 6 Dec 2026),
     so its debt joins the shop's truck-tyre bills on the payables page instead of a look-alike supplier."""
-    return shops.of_kind("supplier", all_shops) + (shops.of_kind("repair", all_shops) if purpose == "tyres" else [])
+    return shops.of_kind("supplier", all_shops) + (shops.of_kind("repair", all_shops) if purpose in TRUCK_PURPOSES else [])
 
 
 def _new_vendor_id(name: str, purpose: Optional[str], all_shops: list[dict]) -> str:
     """A shop typed (or read off the photo) that is not picked from the list: on a spare-tyre bill, a name that IS a known tyre / repair
     shop ("บจก. โชคพัฒนาสระบุรี เซอร์วิส" -> โชคพัฒนา, by its words) is that shop; otherwise a new supplier."""
-    if purpose == "tyres":
+    if purpose in TRUCK_PURPOSES:
         hit = shops.explain(name, all_shops)
         found = next((s for s in all_shops if hit["matched"] and s["name"] == hit["shop"]), None)
         if found:
@@ -647,6 +698,7 @@ def save_bill(payload: dict, files: list[tuple[str, bytes]], *, allow_duplicates
     bill = dict(clean["bill"])
     if clean["purpose"] != "stock" and not has_v30():
         raise InvalidPurchase(NEEDS_V30)
+    _fit_v130(bill, clean)
     if has_v30():
         bill.update(purpose=clean["purpose"], machine_id=clean["machine_id"], machine_model=clean["machine_model"])
     if clean["new_vendor"]:
@@ -699,7 +751,8 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
                      "unit": ln["unit"], "unit_price": ln["unit_price"], "line_total": ln["line_total"], "unit_cost": ln["unit_cost"],
                      "unit_cost_ex_vat": ln["unit_cost_ex_vat"], "machine_id": ln["machine_id"], "used_for": ln["used_for"],
                      "low_confidence_fields": ln["low_confidence_fields"], **({"brand": detect_brand(ln["description"])} if has_v31() else {}),
-                     **({"product_code": ln.get("product_code")} if has_v120() else {})})
+                     **({"product_code": ln.get("product_code")} if has_v120() else {}),
+                     **({"discount_pct": ln.get("discount_pct")} if has_v130() else {})})
     saved = supabase.insert("purchase_lines", rows)
     moves: list[dict] = []
     if clean["receive_stock"]:
@@ -738,6 +791,7 @@ def update_bill(bill_id: str, payload: dict) -> dict:
         raise InvalidPurchase(NEEDS_V30)
     bill = dict(clean["bill"])
     bill.pop("source", None)                                          # a bill stays what it was (read from a photo, or typed)
+    _fit_v130(bill, clean)
     if has_v30():
         bill.update(purpose=clean["purpose"], machine_id=clean["machine_id"], machine_model=clean["machine_model"])
     if clean["new_vendor"]:

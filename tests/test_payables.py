@@ -21,6 +21,8 @@ def test_bills_come_from_both_places_and_skip_what_is_not_owed():
     assert p1["bill_no"] == "IV-1" and p1["link"] == "#purchase=p1"
     assert pb.purchase_bill({"id": "p2", "bill_date": "2026-10-20", "total": 900, "purpose": "reference"}, "x") is None   # a price list
     assert "ยางสำรอง" in pb.purchase_bill({"id": "p3", "bill_date": "2026-10-02", "total": 9600, "purpose": "tyres"}, "โชคพัฒนา")["what"]   # owed like any bill
+    parts = pb.purchase_bill({"id": "p4", "bill_date": "2026-12-18", "bill_no": "V602401/69", "total": 7879.80, "purpose": "truck_parts"}, pb.PANJA)
+    assert parts["what"].startswith("อะไหล่รถ") and parts["shop"] == pb.PANJA and parts["bill_no"] == "V602401/69"       # a parts shop's invoice: owed, found by its number
     assert pb.truck_bill({"id": "e3", "event_date": "2026-10-01", "total_cost": 0}, 0, None, "x") is None
     assert pb.truck_bill({"id": "e4", "event_date": "2026-10-01", "total_cost": 50}, 0, None, None) is None              # no shop
 
