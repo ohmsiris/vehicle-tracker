@@ -1339,6 +1339,37 @@ def api_electricity_amr_day(day: str, branch: str = "สระบุรี", x_a
         raise HTTPException(422, "วันที่ไม่ถูกต้อง")
 
 
+# the morning AMR robot: the readings are fetched from PEA's site once a day (app/amr_pull.py, owner 21 Dec 2026). Owner only.
+@app.get("/api/electricity/amr-pull")
+def api_electricity_amr_pull(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import amr_pull
+    _check_owner(x_app_token, token)
+    return amr_pull.view()
+
+
+@app.put("/api/electricity/amr-pull")
+def api_electricity_amr_pull_set(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import amr_pull
+    _check_owner(x_app_token, token)
+    if not isinstance(body.get("on"), bool):
+        raise HTTPException(400, "on ต้องเป็น true / false")
+    try:
+        return amr_pull.set_on(body["on"])
+    except supabase.SupabaseError as exc:
+        raise HTTPException(503, str(exc))
+
+
+@app.post("/api/electricity/amr-pull/run")
+def api_electricity_amr_pull_run(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import amr_pull
+    _check_owner(x_app_token, token)
+    if not amr_pull.ready():
+        raise HTTPException(503, amr_pull.NEEDS_V131)
+    if not amr_pull.logins():
+        raise HTTPException(409, "ยังไม่ได้ใส่รหัส AMR ใน Railway (AMR_USER_1 / AMR_PASS_1 ...)")
+    return {"started": amr_pull.start(everything=True)}
+
+
 @app.get("/api/accounts/unit-cost")
 def api_accounts_unit_cost(branch: str = "สระบุรี", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """งบกำไรขาดทุน › ต้นทุนต่อหน่วย: cost of one tube bag and one block, month by month (app/unit_cost.py)."""
