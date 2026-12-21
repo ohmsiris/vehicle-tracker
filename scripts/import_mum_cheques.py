@@ -6,6 +6,13 @@ The real bills (truck repairs and factory purchases entered in the app) are the 
 total for one month; only what the app's bills for that shop and month do NOT already cover is booked (source mum_cheques, marked
 "ส่วนที่ยังไม่มีบิล"). Add more bills in the app, run this again, and the top-up shrinks to nothing. Re-running replaces every top-up.
 
+WHICH BILLS A SHEET PAYS (owner, 21 Dec 2026). The sheet named month M is paid about the middle of M+1 and pays the bills of M-1: the
+พฤศจิกายน 2569 cheques (dated 11/12/69) pay bills of 1-27 Oct. So "the app's bills of the same calendar month" is the wrong thing to
+take off a sheet -- the next sheet pays those. From the 2026-11 sheet on, a line names its payment on the เจ้าหนี้ร้านค้า page (REFS: the
+cheque number, or "โอน YYYY-MM-DD") and what is taken off is exactly the bills the owner ticked under that payment: nothing is counted
+twice, nothing is missed. The months before stay on the calendar-month rule (they were fixed by hand), except the 2026-10 lines of
+PAID_LATER: their October bills turned out to be paid by the November cheques, so nothing is taken off them.
+
 Also books:
   * the truck hire-purchase instalment (งวดรถ) 431,108, Saraburi, paid by the bank (source loan). The last one was January 2026
     (owner, 9 Nov 2026). Split approximately: 7% of it interest (6400, a cost), the rest pays the hire purchase down (2510, not a cost)
@@ -56,7 +63,19 @@ SHEETS = [
     ("2026-09", S, "วิศวภัณฑ์", 16147, MUM), ("2026-09", S, "วิบูลย์เจริญ", 29941, MUM),
     ("2026-10", S, "โชคพัฒนา", 99430 + 4450, CO), ("2026-10", S, "ปัญจบวร", 31139, CO), ("2026-10", S, "สุขอนันต์", 10941, CO),
     ("2026-10", S, "สระบุรีอะไหล่", 1200, CASH), ("2026-10", S, "วิศวภัณฑ์", 14920, MUM), ("2026-10", S, "วิบูลย์เจริญ", 21577, MUM),
+    # the พฤศจิกายน 2569 sheets (owner's photos, 21 Dec 2026): cheques dated 11/12/69; วิบูลย์เจริญ by transfer 1/12/69 = 10,093 + 19,627
+    ("2026-11", S, "โชคพัฒนา", 60700, CO), ("2026-11", S, "ปัญจบวร", 58272, CO), ("2026-11", S, "สุขอนันต์", 29960, CO),
+    ("2026-11", S, "วิศวภัณฑ์", 48152, MUM), ("2026-11", S, "วิบูลย์เจริญ", 10093 + 19627, MUM),
 ]
+# sheet line -> its payment(s) on the เจ้าหนี้ร้านค้า page: a cheque number, or "โอน YYYY-MM-DD" for a transfer to that shop
+REFS = {
+    ("2026-11", S, "โชคพัฒนา"): ["10096437"], ("2026-11", S, "ปัญจบวร"): ["10096436"], ("2026-11", S, "สุขอนันต์"): ["10096435"],
+    ("2026-11", S, "วิศวภัณฑ์"): ["10094938"], ("2026-11", S, "วิบูลย์เจริญ"): ["โอน 2026-12-01"],
+}
+# 2026-10 lines whose October bills in the app were paid by the November cheques (ticked there), not by this sheet: nothing taken off
+PAID_LATER = {("2026-10", S, "โชคพัฒนา"), ("2026-10", S, "สุขอนันต์"), ("2026-10", S, "วิศวภัณฑ์")}
+# paid from คุณรัชนิดา's own account without VAT (owner, 21 Dec 2026)
+NO_VAT = {("2026-11", S, "วิบูลย์เจริญ")}
 INSTALMENT = 431108
 BANK_LOAN = 1050000          # owner, 9 Nov 2026: the bank takes 1,050,000 a month; ends Mar 2027
 BANK_INTEREST = 50000        # of which interest (a cost); the 1,000,000 pays the loan down (2500, not a cost)
@@ -79,6 +98,21 @@ def cm(d: date) -> str:
     return f"{d.year + 1}-01" if d.month == 12 else f"{d.year}-{d.month + 1:02d}"
 
 
+def ticked(refs: list[str], pattern: str, payments: list[dict], links: list[dict]) -> float:
+    """The app's bills ticked under the payments a sheet line names (pure). A ref is a cheque number, or "โอน YYYY-MM-DD" for a
+    transfer on that day to a shop whose name matches the line's pattern."""
+    ids = set()
+    for p in payments:
+        for ref in refs:
+            if ref.startswith("โอน "):
+                hit = p.get("method") == "transfer" and str(p.get("paid_on"))[:10] == ref[4:].strip() and re.search(pattern, p.get("shop") or "")
+            else:
+                hit = p.get("method") == "cheque" and str(p.get("cheque_no") or "").strip() == ref
+            if hit:
+                ids.add(p["id"])
+    return round(sum(float(x["amount"]) for x in links if x["payment_id"] in ids), 2)
+
+
 def app_bills() -> list[dict]:
     """Every truck-repair / purchase entry the app made from a bill: {date, branch, party, gross}."""
     out = []
@@ -98,9 +132,18 @@ def main() -> None:
                 covered[(ym(b["date"]), b["branch"], key)] += b["gross"]
     entries = []
     print("## top-up over the bills")
+    payments = supabase.select_all("shop_payments", {"select": "id,shop,paid_on,method,cheque_no", "order": "id.asc"})
+    links = supabase.select_all("shop_payment_bills", {"select": "payment_id,amount", "order": "id.asc"})
     for month, branch, shop, amount, paid in SHEETS:
-        _, acc, vat = SHOPS[shop]
-        have = round(covered.get((month, branch, shop), 0.0), 2)
+        pat, acc, vat = SHOPS[shop]
+        key = (month, branch, shop)
+        vat = vat and key not in NO_VAT
+        if key in REFS:                                   # exactly the bills ticked under this cheque / transfer
+            have = ticked(REFS[key], pat, payments, links)
+        elif key in PAID_LATER:                           # its calendar-month bills were paid by the next sheet
+            have = 0.0
+        else:
+            have = round(covered.get(key, 0.0), 2)
         rest = round(amount - have, 2)
         print(f"   {month} {branch:<8} {shop:<14} sheet {amount:>10,.0f}  bills {have:>10,.0f}  book {max(rest, 0):>10,.0f}")
         if rest <= 0.5:
@@ -112,8 +155,11 @@ def main() -> None:
             lines.append({"account": "1400", "debit": round(rest - net, 2), "credit": 0.0, "branch": branch})
         lines.append({"account": paid, "debit": 0.0, "credit": rest, "branch": branch})
         entries.append({"entry_date": date(y, m, 25).isoformat(), "branch": branch, "source": "mum_cheques",
-                        "source_id": f"mum:{month}:{branch}:{shop}", "party": shop, "doc_type": "cheque", "doc_no": None,
-                        "description": f"{shop} {m:02d}/{y + 543} · ยอดในใบสรุปจ่ายเช็ค {amount:,.0f} · ส่วนที่ยังไม่มีบิลในแอป {rest:,.0f}",
+                        "source_id": f"mum:{month}:{branch}:{shop}", "party": shop, "doc_type": "cheque",
+                        "doc_no": next((r for r in REFS.get(key, []) if not r.startswith("โอน ")), None),
+                        "description": f"{shop} {m:02d}/{y + 543} · ยอดในใบสรุปจ่ายเช็ค {amount:,.0f} · ส่วนที่ยังไม่มีบิลในแอป {rest:,.0f}"
+                                       + (" · บิลในแอปของเดือนนี้จ่ายด้วยเช็คงวดถัดไป" if key in PAID_LATER else "")
+                                       + (" · ไม่มี VAT" if key in NO_VAT else ""),
                         "lines": lines})
 
     print("## truck instalment")
