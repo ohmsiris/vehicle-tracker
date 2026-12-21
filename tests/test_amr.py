@@ -47,3 +47,8 @@ def test_analyse_finds_daytime_level_early_start_and_demand_spike():
     assert m["spikes"] == [{"ca_no": "X", "kw": 500.0, "at": "2026-01-06 20:00", "normal_kw": 100.0, "baht": round(400 * amr.RATE_DEMAND)}]
     assert m["work"][0] == 500 and m["work"][50] == 100 and m["off"][50] == 400
     assert m["kwh"]["C"] == 9600 and m["peak_share"] == round(m["kwh"]["A"] / sum(m["kwh"].values()), 3)
+
+
+def test_kaeng_khoi_reports_are_saved_at_x_1_5_and_saraburi_at_x_1():
+    assert amr.multiplier("020019229331") == 1.5
+    assert amr.multiplier("020019229615") == 1 and amr.multiplier("020019227916") == 1

@@ -4,7 +4,7 @@ PEA AMR reports (โครงการพัฒนาการอ่านหน
 The report downloads as "kWh<CA><timestamp>.xls", which is really an HTML page: a header (month, CA, meter number) and one row per
 15 minutes, "dd/mm/yyyy hh.mm" = the END of the slot ("24.00" closes the day), with the kWh in the RATE A (on-peak), B (weekday
 off-peak) or C (weekend / holiday) column. Saraburi's reports are already billed kWh (they match the bill to a few units), so
-multiplier = 1.
+multiplier = 1; Kaeng Khoi's are x 1.5 (MULTIPLIER).
 
 * parse(html) -> {"month", "ca_no", "meter_no", "rows": [{"slot_start", "tou", "kwh"}]}; month None for a report with no data.
 """
@@ -62,10 +62,20 @@ NIGHT = range(92, 96)          # 23:00-23:45: the night level
 DAWN = range(24, 32)           # 06:00-07:45: still the night level
 
 
+# billed kWh = report kWh x this. Saraburi's reports are already billed kWh; Kaeng Khoi's are meter kWh x 1.5 (Nov 2026 report
+# 368,497 x 1.5 = 552,746 against the bill's 552,750) -- owner, 21 Dec 2026.
+MULTIPLIER = {"020019229331": 1.5}
+
+
+def multiplier(ca_no: str) -> float:
+    return MULTIPLIER.get(ca_no, 1)
+
+
 def save(rep: dict, branch: str) -> dict:
     """One parsed report -> elec_amr_readings (a month loaded again is replaced slot by slot)."""
     from app import supabase
-    rows = [r | {"branch": branch, "ca_no": rep["ca_no"], "meter_no": rep["meter_no"], "multiplier": 1} for r in rep["rows"]]
+    rows = [r | {"branch": branch, "ca_no": rep["ca_no"], "meter_no": rep["meter_no"], "multiplier": multiplier(rep["ca_no"])}
+            for r in rep["rows"]]
     for i in range(0, len(rows), 1000):
         supabase.insert("elec_amr_readings", rows[i:i + 1000], on_conflict="ca_no,slot_start")
     return {"amr": rep["month"], "ca_no": rep["ca_no"], "slots": len(rows)}
