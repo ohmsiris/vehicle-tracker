@@ -4286,3 +4286,82 @@ main:has(#gpsView.gs-on:not([hidden])) { max-width: 2400px; }
 .gp-pinwrap .gs-mk, .gp-pinwrap .gs-dot { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); }
 .gs-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #9aa0ab; border: 2px solid #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
 .gp-key .gs-mk { min-width: 18px; height: 18px; font-size: 10px; }
+
+/* ---- บิลซื้อของ › อะไหล่รถ (truckparts.js): which truck a shop part went on */
+main:has(#purchasesView:not([hidden]) #buPartsPane:not([hidden])) { max-width: 1680px; }      /* the parts list and the rules side by side */
+.tp-tabrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tp-switch { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text-2); cursor: pointer; margin-bottom: 16px; }
+.tp-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.tp-switch i { width: 38px; height: 22px; border-radius: 99px; background: var(--line-strong); position: relative; display: inline-block; transition: background .15s; }
+.tp-switch i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.tp-switch input:checked + i { background: var(--ok); }
+.tp-switch input:checked + i::after { transform: translateX(16px); }
+.tp-switch input:focus-visible + i { box-shadow: var(--ring); }
+.tp-switch input:disabled + i { opacity: .5; }
+.tp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 16px; }
+.tp-tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
+.tp-tile-l { color: var(--text-2); font-weight: 600; }
+.tp-tile-n { font-size: 28px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.tp-tile-u { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.tp-tile-s { font-size: 12.5px; color: var(--muted); }
+.tp-tile.ok .tp-tile-n { color: var(--ok); }
+.tp-tile.shared .tp-tile-n { color: var(--accent); }
+.tp-tile.wait { background: var(--warn-soft); border-color: var(--warn-line); }
+.tp-tile.wait .tp-tile-n, .tp-tile.wait .tp-tile-s, .tp-tile.wait .tp-tile-u { color: var(--warn); }
+.tp-tile.bad { background: var(--bad-soft); border-color: var(--bad); }
+.tp-tile.bad .tp-tile-n, .tp-tile.bad .tp-tile-s, .tp-tile.bad .tp-tile-u { color: var(--bad); }
+.tp-meter { height: 8px; border-radius: 99px; background: var(--bg); overflow: hidden; margin-top: 8px; display: flex; }
+.tp-meter b { display: block; height: 100%; }
+.tp-meter b.ok { background: var(--ok); } .tp-meter b.shared { background: var(--accent); } .tp-meter b.wait { background: var(--warn-line); }
+.tp-cols { display: grid; grid-template-columns: minmax(0, 2.6fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .tp-cols { grid-template-columns: minmax(0, 1fr); } }
+.tp-h { margin: 0 0 4px; font-size: 17px; }
+.tp-h4 { margin: 16px 0 6px; font-size: 14px; }
+.tp-table { margin-top: 8px; }
+.tp-table td { vertical-align: top; }
+.tp-table tr.tp-bill td { background: var(--surface-2); font-weight: 600; border-top: 2px solid var(--line); }
+.tp-table tr.tp-bill .muted { font-weight: 400; }
+.tp-table tr.tp-bill .linkish { font-weight: 600; color: var(--text); }
+.tp-code { font-size: 12px; color: var(--muted); }
+.tp-model { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; font-weight: 600; background: var(--bg); color: var(--text-2); white-space: nowrap; }
+.tp-chip { display: inline-flex; align-items: center; border-radius: 9px; padding: 3px 10px; font-weight: 600; font-size: 13px; margin: 0 4px 4px 0; text-decoration: none; }
+.tp-chip.ok { background: var(--ok-soft); color: var(--ok); }
+a.tp-chip.ok:hover { text-decoration: underline; }
+.tp-chip.wait { background: var(--warn-soft); color: var(--warn); }
+.tp-chip.old { background: var(--bad-soft); color: var(--bad); }
+.tp-chip.shared { background: var(--accent-soft); color: var(--accent); }
+.tp-chip.spare { background: var(--bg); color: var(--text-2); }
+.tp-note { font-size: 12.5px; color: var(--text-2); }
+.tp-note.amb { color: var(--warn); }
+.tp-pips { display: inline-flex; gap: 3px; vertical-align: middle; margin-left: 6px; }
+.tp-pips i { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); display: inline-block; }
+.tp-pips i.e { background: transparent; border: 2px solid var(--warn-line); }
+.tp-pips i.o { background: transparent; border: 2px solid var(--bad); }
+.tp-pips i.s { background: var(--line-strong); }
+.tp-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-2); margin-top: 12px; }
+.tp-legend .tp-chip { margin: 0; }
+.tp-rule { display: grid; grid-template-columns: 22px 1fr; gap: 6px; padding: 5px 0; font-size: 13px; color: var(--text-2); }
+.tp-rule b { color: var(--text); }
+.tp-nows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.tp-now { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tp-now .tp-chip { margin: 0; }
+.tp-jobs { max-height: 320px; overflow-y: auto; }
+.tp-jobs table { width: 100%; min-width: 0; }
+.tp-jobs td { vertical-align: top; }
+.tp-jobs td:last-child { white-space: nowrap; width: 1%; }
+.tp-jobs tr.tp-off td { opacity: .62; }
+dialog .tp-qtyrow { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+dialog input.tp-qty { width: 84px; flex: 0 0 auto; }
+dialog .tp-pick select, dialog .tp-pick input[type=date] { width: auto; flex: 1 1 200px; min-width: 0; }
+dialog:has(.tp-jobs), dialog:has(.tp-pick) { max-width: 920px; }
+.tp-jobs tr.tp-best td { background: var(--ok-soft); }
+.tp-pick { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tp-pick select { flex: 1 1 260px; min-width: 0; }
+.tp-other { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.tp-qty { width: 72px; }
+.tp-qtyrow { display: block; margin-bottom: 8px; }
+.tp-evparts { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.tp-evrow { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px dashed var(--line); }
+.tp-evrow:first-of-type { border-top: 0; }
+.tp-evsrc { font-size: 12.5px; color: var(--ok); font-weight: 600; }
+.tp-evsum { border-top: 1px solid var(--line); }

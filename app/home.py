@@ -592,6 +592,17 @@ def todo_foh_clean(data: Optional[dict], now: datetime) -> list[dict]:
     return out
 
 
+def todo_truck_parts(data: Optional[dict]) -> list[dict]:
+    """data = truck_parts.home_data(): parts of the "อะไหล่รถ (ไม่ระบุคัน)" bills bought over 14 days ago that no in-house job has used
+    (owner, 21 Dec 2026). The day count moves with the date, so the line appears in the morning; it is on this page only."""
+    if not data or not data.get("ready") or not data.get("pieces"):
+        return []
+    oldest = _day(data.get("oldest"))
+    return [item("truck_parts", "warn", f"อะไหล่รถ {data['pieces']} ชิ้น ซื้อเกิน 14 วัน ยังไม่มีงานซ่อมที่ใช้",
+                 detail=f"{baht(data.get('baht'))} บาท" + (f" · เก่าสุดซื้อ {dmy(oldest)}" if oldest else ""),
+                 link="#purchases/parts", link_label="บิลซื้อของ › อะไหล่รถ")]
+
+
 # ------------------------------------------------------------------ the next 7 days (pure)
 def todo_next7(tickets: list[dict], rules: list[dict], made: set, plan_rows: list[dict], machines: list[dict], today: date) -> list[dict]:
     """What is coming: the owner's dated tickets, the routine jobs not on the board yet, and the oil-change visits of trucks and
@@ -929,6 +940,12 @@ def _src_oa(today: date, fresh: bool) -> dict:
     return _cached("oa", HOME_SECONDS, line_oa.home_count, fresh)
 
 
+def _src_truck_parts(today: date, fresh: bool) -> dict:
+    """อะไหล่รถ: the pieces waiting too long for a job ({"ready": False} before schema_v132 runs)."""
+    from app import truck_parts
+    return _cached("truck_parts", SLOW_SECONDS, lambda: truck_parts.home_data(today), fresh)
+
+
 def _src_amr_pull(today: date, fresh: bool) -> dict:
     """มิเตอร์ไฟ AMR: the morning fetch's switch, last run and gaps ({"ready": False} before schema_v131 runs)."""
     from app import amr_pull
@@ -1085,7 +1102,8 @@ HOME_SOURCES: dict[str, Callable[[date, bool], object]] = {
     "requests": _src_requests, "vehicles": _src_vehicles, "tickets": _src_tickets, "routine": _src_routine, "sheets": _src_sheets,
     "route_days": _src_route_days, "tax": _src_tax, "repair_bills": _src_repair_bills, "licences": _src_licences, "plan": _src_plan,
     "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books, "gps": _src_gps,
-    "gps_stops": _src_gps_stops, "foh_clean": _src_foh_clean, "oa": _src_oa, "amr_pull": _src_amr_pull}
+    "gps_stops": _src_gps_stops, "foh_clean": _src_foh_clean, "oa": _src_oa, "amr_pull": _src_amr_pull,
+    "truck_parts": _src_truck_parts}
 TREND_SOURCES: dict[str, Callable[[date, bool], object]] = {"route_days": _src_route_days, "books": _src_books}
 
 
@@ -1153,6 +1171,7 @@ def build_home(src: dict, today: date, now: datetime) -> dict:
         ("gps_stops", ("gps_stops",), lambda g: todo_gps_stops(g, today)),
         ("foh_clean", ("foh_clean",), lambda f: todo_foh_clean(f, now)),
         ("oa", ("oa",), todo_oa),
+        ("truck_parts", ("truck_parts",), todo_truck_parts),
         ("stale_data", (), lambda: todo_stale_data(sales_through, meters, today, sales_part)),
         ("amr_pull", ("amr_pull",), lambda a: todo_amr_pull(a, now)),
         ("next7", ("tickets", "routine", "plan", "machines"), lambda t, r, pl, m: todo_next7(t, r["rules"], r["made"], pl, m, today)),

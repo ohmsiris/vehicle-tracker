@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import users
-from app import accounting, attendance, calendar_plan, dashboard, machine_reports, tyre_store, documents, employees, events, fleet, history, home, loans, rates, logbook, logsource, machine_mechanics, machine_plan, machinery, mgr, mgr_jobs, purchasing, repair_followup, repair_requests, service_plan, shops, stock, stock_suggest, summarize, supabase, tyres
+from app import accounting, attendance, calendar_plan, dashboard, machine_reports, tyre_store, documents, employees, events, fleet, history, home, loans, rates, logbook, logsource, machine_mechanics, machine_plan, machinery, mgr, mgr_jobs, purchasing, repair_followup, repair_requests, service_plan, shops, stock, stock_suggest, summarize, supabase, truck_parts, tyres
 from app.purchase_extraction import read_bill as read_purchase_bill
 from app.batch import build_draft
 from app.categorize import MAX_ITEMS, categorize
@@ -1993,9 +1993,9 @@ def _buy_call(fn, *args, **kwargs):
         raise HTTPException(503, "Supabase is not configured on the server")
     try:
         return fn(*args, **kwargs)
-    except (purchasing.InvalidPurchase, stock.InvalidStock, shops.InvalidShop) as exc:
+    except (purchasing.InvalidPurchase, stock.InvalidStock, shops.InvalidShop, truck_parts.InvalidPart) as exc:
         raise HTTPException(422, str(exc))
-    except (purchasing.NotFound, stock.NotFound):
+    except (purchasing.NotFound, stock.NotFound, truck_parts.NotFound):
         raise HTTPException(404, "ไม่พบรายการนี้")
     except supabase.SupabaseError:
         logger.exception("purchasing call failed")
@@ -2099,6 +2099,38 @@ def api_machine_prices(machine_id: str, x_app_token: str = Header(default=""), t
     """Every price and part known for one machine (its repair bills, lines marked for it, its model's reference parts lists)."""
     _check_token(x_app_token, token)
     return _buy_call(purchasing.machine_prices, machine_id)
+
+
+@app.get("/api/purchases/truck-parts")
+def api_truck_parts(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """บิลซื้อของ › อะไหล่รถ: the parts of the "อะไหล่รถ (ไม่ระบุคัน)" bills and the in-house jobs they went on (app/truck_parts.py; declared
+    before /api/purchases/{bill_id}). The red of a piece waiting too long is the owner's alone."""
+    _check_token(x_app_token, token)
+    return _buy_call(truck_parts.view, purchasing.today_th(), _viewer_is_owner(x_app_token or token))
+
+
+@app.put("/api/purchases/truck-parts/auto")
+def api_truck_parts_auto(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The one switch: the automatic matching on / off."""
+    _check_token(x_app_token, token)
+    return _buy_call(truck_parts.set_auto, bool(body.get("on")))
+
+
+@app.get("/api/purchases/truck-parts/lines/{line_id}")
+def api_truck_part_line(line_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """One part for the "เลือกคัน / เปลี่ยนคัน" box: where its pieces are, the jobs it could be for, every truck."""
+    _check_token(x_app_token, token)
+    return _buy_call(truck_parts.line_choices, line_id, purchasing.today_th(), _viewer_is_owner(x_app_token or token))
+
+
+@app.post("/api/purchases/truck-parts/lines/{line_id}")
+def api_truck_part_decide(line_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Save what a person decided about a part: this truck / not this job / ของใช้รวม / kept as a spare (owner) / let the matching decide."""
+    _check_token(x_app_token, token)
+    supplied = x_app_token or token
+    out = _buy_call(truck_parts.decide, line_id, body, _who(supplied), purchasing.today_th(), _viewer_is_owner(supplied))
+    home.forget_part("truck_parts")
+    return out
 
 
 @app.get("/api/purchases/unlinked")
@@ -2851,6 +2883,12 @@ def api_event(event_id: str, x_app_token: str = Header(default=""), token: str =
     d = _history_call(history.event_detail, event_id, ready)
     d["fluid"] = service_plan.event_fluids(d["lines"], d["event"].get("source"), ready=ready,
                                            rule_set=service_plan.vehicle_rule_set(d["event"].get("vehicle_id")))
+    d["parts"] = {"parts": [], "total": 0}
+    if d["event"].get("source") == "manual":              # a job done in the factory: the shop parts that went on it (app/truck_parts.py)
+        try:
+            d["parts"] = truck_parts.event_parts(d["event"]["id"], purchasing.today_th())
+        except supabase.SupabaseError:
+            logger.exception("truck parts of an event failed")
     return d
 
 

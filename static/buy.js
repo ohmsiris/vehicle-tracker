@@ -53,6 +53,7 @@ const buDmy = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); r
 // ================================================================== บิลซื้อของ (#purchases): add a bill · รอจับคู่ · the bills
 async function openPurchases() {
   showView("purchases");
+  tpShowTab("bills");                                  // the other tab is อะไหล่รถ (truckparts.js)
   showErr("buError", "");
   $("buUploadSlot").append($("bnUpload"));             // the add-a-bill box is the top of this page
   if (bu.presetMachine && !bu.cur) buSetPurpose("repair");            // sent by a machine's "บันทึกบิลซ่อม": the bills picked next are that machine's repair
@@ -1297,6 +1298,7 @@ function initBuy() {
   $("buViewer").addEventListener("click", (e) => { if (e.target === $("buViewer")) $("buViewer").close(); });          // a click on the dim area closes it
   $("buViewer").addEventListener("close", () => fill($("buViewerBody")));
   $("buDlgSave").addEventListener("click", buDialogSave);
+  initTruckParts();
   // bills read but not saved live in this page only: warn before a refresh or closing the tab throws them away
   window.addEventListener("beforeunload", (e) => { if (bu.jobs.some((j) => j.status !== "error") || skKeyTyped()) { e.preventDefault(); e.returnValue = ""; } });
 }

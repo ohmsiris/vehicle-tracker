@@ -639,6 +639,7 @@ def sources(**over):
                                   "stops": [{"start_ts": "2026-11-20T10:15:00+07:00", "minutes": 80, "place": "x", "long": True, "off_route": None}]}]},
         "foh_clean": {"ready": False},
         "oa": {"ready": False},
+        "truck_parts": {"ready": False},
         "amr_pull": {"ready": False},
         "books": books}
     return {**src, **over}
@@ -895,3 +896,11 @@ def test_line_oa_customers_waiting_show_on_home():
     items = h.todo_oa({"question": 2, "order": 1})
     assert [i["title"] for i in items] == ["ลูกค้า LINE รอคุณตอบ 2 เรื่อง", "ออเดอร์ / ลูกค้ารถสายใหม่จาก LINE 1 ราย"]
     assert all(i["link"] == "#oa" for i in items)
+
+
+def test_parts_bought_long_ago_that_no_job_used_are_a_line_for_the_owner():
+    assert h.todo_truck_parts({"ready": False}) == [] and h.todo_truck_parts(None) == []
+    assert h.todo_truck_parts({"ready": True, "pieces": 0, "baht": 0, "oldest": None}) == []
+    (it,) = h.todo_truck_parts({"ready": True, "pieces": 3, "baht": 1590.88, "oldest": "2026-12-17", "lines": 2})
+    assert it["level"] == "warn" and it["title"] == "อะไหล่รถ 3 ชิ้น ซื้อเกิน 14 วัน ยังไม่มีงานซ่อมที่ใช้"
+    assert it["detail"] == "1,591 บาท · เก่าสุดซื้อ 17/12/2026" and it["link"] == "#purchases/parts"
