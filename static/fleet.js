@@ -69,6 +69,7 @@ function route() {
   if (h === "machine-plan") return openMachinePrograms();
   if (h === "machine-log") return openMachineLog();
   if (h === "purchases") return openPurchases();
+  if (h === "purchases/parts") return openTruckParts();                            // บิลซื้อของ › อะไหล่รถ (truckparts.js)
   if (h === "purchase-new") return openPurchaseNew();
   if (h === "prices" || /^price=/.test(h)) { history.replaceState(null, "", "#stock"); return openStock(); }      // the old เทียบราคา menu: prices live in each stock item now
   if (h === "stock") return openStock();
@@ -327,6 +328,7 @@ function renderPaper(d) {
       hasFluid ? el("p", { class: "muted small fl-rule", text: `${d.fluid.rule}${d.fluid.ready ? "" : " · ต้องรัน schema_v105.sql ก่อน จึงจะเลือกเองได้"}` }) : null,
       el("div", { class: "paper-total" },
         el("span", { text: "รวมทั้งสิ้น" }), el("strong", { text: `${fmtMoney(total)} ฿` })),
+      tpEventParts(d),                                    // a job done in the factory: the shop parts matched to it (truckparts.js)
       Math.abs(lineSum - total) > 1 && d.lines.length
         ? el("p", { class: "muted small paper-note", text: `ผลรวมของรายการคือ ${fmtMoney(lineSum)} ต่างจากยอดรวมที่บันทึก (อาจมี VAT/ส่วนลด)` }) : null,
       e.notes ? el("div", { class: "paper-notes" }, el("div", { class: "kv-k", text: "หมายเหตุ" }), el("div", { text: e.notes })) : null)),

@@ -61,6 +61,8 @@ TABLES: dict[str, str] = {
     "sales_lines": "id.asc",
     "driver_sales_monthly": "id.asc",
     "tyre_stock_sizes": "size.asc,fit.asc",
+    "truck_part_links": "id.asc",                          # อะไหล่รถ: what a person decided about a part (schema_v131, owner 21 Dec 2026)
+    "truck_part_settings": "key.asc",
     "service_groups": "code.asc",
     "vehicle_plans": "vehicle_id.asc",
     "service_records": "id.asc",

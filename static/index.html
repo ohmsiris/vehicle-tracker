@@ -827,6 +827,18 @@
       <p class="muted small">ของเข้าห้องอะไหล่ = บันทึกบิลที่นี่ (สต็อกเพิ่มให้เอง) — อ่านบิลให้อัตโนมัติ ราคาของแต่ละรายการดูได้ในหน้าสต็อก (ร้านค้าแก้ได้ที่ ตั้งค่า › ร้านค้า / ผู้ขาย)</p>
     </div>
     <p class="error" id="buError" hidden></p>
+    <div class="tp-tabrow">
+      <div class="modeswitch" role="tablist" aria-label="ส่วนของหน้าบิลซื้อของ" id="buTabs">
+        <button class="modebtn active" type="button" role="tab" data-tab="bills">บิลทั้งหมด</button>
+        <button class="modebtn" type="button" role="tab" data-tab="parts">อะไหล่รถ</button>
+      </div>
+      <label class="tp-switch" id="tpAutoBox" hidden title="ปิด = ระบบไม่จับคู่อะไหล่กับงานซ่อมให้เอง แสดงเฉพาะที่เลือกคันเอง"><span>จับคู่อัตโนมัติ</span><input type="checkbox" id="tpAuto" role="switch"><i aria-hidden="true"></i></label>
+    </div>
+    <div id="buPartsPane" hidden>
+      <p class="muted small">อะไหล่รถจากร้านอะไหล่ (บิลไม่ระบุคัน) · ระบบจับคู่กับงานที่ช่างในโรงงานบันทึกในสมุดงานซ่อมให้เอง</p>
+      <div id="tpBody"></div>
+    </div>
+    <div id="buBillsPane">
     <div class="edit-banner" id="buNeedsV16" hidden>ยังใช้ระบบซื้อของไม่ได้ — ต้องรันไฟล์ <strong>schema_v16.sql</strong> ใน Supabase ก่อน</div>
     <div id="buUploadSlot"></div>
     <section id="buWaitBox" class="card buwait" hidden>
@@ -846,6 +858,7 @@
     </div>
     <p class="muted small" id="buCount"></p>
     <div id="buList" class="bulist"></div>
+    </div>
   </section>
 
   <section id="purchaseNewView" hidden>
@@ -1924,6 +1937,7 @@
 <script src="/static/forms.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/buy.js"></script>
+<script src="/static/truckparts.js"></script>
 <script src="/static/manual.js"></script>
 <script src="/static/billqueue.js"></script>
 <script src="/static/app.js"></script>
