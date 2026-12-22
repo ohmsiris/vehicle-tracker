@@ -37,7 +37,7 @@ def at(hm):
 
 
 def smp(hm, ll=PLANT, odo=100.0, status="online"):
-    return {"at": at(hm), "lat": ll[0], "lng": ll[1], "odometer_km": odo, "address": None, "gps_status": status}
+    return {"at": at(hm), "lat": ll[0], "lng": ll[1], "odometer_km": odo, "day_km": None, "address": None, "gps_status": status}
 
 
 def row(hm, ll=PLANT, odo=100.0, address="( 12.00 m) ร้าน  ต.ปากเพรียว"):
@@ -145,7 +145,7 @@ def test_a_truck_that_never_left_has_no_trips_and_jitter_in_the_yard_is_not_one(
     rows = [row("00:05"), row("06:00"), row("06:01", jitter), row("06:02"), row("12:00"), row("23:50")]
     d = u.build_day("v", DAY, rows, GEOS)
     assert d["trips"] == [] and d["n"] == 6
-    assert u.build_day("v", DAY, [], GEOS) == {"trips": [], "track": ("", 0, 0), "stops": [], "n": 0}
+    assert u.build_day("v", DAY, [], GEOS) == {"trips": [], "track": ("", 0, 0), "stops": [], "n": 0, "km": None}
     assert u.build_day("v", DAY, [row("06:00")], GEOS)["trips"] == []
 
 
@@ -612,3 +612,52 @@ def test_http_a_history_call_carries_the_window_and_an_empty_list_is_an_answer(m
     finally:
         object.__setattr__(u.settings, "universe_user", "")
         object.__setattr__(u.settings, "universe_password", "")
+
+
+# ------------------------------------------------------------------ the history's "odometer" is the km since midnight
+def hrow(hm, ll=PLANT, day_km=0.0):
+    """A stored point that came from Universe's history."""
+    return {"gps_ts": at(hm).isoformat(), "lat": ll[0], "lng": ll[1], "odometer_km": None, "day_km": day_km, "address": None}
+
+
+def test_a_history_report_keeps_its_day_count_apart_from_the_total():
+    late = NOW + timedelta(hours=6)
+    smp = u.history_samples([hist(0, odo=116.88), hist(60_000, odo=116.97)], late)
+    assert [(x["odometer_km"], x["day_km"]) for x in smp] == [(None, 116.88), (None, 116.97)]
+    assert u.sample_of(SNAP, NOW)["day_km"] is None and u.sample_of(SNAP, NOW)["odometer_km"] > 12000
+    box = u.match_devices(DEVICES, VEHICLES)[0]
+    assert u._point_row(box, smp[0], "x")["day_km"] == 116.88 and u._point_row(box, smp[0], "x")["odometer_km"] is None
+    a, b = {**smp[0]}, {**smp[1]}
+    assert u._moved(a, b) and not u._moved(a, {**a, "day_km": 116.9})                                  # the count moving 90 m is movement
+    assert not u._moved({**a, "odometer_km": 12871.4, "day_km": None}, a)                              # a total against a count says nothing
+
+
+def test_a_day_of_both_kinds_is_put_on_one_scale():
+    pts = u.clean_points([hrow("00:00:56", day_km=148.43),                                             # yesterday's count, a minute before it resets
+                          hrow("00:01:56"), hrow("05:39"), hrow("05:41", ROAD, 3.0), row("05:41:30", ROAD, 12757.6), hrow("05:43", SHOP, 9.0),
+                          row("05:44", SHOP, 12763.6), hrow("05:54", SHOP, 9.0), row("06:10", FAR, 12784.6)])
+    u.day_scale(pts)
+    assert [p["km"] for p in pts] == [None, 0.0, 0.0, 3.0, 3.0, 9.0, 9.0, 9.0, 30.0]                  # 12754.6 is the usual difference
+    assert u.day_km_of(pts) == 30.0
+    only_totals = u.day_scale(u.clean_points([row("06:00", PLANT, 100.0), row("06:10", ROAD, 104.0)]))
+    assert [p["km"] for p in only_totals] == [100.0, 104.0] and u.day_km_of(only_totals) is None       # no history: the totals as they are
+    evening = u.day_scale(u.clean_points([hrow("17:45", day_km=148.43), hrow("23:50", day_km=148.43)]))
+    assert u.day_km_of(evening) == 148.43                                                              # the count starts at midnight, not at our first point
+    apart = u.day_scale(u.clean_points([hrow("06:00", day_km=5.0), row("12:00", FAR, 12800.0)]))
+    assert [p["km"] for p in apart] == [5.0, None]                                                     # nothing beside the total to scale it by
+    assert u.day_km_of(u.day_scale(u.clean_points([hrow("06:00", day_km=5000.0)]))) is None and u.day_scale([]) == []
+
+
+def test_a_day_from_history_alone_has_its_trips_km_and_its_nights_km(monkeypatch):
+    rows = [hrow("00:00:56", day_km=143.3), hrow("00:01:56"), hrow("05:39"), hrow("05:40", ROAD, 1.0), hrow("05:42", SHOP, 4.0), hrow("05:51", SHOP, 4.0),
+            hrow("05:52", ROAD, 5.0), hrow("05:56", FAR, 10.0), hrow("07:00", FAR, 10.0), hrow("07:01", ROAD, 18.0), hrow("08:40", PLANT, 30.0), hrow("23:50", PLANT, 30.0)]
+    d = u.build_day("0b7f3c2e-aaaa-bbbb-cccc-000000000030", DAY, rows, GEOS)
+    assert [t["km"] for t in d["trips"]] == [4.0, 6.0, 20.0] and d["km"] == 30.0
+    assert u.day_km_row("v", DAY, 30.4) == {"vehicle_id": "v", "kind": "gps", "start_date": "2026-12-22", "end_date": "2026-12-22", "km": 30, "notes": "Universe อัตโนมัติ"}
+    assert u.day_km_row("v", DAY, None) is None
+    db = Db(universe_points=rows)
+    for name in ("select", "select_all", "insert", "delete"):
+        monkeypatch.setattr(supabase, name, getattr(db, name))
+    monkeypatch.setattr(u, "_point_before", lambda vid, day: None)                                     # no total before the day: the day's own count
+    assert u.roll_day("v30", DAY, GEOS)["km"] == 30
+    assert db.inserts[-1][0] == "km_readings" and db.inserts[-1][1][0]["km"] == 30 and db.inserts[-1][1][0]["start_date"] == "2026-12-22"

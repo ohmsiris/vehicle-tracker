@@ -28,7 +28,10 @@ is built from the points on every ask and not stored. What Universe cannot say s
 
 Universe's own history (typeId 2) answered empty until 22 Dec 2026, when Universe said it was fixed. Since then it is asked too
 (backfill(): when the server starts, and each night before the days are made) and what it has is added to universe_points by the
-same keep rules -- the minutes lost to a restart, and the days before the collector existed. It is a second source, never the
+same keep rules -- the minutes lost to a restart, and the days before the collector existed. Its "odometer" is NOT the snapshot's:
+the snapshot gives the box's total (12,871 km), the history gives the km driven since Thai midnight (0 at 00:01, 149 by night).
+The two are kept apart (universe_points.odometer_km = the total, day_km = the day's count, schema_v137) and a day puts them on one
+scale (day_scale()) before any km is worked out. It is a second source, never the
 only one: a window that answers empty changes nothing, and what was asked and what came back is noted on the box's row
 (universe_devices.history_info, schema_v136) so it can be checked without Universe. typeId 3 (the PTO history: speed, door, fuel)
 is only counted there; its driver fields are never read.
@@ -210,21 +213,21 @@ def parse_time(value) -> Optional[datetime]:
 
 
 def sample_of(data: dict, now: datetime) -> Optional[dict]:
-    """Pure. A snapshot's "data" -> {at, lat, lng, odometer_km, address, gps_status}; None without a time or a position, or with a
-    time from the future."""
+    """Pure. A snapshot's "data" -> {at, lat, lng, odometer_km (the box's total), day_km (None: only the history has it), address,
+    gps_status}; None without a time or a position, or with a time from the future."""
     at = parse_time(data.get("gpsTime"))
     lat, lng = data.get("lat"), data.get("lon")
     if not at or not gr._valid(lat, lng) or (at - now).total_seconds() > MAX_AHEAD_S:
         return None
     odo = gr._num(data.get("odometer"))
     return {"at": at, "lat": float(lat), "lng": float(lng), "odometer_km": odo if odo is not None and odo >= 0 else None,
-            "address": _text(data.get("address")), "gps_status": _text(data.get("gpsStatus"))}
+            "day_km": None, "address": _text(data.get("address")), "gps_status": _text(data.get("gpsStatus"))}
 
 
 def _moved(a: dict, b: dict) -> bool:
     if gr.haversine((a["lat"], a["lng"]), (b["lat"], b["lng"])) >= SAVE_M:
         return True
-    return a.get("odometer_km") is not None and b.get("odometer_km") is not None and abs(b["odometer_km"] - a["odometer_km"]) >= SAVE_KM
+    return any(a.get(k) is not None and b.get(k) is not None and abs(b[k] - a[k]) >= SAVE_KM for k in ("odometer_km", "day_km"))
 
 
 def decide(last: Optional[dict], prev: Optional[dict], s: dict) -> list[dict]:
@@ -254,11 +257,13 @@ def speed_between(a: Optional[dict], b: dict) -> Optional[float]:
 
 # ------------------------------------------------------------------ pure: Universe's own history
 def history_samples(rows: list[dict], now: datetime) -> list[dict]:
-    """Pure. typeId 2 rows (the snapshot's fields, one per report) -> reports, oldest first, one per time."""
+    """Pure. typeId 2 rows (the snapshot's fields, one per report) -> reports, oldest first, one per time. The history's
+    "odometer" is the km since Thai midnight, not the box's total: it goes to day_km, and odometer_km is left empty."""
     by = {}
     for r in rows:
         smp = sample_of(r, now)
         if smp:
+            smp["day_km"], smp["odometer_km"] = smp["odometer_km"], None
             by.setdefault(smp["at"], smp)
     return [by[k] for k in sorted(by)]
 
@@ -329,7 +334,7 @@ def _at(p: dict) -> Optional[datetime]:
 
 
 def clean_points(rows: list[dict]) -> list[dict]:
-    """universe_points rows (or samples) -> [{at, lat, lng, odometer_km, place}], oldest first, one per time."""
+    """universe_points rows (or samples) -> [{at, lat, lng, odometer_km, day_km, place}], oldest first, one per time."""
     out, seen = [], set()
     for r in rows:
         at = _at(r)
@@ -337,7 +342,7 @@ def clean_points(rows: list[dict]) -> list[dict]:
             continue
         seen.add(at)
         out.append({"at": at, "lat": float(r["lat"]), "lng": float(r["lng"]), "odometer_km": gr._num(r.get("odometer_km")),
-                    "place": place_of(r.get("address"))})
+                    "day_km": gr._num(r.get("day_km")), "place": place_of(r.get("address"))})
     out.sort(key=lambda p: p["at"])
     return out
 
@@ -380,10 +385,60 @@ def trailing_start(evs: list[dict]) -> Optional[int]:
     return None
 
 
-def _odo_km(a: dict, b: dict) -> Optional[float]:
-    if a.get("odometer_km") is None or b.get("odometer_km") is None:
+RESET_KM = 0.5                # the day's count falling by more than this is its midnight reset, not noise
+SCALE_GAP_S = 120             # a total and a day count this close in time are the same moment, near enough
+
+
+def day_scale(pts: list[dict]) -> list[dict]:
+    """Pure. Puts a day's points on one km scale ("km" on every point that can have one; the points are changed in place).
+    A point has the box's total (a report the collector read) or the km since midnight (a report from Universe's history), never
+    both, and a day has them mixed. With any history in the day the scale is the day's count: a total becomes total minus the
+    usual difference between a total and the count beside it (the median over the pairs within SCALE_GAP_S). The first minute
+    after midnight still carries yesterday's count: everything before the count's last fall has no km. A day with totals only
+    keeps the totals. Returns pts."""
+    drop = None
+    seen = [i for i, p in enumerate(pts) if p.get("day_km") is not None]
+    for a, b in zip(seen, seen[1:]):
+        if pts[b]["day_km"] < pts[a]["day_km"] - RESET_KM:
+            drop = b
+    for i, p in enumerate(pts):
+        p["km"] = None if (drop is not None and i < drop) else p.get("day_km")
+    counted = [i for i, p in enumerate(pts) if p["km"] is not None]
+    if not counted:
+        if drop is None:
+            for p in pts:
+                p["km"] = p.get("odometer_km")
+        return pts
+    diffs = []
+    for i, j in zip(range(len(pts)), range(1, len(pts))):
+        a, b = pts[i], pts[j]
+        if (b["at"] - a["at"]).total_seconds() > SCALE_GAP_S:
+            continue
+        for tot, cnt in ((a, b), (b, a)):
+            if tot.get("odometer_km") is not None and tot["km"] is None and cnt["km"] is not None and (drop is None or min(i, j) >= drop):
+                diffs.append(tot["odometer_km"] - cnt["km"])
+    if diffs:
+        off = sorted(diffs)[len(diffs) // 2]
+        for i, p in enumerate(pts):
+            if p["km"] is None and p.get("odometer_km") is not None and (drop is None or i >= drop):
+                p["km"] = max(0.0, p["odometer_km"] - off)
+    return pts
+
+
+def day_km_of(pts: list[dict]) -> Optional[float]:
+    """Pure. The km of a whole day from its scaled points (day_scale): where the day's count stood at the last report -- it starts
+    at midnight whenever our own points begin. None for a day with no history in it (totals alone say nothing of the hours before
+    the first one), or a figure no truck drives."""
+    if not any(p.get("day_km") is not None for p in pts):
         return None
-    km = b["odometer_km"] - a["odometer_km"]
+    last = [p["km"] for p in pts if p.get("km") is not None][-1:]
+    return last[0] if last and 0 <= last[0] <= MAX_KM_PER_DAY else None
+
+
+def _odo_km(a: dict, b: dict) -> Optional[float]:
+    if a.get("km") is None or b.get("km") is None:
+        return None
+    km = b["km"] - a["km"]
     return km if 0 <= km <= gr.MAX_TRIP_KM else None
 
 
@@ -391,7 +446,7 @@ def trips_of(pts: list[dict], stops: list[dict], vehicle_id: str, day: date, geo
     """Pure. The driving between the stops, as cartrack_trips rows: from the day's first point (or the end of a stop) to the start
     of the next stop, the last one to where the truck came to rest. A stop ends at the first report away from it, so the trip
     after it is timed from that report -- but its km is counted from the last report at the stop, or the first few hundred metres
-    of every trip would be nobody's. km is the odometer's, or the way along the points when the box sent none. A stretch that did
+    of every trip would be nobody's. km is the odometer's (the points' "km", see day_scale), or the way along the points without it. A stretch that did
     not move the truck (GPS jitter in the yard) is not a trip. No idle time, no top speed: Universe does not say."""
     if len(pts) < 2:
         return []
@@ -432,13 +487,14 @@ def trips_of(pts: list[dict], stops: list[dict], vehicle_id: str, day: date, geo
 
 def build_day(vehicle_id: str, day: date, rows: list[dict], geos: list[dict]) -> dict:
     """Pure. One truck's points of a Thai day -> {"trips": cartrack_trips rows, "track": (encoded, points read, points kept),
-    "stops": as cartrack_tracks.stops, "n": points}. geos = the known geofences as trip-shaped rows (geofences())."""
-    pts = clean_points(rows)
+    "stops": as cartrack_tracks.stops, "n": points, "km": the day's km when Universe's history says it (day_km_of)}. geos = the
+    known geofences as trip-shaped rows (geofences())."""
+    pts = day_scale(clean_points(rows))
     evs = events_of(pts)
     stops = gr.event_stops(evs, geos) or []
     for s in stops:
         s["engine_on_min"] = None                      # unknown, not zero: Universe sends no ignition
-    return {"trips": trips_of(pts, stops, vehicle_id, day, geos), "track": gr.track_of(evs), "stops": stops, "n": len(pts)}
+    return {"trips": trips_of(pts, stops, vehicle_id, day, geos), "track": gr.track_of(evs), "stops": stops, "n": len(pts), "km": day_km_of(pts)}
 
 
 def km_row(vehicle_id: str, day: date, before: Optional[dict], last: Optional[dict]) -> Optional[dict]:
@@ -456,6 +512,14 @@ def km_row(vehicle_id: str, day: date, before: Optional[dict], last: Optional[di
         return None
     return {"vehicle_id": vehicle_id, "kind": "gps", "start_date": (d0 + timedelta(days=1)).isoformat(), "end_date": day.isoformat(),
             "km": int(round(km)), "notes": KM_NOTE}
+
+
+def day_km_row(vehicle_id: str, day: date, km: Optional[float]) -> Optional[dict]:
+    """Pure. The night's km_readings row from the day's own count (build_day's "km"), for a day km_row cannot do: no total before
+    it (the days before the collector existed, and its first day)."""
+    if km is None:
+        return None
+    return {"vehicle_id": vehicle_id, "kind": "gps", "start_date": day.isoformat(), "end_date": day.isoformat(), "km": int(round(km)), "notes": KM_NOTE}
 
 
 def live_rows(devices: list[dict], vehicles: list[dict], now: datetime) -> list[dict]:
@@ -522,7 +586,7 @@ def _day_window(day: date) -> tuple[str, str]:
 def load_points(vehicle_id: str, day: date) -> list[dict]:
     from app import supabase
     lo, hi = _day_window(day)
-    return supabase.select_all("universe_points", {"select": "gps_ts,lat,lng,odometer_km,address", "vehicle_id": f"eq.{vehicle_id}",
+    return supabase.select_all("universe_points", {"select": "gps_ts,lat,lng,odometer_km,day_km,address", "vehicle_id": f"eq.{vehicle_id}",
                                                    "gps_ts": [f"gte.{lo}", f"lt.{hi}"], "order": "gps_ts.asc"})   # the key twice: both must hold
 
 
@@ -630,7 +694,7 @@ def devices() -> list[dict]:
 
 def _point_row(d: dict, s: dict, read_at: str) -> dict:
     return {"vehicle_id": d["vehicle"]["id"], "device_id": d["device_id"], "gps_ts": gr.th_iso(s["at"]), "lat": s["lat"], "lng": s["lng"],
-            "odometer_km": s["odometer_km"], "address": s["address"], "gps_status": s["gps_status"], "read_at": read_at}
+            "odometer_km": s["odometer_km"], "day_km": s.get("day_km"), "address": s["address"], "gps_status": s["gps_status"], "read_at": read_at}
 
 
 def _device_row(d: dict, s: Optional[dict], speed: Optional[float], read_at: str) -> dict:
@@ -845,7 +909,7 @@ def roll_day(vehicle_id: str, day: date, geos: Optional[list] = None) -> Optiona
     supabase.insert("cartrack_tracks", [{"vehicle_id": vehicle_id, "day": d, "points": enc, "n_raw": n_raw, "n": n, "stops": built["stops"],
                                          "read_at": datetime.now(THAI_TZ).isoformat()}], on_conflict="vehicle_id,day")
     with_odo = [r for r in rows if r.get("odometer_km") is not None]
-    km = km_row(vehicle_id, day, _point_before(vehicle_id, day), with_odo[-1] if with_odo else None)
+    km = km_row(vehicle_id, day, _point_before(vehicle_id, day), with_odo[-1] if with_odo else None) or day_km_row(vehicle_id, day, built["km"])
     supabase.delete("km_readings", {"kind": "eq.gps", "notes": f"eq.{KM_NOTE}", "vehicle_id": f"eq.{vehicle_id}", "end_date": f"eq.{d}"})
     if km:
         supabase.insert("km_readings", [km])
