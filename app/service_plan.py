@@ -1419,8 +1419,8 @@ def _urgency(i: dict) -> int:
 def priority(r: dict) -> tuple:
     """How urgent a truck is (owner, 19 Nov 2026): engine oil first -- overdue, then due now by the estimate from a fresh reading, then
     read-the-odometer, then soon, the most overdue on top -- then trucks where only other items are due, then the rest. Snoozed items do
-    not count. (tier, days left)"""
-    live = [i for i in r.get("items") or [] if i.get("state") in URGENT_ORDER and not i.get("snoozed_until")]
+    not count, nor do the ones a job that is back did and whose bill is still to come (mark_waiting_bill). (tier, days left)"""
+    live = [i for i in r.get("items") or [] if i.get("state") in URGENT_ORDER and not i.get("snoozed_until") and not i.get("waiting_bill")]
     oil = [i for i in live if i["key"] in OIL_KEYS]
     pick = oil or live
     if not pick:
@@ -1445,14 +1445,15 @@ def overview(branch: str = "", vehicle_class: str = "", *, today: Optional[date]
     groups, assigned = _groups(), _vehicle_groups()
     events = _bill_events()
     hits, odos = _group(bill_hits(events, _rule_sets(vehicles, groups, assigned))), _group(bill_odometers(events))
-    at_shop, in_queue = _at_shop(), _in_queue()
+    at_shop, in_queue, awaiting = _at_shop(), _in_queue(), _awaiting_bill()
     rows = []
     for v in vehicles:
         group = groups.get(assigned.get(v["id"]))
         plan = vehicle_plan(v, group=group, records=records.get(v["id"], []) + hits.get(v["id"], []), readings=readings.get(v["id"], []) + odos.get(v["id"], []),
                             overrides=overrides, today=today, soon_days=soon_days, snoozes=snoozes.get(v["id"]))
+        waiting = mark_waiting_bill(plan, awaiting.get(v["id"]))
         rows.append({**{k: v.get(k) for k in ("id", "plate_number", "vehicle_number", "nickname", "branch", "vehicle_class", "make", "model", "usage", "history_current_on", "odometer_broken")}, **plan,
-                     "at_shop": at_shop.get(v["id"]), "in_queue": in_queue.get(v["id"])})
+                     "at_shop": at_shop.get(v["id"]), "in_queue": in_queue.get(v["id"]), "awaiting_bill": waiting})
 
     def rank(r):
         return (1 if r.get("at_shop") else 0, *priority(r), str(r.get("branch")), _numkey(r.get("vehicle_number")))      # at a shop: last
@@ -1461,6 +1462,10 @@ def overview(branch: str = "", vehicle_class: str = "", *, today: Optional[date]
         r["priority"] = list(priority(r))
     rows.sort(key=rank)
     totals = {s: sum(r["counts"][s] for r in rows) for s in ("overdue", "check", "soon", "ok", "unknown")}
+    for r in rows:                                      # what waits for its bill is not in the tiles' "N รายการ"
+        for i in r["items"]:
+            if i.get("waiting_bill"):
+                totals[i["state"]] -= 1
     return {"as_of": today.isoformat(), "simulated": today != real_today, "soon_days": soon_days, "ready": ready, "vehicles": rows, "totals": totals,
             "trucks": {"overdue": sum(1 for r in rows if r["counts"]["overdue"]),
                        "check": sum(1 for r in rows if not r["counts"]["overdue"] and r["counts"]["check"]),
@@ -1468,6 +1473,64 @@ def overview(branch: str = "", vehicle_class: str = "", *, today: Optional[date]
                        "anomaly": sum(1 for r in rows if r.get("odometer_anomaly")),
                        "no_history": sum(1 for r in rows if r["has_plan"] and r["counts"]["unknown"] == len(r["items"])),
                        "no_group": sum(1 for r in rows if not r["has_plan"])}}
+
+
+DUE_PREFIX = "ถึงรอบบำรุง:"                # how the job the plan page / the board makes for what is due starts (static/board.js)
+WAITING_STATES = ("overdue", "check", "soon", "unknown")
+
+
+def _squash(text) -> str:
+    return re.sub(r"\s+", "", str(text or ""))
+
+
+def job_item_keys(problems: list, items: list[dict]) -> set:
+    """The plan items a job's own words name ("ถึงรอบบำรุง: น้ำมันเครื่อง, กรองน้ำมันเครื่อง") -- piece by piece, and a piece must BE
+    one of the truck's item labels (`items`: its plan rows, {key, label}), as "เข้าคิวซ่อม" and the job card's "+ เพิ่ม" write them.
+    So "กรองน้ำมันเครื่อง" alone is not an oil change, and neither is a complaint in the driver's words ("น้ำมันเครื่องรั่ว" is a
+    leak, not a change): free text is never guessed at."""
+    by_label = {_squash(i["label"]): i["key"] for i in items}
+    out: set = set()
+    for problem in problems:
+        for piece in re.split(r"[,\n;]", str(problem or "").replace(DUE_PREFIX, " ")):
+            if _squash(piece) in by_label:
+                out.add(by_label[_squash(piece)])
+    return out
+
+
+def mark_waiting_bill(plan: dict, job: Optional[dict]) -> Optional[dict]:
+    """A truck that is back from its repair but whose bill has not come (the board's "กลับมา": awaiting_bill) -- owner, 22 Dec 2026:
+    #48 came back from its oil change and the plan still said "น้ำมันเครื่อง · เลย 185 วัน". Each item that is due and that the job
+    names gets waiting_bill=True: shown as "ทำแล้ว รอบิล", not urgent, not reminded. Nothing is recorded as done and no date moves --
+    the bill does that when it is saved, and an item the bill does not have is red again; so is everything when the job is closed
+    with no bill or cancelled. `job` = {since, by, problems} (_awaiting_bill). -> {since, by, items: [keys]} for the page, or None."""
+    items = plan.get("items") or []
+    keys = job_item_keys(job["problems"], items) if job else set()
+    for i in items:
+        i["waiting_bill"] = i["key"] in keys and i.get("state") in WAITING_STATES
+    if not job:
+        return None
+    return {"since": job.get("since"), "by": job.get("by"), "items": [i["key"] for i in items if i["waiting_bill"]]}
+
+
+def _awaiting_bill(vehicle_id: Optional[str] = None) -> dict:
+    """vehicle id -> {since, by, problems} for the trucks with a job that is back and waits for its bill (several jobs: one entry,
+    the latest day)."""
+    params = {"select": "vehicle_id,problem,fixed_by,fixed_date", "status": "eq.awaiting_bill", "order": "id.asc"}
+    if vehicle_id:
+        params["vehicle_id"] = f"eq.{vehicle_id}"
+    try:
+        rows = supabase.select_all("repair_requests", params)
+    except supabase.SupabaseError:
+        return {}
+    out: dict = {}
+    for r in rows:
+        if not r.get("vehicle_id"):
+            continue
+        job = out.setdefault(r["vehicle_id"], {"since": None, "by": None, "problems": []})
+        job["problems"].append(r.get("problem"))
+        if r.get("fixed_date") and (not job["since"] or str(r["fixed_date"]) >= str(job["since"])):
+            job["since"], job["by"] = r["fixed_date"], r.get("fixed_by")
+    return out
 
 
 def _at_shop() -> dict:
@@ -1536,6 +1599,7 @@ def vehicle_detail(vehicle_id: str, *, today: Optional[date] = None) -> dict:
     hits, top_ups = bill_reads(events, {vehicle_id: rule_set})
     plan = vehicle_plan(v, group=groups.get(code), records=records + hits, readings=readings + bill_odometers(events), overrides=overrides, today=today, with_chart=True,
                         soon_days=_plan_settings()["soon_days"], snoozes=_snoozes().get(vehicle_id))
+    waiting = mark_waiting_bill(plan, _awaiting_bill(vehicle_id).get(vehicle_id))
     history = [{**r, "label": item_label(r["item_key"], rule_set)} for r in records + hits + top_ups]      # a top-up shows as "เติม", never resets the item
     history += manual_jobs(events, rule_set)                                                                # other jobs done by hand (not plan items)
     try:                                               # the tyre changes too (ยาง section), so the history shows everything done to the truck
@@ -1548,7 +1612,7 @@ def vehicle_detail(vehicle_id: str, *, today: Optional[date] = None) -> dict:
     choices = [{**g, "months": group_months(g)} for g in sorted(groups.values(), key=lambda g: g.get("sort_order", 99))]
     return {"as_of": today.isoformat(), "simulated": today != real_today, "ready": ready, "vehicle": {k: v.get(k) for k in ("id", "plate_number", "vehicle_number", "nickname", "branch", "vehicle_class", "make", "model", "odometer_broken",
                                                                                                        "history_current_on")},
-            **plan, "group_code": code, "groups": choices, "history": history,
+            **plan, "awaiting_bill": waiting, "group_code": code, "groups": choices, "history": history,
             "readings": sorted(readings + bill_reading_rows(events, readings), key=lambda r: str(r.get("end_date")), reverse=True),
             "top_ups": top_up_counts(top_ups, today, rule_set), "leak_days": LEAK_DAYS, "leak_count": LEAK_COUNT}
 
@@ -1979,7 +2043,9 @@ def _truck_label(r: dict) -> str:
 def collect_reminders(rows: list[dict], today: date, soon_days: int, items: list[str]) -> list[dict]:
     """The items to remind about, from the overview rows. Stages: 'soon' (within `soon_days`), 'due' (today), 'overdue'
     (repeated every OVERDUE_REPEAT_DAYS days). Snoozed items are left out. Each carries a `key` that is unique for that
-    stage of that due date (and for the end of a snooze), so a push can be claimed once."""
+    stage of that due date (and for the end of a snooze), so a push can be claimed once. An item whose job is back and waits for
+    its bill stays in the list with waiting_bill=True -- the repair board's job card lists it -- but it is not counted or reminded
+    (live_reminders)."""
     out = []
     for r in rows:
         if not r.get("has_plan"):
@@ -1995,7 +2061,7 @@ def collect_reminders(rows: list[dict], today: date, soon_days: int, items: list
             km = it["km_left"] if it.get("km_left") is not None else it.get("est_km_left")
             out.append({"key": f"plan:{r['id']}:{it['key']}:{it['due_date']}:{tail}{suffix}", "stage": stage, "vehicle_id": r["id"], "truck": _truck_label(r),
                         "branch": r.get("branch"), "item_key": it["key"], "label": it["label"], "days_left": dl, "due_date": it["due_date"],
-                        "km_left": km, "km_real": it.get("km_left") is not None, "check": check})
+                        "km_left": km, "km_real": it.get("km_left") is not None, "check": check, "waiting_bill": bool(it.get("waiting_bill"))})
     out += _with_the_oil_change(rows, today, soon_days, items, out)
     order = {"overdue": 0, "due": 1, "soon": 2}
     return sorted(out, key=lambda x: (order[x["stage"]], x["days_left"], x["truck"]))
@@ -2011,7 +2077,7 @@ def _with_the_oil_change(rows: list[dict], today: date, soon_days: int, items: l
         if not r.get("has_plan") or "engine_oil" not in items:
             continue
         oil = next((i for i in r["items"] if i["key"] == "engine_oil"), None)
-        if not oil or oil["state"] == "unknown" or oil.get("snoozed_until") or oil.get("days_left") is None or oil["days_left"] > soon_days:
+        if not oil or oil["state"] == "unknown" or oil.get("snoozed_until") or oil.get("waiting_bill") or oil.get("days_left") is None or oil["days_left"] > soon_days:
             continue
         kmpd = (r.get("km_per_day") or {}).get("value")
         every = min(oil["interval_km"] / kmpd, (oil.get("cap_months") or 6) * DAYS_PER_MONTH) if r.get("km_first", True) and kmpd and oil.get("interval_km")             else (oil.get("interval_months") or 2) * DAYS_PER_MONTH
@@ -2028,6 +2094,11 @@ def _with_the_oil_change(rows: list[dict], today: date, soon_days: int, items: l
     return out
 
 
+def live_reminders(reminders: list[dict]) -> list[dict]:
+    """The reminders that still ask for something: not the items whose job is back and waits for its bill."""
+    return [x for x in reminders if not x.get("waiting_bill")]
+
+
 def _km_text(x: dict) -> str:
     if x["km_left"] is None:
         return ""
@@ -2039,6 +2110,7 @@ def reminder_text(reminders: list[dict], today: date, soon_days: int) -> str:
     """The reminders as plain text (what the preview under the look-ahead slider shows)."""
     months = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
     lines = [f"เตือนรอบซ่อมบำรุงรถ · {today.day} {months[today.month - 1]} {today.year + 543}", ""]
+    reminders = live_reminders(reminders)
     for stage, title, phrase in (("due", "ครบกำหนดวันนี้", lambda x: ""), ("overdue", "เลยกำหนดแล้ว", lambda x: f" · เลย {-x['days_left']} วัน"),
                                  ("soon", f"ใกล้ถึงรอบ (ภายใน {soon_days} วัน)", lambda x: f" · อีก {x['days_left']} วัน")):
         rows = [x for x in reminders if x["stage"] == stage]
@@ -2056,7 +2128,7 @@ def reminder_preview(*, today: Optional[date] = None) -> dict:
     snoozed = [{"truck": _truck_label(r), "label": it["label"], "until": it["snoozed_until"]} for r in rows for it in r["items"]
                if it.get("snoozed_until") and it["key"] in cfg["items"]]
     return {"as_of": today.isoformat(), "soon_days": cfg["soon_days"], "enabled": cfg["enabled"], "items": found, "snoozed": snoozed,
-            "never": never_done(rows, cfg["items"]), "text": reminder_text(found, today, cfg["soon_days"]) if found else ""}
+            "never": never_done(rows, cfg["items"]), "text": reminder_text(found, today, cfg["soon_days"]) if live_reminders(found) else ""}
 
 
 def never_done(rows: list[dict], items: list[str]) -> list[dict]:

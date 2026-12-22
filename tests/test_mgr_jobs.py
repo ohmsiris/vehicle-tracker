@@ -73,6 +73,9 @@ def test_the_car_side_is_counted_by_stage():
     p = j.summarize_plan(found, True, 10)
     assert p["counts"] == {"overdue": 1, "due": 0, "soon": 2} and p["total"] == 3 and p["soon_days"] == 10 and p["enabled"]
     assert [x["truck"] for x in p["items"]] == ["#1 1ฒถ 8966", "#2 x", "#3 y"]
+    # an item whose job is back and waits for its bill is nothing to look at (owner, 22 Dec 2026)
+    back = j.summarize_plan(found + [{**found[0], "vehicle_id": "v4", "key": "d", "waiting_bill": True}], True, 10)
+    assert back["counts"] == p["counts"] and back["total"] == 3 and back["trucks"] == 3 and back["urgent_trucks"] == 1
     many = [{**found[1], "key": str(i)} for i in range(20)]
     assert len(j.summarize_plan(many, True, 10)["items"]) == j.PLAN_ITEMS_SHOWN and j.summarize_plan(many, True, 10)["total"] == 20
 

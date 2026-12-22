@@ -17,7 +17,14 @@ const pl = {
 
 const PL_STATE_TEXT = { overdue: "เลยกำหนด", check: "ถึงเวลาเช็คเลขไมล์", soon: "ใกล้ถึงกำหนด", ok: "ปกติ", unknown: "ยังไม่มีประวัติ" };
 const PL_BADGE = { overdue: "urgent", check: "warn", soon: "warn", ok: "ok", unknown: "" };
-const plNeedsAttention = (i) => i.state === "overdue" || i.state === "check" || i.state === "soon";
+// waiting_bill (owner, 22 Dec 2026): the truck is back from the job that did this item and the bill has not come -- shown as
+// "ทำแล้ว รอบิล", never as late; the bill starts the round again when it is saved (service_plan.mark_waiting_bill)
+const plNeedsAttention = (i) => !i.waiting_bill && (i.state === "overdue" || i.state === "check" || i.state === "soon");
+const PL_WAIT_TITLE = "รถกลับมาจากงานซ่อมที่มีรายการนี้แล้ว แต่ยังไม่มีบิล — บันทึกบิลแล้วรอบจะเริ่มนับใหม่เอง";
+const plWaitChip = (i) => el("span", { class: "badge shop", title: PL_WAIT_TITLE, text: `${i.label} · ทำแล้ว รอบิล` });
+// the truck's own mark, beside "อยู่ที่อู่": back from the repair, the bill to come
+const plBackChip = (w) => (w ? el("span", { class: "badge shop", title: "งานซ่อมอยู่ในขั้น “กลับมา” ที่บอร์ดซ่อม — ยังไม่ได้เพิ่มบิล",
+  text: `กลับมาแล้ว รอบิล${w.by ? ` · ${w.by}` : ""}${w.since ? ` · ${beDate(w.since)}` : ""}` }) : null);
 // km first: "check" = read the odometer before sending the truck anywhere (the group's months have passed, or only the estimate is past the km)
 const plCheckText = (i) => (i.check_reason === "estimate" ? "ประมาณว่าถึงระยะแล้ว — อ่านเลขไมล์ก่อน"
   : i.check_reason === "anomaly" ? "เลขไมล์ของรถคันนี้ผิดปกติ — ตรวจเลขไมล์ก่อน" : "ครบเวลาตามกลุ่ม — อ่านเลขไมล์ก่อน");
@@ -126,13 +133,13 @@ async function loadPreview() {
     return;
   }
   fill($("plPreviewText"), r.text || `ไม่มีรายการที่ต้องเตือนในวันนั้น (เตือนเฉพาะที่เหลือไม่เกิน ${r.soon_days} วัน)`);
-  fill($("plPreviewMeta"), `${r.items.length} รายการที่จะเตือน${r.snoozed.length ? ` · ที่เลื่อนเตือนไว้ ${r.snoozed.length}` : ""} · ${r.enabled ? "เปิดเตือนอยู่" : "ปิดการเตือนอยู่"} — ตัวเลขข้างเมนู “แผนซ่อมบำรุง” นับรายการเหล่านี้ (ไม่ส่ง LINE)`);
+  fill($("plPreviewMeta"), `${r.items.filter((x) => !x.waiting_bill).length} รายการที่จะเตือน${r.snoozed.length ? ` · ที่เลื่อนเตือนไว้ ${r.snoozed.length}` : ""} · ${r.enabled ? "เปิดเตือนอยู่" : "ปิดการเตือนอยู่"} — ตัวเลขข้างเมนู “แผนซ่อมบำรุง” นับรายการเหล่านี้ (ไม่ส่ง LINE)`);
 }
 
 // owner, 19 Nov 2026: the trucks come most urgent first -- engine oil overdue on top (the server's priority), the rest after;
 // each tile is also a filter (click it), and the dropdown has one entry per kind of trouble
 const PL_OIL = ["engine_oil"];             // engine oil alone (owner, 19 Nov 2026: a late filter on its own does not count)
-const plLive = (v, state) => v.items.some((i) => i.state === state && !i.snoozed_until);
+const plLive = (v, state) => v.items.some((i) => i.state === state && !i.snoozed_until && !i.waiting_bill);
 const plOilDue = (v) => v.items.some((i) => PL_OIL.includes(i.key) && plNeedsAttention(i) && !i.snoozed_until);
 const PL_SHOW = {
   due: (v) => v.counts.overdue || v.counts.check || v.counts.soon || v.odometer_anomaly,
@@ -188,13 +195,16 @@ const plNeverChip = (i) => el("span", { class: "badge never", title: "รถค�
 function planCard(v) {
   const attention = v.items.filter(plNeedsAttention).sort(plByUrgency);
   const needsReading = PL_SHOW.check(v);                                         // the same trucks the "ควรอ่านเลขไมล์" tile lists
-  const never = v.history_current_on ? v.items.filter((i) => i.state === "unknown") : [];
+  const waiting = v.items.filter((i) => i.waiting_bill);                         // done by a job that is back, the bill to come
+  const never = v.history_current_on ? v.items.filter((i) => i.state === "unknown" && !i.waiting_bill) : [];
   const known = v.counts.overdue + (v.counts.check || 0) + v.counts.soon + v.counts.ok;
   const shop = v.at_shop;                                                        // on the repair board as "อยู่ที่อู่": the plan can wait until it is back
-  return el("div", { class: `card plcard ${v.counts.overdue ? "overdue" : v.counts.check || v.counts.soon ? "soon" : ""}${shop ? " at-shop" : ""}`.trim() },
+  const red = attention.some((i) => i.state === "overdue"), calm = shop || (v.awaiting_bill && !attention.length);      // nothing else to do: faded like a truck at a shop
+  return el("div", { class: `card plcard ${red ? "overdue" : attention.length ? "soon" : ""}${calm ? " at-shop" : ""}`.trim() },
     el("div", { class: "pl-top" },
       el("a", { class: "pl-title", href: `#truck=${v.id}` }, el("strong", { text: plLabel(v) || "–" }), historyTick(v), v.branch ? el("span", { class: "muted small", text: ` ${v.branch}` }) : null),
       shop ? el("span", { class: "badge shop", title: "อยู่ในบอร์ดซ่อมว่า “อยู่ที่อู่” — รอให้กลับมาก่อนค่อยดูแผน", text: `🔧 อยู่ที่อู่${shop.shop ? ` · ${shop.shop}` : ""}${shop.since ? ` · ตั้งแต่ ${beDate(shop.since)}` : ""}` }) : null,
+      shop ? null : plBackChip(v.awaiting_bill),
       el("span", { class: "badge", title: v.group ? v.group.label : "", text: v.group ? `${v.group.code} · ${plMonths(v.group.months)} ต่อ ${baht(v.group.step_km)} กม.` : "ยังไม่ได้เลือกกลุ่มแผน" }),
       el("span", { class: "grow" }),
       needsReading ? el("button", { class: "btn small", type: "button", text: "อ่านเลขไมล์", title: "ใส่เลขไมล์จากหน้าปัด", onclick: () => openReadingDialog(v, "odometer") }) : null,
@@ -203,7 +213,7 @@ function planCard(v) {
       el("button", { class: "btn small", type: "button", text: "ข้อความส่งอู่", onclick: () => openShopText(v) }),
       v.has_plan ? el("button", { class: "btn small", type: "button", text: "+ บันทึกว่าทำแล้ว", onclick: () => openRecordDialog(v, attention.map((i) => i.key)) }) : null),
     !v.has_plan ? el("p", { class: "muted small" }, "ยังไม่ได้เลือกกลุ่มแผน — เลือกได้ที่ ", el("a", { href: "#plan-settings", text: "ตั้งค่าระยะ › รถแต่ละคันใช้กลุ่มไหน" }), " (หรือปล่อยว่างถ้าไม่ต้องทำตาราง)")
-      : attention.length || never.length ? el("div", { class: "pl-chips" }, ...attention.map((i) => plChip(i, v)), ...never.map(plNeverChip))
+      : attention.length || waiting.length || never.length ? el("div", { class: "pl-chips" }, ...attention.map((i) => plChip(i, v)), ...waiting.map(plWaitChip), ...never.map(plNeverChip))
       : el("p", { class: "muted small", text: known ? `ปกติทุกรายการที่มีประวัติ (${known}/${v.items.length} รายการ)` : "ยังไม่มีประวัติเลย — กด “บันทึกว่าทำแล้ว” เพื่อเริ่มนับ" }),
     v.odometer_anomaly ? el("p", { class: "warn-text small", text: `⚠ ${v.odometer_anomaly.text}` }) : null,
     v.has_plan ? el("div", { class: "muted small", text: v.km_first === false ? "ไมล์เสีย — นับตามเวลาของกลุ่ม" : plKmPerDay(v.km_per_day) }) : null);
@@ -437,8 +447,8 @@ const plRefreshTruck = () => (tk.v ? renderTruckPlan(tk.v, tk.editing) : null);
 
 function truckPlanNodes(d) {
   const v = { id: d.vehicle.id, plate_number: d.vehicle.plate_number, vehicle_number: d.vehicle.vehicle_number, nickname: d.vehicle.nickname,
-    history_current_on: d.vehicle.history_current_on, items: d.items, next_visit: d.next_visit, next_visit_date: d.next_visit_date };
-  const head = el("div", { class: "mchead" }, el("h3", { class: "section-title", text: "แผนซ่อมบำรุง" }), el("span", { class: "grow" }),
+    history_current_on: d.vehicle.history_current_on, items: d.items, next_visit: d.next_visit, next_visit_date: d.next_visit_date, awaiting_bill: d.awaiting_bill };
+  const head = el("div", { class: "mchead" }, el("h3", { class: "section-title", text: "แผนซ่อมบำรุง" }), plBackChip(d.awaiting_bill), el("span", { class: "grow" }),
     el("button", { class: "btn small", type: "button", text: "ข้อความส่งอู่", onclick: () => openShopText(v) }),
     d.has_plan ? el("button", { class: "btn small", type: "button", text: "+ บันทึกว่าทำแล้ว", onclick: () => openRecordDialog(v, []) }) : null,
     el("button", { class: "btn small", type: "button", text: "+ ระยะทาง (GPS / เลขไมล์)", onclick: () => openReadingDialog(v) }));
@@ -587,16 +597,17 @@ function planCalc(d) {
 
 function calcRow(d, i) {
   const pct = Math.round(i.progress * 100);
-  const tone = i.state === "overdue" ? "bad" : i.state === "soon" || i.state === "check" ? "warn" : "ok";
+  const tone = i.waiting_bill ? "wait" : i.state === "overdue" ? "bad" : i.state === "soon" || i.state === "check" ? "warn" : "ok";
   const left = (n, approx) => `${n >= 0 ? "เหลือ" : "เกิน"} ${approx ? "≈ " : ""}${baht(Math.abs(n))} กม.${approx ? " (ประมาณ)" : ""}`;
   const approx = i.km_basis !== "gps" && (i.km_basis !== "odometer" || (d.odometer && d.odometer.date !== d.as_of));     // gps = measured by the box every night
   const km = i.km_left !== null ? left(i.km_left, approx) : i.est_km_left !== null ? left(i.est_km_left, true) : null;
-  const days = i.state === "check" ? plCheckText(i)
+  const days = i.waiting_bill ? null : i.state === "check" ? plCheckText(i)
     : i.days_left === null ? null : i.days_left < 0 ? `เลยมา ${-i.days_left} วัน` : i.days_left === 0 ? "ครบวันนี้" : `อีก ${i.days_left} วัน`;
   const v = { id: d.vehicle.id, plate_number: d.vehicle.plate_number, vehicle_number: d.vehicle.vehicle_number, nickname: d.vehicle.nickname };
   const snooze = i.snoozed_until
     ? el("span", { class: "plcalc-snz" }, el("span", { class: "badge", text: `💤 เลื่อนเตือนถึง ${beDate(i.snoozed_until)}` }),
         el("button", { class: "btn small", type: "button", text: "ยกเลิกการเลื่อน", onclick: () => clearSnooze(v, i) }))
+    : i.waiting_bill ? el("span", { class: "badge shop", title: PL_WAIT_TITLE, text: "ทำแล้ว รอบิล" })
     : plNeedsAttention(i) && !d.simulated ? el("button", { class: "btn small", type: "button", text: "💤 เลื่อนเตือน", onclick: () => openSnoozeDialog(v, i) }) : null;
   return el("div", { class: `plcalc-row ${tone}` },
     el("div", { class: "plcalc-head" }, el("strong", { text: i.label }),
@@ -781,7 +792,7 @@ function plShopText(v, picked, extra) {
 function openShopText(v) {
   const items = v.items || [];
   const byKey = Object.fromEntries(items.map((i) => [i.key, i]));
-  const due = (k) => plNeedsAttention({ state: (byKey[k] || {}).state }) || (v.history_current_on && (byKey[k] || {}).state === "unknown");
+  const due = (k) => plNeedsAttention(byKey[k] || {}) || (v.history_current_on && (byKey[k] || {}).state === "unknown" && !(byKey[k] || {}).waiting_bill);
   const has = new Set(items.map((i) => i.key));                           // only this truck's own jobs (a big truck has no แหวนรองหัวฉีด ...)
   const rows = PL_SHOP.filter((r) => !has.size || has.has(r[1]));
   const visit = new Set(v.next_visit || []);                                  // the next oil change and everything that goes with it

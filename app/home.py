@@ -321,7 +321,7 @@ def todo_licence_soon(rows: list[dict]) -> list[dict]:
 # ------------------------------------------------------------------ the truck plan: engine oil (pure)
 def _oil_overdue(row: dict) -> Optional[dict]:
     return next((i for i in row.get("items") or [] if i.get("key") in service_plan.OIL_KEYS and i.get("state") == "overdue"
-                 and not i.get("snoozed_until")), None)
+                 and not i.get("snoozed_until") and not i.get("waiting_bill")), None)
 
 
 def todo_oil_due(plan_rows: list[dict]) -> list[dict]:

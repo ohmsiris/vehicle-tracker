@@ -208,7 +208,8 @@ def test_oil_due_counts_only_engine_oil_overdue_and_names_the_worst_by_real_km()
             prow("v9k", oil(days_left=-183)),                                                         # past the time cap, no reading
             prow("vp", oil("check")),                                                                 # only the estimate says so: read the odometer
             prow("v27", oil("ok"), {"key": "air_filter", "label": "กรองอากาศ", "state": "overdue", "days_left": -500, "snoozed_until": None}),
-            prow("vold", oil(snoozed_until="2026-12-01"))]
+            prow("vold", oil(snoozed_until="2026-12-01")),
+            prow("v31", oil(read_km_left=-99000, waiting_bill=True))]                                 # back from its oil change, the bill to come (owner, 22 Dec 2026)
     out = h.todo_oil_due(plan)
     assert len(out) == 1 and out[0]["level"] == "warn" and out[0]["title"] == "ถึงรอบถ่ายน้ำมันเครื่อง 3 คัน"
     assert out[0]["detail"] == "เลยมากสุด #9 1ฒถ 8975 รถเล็ก สระบุรี 20,604 กม. (ตามไมล์ที่อ่านจริง) · 1 คันอยู่ที่อู่แล้ว"
