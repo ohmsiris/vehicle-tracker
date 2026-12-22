@@ -3658,6 +3658,16 @@ def api_tax_cn_undo(cn_id: int, x_app_token: str = Header(default=""), token: st
     return {"ok": True}
 
 
+@app.get("/api/tax-invoices/cn/{cn_id}/file.xlsx")
+def api_tax_cn_file(cn_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")):
+    """The ใบลดหนี้ as an Excel file in the bookkeeper's own format, to print."""
+    from urllib.parse import quote
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    body, name = _ti_call(tax_invoices.cn_file, cn_id)
+    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
 @app.put("/api/tax-invoices/{row_id}/weighed")
 def api_tax_invoices_weighed(row_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """น้ำหนักจริง (CP's weigh-in) and เลขที่บิลส่งของ of one bill."""

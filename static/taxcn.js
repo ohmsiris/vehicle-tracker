@@ -151,7 +151,9 @@ function tcSummary() {
     const undo = el("button", { class: "btn danger", type: "button", text: `ยกเลิกใบลดหนี้ ${made.doc_no}`, onclick: async () => {
       if (!confirm(`ยกเลิกใบลดหนี้ ${made.doc_no}? บิลในใบจะกลับมาแก้น้ำหนักจริงได้ แล้วออกใบลดหนี้ใหม่ได้`)) return;
       try { await api(`/api/tax-invoices/cn/${made.id}`, { method: "DELETE" }); tcRefresh(); tiReloadQuiet(); } catch (err) { showErr("tiError", err.message); } } });
-    fill(act, undo, loose.length ? el("span", { class: "ti-bad small", text: `มีบิลที่ขาดแต่ไม่อยู่ในใบลดหนี้ ${loose.length} ใบ (${loose.map((b) => tcTail(b.doc_no)).join(", ")}) — ยกเลิกแล้วออกใหม่` }) : null);
+    const dl = el("button", { class: "btn primary", type: "button", text: `ดาวน์โหลด ${made.doc_no} (Excel)`, title: "ใบลดหนี้ตามแบบที่ใช้อยู่ เปิดใน Excel แล้วพิมพ์",
+      onclick: () => tbDownload(`/api/tax-invoices/cn/${made.id}/file.xlsx`, `ใบลดหนี้ ${made.doc_no.replace("/", "-")}.xlsx`, dl) });
+    fill(act, dl, undo, loose.length ? el("span", { class: "ti-bad small", text: `มีบิลที่ขาดแต่ไม่อยู่ในใบลดหนี้ ${loose.length} ใบ (${loose.map((b) => tcTail(b.doc_no)).join(", ")}) — ยกเลิกแล้วออกใหม่` }) : null);
   } else {
     const make = el("button", { class: "btn primary", type: "button", text: `ออกใบลดหนี้ ${$("tcNo") ? $("tcNo").value : d.next_no}`, disabled: !s.bills || d.typed.length > 0,
       onclick: async () => {

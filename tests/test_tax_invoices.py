@@ -226,3 +226,61 @@ def test_a_credit_note_typed_by_hand_blocks_one_from_the_weights(db):
         ti.make_cn("07", "2026-11", {"doc_no": "CN2569/011", "doc_date": "2026-11-30"}, "tester")
     with pytest.raises(ti.TaxInvoiceError, match="ไม่ได้ออกใบลดหนี้จากน้ำหนักจริง"):                      # only the customers marked for it
         ti.make_cn("P", "2026-11", {"doc_no": "CN2569/011", "doc_date": "2026-11-30"}, "tester")
+
+
+# ---- the ใบลดหนี้ as an Excel file (format approved by the owner, 22 Dec 2026) ----
+
+def _cn_sheet(body):
+    import io
+    import openpyxl
+    return openpyxl.load_workbook(io.BytesIO(body)).worksheets[0]
+
+
+def test_the_customer_on_the_credit_note_is_read_from_her_own_bill():
+    assert ti.cn_party("07") == {"name": "บมจ.ซีพีเอฟ (ประเทศไทย) สาขาที่ 00111",
+                                 "address": "150  หมู่ 7  ถนนมิตรภาพ  ตำบลตาลเดี่ยว อำเภอแก่งคอย  จังหวัด สระบุรี 18110", "tax_id": "0107555000023"}
+    assert ti.cn_party("no-such", "ลูกค้า") == {"name": "ลูกค้า", "address": "", "tax_id": ""}
+    assert ti.cn_day("2026-11-02") == "2 พ.ย. 69" and ti.cn_day("2027-01-31") == "31 ม.ค. 70"
+
+
+def test_the_credit_note_file_is_the_paper_one(db):
+    for r in db.rows:
+        if r["id"] == 2:
+            r["delivery_note"] = "441/22026"
+    cn = ti.make_cn("07", "2026-11", {"doc_no": "CN2569/011", "doc_date": "2026-11-30", "reason": "น้ำหนักไม่ถึง"}, "tester")
+    body, name = ti.cn_file(cn["id"])
+    assert name == "ใบลดหนี้ CN2569-011.xlsx"
+    ws = _cn_sheet(body)
+    assert ws.title == "CN2569-011" and ws["A4"].value == "ใบลดหนี้ (CREDIT NOTE)" and ws.row_dimensions[3].height == 12      # air under the long line
+    assert (ws["F4"].value, ws["F5"].value, ws["F6"].value) == ("CN2569/011", "30 พ.ย. 69", "น้ำหนักไม่ถึง")
+    assert ws["B5"].value == "บมจ.ซีพีเอฟ (ประเทศไทย) สาขาที่ 00111" and ws["B7"].value == "เลขประจำตัวผู้เสียภาษี : 0107555000023"
+    assert [ws.cell(8, c).value for c in range(1, 7)] == list(ti.CN_HEAD)
+    # one row per short bill, in the order of the bill numbers; the short kg, the price, the money -- as numbers
+    assert [ws.cell(9, c).value for c in range(1, 7)] == ["2 พ.ย. 69", "441/22026", "SRI-2569-0711002", 30, 0.51, 15.3]
+    assert [ws.cell(r, 3).value[-3:] for r in range(9, 21)] == [f"{no:03d}" for no, _, _ in PAPER]
+    assert sum(ws.cell(r, 4).value for r in range(9, 21)) == 2870 and ws["C21"].value is None
+    # the foot: every bill of the customer in the month before VAT (the two bills not on it count), then her five rows and the words
+    original = round(sum(r["amount"] for r in db.rows if r["kind"] == "invoice"), 2)
+    assert [(ws.cell(r, 4).value, ws.cell(r, 6).value) for r in range(22, 27)] == [
+        ("มูลค่าตามใบกำกับภาษีเดิม", original), ("มูลค่าที่ถูกต้อง", round(original - 1463.7, 2)), ("ผลต่าง", 1463.7), ("ภาษีมูลค่าเพิ่ม", 102.46),
+        ("จำนวนเงินทั้งสิ้น", 1566.16)]
+    assert ws["A26"].value == "(หนึ่งพันห้าร้อยหกสิบหกบาทสิบหกสตางค์)" and ws["B22"].value == "น้ำหนักน้ำแข็งน้อยกว่าใบสั่งซื้อ"
+    # each position is centred in the same cells as its signature line, pushed right by the width of "ลงชื่อ "
+    assert ws["A29"].value.startswith("ลงชื่อ ....") and ws["A30"].value == ti.CN_SIGN_PAD + "ผู้จัดทำ/ผู้ตรวจสอบ" and ws["D30"].value == ti.CN_SIGN_PAD + "ผู้มีอำนาจอนุมัติ"
+    assert {"A29:B29", "A30:B30", "D29:E29", "D30:E30"} <= {str(m) for m in ws.merged_cells.ranges}
+    assert ws["A29"].alignment.horizontal == ws["A30"].alignment.horizontal == "center"
+    # a customer document: her font everywhere, A4 upright, one page wide, nothing in the page header or footer, no fills, no formulas
+    cells = [c for row in ws.iter_rows() for c in row if c.value is not None]
+    assert {(c.font.name, c.font.sz) for c in cells} == {("Cordia New", 14)}
+    assert not any(isinstance(c.value, str) and c.value.startswith("=") for c in cells) and not any(c.fill.fill_type for c in cells)
+    assert (ws.page_setup.paperSize, ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight) == (9, "portrait", 1, 0)
+    assert ws.print_area == "'CN2569-011'!$A$1:$F$30" and ws.print_title_rows == "$8:$8" and not ws.oddFooter.center.text and not ws.oddHeader.center.text
+
+
+def test_a_typed_credit_note_has_no_file(db):
+    db.rows.append({"id": 50, "kind": "credit_note", "doc_no": "CN2569/010", "doc_date": "2026-10-31", "month": "2026-10", "branch": ti.BRANCH,
+                    "customer_code": None, "amount": 900.0, "cn_id": None})
+    with pytest.raises(ti.TaxInvoiceError, match="ไม่ได้ออกจากน้ำหนักจริง"):
+        ti.cn_file(50)
+    with pytest.raises(ti.TaxInvoiceError, match="ไม่พบ"):
+        ti.cn_file(2)                                       # a bill, not a ใบลดหนี้
