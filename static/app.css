@@ -3030,7 +3030,8 @@ main:has(#cashFuelView:not([hidden]) .cf-review) { max-width: 1840px; }
 .tc-live b { font-size: 22px; color: var(--bad); font-variant-numeric: tabular-nums; }
 .tc-made { margin: 0 0 10px; padding: 8px 14px; border-radius: var(--radius-sm); background: var(--accent-soft); }
 main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* the month's bills in two columns side by side, the three cards in a row */
-.tc-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(640px, 1fr)); gap: 0 26px; align-items: start; }
+.tc-two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; align-items: start; }
+.tc-one .tc-grid { width: auto; min-width: min(100%, 900px); }       /* one list: its columns stay near each other, not spread over the whole card */
 .tc-grid th.tc-in { color: var(--accent); }
 .tc-grid td { white-space: nowrap; }
 .tc-grid td, .tc-grid th { padding: 2px 4px; } .tc-grid th { padding-top: 6px; padding-bottom: 6px; }
@@ -3059,7 +3060,7 @@ main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* t
 .tc-barcol.open { background: repeating-linear-gradient(135deg, var(--muted), var(--muted) 4px, var(--line-strong) 4px, var(--line-strong) 8px); }
 .tc-bar.now .tc-barm { color: var(--text); font-weight: 700; }
 .ti-cntag { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--bad); color: var(--bad); font-size: 12px; }
-@media (max-width: 760px) { .tc-two { grid-template-columns: 1fr; } .tc-tiles { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 760px) { .tc-tiles { grid-template-columns: repeat(2, 1fr); } }
 
 /* the edit row (owner, 19 Nov 2026): one full-width strip of labelled boxes */
 .ti-editbox { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 6px 4px; }

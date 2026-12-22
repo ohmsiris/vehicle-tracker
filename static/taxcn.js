@@ -6,7 +6,8 @@
 // month "ออกใบลดหนี้" makes ONE credit note from the short bills. A bill is on one ใบลดหนี้ at most. เลขที่บิลส่งของ is open on every bill.
 // Server: app/tax_invoices.py (cn_view, set_weighed, make_cn, undo_cn).
 
-const tc_ = { code: null, data: null, seq: 0, rows: new Map() };
+const tc_ = { code: null, data: null, seq: 0, rows: new Map(), two: false };
+const TC_TWO_MIN = 1310;                               // the box is this wide (px) or more: the month's bills in two columns side by side; narrower: ONE list
 const TC_HOT = 0.05;                                   // short by 5 % of the bill or more: the red mark
 const tcShort = (b) => (b.weighed_kg != null && Number(b.weighed_kg) < Number(b.kg) ? tiRound(Number(b.kg) - Number(b.weighed_kg)) : 0);
 const tcOver = (b) => (b.weighed_kg != null && Number(b.weighed_kg) > Number(b.kg) ? tiRound(Number(b.weighed_kg) - Number(b.kg)) : 0);
@@ -55,15 +56,26 @@ function tcDraw(box) {
   if (d.typed.length) notes.push(el("p", { class: "ti-bad small", text: `เดือนนี้มีใบลดหนี้ที่กรอกยอดเอง: ${d.typed.map((c) => `${c.doc_no} (−${tiB(c.amount)})`).join(", ")}`
     + (made ? " — ตรวจว่าไม่ได้หักซ้ำ" : " — ถ้าจะออกจากน้ำหนักจริง ให้ลบใบนั้นในรายการด้านล่างก่อน (กันหักซ้ำ)") }));
   tc_.rows = new Map();
+  // two columns only where both fit side by side (a 2560 screen, 1920 at 100 %); otherwise one list with one heading -- never two lists
+  // one under the other (owner, 22 Dec 2026: "why two sections")
+  tc_.two = tcFitsTwo(box) && d.bills.length > 12;
   const half = Math.ceil(d.bills.length / 2);
-  const grid = d.bills.length
-    ? el("div", { class: "tc-two" }, tcGrid(d.bills.slice(0, half)), d.bills.length > 1 ? tcGrid(d.bills.slice(half)) : null)
-    : el("p", { class: "muted tb-none", text: `ยังไม่มีบิล ${d.name} ในเดือน ${tiMonthTH(d.month)}` });
+  const grid = !d.bills.length ? el("p", { class: "muted tb-none", text: `ยังไม่มีบิล ${d.name} ในเดือน ${tiMonthTH(d.month)}` })
+    : tc_.two ? el("div", { class: "tc-two" }, tcGrid(d.bills.slice(0, half)), tcGrid(d.bills.slice(half)))
+      : el("div", { class: "tc-one" }, tcGrid(d.bills));
   const act = el("div", { class: "tc-act", id: "tcAct" });
   const cards = el("div", { class: "tc-cards", id: "tcCards" });
   fill(box, head, ...notes, grid, act, cards);
   tcSummary();
 }
+
+const tcFitsTwo = (box) => box.clientWidth >= TC_TWO_MIN;
+
+window.addEventListener("resize", () => {                // the window grew or shrank past the point where two columns fit: lay the list out again
+  const box = document.getElementById("tcBox");
+  if (!box || !tc_.data || !tc_.data.bills.length || box.contains(document.activeElement)) return;
+  if ((tcFitsTwo(box) && tc_.data.bills.length > 12) !== tc_.two) tcDraw(box);
+});
 
 function tcGrid(bills) {
   const d = tc_.data, cust = tiCust(d.code) || {};
