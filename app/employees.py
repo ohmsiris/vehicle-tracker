@@ -284,6 +284,16 @@ def clean_employee(data: dict, *, existing: Optional[dict] = None, others: list[
         if group not in ("company", "hq"):
             raise InvalidEmployee("เลือกผู้จ่ายเงินเดือนให้ถูกต้อง")
         values["pay_group"] = group
+    # สแปร์ (owner, 22 Dec 2026: "in the program as well from now use สแปร์ only no need to separate btw small vs big anymore"): a driver who
+    # stands in for whoever is off. A mark beside the position -- the position itself stays (pay, the day's stand-in picker, the hours and
+    # the fuel groups all go by it), so ticking it changes nobody's pay. Only a พนักงานขับรถ can carry it.
+    if "spare" in data:
+        values["spare"] = data.get("spare") is True
+    if ("spare" in values or (existing or {}).get("spare")) and not is_driver_position(
+            values["position"] if "position" in values else (existing or {}).get("position")):
+        values["spare"] = False
+    if values.get("spare") is False and not (existing or {}).get("spare"):
+        values.pop("spare")                                 # nothing to change (and nothing to ask of a database without the column)
     if "shift_start" in data or "shift_end" in data:          # the worker's own shift time (the attendance page pairs the scans around it)
         from app import attendance                          # (attendance imports this module)
         try:
@@ -357,7 +367,8 @@ def present(row: dict, drivers: dict[str, dict]) -> dict:
             "driver_id": row.get("driver_id"), "driver_name": driver["name"] if driver else "", "notes": row.get("notes") or "",
             "pay_group": row.get("pay_group") or "company", "probation_end": row.get("probation_end"),
             "shift_start": str(row.get("shift_start") or "")[:5] or None, "shift_end": str(row.get("shift_end") or "")[:5] or None,
-            "shift_name": shift_name_of(row), "shift_now": team_now(row.get("branch"), row.get("position"), row.get("shift_name"))}
+            "shift_name": shift_name_of(row), "shift_now": team_now(row.get("branch"), row.get("position"), row.get("shift_name")),
+            "spare": is_spare(row)}
 
 
 # ------------------------------------------------------------------ the database
@@ -402,6 +413,33 @@ def _fit_v129(values: dict) -> dict:
         if values["shift_name"] and values.get("shift_start") is None:
             raise InvalidEmployee(NEEDS_V129)
         values = {k: v for k, v in values.items() if k != "shift_name"}
+    return values
+
+
+_probe134 = {"at": 0.0, "ok": False}
+NEEDS_V134 = "ยังตั้งสแปร์ไม่ได้ — ต้องรันไฟล์ schema_v134.sql ใน Supabase ก่อน"
+
+
+def has_v134() -> bool:
+    """True once schema_v134.sql (employees.spare) has been run (probed, cached 30 s)."""
+    now = time.time()
+    if now - _probe134["at"] < 30:
+        return _probe134["ok"]
+    try:
+        supabase.select("employees", {"select": "spare", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe134.update(at=now, ok=ok)
+    return ok
+
+
+def _fit_v134(values: dict) -> dict:
+    """Before schema_v134 nobody can be marked สแปร์ (taking a mark off has nothing to take off)."""
+    if "spare" in values and not has_v134():
+        if values["spare"]:
+            raise InvalidEmployee(NEEDS_V134)
+        values = {k: v for k, v in values.items() if k != "spare"}
     return values
 
 
@@ -571,6 +609,11 @@ def is_driver_position(position) -> bool:
     return str(position or "").startswith(DRIVER_POSITION)
 
 
+def is_spare(row: dict) -> bool:
+    """สแปร์: marked so, and still a พนักงานขับรถ (a mark left on someone moved to another job says nothing)."""
+    return bool(row.get("spare")) and is_driver_position(row.get("position"))
+
+
 def driver_fields(row: dict) -> dict:
     fields = {"name": row["full_name"], "phone": row.get("phone"), "branch": row.get("branch"), "notes": row.get("notes"), "active": row.get("status") != "resigned"}
     if fleet.has_v7():                                          # the nickname column of `drivers` comes with schema_v7
@@ -598,7 +641,7 @@ def sync_driver(row: dict) -> Optional[str]:
 
 def create_employee(data: dict) -> dict:
     _require()
-    values = _fit_v129(clean_employee(data, others=_all()))
+    values = _fit_v134(_fit_v129(clean_employee(data, others=_all())))
     row = supabase.insert("employees", [values])[0]
     sync_driver(row)
     return present(_get(row["id"]), _drivers())
@@ -607,7 +650,7 @@ def create_employee(data: dict) -> dict:
 def edit_employee(employee_id: str, data: dict) -> dict:
     _require()
     existing = _get(employee_id)
-    values = _fit_v129(clean_employee(data, existing=existing, others=[o for o in _all() if o["id"] != existing["id"]]))
+    values = _fit_v134(_fit_v129(clean_employee(data, existing=existing, others=[o for o in _all() if o["id"] != existing["id"]])))
     if values:
         supabase.update("employees", {"id": f"eq.{existing['id']}"}, values)
     row = _get(existing["id"])

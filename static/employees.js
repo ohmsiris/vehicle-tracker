@@ -156,7 +156,7 @@ function renderEmployees() {
   const body = rows.map((e) => {
     const tr = el("tr", { class: `emprow${e.status === "resigned" ? " off" : ""}`, tabindex: "0", onclick: () => goHash(`#employee=${e.id}`) },
       el("td", { class: "emcode", text: e.code }), el("td", {}, el("span", { class: "emname", text: empLabel(e) }), ...empBadges(e)), el("td", { text: e.gender }), el("td", { text: e.branch }),
-      el("td", { text: e.position }), el("td", { class: "r", text: e.daily_rate ? `${lnMoney(e.daily_rate)}${e.rate_review ? " ⚑" : ""}` : (e.pay_group === "hq" ? "HQ" : "") }),
+      el("td", { text: empPosText(e) }), el("td", { class: "r", text: e.daily_rate ? `${lnMoney(e.daily_rate)}${e.rate_review ? " ⚑" : ""}` : (e.pay_group === "hq" ? "HQ" : "") }),
       el("td", { text: e.start_date ? beDate(e.start_date) : "" }),
       el("td", {}, e.status === "resigned" ? el("span", { class: "badge", text: "ลาออกแล้ว" }) : null));
     tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter") goHash(`#employee=${e.id}`); });
@@ -240,7 +240,7 @@ function renderEmployee() {
     el("div", { class: "tk-title" }, el("span", { class: "tk-no", text: e.code }), el("span", { class: "tk-plate", text: e.display_name }), e.nickname ? el("span", { class: "muted", text: `(${e.nickname})` }) : null),
     el("div", { class: "tk-sub muted", text: [e.branch ? `สาขา${e.branch}` : "", e.position].filter(Boolean).join(" · ") }),
     el("div", { class: "tk-badges" }, off ? el("span", { class: "badge", text: "ลาออกแล้ว" }) : el("span", { class: "badge ok", text: "ทำงานอยู่" }),
-      e.position ? el("span", { class: "badge shop", text: e.position }) : null));
+      e.position ? el("span", { class: "badge shop", text: e.position }) : null, e.spare ? el("span", { class: "badge", text: "สแปร์" }) : null));
   const btn = (text, onclick, cls = "") => el("button", { class: `btn${cls ? ` ${cls}` : ""}`, type: "button", text, onclick });
   fill($("empActions"), off ? btn("กลับเข้าทำงาน", reinstateEmployee) : btn("ลาออก", openResignDialog), btn("ลบ (เพิ่มผิด)", deleteEmployee, "danger"),
     off ? null : btn("เปลี่ยนตำแหน่ง", openRoleDialog), btn("แก้ไข", () => openEmpDialog(e), "primary"));
@@ -419,6 +419,15 @@ function empPosPicked(sel, other) {
 }
 const empPosOf = (sel, other) => (sel.value === EMP_POS_OTHER ? other.value.trim() : sel.value);
 const empPos = () => empPosOf($("emdPosition"), $("emdPosOther"));
+// สแปร์ (owner, 22 Dec 2026: "from now use สแปร์ only"): a tick for a พนักงานขับรถ who stands in for whoever is off -- a mark beside the
+// position, which stays as it is (pay goes by the position); the tick is offered only for a driver
+const empIsDriverPos = (pos) => String(pos || "").startsWith("พนักงานขับรถ");
+function empSpareRow() {
+  const on = empIsDriverPos(empPos());
+  $("emdSpareRow").hidden = !on;
+  if (!on) $("emdSpare").checked = false;
+}
+const empPosText = (e) => (e.spare ? `${e.position} · สแปร์` : e.position);
 
 // the กะ choices (owner, 18 Dec 2026: "it should choose for me"): a role with named shifts offers them (Saraburi ผลิต กลางวัน / กลางคืน /
 // โรงซอง, หัวหน้างาน and ผู้ช่วย เช้า / บ่าย / ดึก), Kaeng Khoi ผลิต its two teams (กะอาเล / กะขนม, day and night swapping on the 1st and the
@@ -524,6 +533,8 @@ async function openEmpDialog(e) {
   $("emdNick").value = e ? e.nickname : "";
   $("emdBranch").value = e ? e.branch : (emp.branches[0] || "");
   empFillPositions($("emdPosition"), $("emdPosOther"), e ? e.position : "", "— เลือกตำแหน่ง —");
+  $("emdSpare").checked = !!(e && e.spare);
+  empSpareRow();
   $("emdStart").value = e && e.start_date ? e.start_date : "";
   $("emdStart").max = todayISO();
   $("emdStartCap").textContent = dateCaption($("emdStart").value);
@@ -554,6 +565,7 @@ async function saveEmployee() {
   const body = {
     code: $("emdCode").value, full_name: $("emdName").value, prefix: $("emdPrefix").value, gender: $("emdGender").value, nickname: $("emdNick").value, branch: $("emdBranch").value, position: empPos(),
     start_date: $("emdStart").value || null, phone: $("emdPhone").value, notes: $("emdNotes").value, probation_end: $("emdProb").value || "", pay_group: $("emdPay").value,
+    spare: $("emdSpare").checked,
   };
   const shift = empShiftValue();
   if (shift) Object.assign(body, { shift_name: shift.name, shift_start: shift.start, shift_end: shift.end });
@@ -689,6 +701,7 @@ function initEmployees() {
   $("emdPosition").addEventListener("change", () => empPosPicked($("emdPosition"), $("emdPosOther")));
   $("emoPosition").addEventListener("change", () => empPosPicked($("emoPosition"), $("emoPosOther")));
   for (const [id, ev] of [["emdPosition", "change"], ["emdPosOther", "input"], ["emdBranch", "change"], ["emdCode", "input"]]) $(id).addEventListener(ev, empSuggestCode);
+  for (const [id, ev] of [["emdPosition", "change"], ["emdPosOther", "input"]]) $(id).addEventListener(ev, empSpareRow);
   // a new position or branch: its shifts and its usual rate (the shift chosen is kept when it is one of the new choices)
   for (const [id, ev] of [["emdPosition", "change"], ["emdPosOther", "change"], ["emdBranch", "change"]]) $(id).addEventListener(ev, () => {
     const cur = empShiftValue();

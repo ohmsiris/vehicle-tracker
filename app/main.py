@@ -1029,6 +1029,28 @@ def api_forms(x_app_token: str = Header(default=""), token: str = Query(default=
     return forms.catalogue(_viewer_menus(x_app_token or token), mgr.today_th())
 
 
+@app.get("/api/forms/driver-list.xlsx")
+def api_form_driver_list(x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
+    """รายชื่อคนขับและรถ (app/driver_list.py, owner 22 Dec 2026): the sheets taped at the หน้าโรง window, filled from ทะเบียนรถ and
+    รายชื่อพนักงาน as they are now -- names, phone numbers, plates; no pay. Whoever has the แบบฟอร์ม page."""
+    from urllib.parse import quote
+
+    from app import driver_list
+    _check_token(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "ระบบยังไม่พร้อม")
+    try:
+        data, name = driver_list.file(mgr.today_th())
+    except driver_list.ListError as exc:
+        raise HTTPException(400, str(exc))
+    except supabase.SupabaseError:
+        logger.exception("driver list")
+        raise HTTPException(502, "โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=drivers.xlsx; filename*=UTF-8''{quote(name)}",
+                             "Cache-Control": "private, no-store"})
+
+
 @app.get("/api/attendance/forms/timeslip")
 def api_form_timeslip_people(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     """Who gets a ใบลงเวลา this pay month: the slips' roll-call list (codes and names only)."""
