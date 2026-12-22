@@ -394,6 +394,19 @@ def clean_settings(data: dict, vehicles: list[dict]) -> dict:
     return out
 
 
+def _vehicle_choices(vehicles: list[dict]) -> list[dict]:
+    """The trucks the queue table can name (the active ones), as the page lists them."""
+    return [{"vehicle_id": v["id"], "number": v.get("vehicle_number"), "plate": v.get("plate_number"),
+             "branch": v.get("branch"), "class": v.get("vehicle_class")} for v in vehicles if v.get("active", True)]
+
+
+def settings_view() -> dict:
+    """The queue table on its own, for ตั้งค่า > คิว CP แก่งคอย (owner, 22 Dec 2026): the settings and the trucks to choose from,
+    without working out the report."""
+    vehicles = _vehicles()
+    return {"settings": get_settings(vehicles), "vehicles": _vehicle_choices(vehicles)}
+
+
 def save_settings(data: dict, who: str) -> dict:
     vehicles = _vehicles()
     values = clean_settings(data or {}, vehicles)
@@ -442,7 +455,5 @@ def report(start: Optional[date] = None, end: Optional[date] = None, today: Opti
     else:
         out = build(start, data_to, vehicles, tracks, invoices, settings, drives)
     out.update({"start": start.isoformat(), "end": end.isoformat(), "data_to": data_to.isoformat(), "settings": settings,
-                "vehicles": [{"vehicle_id": v["id"], "number": v.get("vehicle_number"), "plate": v.get("plate_number"),
-                              "branch": v.get("branch"), "class": v.get("vehicle_class")}
-                             for v in vehicles if v.get("active", True)]})
+                "vehicles": _vehicle_choices(vehicles)})
     return out

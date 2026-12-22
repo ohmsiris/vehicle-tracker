@@ -193,4 +193,8 @@ def test_a_late_answer_never_paints_over_another_tab(tmp_path):
       })()""", {"r": rec(1)}, tmp_path)
     assert got == [["queue"], ["y"]]                                       # the data is kept; only the tab on screen is painted
     src = (STATIC / "fohclean.js").read_text(encoding="utf-8")
-    assert src.count('if (fcOnTab("tasks")) fcPaintTasks();') == 2
+    assert src.count('if (fcOnTab("tasks")) fcPaintTasks();') == 1
+    # เริ่มนับ and the backfill are a section of ตั้งค่า since 22 Dec 2026: saving there draws its own box only, never this page's tab
+    assert "fcPaintSettings(); } catch (e) { fail(e); }" in src
+    paint_tasks = src[src.index("function fcPaintTasks() {"):src.index("// one item: its row")]
+    assert "fcSettingsCard" not in paint_tasks and 'href: "#settings/clean"' in paint_tasks

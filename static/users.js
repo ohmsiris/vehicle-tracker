@@ -22,10 +22,10 @@ function applyMe() {
   if (!me) { box.hidden = true; return; }
   box.hidden = false;
   $("meName").textContent = me.name;
-  $("navUsers").hidden = me.role === "staff";
   if (me.role !== "staff") return;
   const keep = new Set(me.nav || []);
   document.querySelectorAll("#sidebar .sideitem:not(.side-out)").forEach((b) => { b.hidden = !keep.has(b.id); });
+  $("navSettings").hidden = !stVisible().length;          // ตั้งค่า: for whoever has a menu with a section on that page (settings.js)
   document.querySelectorAll("#sidebar .side-group").forEach((g) => { g.hidden = !g.querySelector(".sideitem:not([hidden])"); });
   tidySideSeps();
 }
@@ -135,8 +135,8 @@ async function showInvite(code) {
 }
 
 // ------------------------------------------------------------------ the owner's page
+// ตั้งค่า › ผู้ใช้งาน (a section of the settings page since 22 Dec 2026: settings.js shows it and calls this to fill it)
 async function openUsers() {
-  showView("users");
   showErr("usError", "");
   fill($("usBody"), el("p", { class: "muted", text: "กำลังโหลด…" }));
   try { us_.data = await api("/api/users"); } catch (err) { fill($("usBody"), null); showErr("usError", `โหลดไม่สำเร็จ: ${err.message}`); return; }
@@ -177,6 +177,7 @@ const usPicked = (root, prefix) => [...root.querySelectorAll(`input[data-menu="$
 
 function renderUsers() {
   const d = us_.data;
+  stBadge("users", d.users.length);
   const cards = d.users.map((u) => {
     const card = el("div", { class: `card us-user${u.active ? "" : " off"}` },
       el("div", { class: "us-head" },

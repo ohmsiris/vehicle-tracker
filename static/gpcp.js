@@ -118,7 +118,8 @@ function gcPaintBar() {
 function gcRender() {
   const d = gc.data;
   if (!d.days.length) { fill($("gpBody"), el("p", { class: "card muted", text: "ยังไม่มีข้อมูลในช่วงนี้ (ข้อมูล GPS ของแต่ละวันเก็บตอนตี 2 ของวันถัดไป)" })); return; }
-  fill($("gpBody"), gcKpis(), gcDayCard(), gcChart(), gcTable(), gcQueueCard());
+  fill($("gpBody"), gcKpis(), gcDayCard(), gcChart(), gcTable(),
+    el("p", { class: "muted small" }, "ตารางคิว CP (รถคันไหนถึงกี่โมง ใช้ตัดสินว่าเที่ยวไหนช้า) แก้ได้ที่ ", el("a", { href: "#settings/cp", text: "ตั้งค่า › คิว CP แก่งคอย" })));
 }
 
 function gcKpi(label, value, sub, cls = "") {
@@ -336,10 +337,19 @@ function gcTruckCell(day, r, t) {
     el("span", { class: "gc-late gc-bad", text: p.is_late ? `ช้า ${p.late_min}` : "" }))));
 }
 
-// ---- ตารางคิว: the truck due at each time
-function gcQueueCard() {
-  const set = JSON.parse(JSON.stringify(gc.data.settings));
-  const big = gc.data.vehicles.filter((v) => v.class !== "รถเล็ก").sort((a, b) => String(a.branch).localeCompare(String(b.branch), "th")
+// ---- ตารางคิว: the truck due at each time. A section of the settings page (ตั้งค่า › คิว CP แก่งคอย, #settings/cp) since 22 Dec 2026:
+// settings.js shows the section and calls gcOpenQueueSettings to fill it; /api/gps/cp/settings gives the table and the trucks to choose.
+async function gcOpenQueueSettings() {
+  const box = $("gcSetBox");
+  fill(box, el("p", { class: "muted", text: "กำลังโหลด…" }));
+  let r;
+  try { r = await api("/api/gps/cp/settings"); } catch (err) { fill(box, el("p", { class: "error", text: `โหลดตารางคิวไม่สำเร็จ: ${err.message}` })); return; }
+  fill(box, gcQueueCard(r.settings, r.vehicles));
+}
+
+function gcQueueCard(settings, vehicles) {
+  const set = JSON.parse(JSON.stringify(settings));
+  const big = vehicles.filter((v) => v.class !== "รถเล็ก").sort((a, b) => String(a.branch).localeCompare(String(b.branch), "th")
     || String(a.number).localeCompare(String(b.number), "th", { numeric: true }));
   const truckOpt = (sel) => [el("option", { value: "", text: "— เลือกรถ —" }),
     ...big.map((v) => el("option", { value: v.vehicle_id, selected: v.vehicle_id === sel, text: `#${v.number} ${v.plate} (${v.branch || "-"})` }))];
@@ -384,17 +394,14 @@ function gcQueueCard() {
     gc.saving = true; save.disabled = true; msg.textContent = "กำลังบันทึก…";
     try {
       await api("/api/gps/cp/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      msg.textContent = "บันทึกแล้ว";
-      gcLoad();
+      msg.textContent = "บันทึกแล้ว"; msg.className = "small muted";          // รอบเข้า CP reads the table again every time it opens
     } catch (err) {
-      msg.textContent = "";
-      showErr("gpError", `บันทึกตารางคิวไม่สำเร็จ: ${err.message}`);
+      msg.textContent = `บันทึกตารางคิวไม่สำเร็จ: ${err.message}`; msg.className = "small error";
     } finally { gc.saving = false; save.disabled = false; }
   } });
-  return el("details", { class: "card gc-queue" },
-    el("summary", {}, el("b", { text: "ตารางคิว CP" }), el("span", { class: "muted small", text: " — รถคันไหนถึงกี่โมง ใช้ตัดสินว่าเที่ยวไหนช้า (แก้ได้เมื่อคิวเปลี่ยน)" })),
+  return el("section", { class: "card gc-queue" },
     el("div", { class: "gc-qgrid" }, ...GC_ROUNDS.map(([r, l]) => roundBox(r, l)),
-      el("div", { class: "gc-qround" }, el("h4", { text: "ตั้งค่า" }), every, expM, expE, expS, late, winM, winE)),
-    el("div", { class: "gc-qhint muted small", text: "รอบเช้า: เที่ยวที่ 2 ของรถแต่ละคันคิดจากเวลาในตาราง + ชั่วโมงที่ตั้งไว้ · รอบเย็น: คันละ 1 เที่ยว · เวลาปกติที่ GPS เห็นจริงดูได้จากเส้นเวลาด้านบน" }),
+      el("div", { class: "gc-qround" }, el("h4", { text: "เกณฑ์" }), every, expM, expE, expS, late, winM, winE)),
+    el("div", { class: "gc-qhint muted small", text: "รอบเช้า: เที่ยวที่ 2 ของรถแต่ละคันคิดจากเวลาในตาราง + ชั่วโมงที่ตั้งไว้ · รอบเย็น: คันละ 1 เที่ยว · เวลาปกติที่ GPS เห็นจริงดูได้จากเส้นเวลาในหน้า รอบเข้า CP" }),
     el("div", { class: "gp-barrow" }, save, msg));
 }

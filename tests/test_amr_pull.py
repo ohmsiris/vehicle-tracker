@@ -321,7 +321,7 @@ def test_the_home_page_flags_a_failed_meter_a_missing_run_and_gaps():
     assert h.todo_amr_pull(base | {"logins": 0, "last": None}, morning) == []
     bad = ok | {"ok": False, "meters": [{"n": 1, "ca": CA, "ok": True}, {"n": 2, "ca": None, "ok": False, "kind": "login", "error": ap.ERR["login"]}]}
     (i,) = h.todo_amr_pull(base | {"last": bad}, morning)
-    assert (i["key"], i["level"], i["title"], i["link"]) == ("amr_pull", "warn", "ดึงมิเตอร์ไฟ AMR ไม่สำเร็จ 1 มิเตอร์", "#settings")
+    assert (i["key"], i["level"], i["title"], i["link"]) == ("amr_pull", "warn", "ดึงมิเตอร์ไฟ AMR ไม่สำเร็จ 1 มิเตอร์", "#settings/amr")
     assert i["detail"] == f"รหัสชุดที่ 2: {ap.ERR['login']}"
     (i,) = h.todo_amr_pull(base | {"last": ok | {"day": "2026-12-20"}}, morning)
     assert i["title"] == "วันนี้ยังไม่ได้ดึงมิเตอร์ไฟ AMR" and i["detail"] == "ดึงล่าสุด 20/12/2026"
