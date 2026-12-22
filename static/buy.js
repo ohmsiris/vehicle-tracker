@@ -671,9 +671,9 @@ function buRenderReview() {
       mselect(d, "branch", "สาขา", bu.opts.branches.map((b) => [b, b]), { blank: "— ไม่ระบุ —" }),
       flag("vat_mode", mselect(d, "vat_mode", "VAT", BU_VAT, { blank: "— เลือก —", onChange: buRenderSum })),
       // this shop's earlier bills were all another VAT kind (วิบูลย์: no VAT, read as "VAT added"): suggest, never switch by itself
-      d.vendor_vat && d.vendor_vat !== d.vat_mode && BU_VAT.some(([k]) => k === d.vendor_vat) ? el("div", { class: "mfield" },
+      d.vendor_vat && d.vendor_vat !== d.vat_mode && BU_VAT.some(([k]) => k === d.vendor_vat) ? el("div", { class: "mfield hint" },
         el("p", { class: "warn-text small", text: `บิลของร้านนี้ที่ผ่านมาเป็น “${BU_VAT.find(([k]) => k === d.vendor_vat)[1]}” ทุกใบ` }),
-        el("button", { class: "btn small", type: "button", text: `เปลี่ยนเป็น ${BU_VAT.find(([k]) => k === d.vendor_vat)[1]}`,
+        el("button", { class: "btn", type: "button", text: `เปลี่ยนเป็น ${BU_VAT.find(([k]) => k === d.vendor_vat)[1]}`,
           onclick: () => { d.vat_mode = d.vendor_vat; buRenderReview(); } })) : null,
       flag("total", mfield(d, "total", "ยอดรวมที่จ่ายจริง (บาท)", { type: "number" }))));
   $("mf_total").addEventListener("input", buRenderSum);
@@ -761,8 +761,18 @@ function buRenderSum() {
   const expected = d.vat_mode === "excluded" ? sum * 1.07 : sum;
   const total = d.total === "" || d.total === null ? null : num(d.total);
   const off = total !== null && Math.abs(total - expected) > 1;
-  fill($("bnSum"), el("span", { text: `รวมรายการ ${buMoney(sum)} บาท${d.vat_mode === "excluded" ? ` + VAT = ${buMoney(expected)}` : ""}` }),
-    el("span", { class: off ? "error" : "muted", text: total === null ? " · ยังไม่ได้ใส่ยอดบิล (จะใช้ยอดรวมรายการ)" : off ? ` · ยอดบิล ${buMoney(total)} ไม่ตรง — ตรวจรายการหรือส่วนลดอีกที` : ` · ตรงกับยอดบิล ${buMoney(total)}` }));
+  // the same strip as the ซ่อมรถ bill (owner, 22 Dec 2026: the one small grey line was too small to check a bill by): big figures on the tinted card
+  const vat = d.vat_mode === "excluded";
+  const big = (label, n, cls = "") => el("span", {}, label + " ", el("span", { class: `big ${cls}`.trim(), text: fmtMoney(n) }));
+  fill($("bnSum"),
+    el("div", { class: "totals-main" },
+      big(vat ? "ก่อน VAT" : "ผลรวมรายการ", sum),
+      vat ? big("VAT 7%", expected - sum) : null,
+      vat ? big("รวมทั้งสิ้น", expected) : null),
+    el("div", { class: "totals-main" },
+      total === null ? el("span", { class: "muted", text: "ยังไม่ได้ใส่ยอดบิล (จะใช้ยอดรวมรายการ)" })
+        : off ? el("span", { class: "bad" }, "ยอดบิล ", el("span", { class: "big", text: fmtMoney(total) }), " ไม่ตรง — ตรวจรายการหรือส่วนลดอีกที")
+        : el("span", { class: "good" }, "ตรงกับยอดบิล ", el("span", { class: "big", text: fmtMoney(total) }))));
 }
 
 async function buSave(allowDuplicates = false) {
@@ -1537,8 +1547,8 @@ function buPurposeBlock(d) {
   const parts = [el("div", { class: "mfield" }, el("label", { for: "bnPurpose", text: "บิลนี้คือ" }), sel)];
   if (d.purpose === "stock" && d.vendor_usual && d.vendor_usual !== "stock" && purposes[d.vendor_usual]) {
     // the supplier's earlier bills were all repairs (หจก. สระบุรีวิบูลย์เจริญการไฟฟ้า: motor work, owner 2 Dec 2026): suggest, never switch by itself
-    parts.push(el("div", { class: "mfield" }, el("p", { class: "warn-text small", text: "บิลของร้านนี้ที่ผ่านมาเป็น “" + purposes[d.vendor_usual] + "” ทุกใบ" }),
-      el("button", { class: "btn small", type: "button", text: "เปลี่ยนเป็น " + purposes[d.vendor_usual], onclick: () => { d.purpose = d.vendor_usual; buRenderReview(); } })));
+    parts.push(el("div", { class: "mfield hint" }, el("p", { class: "warn-text small", text: "บิลของร้านนี้ที่ผ่านมาเป็น “" + purposes[d.vendor_usual] + "” ทุกใบ" }),
+      el("button", { class: "btn", type: "button", text: "เปลี่ยนเป็น " + purposes[d.vendor_usual], onclick: () => { d.purpose = d.vendor_usual; buRenderReview(); } })));
   }
   if (d.purpose === "repair") {
     parts.push(mselect(d, "machine_id", "เครื่องที่ซ่อม", (bu.opts.machines || []).filter((m) => m.active !== false || m.id === d.machine_id).map((m) => [m.id, m.name]).concat([[BU_NOT_MACHINE, "ไม่ใช่เครื่องในรายการ (มอเตอร์ ปั๊ม ฯลฯ)"]]), { blank: "— เลือกเครื่อง —" }));

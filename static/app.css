@@ -1304,7 +1304,6 @@ table.bu-lines td.bu-item { min-width: 220px; }
 table.bu-lines td.bu-item input { margin-top: 4px; }
 table.bu-lines-view { min-width: 640px; }
 .bu-sum { font-weight: 650; text-align: right; }
-#bnSum { margin: 10px 0 0; }
 .prlist { display: grid; gap: 10px; }
 .prcard { padding: 12px 16px; display: grid; gap: 6px; }
 .prhead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -1868,9 +1867,15 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 
 /* ---- บิลซื้อของ: what a bill is, and a machine's prices ---- */
 #bnPurposes { margin-bottom: 6px; }
-.bn-purpose { border-left: 4px solid var(--line); padding-left: 12px; margin-bottom: 12px; }
-.bn-purpose.repair { border-left-color: var(--accent); }
-.bn-purpose.reference { border-left-color: var(--warn); }
+/* the colour bar hangs in the card's own padding, so the two columns here line up with the fields under them (owner, 22 Dec 2026) */
+.bn-purpose { position: relative; margin-bottom: 12px; }
+.bn-purpose::before { content: ""; position: absolute; left: -12px; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: var(--line); }
+.bn-purpose.repair::before { background: var(--accent); }
+.bn-purpose.reference::before { background: var(--warn); }
+/* a suggestion beside a field ("บิลของร้านนี้ที่ผ่านมาเป็น ... ทุกใบ" + its button): its words sit where a label does, its button is a field's height */
+.mfield.hint { align-self: end; }
+.mfield.hint p { margin: 0; font-size: 13px; }
+.mfield.hint .btn { height: 46px; width: 100%; }
 .mp-q { width: 100%; margin: 6px 0 10px; }
 .mp-table td { vertical-align: middle; padding: 5px 6px; }
 .mp-table tr.mp-ref td { color: var(--text-2); }
