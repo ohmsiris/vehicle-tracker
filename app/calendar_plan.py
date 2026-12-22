@@ -34,7 +34,7 @@ def truck_visit(row: dict, today: date) -> Optional[dict]:
         return None
     items = row.get("items") or []
     oil = next((i for i in items if i["key"] == OIL), None)
-    if oil is None:
+    if oil is None or oil.get("waiting_bill"):            # the oil change is done and its bill is to come: no visit until the bill says when
         return None
     day, left = oil.get("due_date"), oil.get("days_left")
     if oil.get("snoozed_until"):                          # snoozed: the day it was put off to

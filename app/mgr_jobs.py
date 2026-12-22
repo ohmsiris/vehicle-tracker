@@ -130,6 +130,7 @@ def summarize_tickets(tickets: list[dict], today: date) -> dict:
 
 def summarize_plan(found: list[dict], enabled: bool, soon_days: int) -> dict:
     counts = {"overdue": 0, "due": 0, "soon": 0}
+    found = service_plan.live_reminders(found)                      # a job that is back and waits for its bill: nothing to look at
     for x in found:
         counts[x["stage"]] += 1
     trucks = {x["vehicle_id"] for x in found}                       # the badge counts TRUCKS to look at (a truck with 9 items due is one)

@@ -72,3 +72,9 @@ def test_routine_work_is_laid_out_ahead_without_the_ones_already_on_the_board():
     assert [(e["recurring_id"], e["date"]) for e in out] == [("r1", "2026-11-09"), ("r1", "2026-11-23"), ("r1", "2026-11-30")]
     out = cp.routine_entries([after], set(), TODAY, until=date(2027, 6, 30))
     assert [e["date"] for e in out] == ["2026-12-01"]                      # waits for the last one: only the next
+
+
+def test_a_truck_back_from_its_oil_change_has_no_visit_until_the_bill_is_in():
+    late = item("engine_oil", "น้ำมันเครื่อง", "overdue", -185, "2026-05-04", 2)
+    assert cp.truck_visit(truck([late]), TODAY)["days_left"] == -185
+    assert cp.truck_visit(truck([{**late, "waiting_bill": True}]), TODAY) is None       # owner, 22 Dec 2026: done, the bill to come

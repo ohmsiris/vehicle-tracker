@@ -960,6 +960,7 @@ a.btn.call .callnum { font-weight: 400; color: var(--muted); }
 .pl-bar span { display: block; height: 100%; border-radius: 999px; background: var(--ok); transition: width .25s; }
 .pl-bar.warn span { background: var(--warn-line); }
 .pl-bar.bad span { background: var(--bad); }
+.pl-bar.wait span { background: var(--accent); opacity: .45; }       /* done by a job that is back, the bill to come */
 .plcalc-text { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; color: var(--muted); }
 .plcalc-days.bad { color: var(--bad); font-weight: 650; }
 .plcalc-days.warn { color: var(--warn); font-weight: 650; }

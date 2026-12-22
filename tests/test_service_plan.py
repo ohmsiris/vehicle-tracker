@@ -986,3 +986,76 @@ def test_the_bill_page_reads_a_big_trucks_lines_as_the_plan_does():
     lines = [{"id": "l1", "description": "น้ำมันคลัช", "quantity": 2, "unit": "ลิตร"}]
     assert sp.event_fluids(lines, "bill", ready=True, rule_set=sp.BIG)["lines"]["l1"]["keys"] == ["clutch_fluid"]
     assert sp.event_fluids(lines, "bill", ready=True, rule_set=sp.SMALL)["lines"]["l1"]["keys"] == ["brake_clutch_fluid"]
+
+
+# ------------------------------------------------------------ a job that is back and waits for its bill (owner, 22 Dec 2026)
+def _due(key, state="overdue", days=-185, rule_set=None):
+    return {"key": key, "label": sp.item_label(key, rule_set), "state": state, "days_left": days, "due_date": "2026-04-20", "snoozed_until": None,
+            "km_left": None, "est_km_left": None}
+
+
+def test_the_items_a_job_names_are_read_from_its_text():
+    items = [_due("engine_oil"), _due("engine_filter"), _due("engine_flush", "unknown", None), _due("air_filter")]
+    assert sp.job_item_keys(["ถึงรอบบำรุง: น้ำมันเครื่อง, กรองน้ำมันเครื่อง"], items) == {"engine_oil", "engine_filter"}
+    # "กรองน้ำมันเครื่อง" holds the words "น้ำมันเครื่อง": the filter alone is not an oil change
+    assert sp.job_item_keys(["ถึงรอบบำรุง: กรองน้ำมันเครื่อง"], items) == {"engine_filter"}
+    assert sp.job_item_keys(["ฝากระโปรงปิดไม่สนิท"], items) == set()
+    assert sp.job_item_keys(["เบรกไม่อยู่, กรองอากาศ", "ถึงรอบบำรุง: น้ำมันเครื่อง"], items) == {"engine_oil", "air_filter"}      # two jobs of one truck, an item added to a repair
+    # free text is never guessed at: a leak is not an oil change
+    assert sp.job_item_keys(["น้ำมันเครื่องรั่ว", "เปลี่ยนถ่ายน้ำมันเครื่อง"], items) == set()
+    assert sp.job_item_keys([None, ""], items) == set()
+
+
+def test_a_job_names_an_item_by_the_trucks_own_label():
+    small = [_due("wheel_grease", rule_set=sp.SMALL)]              # "ตรวจเช็คลูกปืนล้อ" on the small trucks
+    assert sp.job_item_keys(["ถึงรอบบำรุง: ตรวจเช็คลูกปืนล้อ"], small) == {"wheel_grease"}
+    assert sp.job_item_keys(["ถึงรอบบำรุง: อัดจารบีทุกจุด"], small) == set()          # the big trucks' name for it: not this truck's item
+    nlr = [_due("brake_clutch_fluid"), _due("fuel_filter")]        # labels with a slash stay whole
+    assert sp.job_item_keys(["ถึงรอบบำรุง: น้ำมันเบรก / คลัตช์, กรองโซล่า / กรองดักน้ำ"], nlr) == {"brake_clutch_fluid", "fuel_filter"}
+
+
+def test_a_job_back_and_waiting_for_its_bill_marks_what_it_did_and_nothing_else():
+    plan = {"items": [_due("engine_oil"), _due("engine_filter"), _due("air_filter", "overdue", -30), _due("coolant", "ok", 200)]}
+    job = {"since": "2026-12-21", "by": None, "problems": ["ถึงรอบบำรุง: น้ำมันเครื่อง, กรองน้ำมันเครื่อง"]}
+    out = sp.mark_waiting_bill(plan, job)
+    assert out == {"since": "2026-12-21", "by": None, "items": ["engine_oil", "engine_filter"]}
+    assert [i["key"] for i in plan["items"] if i["waiting_bill"]] == ["engine_oil", "engine_filter"]
+    assert [i["state"] for i in plan["items"]] == ["overdue", "overdue", "overdue", "ok"]      # nothing is recorded as done: the bill does that
+    # no such job: nothing is marked
+    plain = {"items": [_due("engine_oil")]}
+    assert sp.mark_waiting_bill(plain, None) is None and plain["items"][0]["waiting_bill"] is False
+    # an item that is not due is not marked, even if the job names it
+    fine = {"items": [_due("engine_oil", "ok", 50)]}
+    assert sp.mark_waiting_bill(fine, job)["items"] == [] and fine["items"][0]["waiting_bill"] is False
+
+
+def test_what_waits_for_its_bill_is_not_urgent_and_not_reminded():
+    row = {"id": VID, "has_plan": True, "vehicle_number": "48", "plate_number": "1ฒฬ 4880", "counts": {"overdue": 2, "check": 0, "soon": 0, "ok": 0},
+           "items": [_due("engine_oil"), _due("engine_filter")]}
+    assert sp.priority(row)[0] == 0                                   # engine oil overdue: on top
+    sp.mark_waiting_bill(row, {"since": "2026-12-21", "by": None, "problems": ["ถึงรอบบำรุง: น้ำมันเครื่อง, กรองน้ำมันเครื่อง"]})
+    assert sp.priority(row)[0] == 8                                   # done, bill to come: with the trucks that need nothing
+    found = sp.collect_reminders([row], date(2026, 12, 22), 14, ["engine_oil", "engine_filter"])
+    assert [x["waiting_bill"] for x in found] == [True, True]         # still listed for the job card on the repair board ...
+    assert "น้ำมันเครื่อง" not in sp.reminder_text(found, date(2026, 12, 22), 14)      # ... but nobody is reminded
+    # one item of the two in the job: the other stays red and is reminded
+    row["items"][1]["waiting_bill"] = False
+    assert sp.priority(row)[0] == 4
+    assert "กรองน้ำมันเครื่อง" in sp.reminder_text(sp.collect_reminders([row], date(2026, 12, 22), 14, ["engine_oil", "engine_filter"]), date(2026, 12, 22), 14)
+
+
+def test_the_trucks_with_a_job_waiting_for_its_bill(monkeypatch):
+    rows = [{"vehicle_id": VID, "problem": "ถึงรอบบำรุง: น้ำมันเครื่อง", "fixed_by": "อู่ช่างเก่ง", "fixed_date": "2026-12-21"},
+            {"vehicle_id": VID, "problem": "เบรกไม่อยู่", "fixed_by": "ซ่อมในโรงงาน", "fixed_date": "2026-12-19"},
+            {"vehicle_id": None, "problem": "รถที่ยังไม่ได้เลือก", "fixed_by": None, "fixed_date": "2026-12-20"}]
+    asked = {}
+
+    def select_all(table, params):
+        asked.update(table=table, **params)
+        return rows
+
+    monkeypatch.setattr(sp.supabase, "select_all", select_all)
+    assert sp._awaiting_bill() == {VID: {"since": "2026-12-21", "by": "อู่ช่างเก่ง", "problems": ["ถึงรอบบำรุง: น้ำมันเครื่อง", "เบรกไม่อยู่"]}}
+    assert (asked["table"], asked["status"]) == ("repair_requests", "eq.awaiting_bill") and "vehicle_id" not in asked
+    sp._awaiting_bill(VID)
+    assert asked["vehicle_id"] == f"eq.{VID}"
