@@ -2617,6 +2617,16 @@ def api_gps_cp(start: str = "", end: str = "", x_app_token: str = Header(default
         raise HTTPException(422, str(exc))
 
 
+@app.get("/api/gps/cp/settings")
+def api_gps_cp_settings_view(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ตารางคิว CP alone (ตั้งค่า > คิว CP แก่งคอย): the settings and the trucks to choose from. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import gps_cp
+    return gps_cp.settings_view()
+
+
 @app.put("/api/gps/cp/settings")
 def api_gps_cp_settings(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """ตารางคิว CP: the queue (truck + time per round), how often a morning truck comes back, the trips expected, the minutes counted

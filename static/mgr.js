@@ -3,7 +3,7 @@
 // ผู้จัดการ: the manager's own ticket board, the recurring tickets and the settings.
 //   #mgr             the board: ต้องทำ -> กำลังทำ -> รอคนอื่น / รอผล -> เสร็จ (drag a card, or use its buttons)
 //   #mgr-recurring   recurring tickets (every Monday, the 1st and 15th, every 3 months ...)
-//   #mgr-settings    the reminders (on screen), the ticket types, the places
+//   #settings/notify · types · places    the reminders (on screen), the ticket types, the places: sections of ตั้งค่า (settings.js)
 // Data: /api/mgr/* (app/mgr.py). The type of a new ticket is picked by the AI unless chosen here.
 // Loaded BEFORE app.js: nothing here runs at load time.
 
@@ -469,17 +469,20 @@ async function saveMgRecurring() {
   await loadMgrRecurring();
 }
 
-// ============================================================ settings (#mgr-settings)
-async function openMgrSettings() {
-  showView("mgrSettings");
-  showErr("mgrSetError", "");
+// ============================================================ settings: three sections of the ตั้งค่า page (settings.js, 22 Dec 2026) --
+// #settings/notify, #settings/types, #settings/places -- read together and each drawn into its own box
+async function loadMgrSettings() {
+  const boxes = ["mgrSetNotify", "mgrSetTypes", "mgrSetPlaces"].map($);
   try {
     mg.set = await api("/api/mgr/settings");
   } catch (err) {
-    showErr("mgrSetError", `โหลดตั้งค่าไม่สำเร็จ: ${err.message}`);
+    for (const b of boxes) fill(b, el("p", { class: "error", text: `โหลดตั้งค่าไม่สำเร็จ: ${err.message}` }));
     return;
   }
-  $("mgrSetNeedsV12").hidden = mg.set.ready !== false;
+  if (mg.set.ready === false) {
+    for (const b of boxes) fill(b, el("div", { class: "edit-banner" }, "ยังใช้ไม่ได้ — ต้องรันไฟล์ ", el("strong", { text: "schema_v12.sql" }), " ใน Supabase ก่อน"));
+    return;
+  }
   renderMgrSettings();
 }
 
@@ -552,7 +555,11 @@ function renderMgrSettings() {
     el("p", { class: "muted small", text: "ใช้กรองเรื่องตามที่ที่ต้องไป — สาขา (สระบุรี / แก่งคอย) ร้าน / อู่ / ศูนย์ และที่อื่นๆ เพิ่มชื่อร้านใหม่ได้ตลอด" }),
     ...ordered.map(placeRow),
     mgSettingRow([el("div", { class: "mgset-id" }, newPlace, newKind)], async () => { mg.set.places = await api("/api/mgr/places", jsonOpts("POST", { label: newPlace.value, kind: newKind.value })); renderMgrSettings(); }));
-  fill($("mgrSetList"), card1, card2, card3);
+  fill($("mgrSetNotify"), card1);
+  fill($("mgrSetTypes"), card2);
+  fill($("mgrSetPlaces"), card3);
+  stBadge("types", s.types.filter((t) => t.active !== false).length);
+  stBadge("places", s.places.filter((x) => x.active !== false).length);
 }
 
 // ============================================================ init

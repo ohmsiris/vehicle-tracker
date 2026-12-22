@@ -682,13 +682,9 @@ async function fcLoadTasks() {
   const seq0 = fc.seq + 1;
   const t = await fcGet("/api/foh-clean/tasks", "tasks");
   if (!t) return;
-  let s = null;
-  try { s = await api("/api/foh-clean/settings"); } catch (e) { s = { ready: true, error: e.message }; }
   if (fc.seq !== seq0 || fc.tab !== "tasks") return;
   fc.tasks = t;
-  fc.settings = s;
   fcPaintTasks();
-  if (s && s.scan && s.scan.running) fcPoll();
 }
 
 function fcPaintTasks() {
@@ -701,7 +697,7 @@ function fcPaintTasks() {
       el("p", { class: "muted small", text: "เปลี่ยนสถานะได้เอง โดยเริ่มตั้งแต่วันนี้หรือหลังจากนี้ (ไม่ย้อนหลัง เดือนที่พิมพ์ไปแล้วจึงพิมพ์ออกมาเหมือนเดิม) · เปลี่ยนกติกา เพิ่มจุด หรือคำในข้อความ ให้แจ้งขอเปลี่ยน" }),
       el("div", { class: "fc-scroll" }, el("table", { class: "fleet fc-tasks" },
         el("thead", {}, el("tr", {}, ...["#", "งาน", "ความถี่", "จุด", "สถานะ", "ตั้งแต่", ""].map((h) => el("th", { text: h })))), body))),
-    fcSettingsCard());
+    el("p", { class: "muted small" }, "วันเริ่มนับ และการอ่านข้อความย้อนหลังจากกลุ่มไลน์ อยู่ที่ ", el("a", { href: "#settings/clean", text: "ตั้งค่า › ทำความสะอาดหน้าโรง" })));
 }
 
 // one item: its row, and under it (when เปลี่ยนสถานะ is pressed) a full-width row to pick the status and the day it starts
@@ -760,12 +756,12 @@ function fcSettingsCard() {
   const from = el("input", { type: "date", value: s.count_from || "", min: FC_LINE_SINCE, "aria-label": "เริ่มนับ" });
   const since = el("input", { type: "date", value: FC_LINE_SINCE, min: FC_LINE_SINCE, "aria-label": "อ่านย้อนหลังตั้งแต่" });
   const scanLine = el("p", { class: "small", id: "fcScanLine", text: fcScanText(s.scan) });
-  return el("section", { class: "card fc-card" }, el("h3", { text: "ตั้งค่า" }),
+  return el("section", { class: "card fc-card" },
     el("div", { class: "fc-field" }, el("b", { text: "เริ่มนับ" }),
       el("span", { class: "muted small", text: "ก่อนวันนี้แสดงเฉพาะที่มีบันทึก ไม่นับขาด · ตั้งแต่วันนี้ ขาด, คำเตือนหน้าแรก และ X ในใบพิมพ์ เริ่มพร้อมกัน" }),
       el("div", { class: "fc-form" }, from, el("button", { class: "btn small", type: "button", text: "บันทึกวันเริ่มนับ", onclick: async () => {
         if (!from.value) { fail(new Error("ใส่วันที่")); return; }
-        try { fc.settings = await api("/api/foh-clean/settings", jsonOpts("PUT", { count_from: from.value })); fc.grid = null; if (fcOnTab("tasks")) fcPaintTasks(); } catch (e) { fail(e); }
+        try { fc.settings = await api("/api/foh-clean/settings", jsonOpts("PUT", { count_from: from.value })); fc.grid = null; fcPaintSettings(); } catch (e) { fail(e); }
       } }))),
     el("div", { class: "fc-field" }, el("b", { text: "กลุ่มไลน์" }),
       el("span", { class: "small", text: s.group_id ? "ตั้งแล้ว (กลุ่มหัวหน้ากะ) · อ่านอย่างเดียว ไม่ส่งอะไรเข้าไลน์" : "ยังไม่ได้ตั้งกลุ่ม — ยังอ่านข้อความไม่ได้" })),
@@ -784,20 +780,37 @@ function fcSettingsCard() {
     err);
 }
 
-// while a scan runs, its line on รายการงาน is asked again every 3 s (only while that tab is on screen)
+// ตั้งค่า › ทำความสะอาดหน้าโรง (#settings/clean, on the รายการงาน tab of this page until 22 Dec 2026): settings.js shows the section and
+// calls this to fill it
+async function fcOpenSettings() {
+  fcStopPoll();
+  try { fc.settings = await api("/api/foh-clean/settings"); } catch (e) { fc.settings = { ready: true, error: e.message }; }
+  fcPaintSettings();
+  if (fc.settings.scan && fc.settings.scan.running) fcPoll();
+}
+
+function fcPaintSettings() {
+  const s = fc.settings || {};
+  fill($("fcSetBox"), s.ready === false ? el("p", { class: "error", text: s.message || "ยังใช้ไม่ได้ — ต้องรันไฟล์ schema_v117.sql ใน Supabase ก่อน" }) : fcSettingsCard());
+}
+
+const fcSettingsShown = () => !$("settingsView").hidden && !$("stSec_clean").hidden;
+
+// while a scan runs, its line in ตั้งค่า is asked again every 3 s (only while that section is on screen); once it ends the grid and
+// the queue are read again the next time they open
 function fcStopPoll() { if (fc.pollTimer) { clearTimeout(fc.pollTimer); fc.pollTimer = null; } }
 function fcPoll(wait = 3000) {
   fcStopPoll();
   fc.pollTimer = setTimeout(async () => {
     fc.pollTimer = null;
-    if (fc.tab !== "tasks" || $("fohCleanView").hidden) return;
+    if (!fcSettingsShown()) return;
     let s;
     try { s = await api("/api/foh-clean/settings"); } catch (e) { return; }
-    if (fc.tab !== "tasks" || $("fohCleanView").hidden || !s || s.ready === false) return;
+    if (!fcSettingsShown() || !s || s.ready === false) return;
     const was = fc.settings && fc.settings.scan && fc.settings.scan.running;
     fc.settings = s;
     if (s.scan && s.scan.running) { const line = $("fcScanLine"); if (line) line.textContent = fcScanText(s.scan); fcPoll(); return; }
     if (was || wait === 0) { fc.grid = null; fc.queue = null; }
-    fcPaintTasks();
+    fcPaintSettings();
   }, wait);
 }

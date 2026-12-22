@@ -34,7 +34,8 @@
   <!-- Where the app opens: everything that needs attention, in one place -->
   <nav class="side-top">
     <button id="navHome" class="sideitem active" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg><span>หน้าแรก</span></button>
-    <button id="navUsers" class="sideitem" type="button" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c3 .2 5.5 2.6 5.5 5.8"/></svg><span>ผู้ใช้งาน</span></button>
+    <!-- every page's settings, and the people who sign in, are sections of this one page (owner, 22 Dec 2026; static/settings.js) -->
+    <button id="navSettings" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>ตั้งค่า</span></button>
   </nav>
 
   <!-- The manager's own board -->
@@ -48,7 +49,6 @@
       <button id="navMgr" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg><span>บอร์ดของฉัน</span></button>
       <button id="navMgrCal" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>ปฏิทิน</span></button>
       <button id="navMgrRecurring" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><span>งานประจำ</span></button>
-      <button id="navMgrSettings" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>ตั้งค่า</span></button>
     </nav>
   </div>
 
@@ -118,7 +118,6 @@
       <button id="navOdometers" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/><path d="M4 19h16"/></svg><span>จดเลขไมล์</span></button>
       <button id="navTyreStock" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 4v5M12 15v5M4 12h5M15 12h5"/></svg><span>ยางสำรอง</span></button>
       <button id="navPlan" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M9 15l2 2 4-4"/></svg><span>แผนซ่อมบำรุง</span></button>
-      <button id="navSettings" class="sideitem" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>ตั้งค่า</span></button>
     </nav>
   </div>
 
@@ -967,26 +966,46 @@
     </div>
   </section>
 
-  <!-- ============ Settings: the repair shops ============ -->
+  <!-- ============ ตั้งค่า: one page, a list of sections on the left, one section shown at a time (static/settings.js) ============ -->
   <section id="settingsView" hidden>
-    <div class="page-head">
-      <h2 class="page-title">ตั้งค่า</h2>
-      <p class="muted small">ร้าน / อู่ / ศูนย์ที่ส่งรถไปซ่อม — แก้ชื่อ เพิ่มคำที่เจอในบิล และเบอร์โทรได้ที่นี่ ร้านเดียวหลายแผนก (เช่น อิซูซุ: ศูนย์บริการ และ ศูนย์ซ่อมสีและตัวถัง) นับเป็นร้านเดียว ใส่แผนกเป็นเบอร์โทรของร้านนั้น ส่วนบิลยังเก็บชื่อแผนกตามที่เขียนไว้</p>
+    <div class="page-head stx-head"><h2 class="page-title">ตั้งค่า</h2></div>
+    <div class="stx">
+      <nav id="stRail" class="stx-rail" aria-label="หมวดตั้งค่า"></nav>
+      <div class="stx-panel">
+        <div class="stx-panel-head"><h3 id="stTitle"></h3><span id="stSub" class="muted small"></span><span class="grow"></span><span id="stHeadActs" class="stx-acts"></span></div>
+        <p class="error" id="stError" hidden></p>
+
+        <div id="stSec_shops" class="stx-sec" hidden>
+          <div class="edit-banner stNeedsV15" hidden>ยังแก้ร้านในหน้านี้ไม่ได้ — ต้องรันไฟล์ <strong>schema_v15.sql</strong> ใน Supabase ก่อน</div>
+          <p class="muted small">แก้ชื่อ เพิ่มคำที่เจอในบิล และเบอร์โทรได้ที่นี่ — ร้านเดียวหลายแผนก (เช่น อิซูซุ: ศูนย์บริการ และ ศูนย์ซ่อมสีและตัวถัง) นับเป็นร้านเดียว ใส่แผนกเป็นเบอร์โทรของร้านนั้น ส่วนบิลยังเก็บชื่อแผนกตามที่เขียนไว้</p>
+          <div id="stShopTest"></div>
+          <div id="stShops"></div>
+        </div>
+        <div id="stSec_suppliers" class="stx-sec" hidden>
+          <div class="edit-banner stNeedsV15" hidden>ยังแก้ร้านในหน้านี้ไม่ได้ — ต้องรันไฟล์ <strong>schema_v15.sql</strong> ใน Supabase ก่อน</div>
+          <p class="muted small">ที่ซื้ออะไหล่และของใช้ให้โรงงาน — ใช้กับ “บิลซื้อของ” และราคาในหน้าสต็อก</p>
+          <div id="stSuppliers"></div>
+        </div>
+        <div id="stSec_gps" class="stx-sec" hidden><div id="stGps"></div></div>
+        <div id="stSec_plan" class="stx-sec" hidden>
+          <p class="error" id="plSetError" hidden></p>
+          <p class="muted small">ปรับได้ถ้าอยากให้ถี่หรือห่างกว่านี้ — ใช้กับรถทุกคันในกลุ่มนั้น เช่น ถ้ารถใหญ่ที่วิ่งน้อยเปลี่ยนน้ำมันเครื่องทุก 12 เดือนก็พอ ให้แก้เดือนของน้ำมันเครื่องรถใหญ่</p>
+          <div id="plSetList" class="plsetgrid"></div>
+        </div>
+        <div id="stSec_cp" class="stx-sec" hidden><div id="gcSetBox"></div></div>
+        <div id="stSec_line-names" class="stx-sec" hidden><div id="stLine"></div></div>
+        <div id="stSec_line-media" class="stx-sec" hidden><div id="stLineMedia"></div></div>
+        <div id="stSec_clean" class="stx-sec" hidden><div id="fcSetBox"></div></div>
+        <div id="stSec_amr" class="stx-sec" hidden><div id="stAmrPull"></div></div>
+        <div id="stSec_notify" class="stx-sec" hidden><div id="mgrSetNotify"></div></div>
+        <div id="stSec_types" class="stx-sec" hidden><div id="mgrSetTypes"></div></div>
+        <div id="stSec_places" class="stx-sec" hidden><div id="mgrSetPlaces"></div></div>
+        <div id="stSec_users" class="stx-sec" hidden>
+          <p class="error" id="usError" hidden></p>
+          <div id="usBody"></div>
+        </div>
+      </div>
     </div>
-    <p class="error" id="stError" hidden></p>
-    <div class="edit-banner" id="stNeedsV15" hidden>ยังแก้ร้านในหน้านี้ไม่ได้ — ต้องรันไฟล์ <strong>schema_v15.sql</strong> ใน Supabase ก่อน</div>
-    <h3 class="section-title">ร้านซ่อม / อู่ / ศูนย์ <span class="muted small">(ที่ส่งรถไปซ่อม)</span></h3>
-    <div id="stShops" class="stshops"></div>
-    <h3 class="section-title st-suppliers-head">ร้านค้า / ผู้ขาย <span class="muted small">(ที่ซื้ออะไหล่และของใช้ให้โรงงาน — ใช้กับ “บิลซื้อของ” และราคาในหน้าสต็อก)</span></h3>
-    <div id="stSuppliers" class="stshops"></div>
-    <h3 class="section-title st-suppliers-head">GPS รถ (Cartrack) <span class="muted small">(เฉพาะเจ้าของ)</span></h3>
-    <div id="stGps" class="stshops"></div>
-    <h3 class="section-title st-suppliers-head">ชื่อใน LINE กลุ่มหัวหน้ากะ <span class="muted small">(เฉพาะเจ้าของ — ใช้ดูว่าแต่ละวันทำกะไหน)</span></h3>
-    <div id="stLine" class="stshops"></div>
-    <h3 class="section-title st-suppliers-head">รูปและวิดีโอในกลุ่ม LINE <span class="muted small">(เฉพาะเจ้าของ — เก็บ 7 วัน)</span></h3>
-    <div id="stLineMedia" class="stshops"></div>
-    <h3 class="section-title st-suppliers-head">มิเตอร์ไฟ AMR <span class="muted small">(เฉพาะเจ้าของ — ดึงจากเว็บ กฟภ. ทุกเช้า)</span></h3>
-    <div id="stAmrPull" class="stshops"></div>
   </section>
 
   <!-- ============ The manager's board ============ -->
@@ -1048,16 +1067,6 @@
     <p class="error" id="elError" hidden></p>
     <div id="elBody"></div>
     <div id="elAmr"></div>
-  </section>
-
-  <!-- ============ ผู้ใช้งาน: who signs in with their own name and which menus they see (users.js, owner only) ============ -->
-  <section id="usersView" hidden>
-    <div class="page-head">
-      <h2 class="page-title">ผู้ใช้งาน</h2>
-      <p class="muted small">เพิ่มคนที่เข้าระบบด้วยชื่อตัวเอง (เช่น ฝ่ายบัญชี) · เลือกเมนูที่เห็น · ส่งลิงก์ให้ตั้งรหัสผ่านเอง</p>
-    </div>
-    <p class="error" id="usError" hidden></p>
-    <div id="usBody"></div>
   </section>
 
   <!-- ============ บิลซันฟู้ด: the father types each ซันฟู้ด note; on the 26th the ใบวางบิล + tax invoice (sunfood.js) ============ -->
@@ -1297,17 +1306,6 @@
     </div>
   </section>
 
-  <!-- ============ The manager's settings ============ -->
-  <section id="mgrSettingsView" hidden>
-    <div class="page-head">
-      <h2 class="page-title">ตั้งค่าบอร์ดผู้จัดการ</h2>
-      <p class="muted small">เตือนผ่าน LINE ประเภทของเรื่อง และสถานที่</p>
-    </div>
-    <p class="error" id="mgrSetError" hidden></p>
-    <div class="edit-banner" id="mgrSetNeedsV12" hidden>ยังใช้ไม่ได้ — ต้องรันไฟล์ <strong>schema_v12.sql</strong> ใน Supabase ก่อน</div>
-    <div id="mgrSetList" class="plsetgrid"></div>
-  </section>
-
   <!-- ============ Maintenance programme: what is due, and the intervals ============ -->
   <section id="planView" hidden>
     <div class="page-head">
@@ -1316,10 +1314,7 @@
     </div>
     <p class="error" id="plError" hidden></p>
     <div class="edit-banner" id="plNeedsV10" hidden>ยังใช้แผนซ่อมบำรุงไม่ได้ — ต้องรันไฟล์ <strong>schema_v10.sql</strong> ใน Supabase ก่อน</div>
-    <div class="tabs" role="tablist">
-      <button id="plTabDue" class="tab active" type="button" role="tab">รถที่ต้องทำ</button>
-      <button id="plTabSet" class="tab" type="button" role="tab">ตั้งค่าระยะ (กม. / เดือน)</button>
-    </div>
+    <p class="plsetlink"><a class="btn small" href="#settings/plan">ตั้งค่าระยะ (กม. / เดือน)</a></p>
     <div id="plDuePane">
       <div class="card plsim">
         <div class="plsim-top"><strong>ดูล่วงหน้า</strong><span id="plSimLabel" class="muted">วันนี้</span><span class="grow"></span><button id="plSimReset" class="btn small" type="button" hidden>กลับมาวันนี้</button></div>
@@ -1344,10 +1339,6 @@
       </div>
       <p class="muted small" id="plCount"></p>
       <div id="plList" class="pllist"></div>
-    </div>
-    <div id="plSetPane" hidden>
-      <p class="muted small">ปรับได้ถ้าอยากให้ถี่หรือห่างกว่านี้ — ใช้กับรถทุกคันในกลุ่มนั้น เช่น ถ้ารถใหญ่ที่วิ่งน้อยเปลี่ยนน้ำมันเครื่องทุก 12 เดือนก็พอ ให้แก้เดือนของน้ำมันเครื่องรถใหญ่</p>
-      <div id="plSetList" class="plsetgrid"></div>
     </div>
   </section>
 

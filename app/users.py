@@ -57,7 +57,10 @@ MENUS = {
     "mgr_calendar": {"label": "ปฏิทิน", "group": "ผู้จัดการ", "pos": 3, "nav": ["navMgrCal"], "hash": "#mgr-calendar",
                      "api": ["/api/mgr/calendar", "/api/mgr/board", "/api/mgr/tickets", "/api/today"]},
     "mgr_recurring": {"label": "งานประจำ", "group": "ผู้จัดการ", "pos": 4, "nav": ["navMgrRecurring"], "hash": "#mgr-recurring", "api": ["/api/mgr/recurring", "/api/mgr/board"]},
-    "mgr_settings": {"label": "ตั้งค่าบอร์ด", "group": "ผู้จัดการ", "pos": 5, "nav": ["navMgrSettings"], "hash": "#mgr-settings",
+    # The settings of every page are sections of ONE ตั้งค่า page (owner, 22 Dec 2026): #settings/<section>. Its sidebar button
+    # (navSettings) is shown to whoever has a menu with a section there -- app_settings, mgr_settings, maintenance_plan (static/settings.js
+    # ST_SECTIONS) -- and each person sees only the sections of their own menus; the old #mgr-settings / #plan-settings links still open.
+    "mgr_settings": {"label": "ตั้งค่าบอร์ด", "group": "ผู้จัดการ", "pos": 5, "nav": [], "hash": "#settings/notify", "also": ["#settings", "#mgr-settings"],
                      "api": ["/api/mgr/settings", "/api/mgr/types", "/api/mgr/places", "/api/today"]},
     "employees": {"label": "รายชื่อพนักงาน (รวมค่าจ้าง)", "group": "พนักงาน", "pos": 1, "nav": ["navEmployees"], "hash": "#employees", "also": ["#employee="],
                   "api": ["/api/employees", "/api/rates/", "/api/hr/"]},
@@ -83,7 +86,7 @@ MENUS = {
     "truck_roster": {"label": "ทะเบียนรถ", "group": "รถ", "pos": 6, "nav": ["navRoster"], "hash": "#roster", "also": ["#truck="], "api": [*_TRUCK]},
     "odometers": {"label": "จดเลขไมล์", "group": "รถ", "pos": 7, "nav": ["navOdometers"], "hash": "#odometers", "api": ["/api/plan/odometer-sheet", "/api/plan/readings"]},
     "tyre_stock": {"label": "ยางสำรอง", "group": "รถ", "pos": 8, "nav": ["navTyreStock"], "hash": "#tyre-stock", "api": ["/api/tyre-stock"]},
-    "maintenance_plan": {"label": "แผนซ่อมบำรุงรถ", "group": "รถ", "pos": 9, "nav": ["navPlan"], "hash": "#plan", "also": ["#plan-settings"],
+    "maintenance_plan": {"label": "แผนซ่อมบำรุงรถ", "group": "รถ", "pos": 9, "nav": ["navPlan"], "hash": "#plan", "also": ["#plan-settings", "#settings"],
                          "api": ["/api/plan/", "/api/vehicles"]},
     "app_settings": {"label": "ตั้งค่า (ร้าน / อู่)", "group": "รถ", "pos": 10, "nav": ["navSettings"], "hash": "#settings", "api": ["/api/settings/shops"]},
     "machinery": {"label": "ภาพรวมเครื่องจักร", "group": "เครื่องจักร", "pos": 1, "nav": ["navMachIndex"], "hash": "#machinery", "also": ["#machine="],

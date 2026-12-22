@@ -206,12 +206,17 @@ def test_the_cp_endpoints_are_the_owners_alone(monkeypatch):
     asked = []
     monkeypatch.setattr(cp, "report", lambda start=None, end=None: asked.append((start, end)) or {"days": []})
     monkeypatch.setattr(cp, "save_settings", lambda body, who: {"saved": body})
+    monkeypatch.setattr(cp, "settings_view", lambda: {"settings": {"late_min": 15}, "vehicles": []})
     everything = list(users.MENUS)
     monkeypatch.setattr(users, "session_user", lambda t: {"id": 1, "name": "บัญชี", "username": "acc1", "menus": everything} if t == "u_all" else None)
     c = TestClient(main.app)
     assert c.get("/api/gps/cp", headers={"X-App-Token": "u_all"}).status_code == 403
     assert c.get("/api/gps/cp").status_code == 403
     assert c.put("/api/gps/cp/settings", json={}, headers={"X-App-Token": "u_all"}).status_code == 403
+    # ตั้งค่า > คิว CP แก่งคอย reads the queue table alone (22 Dec 2026): the owner's too
+    assert c.get("/api/gps/cp/settings", headers={"X-App-Token": "u_all"}).status_code == 403
+    assert c.get("/api/gps/cp/settings").status_code == 403
+    assert c.get("/api/gps/cp/settings", headers={"X-App-Token": "secret"}).json() == {"settings": {"late_min": 15}, "vehicles": []}
     assert c.get("/api/gps/cp", headers={"X-App-Token": "secret"}).status_code == 200
     assert c.get("/api/gps/cp?start=2026-11-26&end=2026-12-10", headers={"X-App-Token": "secret"}).status_code == 200
     assert asked == [(None, None), (date(2026, 11, 26), date(2026, 12, 10))]
@@ -223,3 +228,15 @@ def test_the_cp_endpoints_are_the_owners_alone(monkeypatch):
     monkeypatch.setattr(cp, "report", boom)
     r = c.get("/api/gps/cp", headers={"X-App-Token": "secret"})
     assert r.status_code == 422 and "93" in r.json()["detail"]
+
+
+def test_the_queue_table_alone_has_what_the_settings_page_needs(monkeypatch):
+    """ตั้งค่า > คิว CP แก่งคอย (22 Dec 2026): the table and the trucks to choose from, as the report gives them, without the report."""
+    vehicles = [{"id": "a", "vehicle_number": "7", "plate_number": "86-8971", "branch": "แก่งคอย", "vehicle_class": "รถใหญ่", "active": True},
+                {"id": "b", "vehicle_number": "9", "plate_number": "70-0009", "branch": "แก่งคอย", "vehicle_class": "รถใหญ่", "active": False}]
+    monkeypatch.setattr(cp, "_vehicles", lambda: vehicles)
+    monkeypatch.setattr(cp, "_stored", lambda: {"late_min": 20})
+    got = cp.settings_view()
+    assert got["vehicles"] == [{"vehicle_id": "a", "number": "7", "plate": "86-8971", "branch": "แก่งคอย", "class": "รถใหญ่"}]      # the active ones
+    assert got["settings"]["late_min"] == 20 and set(got["settings"]) == set(cp.DEFAULTS)
+    assert got["settings"]["queue"]["morning"][0] == {"vehicle_id": "a", "time": "04:30"}                                   # the default queue, by plate

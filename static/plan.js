@@ -9,7 +9,7 @@
 
 const pl = {
   opts: { ready: true, rule_sets: [], items: [], soon_days: 10 },
-  overview: null, tab: "due", settings: null, reminder: null,
+  overview: null, settings: null, reminder: null,
   simDays: 0, simTimer: null,                  // the "look ahead" slider: how many days from today
   detail: null,
   dlg: null,                       // what the open dialog is doing: { kind, vehicle, draft }
@@ -85,16 +85,7 @@ async function openPlan() {
   const keepClass = $("plClass").value;
   $("plClass").replaceChildren(el("option", { value: "", text: "รถทุกขนาด" }), ...pl.opts.rule_sets.map((c) => el("option", { value: c, text: c })));
   $("plClass").value = keepClass;
-  setPlanTab(pl.tab);
-}
-
-function setPlanTab(tab) {
-  pl.tab = tab;
-  $("plTabDue").classList.toggle("active", tab === "due");
-  $("plTabSet").classList.toggle("active", tab === "set");
-  $("plDuePane").hidden = tab !== "due";
-  $("plSetPane").hidden = tab !== "set";
-  if (tab === "due") loadOverview(); else loadSettings();
+  loadOverview();
 }
 
 async function loadOverview() {
@@ -175,7 +166,7 @@ function renderOverview() {
     plKpi("รถทั้งหมด", found.length, `${t.ok} รายการอยู่ในระยะ — กดเพื่อดูทุกคัน`, "", "all", show));
   const rows = found.filter(PL_SHOW[show] || PL_SHOW.all);
   const nothing = show === "due" && !rows.length;
-  fill($("plCount"), `${rows.length} คัน${nothing ? ` — ไม่มีรถที่ต้องทำตอนนี้${k.no_history ? ` · แต่ยังมี ${k.no_history} คันที่ไม่มีประวัติเลย (เลือก “ที่ยังไม่มีประวัติเลย” เพื่อดู)` : ""}` : ""}${k.no_group ? ` · ${k.no_group} คันยังไม่ได้เลือกกลุ่มแผน (เลือกได้ที่แท็บ “ตั้งค่าระยะ”)` : ""}`);
+  fill($("plCount"), `${rows.length} คัน${nothing ? ` — ไม่มีรถที่ต้องทำตอนนี้${k.no_history ? ` · แต่ยังมี ${k.no_history} คันที่ไม่มีประวัติเลย (เลือก “ที่ยังไม่มีประวัติเลย” เพื่อดู)` : ""}` : ""}${k.no_group ? ` · ${k.no_group} คันยังไม่ได้เลือกกลุ่มแผน (เลือกได้ที่ ตั้งค่า › ระยะซ่อมบำรุง)` : ""}`);
   fill($("plList"), ...(rows.length ? rows.map(planCard) : [el("p", { class: "muted empty", text: "ไม่พบรถที่ตรงกับตัวกรอง" })]));
 }
 
@@ -212,7 +203,7 @@ function planCard(v) {
         : !shop && attention.length ? el("button", { class: "btn small", type: "button", text: "เข้าคิวซ่อม", title: "เพิ่มในบอร์ดซ่อมช่อง “รอซ่อม” พร้อมรายการที่ถึงกำหนด", onclick: (e) => plQueue(v, attention, e.currentTarget) }) : null,
       el("button", { class: "btn small", type: "button", text: "ข้อความส่งอู่", onclick: () => openShopText(v) }),
       v.has_plan ? el("button", { class: "btn small", type: "button", text: "+ บันทึกว่าทำแล้ว", onclick: () => openRecordDialog(v, attention.map((i) => i.key)) }) : null),
-    !v.has_plan ? el("p", { class: "muted small" }, "ยังไม่ได้เลือกกลุ่มแผน — เลือกได้ที่ ", el("a", { href: "#plan-settings", text: "ตั้งค่าระยะ › รถแต่ละคันใช้กลุ่มไหน" }), " (หรือปล่อยว่างถ้าไม่ต้องทำตาราง)")
+    !v.has_plan ? el("p", { class: "muted small" }, "ยังไม่ได้เลือกกลุ่มแผน — เลือกได้ที่ ", el("a", { href: "#settings/plan", text: "ตั้งค่า › ระยะซ่อมบำรุง › รถแต่ละคันใช้กลุ่มไหน" }), " (หรือปล่อยว่างถ้าไม่ต้องทำตาราง)")
       : attention.length || waiting.length || never.length ? el("div", { class: "pl-chips" }, ...attention.map((i) => plChip(i, v)), ...waiting.map(plWaitChip), ...never.map(plNeverChip))
       : el("p", { class: "muted small", text: known ? `ปกติทุกรายการที่มีประวัติ (${known}/${v.items.length} รายการ)` : "ยังไม่มีประวัติเลย — กด “บันทึกว่าทำแล้ว” เพื่อเริ่มนับ" }),
     v.odometer_anomaly ? el("p", { class: "warn-text small", text: `⚠ ${v.odometer_anomaly.text}` }) : null,
@@ -240,12 +231,22 @@ async function plQueue(v, items, btn) {
   renderOverview();
 }
 
-// ================================================================== the settings (second tab)
+// ================================================================== the settings: ตั้งค่า › ระยะซ่อมบำรุง (#settings/plan; a tab of this
+// page until 22 Dec 2026 -- settings.js shows the section and calls this to fill it)
+async function openPlanSettings() {
+  showErr("plSetError", "");
+  const ok = await plLoadOptions();
+  if (ok !== true) { showErr("plSetError", `โหลดตั้งค่าไม่สำเร็จ: ${ok}`); return; }
+  if (pl.opts.ready === false) { showErr("plSetError", "ยังใช้แผนซ่อมบำรุงไม่ได้ — ต้องรันไฟล์ schema_v10.sql ใน Supabase ก่อน"); return; }
+  await ensureVehicles();
+  await loadSettings();
+}
+
 async function loadSettings() {
   try {
     [pl.settings, pl.reminder] = await Promise.all([api("/api/plan/intervals"), api("/api/plan/reminder-settings")]);
   } catch (err) {
-    showErr("plError", `โหลดตั้งค่าไม่สำเร็จ: ${err.message}`);
+    showErr("plSetError", `โหลดตั้งค่าไม่สำเร็จ: ${err.message}`);
     return;
   }
   renderSettings();
@@ -461,11 +462,11 @@ function truckPlanNodes(d) {
         ? `ไมล์เสีย: นับตามเวลา ${plMonths(d.group.months)} ต่อ ${baht(d.group.step_km)} กม. (อย่างไหนถึงก่อน)`
         : `นับตามกม.เป็นหลัก · ครบ ${plMonths(d.group.months)} ต่อ ${baht(d.group.step_km)} กม. = ถึงเวลาเช็คเลขไมล์ · เกิน 6 เดือนต่อ ${baht(d.group.rule_set === "รถใหญ่" ? 20000 : 10000)} กม. = เลยกำหนด` }) : null),
     el("div", { class: "pl-groupside" },
-      el("a", { class: "muted small", href: "#plan-settings", text: "เปลี่ยนกลุ่มได้ที่ แผนซ่อมบำรุง › ตั้งค่าระยะ" }),
+      el("a", { class: "muted small", href: "#settings/plan", text: "เปลี่ยนกลุ่มได้ที่ ตั้งค่า › ระยะซ่อมบำรุง" }),
       el("label", { class: "pl-odo small", title: "เลขไมล์ของรถคันนี้ใช้ไม่ได้ — แผนจะนับตามเวลาของกลุ่มแทนกม." },
         el("input", { type: "checkbox", checked: !!d.vehicle.odometer_broken, onchange: (e) => plSetOdometerBroken(d.vehicle.id, e.target.checked, e.target) }), " ไมล์เสีย (นับตามเวลา)")));
   if (!d.has_plan) {
-    return [head, groupBar, el("p", { class: "muted", text: "ยังไม่ได้เลือกกลุ่ม จึงยังไม่มีตาราง — เลือกได้ที่ แผนซ่อมบำรุง › ตั้งค่าระยะ (หรือปล่อยว่างถ้ารถคันนี้ไม่ต้องทำตาราง)" }), tyreBox()];
+    return [head, groupBar, el("p", { class: "muted", text: "ยังไม่ได้เลือกกลุ่ม จึงยังไม่มีตาราง — เลือกได้ที่ ตั้งค่า › ระยะซ่อมบำรุง (หรือปล่อยว่างถ้ารถคันนี้ไม่ต้องทำตาราง)" }), tyreBox()];
   }
   const odo = (d.odometer ? ` · เลขไมล์ล่าสุด ${plKm(d.odometer.km)} (${beDate(d.odometer.date)})` : "")
     + (d.gps_now ? ` · ตอนนี้${d.gps_now.measured ? "" : " ≈"} ${plKm(d.gps_now.km)} (GPS วัดได้ ${plKm(d.gps_now.gps_km)} ตั้งแต่จดเลขไมล์${d.gps_now.missing ? `, ขาด ${d.gps_now.missing} วัน` : " — ไม่ต้องจดเลขไมล์รอบ 17"})` : "");
@@ -830,8 +831,6 @@ function initPlan() {
   $("plSim").addEventListener("input", () => setSim(Number($("plSim").value)));
   $("plSimReset").addEventListener("click", () => setSim(0));
   $("plPreview").addEventListener("toggle", () => { if ($("plPreview").open) loadPreview(); });
-  $("plTabDue").addEventListener("click", () => setPlanTab("due"));
-  $("plTabSet").addEventListener("click", () => setPlanTab("set"));
   $("plQ").addEventListener("input", renderOverview);
   $("plShow").addEventListener("change", renderOverview);
   $("plBranch").addEventListener("change", loadOverview);

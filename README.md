@@ -580,7 +580,7 @@ what comes next. The numbers are the ones in `Maintenance_Plan.xlsx` (kept outsi
   truck's engine filter that day -- `classify_line`; a top-up "(เติม)" and parts such as "สกรูแรงดันน้ำมันเครื่อง" are
   ignored) and records entered by hand; the mileage on the record is used when it has one. The truck's page lists them
   under "ประวัติที่ทำแล้ว" with a "ดู / แก้ไข" link to the record.
-- **Which truck follows which group is set in one place**: `#plan` › ตั้งค่าระยะ › "รถแต่ละคันใช้กลุ่มไหน" (`#plan-settings`),
+- **Which truck follows which group is set in one place**: ตั้งค่า › ระยะซ่อมบำรุง › "รถแต่ละคันใช้กลุ่มไหน" (`#settings/plan`; the old `#plan-settings` opens it),
   every active truck by branch with a dropdown. Picking only marks the row yellow; nothing changes until "บันทึกการเปลี่ยนกลุ่ม
   (N คัน)" and a confirmation listing each change (`PUT /api/plan/vehicle-groups`). The truck's page only shows its group.
   A group whose months / km per day were changed has a "ค่าเริ่มต้น" button (`DELETE /api/plan/groups?code=`).
@@ -641,7 +641,7 @@ the outside world, rounds and inspections. A group at the top of the sidebar wit
   end, and two modes: by the calendar, or **counted from the day the last one was finished** (one at a time). Tickets are created by
   the server (`mgr.generate_recurring`, every minute and whenever the board loads); one ticket per occurrence is enforced by a
   unique index, an occurrence missed by more than 3 days is skipped rather than piled up.
-- **ตั้งค่า** (`#mgr-settings`): the reminders (on screen), the types, the places (branches, shops, other).
+- **ตั้งค่า** (`#settings/notify`, `/types`, `/places` -- sections of the one settings page; the old `#mgr-settings` opens it): the reminders (on screen), the types, the places (branches, shops, other).
 - **Reminders are on screen, never LINE** (the phone is on do-not-disturb): `app/mgr_jobs.py` + `static/today.js`, from
   `GET /api/today`. Red / amber numbers beside "บอร์ดของฉัน" and
   "แผนซ่อมบำรุง" in the menu, a message on screen when a ticket's own time comes, and -- if switched on in ผู้จัดการ ›
@@ -708,7 +708,24 @@ the outside world, rounds and inspections. A group at the top of the sidebar wit
 - Not built yet, on purpose: the slip reader / spending report (to be discussed -- likely from the confirmed bills, dated
   when the work or purchase happened, not the bank), purchase orders. The parts index (`#machinery`) stays as it is for now.
 
-## Settings ("ตั้งค่า", `#settings`)
+## Settings ("ตั้งค่า", `#settings/<section>`)
+
+**One page for every part's settings** (owner, 22 Dec 2026: "settings are getting overwhelming ... imagine a game settings"):
+`static/settings.js`, one menu under หน้าแรก. A list of sections on the left, grouped, and one section shown at a time --
+รถ (ร้านซ่อม / อู่ · GPS รถ · ระยะซ่อมบำรุง · คิว CP แก่งคอย), ซื้อของ (ร้านค้า / ผู้ขาย), LINE (ชื่อในกลุ่มหัวหน้ากะ · รูปและวิดีโอ ·
+ทำความสะอาดหน้าโรง), ไฟฟ้า (มิเตอร์ไฟ AMR), บอร์ดผู้จัดการ (การแจ้งเตือน · ประเภทของเรื่อง · สถานที่), ระบบ (ผู้ใช้งาน).
+- The settings that lived on other pages are sections here (the plan's ตั้งค่าระยะ tab, the CP queue table of รอบเข้า CP, the cleaning
+  list's เริ่มนับ / backfill, the board's ตั้งค่า page, the ผู้ใช้งาน page); each of those pages keeps a link, and the old addresses
+  (`#users`, `#plan-settings`, `#mgr-settings`) open the right section. Each section is still drawn by its own script into its box of
+  `#settingsView` (`openPlanSettings`, `gcOpenQueueSettings`, `fcOpenSettings`, `loadMgrSettings`, `openUsers`).
+- **Who sees what**: a section names the menu of `app/users.py` it belongs to (`ST_SECTIONS[].menu`: `app_settings`, `maintenance_plan`,
+  `mgr_settings`); a person with their own sign-in sees the ตั้งค่า menu when they have one of those, and only its sections. A section
+  without a menu is the owner's alone, and the server refuses its paths to anyone else as before. A new section = one entry in
+  `ST_SECTIONS` + one `stSec_<key>` box in `index.html` (`tests/test_settings_page.py` checks the two agree).
+- **Beside each name**: how many (shops, types, people), switched on / off (รูปและวิดีโอ, AMR), or something to look at in red / amber
+  (GPS trucks whose box check found something, LINE names nobody has matched yet) -- `stBadge`, read when the page opens.
+- **The shops are one list** (a card per shop made the page pages long): a row is the name, its words, its phone numbers and ใช้งาน
+  (saved at once); pressing a row opens what can be changed under it. `GET /api/gps/cp/settings` gives the queue table alone.
 
 `schema_v15.sql`, `app/shops.py`, `static/settings.js`. The repair shops are no longer written in the code: they are in the
 database (`shops`, `shop_aliases`, `shop_contacts`, filled from the old lists, so nothing changed) and edited in the app. A shop
@@ -720,7 +737,7 @@ several departments is **one shop**: the Isuzu dealership is one place to go and
 dashboard, with ศูนย์บริการ and ศูนย์ซ่อมสีและตัวถัง as two contacts; each bill still keeps the department as written on it.
 Renaming a shop renames it in the repair requests and the manager's tickets, and keeps the old name as a word. A shop can be
 switched off (old bills keep grouping under it; it is no longer offered). The same shops appear as the "shop" places on the
-manager's board, so there is one list to look after. More settings (the other things that are still in the code) will be added to this page.
+manager's board, so there is one list to look after.
 
 ## Bill form: shop list and mileage history
 - **ร้าน / อู่** (both on a new bill's review page and when editing a saved bill) is a text box with a dropdown of the repair shops and the names used before. The many ways
