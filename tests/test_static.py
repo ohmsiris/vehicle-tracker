@@ -13,3 +13,14 @@ def test_no_two_scripts_define_the_same_top_level_name():
         for m in re.finditer(r"^(?:async\s+)?function\s+(\w+)|^(?:const|let|var)\s+(\w+)\s*=", js.read_text(encoding="utf-8"), re.M):
             names[m.group(1) or m.group(2)] += 1
     assert [n for n, c in names.items() if c > 1] == []
+
+
+def test_a_select_s_empty_choice_is_never_also_one_of_its_choices():
+    """The maintenance dialog's ประเภทงาน listed ซ่อม twice: the empty choice was labelled ซ่อม and the list of kinds
+    has ซ่อม too (the same for a machine's ประเภท and เครื่อง). A field that always has a value has no empty choice."""
+    from app import machinery
+
+    choices = set(machinery.KINDS + machinery.EVENT_KINDS + machinery.PART_STATUSES + machinery.TUBE_TYPES)
+    blanks = re.findall(r'blank:\s*"([^"]*)"', (STATIC / "machinery.js").read_text(encoding="utf-8"))
+    assert blanks
+    assert [b for b in blanks if b in choices] == []
