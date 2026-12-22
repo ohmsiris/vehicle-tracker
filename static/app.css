@@ -3020,6 +3020,47 @@ main:has(#cashFuelView:not([hidden]) .cf-review) { max-width: 1840px; }
 .ti-sumcard .lc-tiles { margin: 12px 0; }
 #tbMaker .ti-entry { box-shadow: none; border: 0; padding: 0; margin: 0; }
 
+/* ใบลดหนี้ mode of ออกบิล, taxcn.js (owner, 22 Dec 2026) */
+.tb-head { justify-content: flex-start; gap: 16px; }
+.tb-mode .segbtn { padding: 7px 24px; font-size: 15px; }
+.tb-mode .tb-cnbtn.active { color: var(--bad); }
+.tc-head { margin-bottom: 12px; }
+.tc-head .ti-f { flex: 0 1 170px; } .tc-head .ti-f.ti-wide { flex: 0 1 260px; }
+.tc-live { margin-left: auto; text-align: right; align-self: center; }
+.tc-live b { font-size: 22px; color: var(--bad); font-variant-numeric: tabular-nums; }
+.tc-made { margin: 0 0 10px; padding: 8px 14px; border-radius: var(--radius-sm); background: var(--accent-soft); }
+main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* the month's bills in two columns side by side, the three cards in a row */
+.tc-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(640px, 1fr)); gap: 0 26px; align-items: start; }
+.tc-grid th.tc-in { color: var(--accent); }
+.tc-grid td { white-space: nowrap; }
+.tc-grid td, .tc-grid th { padding: 2px 4px; } .tc-grid th { padding-top: 6px; padding-bottom: 6px; }
+.tc-grid input.dd-in { height: 30px; min-height: 0; padding: 3px 8px; margin: 0; }
+.tc-grid .tc-w { width: 92px; max-width: 92px; font-weight: 600; } .tc-grid .tc-note { width: 104px; max-width: 104px; min-width: 0; text-align: left; border-style: dashed; font-size: 13.5px; }
+.tc-pct { display: inline-block; min-width: 40px; font-size: 12.5px; font-weight: 400; color: var(--text-2); }
+.tc-grid tbody tr.tc-short td { background: var(--bad-soft); } .tc-grid tbody tr.tc-over td { background: var(--warn-soft); }
+.tc-grid .tc-ov { color: var(--warn); font-weight: 600; } .tc-grid .tc-sh { color: var(--bad); font-weight: 700; } .tc-grid .tc-amt { color: var(--bad); font-weight: 600; }
+.tc-hot { display: inline-block; min-width: 40px; text-align: center; padding: 1px 5px; border-radius: 6px; background: var(--bad); color: #fff; font-weight: 700; font-size: 13px; }
+.tc-act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.tc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-top: 14px; align-items: stretch; }
+.tc-card { margin: 0; box-shadow: none; } .tc-card h3 { margin: 0 0 6px; }
+.tc-check { border-left: 4px solid var(--warn); } .tc-check ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; } .tc-check li { margin: 3px 0; }
+.tc-foot { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tc-foot td { padding: 7px 2px; border-bottom: 1px solid var(--line); } .tc-foot td.r { text-align: right; font-weight: 600; }
+.tc-foot .tc-cut td.r { color: var(--bad); } .tc-foot .tc-big td { font-size: 19px; font-weight: 700; border-bottom: 0; padding-top: 10px; }
+.tc-words { margin: 4px 0 0; padding: 6px 10px; border-radius: 8px; background: var(--surface-2); color: var(--text-2); }
+.tc-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tc-tile { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; } .tc-tile b { display: block; font-size: 19px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.tc-tile.bad b { color: var(--bad); } .tc-tile.warn b { color: var(--warn); }
+.tc-chart { display: flex; align-items: flex-end; gap: 5px; height: 140px; margin-top: 8px; }
+.tc-bar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; height: 100%; min-width: 0; }
+.tc-barv { font-size: 11px; font-weight: 600; white-space: nowrap; } .tc-barm { font-size: 11.5px; color: var(--muted); }
+.tc-barcol { width: 100%; border-radius: 5px 5px 0 0; min-height: 3px; }
+.tc-barcol.bad { background: var(--bad); } .tc-barcol.ok { background: var(--ok); } .tc-barcol.none { background: var(--line); height: 3px; }
+.tc-barcol.open { background: repeating-linear-gradient(135deg, var(--muted), var(--muted) 4px, var(--line-strong) 4px, var(--line-strong) 8px); }
+.tc-bar.now .tc-barm { color: var(--text); font-weight: 700; }
+.ti-cntag { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--bad); color: var(--bad); font-size: 12px; }
+@media (max-width: 760px) { .tc-two { grid-template-columns: 1fr; } .tc-tiles { grid-template-columns: repeat(2, 1fr); } }
+
 /* the edit row (owner, 19 Nov 2026): one full-width strip of labelled boxes */
 .ti-editbox { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 6px 4px; }
 .ti-editbox .ti-f { flex: 0 0 100px; min-width: 0; gap: 4px; margin-bottom: 0; }        /* น้ำหนัก (others below) */

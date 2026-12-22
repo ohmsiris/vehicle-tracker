@@ -54,6 +54,7 @@ async function openTaxInvoices(sub = "") {
 async function tiReload() {
   try { ti_.data = await api(`/api/tax-invoices?month=${ti_.month}${ti_.to && ti_.to !== ti_.month ? `&to=${ti_.to}` : ""}`); } catch (err) { showErr("tiError", `โหลดไม่สำเร็จ: ${err.message}`); return; }
   tiRender(true);
+  if (typeof tcRefresh === "function") tcRefresh();        // the ใบลดหนี้ box (taxcn.js) follows an edit made in the list
 }
 
 function tiRender(keepEntry = false) {
@@ -300,15 +301,21 @@ function tiRows() {
 const tiItems = (code) => ((tiCust(code) || {}).items || []);
 const tiItemShort = (t) => { const m = String(t || "").match(/(\d+)\s*ก้อน/); return m ? `${m[1]} ก้อน` : String(t || "").replace(/\s*\(.*\)$/, ""); };
 
+const tiCnBills = (r) => (r.kind === "credit_note" ? ti_.data.rows.filter((x) => x.cn_id === r.id).length : 0);   // made from bills (taxcn.js)
+
 function tiRow(r) {
   const cn = r.kind === "credit_note", sign = cn ? -1 : 1;
+  const onCn = r.cn_id ? ti_.data.rows.find((x) => x.id === r.cn_id) : null, nBills = tiCnBills(r);
   return el("tr", { class: cn ? "ti-cn" : "" },
     el("td", {}, tiPrintable(r) ? el("input", { type: "checkbox", checked: ti_.pick.has(r.id), title: "เลือกเพื่อพิมพ์",
       onchange: (e) => { if (e.target.checked) ti_.pick.add(r.id); else ti_.pick.delete(r.id); const bar = $("tiPickBar"); if (bar) fill(bar, tiPickBar()); } }) : null),
-    el("td", { class: "nowrap" }, cn ? el("span", { class: "badge", text: "ใบลดหนี้" }) : null, ` ${r.doc_no}`),
+    el("td", { class: "nowrap" }, cn ? el("span", { class: "badge", text: "ใบลดหนี้" }) : null, ` ${r.doc_no}`,
+      r.cn_id && r.weighed_kg != null ? el("span", { class: "ti-cntag", title: onCn ? `อยู่ในใบลดหนี้ ${onCn.doc_no}` : "อยู่ในใบลดหนี้",
+        text: `ลดหนี้ −${tiB(Number(r.kg) - Number(r.weighed_kg), 0)} กก.${onCn ? ` · ${onCn.doc_no}` : ""}` }) : null),
     el("td", { class: "nowrap", text: tiDMY(r.doc_date) }),
     el("td", { class: "nowrap" }, (tiCust(r.customer_code) || {}).name || r.customer_name || "–",
-      tiItems(r.customer_code).length > 1 && r.item ? el("span", { class: "small muted", text: ` · ${tiItemShort(r.item)}` }) : null),
+      tiItems(r.customer_code).length > 1 && r.item ? el("span", { class: "small muted", text: ` · ${tiItemShort(r.item)}` }) : null,
+      nBills ? el("span", { class: "small", text: ` · ${nBills} บิล` }) : null),
     el("td", { class: "r", text: r.kg != null ? tiB(r.kg, 0) : "–" }),
     el("td", { class: "r", text: r.price != null ? String(Number(r.price)) : "–" }),
     el("td", { class: "r", text: tiB(sign * r.amount) }), el("td", { class: "r", text: tiB(sign * r.vat) }),
@@ -346,19 +353,22 @@ function tiEditRow(r) {
     try { await api(`/api/tax-invoices/${r.id}`, jsonOpts("PUT", body)); ti_.editing = null; await tiReload(); }
     catch (err) { showErr("tiError", `บันทึกไม่สำเร็จ: ${err.message}`); }
   };
+  const made = tiCnBills(r) > 0;                           // a ใบลดหนี้ made from its bills: its sums are theirs, only the number and date are typed
   const del = async () => {
-    if (!confirm(`ลบ ${r.doc_no}?`)) return;
+    if (!confirm(made ? `ยกเลิกใบลดหนี้ ${r.doc_no}? บิลในใบจะกลับมาแก้น้ำหนักจริงได้ แล้วออกใบลดหนี้ใหม่ได้` : `ลบ ${r.doc_no}?`)) return;
     try { await api(`/api/tax-invoices/${r.id}`, { method: "DELETE" }); ti_.editing = null; await tiReload(); }
     catch (err) { showErr("tiError", `ลบไม่สำเร็จ: ${err.message}`); }
   };
   // owner, 19 Nov 2026: one full-width strip with labelled boxes, not boxes squeezed into the list's columns
   return el("tr", { class: "ti-editrow", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } if (e.key === "Escape") { ti_.editing = null; $("tiRows").replaceWith(tiRows()); } } },
     el("td", { colspan: "11" }, el("div", { class: "ti-editbox" },
-      f("เลขที่", no, "ti-wide"), f("วันที่", date), f("ลูกค้า", cust, "ti-wide"), itemBox, f("น้ำหนัก (กก.)", kg), f("ราคา", price), amountBox,
+      f("เลขที่", no, "ti-wide"), f("วันที่", date),
+      ...(made ? [el("span", { class: "small muted", text: `ยอดมาจากบิล ${tiCnBills(r)} ใบที่น้ำหนักขาด — แก้น้ำหนักจริงที่โหมด ใบลดหนี้ ด้านบน` })]
+        : [f("ลูกค้า", cust, "ti-wide"), itemBox, f("น้ำหนัก (กก.)", kg), f("ราคา", price), amountBox]),
       el("div", { class: "ti-editbtns" },
         el("button", { class: "btn primary", type: "button", text: "บันทึก", onclick: save }),
         el("button", { class: "btn", type: "button", text: "ยกเลิก", onclick: () => { ti_.editing = null; $("tiRows").replaceWith(tiRows()); } }),
-        el("button", { class: "btn danger", type: "button", text: "ลบ", onclick: del })))),
+        el("button", { class: "btn danger", type: "button", text: made ? "ยกเลิกใบลดหนี้" : "ลบ", onclick: del })))),
   );
 }
 

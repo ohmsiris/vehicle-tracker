@@ -239,15 +239,22 @@ def update(row_id: int, data: dict, who: str) -> dict:
     old = supabase.select("tax_invoices", {"select": "*", "id": f"eq.{int(row_id)}"})
     if not old:
         raise TaxInvoiceError("ไม่พบรายการนี้")
+    if old[0]["kind"] == "credit_note" and _cn_bills(old[0]["id"]):
+        return _update_cn(old[0], data, who)                # made from its bills: only the number, the date and the reason are typed
     row = clean({**old[0], **data}, _customers(), _prices())
     if row["doc_no"] != old[0]["doc_no"] and supabase.select("tax_invoices", {"select": "id", "branch": f"eq.{BRANCH}", "doc_no": f"eq.{row['doc_no']}"}):
         raise TaxInvoiceError(f"เลขที่ {row['doc_no']} มีอยู่แล้ว")
+    if old[0].get("cn_id") and bill_changed(old[0], row):
+        raise TaxInvoiceError("บิลนี้อยู่ในใบลดหนี้แล้ว — ยกเลิกใบลดหนี้ก่อนแก้น้ำหนัก ราคา หรือลูกค้า")
     row.update(updated_by=who, updated_at=datetime.now(timezone.utc).isoformat())
     return supabase.update("tax_invoices", {"id": f"eq.{int(row_id)}"}, row)[0]
 
 
 def delete(row_id: int) -> None:
-    supabase.delete("tax_invoices", {"id": f"eq.{int(row_id)}"})
+    old = supabase.select("tax_invoices", {"select": "id,cn_id", "id": f"eq.{int(row_id)}"})
+    if old and old[0].get("cn_id"):
+        raise TaxInvoiceError("บิลนี้อยู่ในใบลดหนี้แล้ว — ยกเลิกใบลดหนี้ก่อนลบ")
+    supabase.delete("tax_invoices", {"id": f"eq.{int(row_id)}"})      # a ใบลดหนี้: its bills are free again (cn_id is set null by the database)
 
 
 def save_customer(data: dict) -> dict:
@@ -754,6 +761,235 @@ def monthly_file(invoice_id: int) -> tuple[bytes, str]:
     if not rows:
         raise TaxInvoiceError("ใบวางบิลนี้ไม่มีรายการส่งของ")
     return monthly_workbook(inv, rows, path), f"ใบวางบิล {inv.get('customer_name') or ''} {inv['month']}.xlsx"
+
+
+# ------------------------------------------------------------------ ใบลดหนี้ from the weighed kg (ศูนย์จำหน่าย; owner, 22 Dec 2026)
+# The customer is billed ก้อน x 65 kg. CP weighs each load; the bookkeeper types the weighed kg of every bill (her book). A bill that
+# weighed LESS than billed goes on the month's ใบลดหนี้: short kg x the bill's price. A bill that weighed more is shown (เกิน) and is not
+# billed. The ใบลดหนี้ is one tax_invoices row (kind credit_note) whose amount is the sum of its bills -- the bills point at it (cn_id),
+# one ใบลดหนี้ at most each, so nothing is taken off twice.
+CN_REASONS = ["น้ำหนักไม่ถึง"]
+CN_MAX_OFF = 0.5            # a weighed kg more than half away from the billed kg is a slip of the finger (580 for 5,800), not a weight
+
+
+def cn_number(month: str) -> str:
+    """The ใบลดหนี้ of a month carries the month's number: 2026-11 -> CN2569/011 (as CN2569/010 was October's)."""
+    return f"CN{int(month[:4]) + 543}/{int(month[5:7]):03d}"
+
+
+def bill_changed(old: dict, new: dict) -> bool:
+    """Would this edit change what a ใบลดหนี้ was worked out from: the kg, the price or the customer of the bill."""
+    same = lambda a, b: round(float(a or 0), 4) == round(float(b or 0), 4)                                  # noqa: E731
+    return not (same(old.get("kg"), new.get("kg")) and same(old.get("price"), new.get("price"))
+                and (old.get("customer_code") or None) == (new.get("customer_code") or None))
+
+
+def cn_lines(bills: list[dict]) -> list[dict]:
+    """The bills that weighed less than they were billed for -> the lines of the ใบลดหนี้ (in the order of their numbers)."""
+    out = []
+    for b in sorted(bills, key=lambda x: x["doc_no"]):
+        if b.get("weighed_kg") is None or b.get("kg") is None or b.get("price") is None:
+            continue
+        short = round(float(b["kg"]) - float(b["weighed_kg"]), 2)
+        if short > 0:
+            out.append({"invoice_id": b.get("id"), "doc_no": b["doc_no"], "doc_date": b.get("doc_date"), "delivery_note": b.get("delivery_note"),
+                        "kg": short, "price": float(b["price"]), "amount": money(short * float(b["price"]))})
+    return out
+
+
+def cn_sums(lines: list[dict]) -> dict:
+    """The foot of the ใบลดหนี้: the short kg, ผลต่าง (the sum of the lines), VAT 7 % and the total."""
+    prices = {ln["price"] for ln in lines}
+    return {"bills": len(lines), "kg": round(sum(ln["kg"] for ln in lines), 2), "price": prices.pop() if len(prices) == 1 else None,
+            **compute(None, None, sum(ln["amount"] for ln in lines))}
+
+
+def weigh_stats(bills: list[dict]) -> dict:
+    """The month's bills against CP's scale: how many are weighed, how much was short (credited) and how much was over (not billed)."""
+    s = {"bills": len(bills), "weighed": 0, "billed_kg": 0.0, "billed_amount": 0.0, "short_bills": 0, "short_kg": 0.0, "over_bills": 0, "over_kg": 0.0,
+         "over_amount": 0.0}
+    for b in bills:
+        kg, price = float(b.get("kg") or 0), float(b.get("price") or 0)
+        s["billed_kg"] += kg
+        s["billed_amount"] += float(b.get("amount") or 0)
+        if b.get("weighed_kg") is None:
+            continue
+        s["weighed"] += 1
+        d = round(float(b["weighed_kg"]) - kg, 2)
+        if d < 0:
+            s["short_bills"] += 1
+            s["short_kg"] += -d
+        elif d > 0:
+            s["over_bills"] += 1
+            s["over_kg"] += d
+            s["over_amount"] += d * price
+    return {k: (money(v) if isinstance(v, float) else v) for k, v in s.items()}
+
+
+def clean_weighed(bill: dict, data: dict) -> dict:
+    """What the ใบลดหนี้ grid sent for one bill -> the fields to save: น้ำหนักจริง (empty = not weighed yet) and เลขที่บิลส่งของ."""
+    out = {}
+    if "weighed_kg" in data:
+        w = _num(data.get("weighed_kg"), "น้ำหนักจริง")
+        if w is not None:
+            kg = float(bill.get("kg") or 0)
+            if not kg or bill.get("price") is None:
+                raise TaxInvoiceError(f"บิล {bill['doc_no']} ไม่มีน้ำหนักหรือราคา — แก้บิลก่อน")
+            if w <= 0 or abs(w - kg) > kg * CN_MAX_OFF:
+                raise TaxInvoiceError(f"น้ำหนักจริง {w:,.0f} กก. ต่างจากบิล {bill['doc_no']} ({kg:,.0f} กก.) มากเกินไป — ตรวจตัวเลข")
+        same = (w is None and bill.get("weighed_kg") is None) or (w is not None and bill.get("weighed_kg") is not None and float(bill["weighed_kg"]) == w)
+        if bill.get("cn_id") and not same:
+            raise TaxInvoiceError("บิลนี้อยู่ในใบลดหนี้แล้ว — ยกเลิกใบลดหนี้ก่อนแก้น้ำหนักจริง")
+        out["weighed_kg"] = w
+    if "delivery_note" in data:                          # open also on a bill that is on a ใบลดหนี้: it changes no money
+        out["delivery_note"] = str(data.get("delivery_note") or "").strip()[:40] or None
+    return out
+
+
+def _cn_customer(code: str) -> dict:
+    cust = _customers().get(str(code or ""))
+    if not cust or not cust.get("cn_by_weight"):
+        raise TaxInvoiceError("ลูกค้านี้ไม่ได้ออกใบลดหนี้จากน้ำหนักจริง")
+    return cust
+
+
+def _cn_month(month: str) -> str:
+    if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month or ""):
+        raise TaxInvoiceError("เดือนไม่ถูกต้อง")
+    return month
+
+
+def _cn_bills(cn_id: int) -> list[dict]:
+    return supabase.select_all("tax_invoices", {"select": "*", "cn_id": f"eq.{int(cn_id)}", "order": "doc_no.asc,id.asc"})
+
+
+def _month_bills(code: str, month: str) -> list[dict]:
+    return supabase.select_all("tax_invoices", {"select": "*", "branch": f"eq.{BRANCH}", "kind": "eq.invoice", "customer_code": f"eq.{code}",
+                                                "month": f"eq.{month}", "order": "doc_no.asc,id.asc"})
+
+
+def _month_cns(month: str) -> list[dict]:
+    return supabase.select_all("tax_invoices", {"select": "*", "branch": f"eq.{BRANCH}", "kind": "eq.credit_note", "month": f"eq.{month}", "order": "id.asc"})
+
+
+def cn_draft(bills: list[dict]) -> dict:
+    """The ใบลดหนี้ of these bills (a month's): its lines, its foot (with the amount in words) and the month against the scale. Once the
+    month's ใบลดหนี้ is made its lines are the bills on it; until then, every bill that weighed short."""
+    from app.bahttext import bahttext
+    on_it = [b for b in bills if b.get("cn_id")]
+    lines = cn_lines(on_it or bills)
+    sums = cn_sums(lines)
+    return {"lines": lines, "sums": {**sums, "words": bahttext(sums["total"]) if lines else ""}, "stats": weigh_stats(bills)}
+
+
+def cn_trend(code: str, month: str, months: int = 12) -> list[dict]:
+    """The last months to `month`: the customer's billing before VAT and the month's ใบลดหนี้ (ศูนย์จำหน่าย is the only customer with one,
+    so the sheet's old ใบลดหนี้ rows without a customer count too)."""
+    y, m = int(month[:4]), int(month[5:7])
+    keys = []
+    for _ in range(months):
+        keys.append(f"{y}-{m:02d}")
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    keys.reverse()
+    rows = supabase.select_all("tax_invoices", {"select": "month,kind,amount,customer_code", "branch": f"eq.{BRANCH}", "month": f"gte.{keys[0]}",
+                                                "and": f"(month.lte.{keys[-1]})", "or": f"(customer_code.eq.{code},kind.eq.credit_note)", "order": "id.asc"})
+    out = {k: {"month": k, "invoiced": 0.0, "credit": 0.0, "credit_notes": 0} for k in keys}
+    for r in rows:
+        o = out.get(r["month"])
+        if not o:
+            continue
+        if r["kind"] == "credit_note":
+            if (r.get("customer_code") or code) == code:
+                o["credit"] += float(r["amount"] or 0)
+                o["credit_notes"] += 1
+        else:
+            o["invoiced"] += float(r["amount"] or 0)
+    return [{**o, "invoiced": money(o["invoiced"]), "credit": money(o["credit"])} for o in out.values()]
+
+
+def cn_view(code: str, month: str) -> dict:
+    """The ใบลดหนี้ box of a month: the customer's bills with their weighed kg, the month's ใบลดหนี้ if it is made (and any typed by hand),
+    the ใบลดหนี้ as it would be, and the last twelve months."""
+    cust, month = _cn_customer(code), _cn_month(month)
+    bills = _month_bills(code, month)
+    cns = _month_cns(month)
+    made = next((c for c in cns if any(b.get("cn_id") == c["id"] for b in bills)), None)
+    return {"code": code, "name": cust["name"], "month": month, "bills": bills, "cn": made,
+            "typed": [c for c in cns if not made or c["id"] != made["id"]],        # ใบลดหนี้ of this month not made here: to look at before making one
+            "draft": cn_draft(bills), "reasons": CN_REASONS, "next_no": cn_number(month),
+            "next_date": _month_end(month).isoformat(), "trend": cn_trend(code, month)}
+
+
+def set_weighed(row_id: int, data: dict, who: str) -> dict:
+    """น้ำหนักจริง / เลขที่บิลส่งของ of one bill, typed in the ใบลดหนี้ grid; back comes the bill and the ใบลดหนี้ as it now stands."""
+    old = supabase.select("tax_invoices", {"select": "*", "id": f"eq.{int(row_id)}"})
+    if not old or old[0]["kind"] != "invoice":
+        raise TaxInvoiceError("ไม่พบบิลนี้")
+    bill = old[0]
+    _cn_customer(bill.get("customer_code"))
+    values = clean_weighed(bill, data)
+    if values:
+        values.update(updated_by=who, updated_at=datetime.now(timezone.utc).isoformat())
+        bill = supabase.update("tax_invoices", {"id": f"eq.{int(row_id)}"}, values)[0]
+    return {"bill": bill, "draft": cn_draft(_month_bills(bill["customer_code"], bill["month"]))}
+
+
+def make_cn(code: str, month: str, data: dict, who: str) -> dict:
+    """The month's ใบลดหนี้: one credit note for every bill of the month that weighed less than billed; those bills are then on it."""
+    cust, month = _cn_customer(code), _cn_month(month)
+    p = parse_number(str(data.get("doc_no") or ""))
+    if not p or p["kind"] != "credit_note":
+        raise TaxInvoiceError("เลขที่ใบลดหนี้ไม่ถูกต้อง — เช่น CN2569/011")
+    try:
+        doc_date = date.fromisoformat(str(data.get("doc_date") or "")).isoformat()
+    except ValueError:
+        raise TaxInvoiceError("กรุณาใส่วันที่ใบลดหนี้")
+    reason = str(data.get("reason") or CN_REASONS[0]).strip()
+    if reason not in CN_REASONS:
+        raise TaxInvoiceError("กรุณาเลือกเหตุผล")
+    others = _month_cns(month)
+    if others:                                            # never two for a month: the short weight would be taken off twice
+        raise TaxInvoiceError(f"เดือนนี้มีใบลดหนี้แล้ว ({', '.join(c['doc_no'] for c in others)}) — ยกเลิกหรือลบใบนั้นก่อน")
+    if supabase.select("tax_invoices", {"select": "id", "branch": f"eq.{BRANCH}", "doc_no": f"eq.{p['doc_no']}"}):
+        raise TaxInvoiceError(f"เลขที่ {p['doc_no']} มีอยู่แล้ว")
+    bills = [b for b in _month_bills(code, month) if not b.get("cn_id")]
+    lines = cn_lines(bills)
+    if not lines:
+        raise TaxInvoiceError("ยังไม่มีบิลที่น้ำหนักจริงน้อยกว่าบิล — ใส่น้ำหนักจริงก่อน")
+    sums = cn_sums(lines)
+    cn = supabase.insert("tax_invoices", [{"branch": BRANCH, "kind": "credit_note", "doc_no": p["doc_no"], "doc_date": doc_date, "month": month,
+                                            "customer_code": code, "customer_name": cust["name"], "kg": sums["kg"], "price": sums["price"],
+                                            "amount": sums["amount"], "vat": sums["vat"], "total": sums["total"], "note": reason,
+                                            "source": "app", "updated_by": who}])[0]
+    ids = [ln["invoice_id"] for ln in lines]
+    supabase.update("tax_invoices", {"id": f"in.({','.join(str(int(i)) for i in ids)})"}, {"cn_id": cn["id"]})
+    return cn
+
+
+def _update_cn(old: dict, data: dict, who: str) -> dict:
+    """A ใบลดหนี้ made from its bills, edited in the list: its number, date and reason. The sums stay what its bills give; the month stays
+    the month of its bills."""
+    p = parse_number(str(data.get("doc_no") or old["doc_no"]))
+    if not p or p["kind"] != "credit_note":
+        raise TaxInvoiceError("เลขที่ใบลดหนี้ไม่ถูกต้อง — เช่น CN2569/011")
+    doc_date = str(data.get("doc_date") or old.get("doc_date") or "")
+    try:
+        date.fromisoformat(doc_date)
+    except ValueError:
+        raise TaxInvoiceError("วันที่ไม่ถูกต้อง")
+    if p["doc_no"] != old["doc_no"] and supabase.select("tax_invoices", {"select": "id", "branch": f"eq.{BRANCH}", "doc_no": f"eq.{p['doc_no']}"}):
+        raise TaxInvoiceError(f"เลขที่ {p['doc_no']} มีอยู่แล้ว")
+    return supabase.update("tax_invoices", {"id": f"eq.{int(old['id'])}"},
+                           {"doc_no": p["doc_no"], "doc_date": doc_date, "updated_by": who, "updated_at": datetime.now(timezone.utc).isoformat()})[0]
+
+
+def undo_cn(cn_id: int) -> None:
+    """Take a ใบลดหนี้ back: its bills are free again (their weighed kg can be corrected) and it can be made again."""
+    old = supabase.select("tax_invoices", {"select": "id,kind", "id": f"eq.{int(cn_id)}"})
+    if not old or old[0]["kind"] != "credit_note":
+        raise TaxInvoiceError("ไม่พบใบลดหนี้นี้")
+    supabase.update("tax_invoices", {"cn_id": f"eq.{int(cn_id)}"}, {"cn_id": None})
+    supabase.delete("tax_invoices", {"id": f"eq.{int(cn_id)}"})
 
 
 def set_printed(ids: list, printed: bool) -> dict:
