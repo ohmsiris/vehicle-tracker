@@ -241,6 +241,8 @@ function universeLine(box) {
       el("span", { text: `GPS Universe: เก็บตำแหน่งเองทุก 1 นาที ${(r.trucks || []).length} คัน` }),
       trucks ? el("span", { text: ` (รายงานล่าสุด ${trucks})` }) : null,
       r.first_point ? el("span", { text: ` · เก็บตั้งแต่ ${dmy(r.first_point)}` }) : null,
+      // Universe's own history, asked at every start and every night to fill what the collector missed (schema_v136)
+      (r.trucks || []).some((t) => t.history_at) ? el("span", { text: ` · ประวัติจาก Universe: ${(r.trucks || []).some((t) => t.history_rows) ? "ใช้ได้" : "ยังว่าง"}` }) : null,
       r.resting ? el("span", { class: "error", text: " · Universe ไม่รับการเข้าสู่ระบบ พักการถาม 30 นาที" }) : null,
       r.error ? el("span", { class: "error", text: ` · ${r.error}` }) : null);
   }).catch((err) => { if (err.status === 404) box.remove(); else box.textContent = `GPS Universe: ${err.message}`; });

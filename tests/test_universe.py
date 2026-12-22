@@ -472,3 +472,143 @@ def test_the_universe_status_is_the_owners_alone(monkeypatch):
     assert c.get("/api/universe/status", headers={"X-App-Token": "u_all"}).status_code == 403
     assert c.get("/api/universe/status").status_code == 403
     assert c.get("/api/universe/status", headers={"X-App-Token": "secret"}).json()["ready"] is True
+
+
+# ------------------------------------------------------------------ Universe's own history (22 Dec 2026: "fixed, please test again")
+def hist(ms_after, lat=14.536443, lon=100.94815, odo=12100.0):
+    """A typeId 2 row as the guide gives it."""
+    return {"odometer": odo, "chassis": None, "license": None, "province": "สระบุรี", "lat": lat, "lon": lon, "gpsTime": SNAP["gpsTime"] + ms_after,
+            "gpsStatus": "online", "gpsTimeStr": "x", "address": "( 5.00 m) ถนน"}
+
+
+def test_history_rows_are_read_like_reports_and_kept_by_the_same_rules():
+    late = NOW + timedelta(hours=6)
+    rows = [hist(120_000), hist(0), hist(0), hist(60_000), {"gpsTime": None}, hist(600_000), hist(660_000, lat=14.55, odo=12102.0), hist(720_000, lat=14.56, odo=12103.5)]
+    smp = u.history_samples(rows, late)
+    assert [int((x["at"] - smp[0]["at"]).total_seconds()) for x in smp] == [0, 60, 120, 600, 660, 720]      # oldest first, one per time
+    keep, last, prev = u.thin(smp)
+    assert [int((x["at"] - smp[0]["at"]).total_seconds()) for x in keep] == [0, 600, 660, 720]              # first, ten minutes on, then it drove
+    assert last is keep[-1] and prev is smp[-1]
+    more, last2, _ = u.thin(u.history_samples([hist(720_000, lat=14.56, odo=12103.5), hist(780_000, lat=14.56, odo=12103.5)], late), last, prev)
+    assert more == [] and last2 is last                                                                    # the next window goes on where this one ended
+    assert u.thin([]) == ([], None, None)
+    a, b = at("00:00"), at("13:30")
+    assert [(x.strftime("%H:%M"), y.strftime("%H:%M")) for x, y in u.history_windows(a, b)] == [("00:00", "06:00"), ("06:00", "12:00"), ("12:00", "13:30")]
+    assert u.history_windows(b, a) == []
+
+
+def test_the_note_of_a_history_answer_never_holds_a_drivers_details():
+    late = NOW + timedelta(hours=6)
+    pto = [{"deviceId": 4665, "timeStamp": SNAP["gpsTime"] + i * 60_000, "address": "ถนน", "doorStatus": 0, "lat": 14.5, "lon": 100.9, "driverId": "1234567890123",
+            "driverMessage": "นาย ก", "speed": [0, 42.5, 60][i], "lastStatus_time": 1, "lastStatusTimeSting": "x", "eventTime": "x", "last_status": ["จอด", "วิ่ง", "วิ่ง"][i],
+            "fuel": 50 + i} for i in range(3)]
+    note = u.history_note([hist(0), hist(60_000), hist(180_000)], pto, late)
+    assert note["t2"]["rows"] == 3 and note["t2"]["read"] == 3 and note["t2"]["gap_s"] == 120 and "gpsTimeStr" in note["t2"]["keys"]
+    assert note["t2"]["first"] == "2026-12-22T12:47:37+07:00" and note["t2"]["sample"]["odometer"] == 12100.0
+    t3 = note["t3"]
+    assert (t3["rows"], t3["speed_max"], t3["speed_moving"], t3["status"], t3["door"], t3["fuel"], t3["driver_filled"]) == (3, 60, 2, {"วิ่ง": 2, "จอด": 1}, {"0": 3}, [50, 52], 3)
+    assert "driverId" in t3["keys"] and "1234567890123" not in str(note) and "นาย ก" not in str(note) and "driverId" not in t3["sample"]
+    empty = u.history_note([], [], late)
+    assert empty["t2"]["rows"] == 0 and empty["t3"]["rows"] == 0 and empty["t2"]["sample"] is None
+
+
+@pytest.fixture
+def history(monkeypatch):
+    db = Db()
+    updates = []
+    for name in ("select", "select_all", "insert", "delete"):
+        monkeypatch.setattr(supabase, name, getattr(db, name))
+    monkeypatch.setattr(supabase, "update", lambda table, match, values: updates.append((table, match, values)) or [])
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    asked = []
+    answers = {}
+
+    def fetch(device_id, province, type_id, start_ms, end_ms):
+        asked.append((device_id, type_id, u.parse_time(start_ms).strftime("%d %H:%M"), u.parse_time(end_ms).strftime("%d %H:%M")))
+        got = answers.get((device_id, type_id), [])
+        if isinstance(got, Exception):
+            raise got
+        return [r for r in got if start_ms <= r.get("gpsTime", r.get("timeStamp", 0)) < end_ms]
+    monkeypatch.setattr(u, "fetch_history", fetch)
+    return db, updates, asked, answers
+
+
+def test_an_empty_history_asks_two_calls_a_box_and_changes_nothing(history):
+    db, updates, asked, answers = history
+    box = u.match_devices(DEVICES, VEHICLES)[0]
+    got = u.backfill_box(box, {"device_id": 4665, "gps_ts": NOW.isoformat()}, NOW)
+    assert got == {"device_id": 4665, "rows": 0, "kept": 0, "to": None, "error": None}
+    assert asked == [(4665, 2, "22 10:49", "22 12:49"), (4665, 3, "22 10:49", "22 12:49")] and db.inserts == []    # the box reports, its history is empty: stop
+    (table, match, values), = updates
+    assert (table, match) == ("universe_devices", {"device_id": "eq.4665"}) and values["history_to"] is None and values["history_at"] == NOW.isoformat()
+    assert values["history_info"]["t2"]["rows"] == 0 and values["history_info"]["rows"] == 0 and values["history_info"]["asked_from"] == "2026-12-15T12:49:00+07:00"
+
+
+def test_a_working_history_is_asked_a_week_back_the_first_time_and_from_where_it_got_to_after(history):
+    db, updates, asked, answers = history
+    box = u.match_devices(DEVICES, VEHICLES)[0]
+    answers[(4665, 2)] = [hist(-3600_000 * 30, lat=14.40), hist(-3600_000 * 30 + 60_000, lat=14.40), hist(-60_000), hist(0, lat=14.55, odo=12101.0)]
+    got = u.backfill_box(box, {"device_id": 4665, "gps_ts": NOW.isoformat()}, NOW)
+    assert got["rows"] == 4 and got["kept"] == 4 and got["to"] == "2026-12-22T12:47:37+07:00" and got["error"] is None
+    twos = [a for a in asked if a[1] == 2]
+    assert twos[0] == (4665, 2, "22 10:49", "22 12:49") and twos[1][2] == "15 12:49" and twos[-1][3] == "22 10:49" and len(twos) == 1 + 28   # the last 2 h first, then 7 days in 6-h calls
+    assert len([a for a in asked if a[1] == 3]) == 1                                                     # the PTO history is only looked at once
+    assert all(t == "universe_points" and c == "vehicle_id,gps_ts" and ign for t, _, c, ign in db.inserts)
+    points = [p for _, rows, _, _ in db.inserts for p in rows]
+    assert [p["gps_ts"][:16] for p in points] == ["2026-12-21T06:47", "2026-12-21T06:48", "2026-12-22T12:46", "2026-12-22T12:47"]   # the 06:48 one: the last before it moved off
+    assert points[0]["vehicle_id"] == "v30" and updates[-1][2]["history_to"] == "2026-12-22T12:47:37+07:00" and updates[-1][2]["history_info"]["kept"] == 4
+    asked.clear()
+    later = NOW + timedelta(minutes=30)
+    u.backfill_box(box, {"device_id": 4665, "gps_ts": later.isoformat(), "history_to": "2026-12-22T12:47:37+07:00"}, later)
+    assert asked == [(4665, 2, "22 12:42", "22 13:19"), (4665, 3, "22 12:42", "22 13:19")]                 # five minutes before where it got to
+
+
+def test_a_silent_box_is_still_asked_for_its_older_days_and_a_failed_call_keeps_what_it_got(history):
+    db, updates, asked, answers = history
+    box = u.match_devices(DEVICES, VEHICLES)[0]
+    answers[(4665, 2)] = [hist(-3600_000 * 30, lat=14.40)]
+    got = u.backfill_box(box, {"device_id": 4665, "gps_ts": "2026-12-21T06:47:37+07:00"}, NOW)           # its last report is a day old
+    assert got["kept"] == 1 and got["to"] == "2026-12-21T06:47:37+07:00" and len([a for a in asked if a[1] == 2]) == 29
+    answers[(4665, 3)] = u.UniverseError("Universe ตอบ 500")                                              # the PTO call alone failing costs nothing
+    got = u.backfill_box(box, {"device_id": 4665, "gps_ts": NOW.isoformat()}, NOW)
+    assert got["error"] is None and updates[-1][2]["history_info"]["t3_error"] == "Universe ตอบ 500"
+    answers[(4665, 2)] = u.UniverseError("Universe ตอบ 500")
+    got = u.backfill_box(box, {"device_id": 4665, "gps_ts": NOW.isoformat(), "history_to": "2026-12-21T06:47:37+07:00"}, NOW)
+    assert got["error"] == "Universe ตอบ 500" and got["to"] == "2026-12-21T06:47:37+07:00"               # where it got to is not lost
+
+
+def test_a_refused_history_call_ends_the_run_for_every_box(history, monkeypatch):
+    db, updates, asked, answers = history
+    db.tables["universe_devices"] = [{"device_id": 4665, "gps_ts": NOW.isoformat()}, {"device_id": 4666, "gps_ts": NOW.isoformat()}]
+    monkeypatch.setattr(u, "_state", {**u._state, "devices": u.match_devices(DEVICES, VEHICLES)})
+    answers[(4665, 2)] = u.UniverseRefused("no")
+    assert u.backfill(NOW) == [] and [a[0] for a in asked] == [4665]                                      # 4666 is not asked after a refusal
+    assert updates[-1][2]["history_info"]["error"] == "no"
+    answers.clear(), asked.clear()
+    assert [r["device_id"] for r in u.backfill(NOW)] == [4665, 4666] and {a[0] for a in asked} == {4665, 4666}   # 4667 has no row yet: next time
+
+
+def test_http_a_history_call_carries_the_window_and_an_empty_list_is_an_answer(monkeypatch):
+    object.__setattr__(u.settings, "universe_user", "acct#user")
+    object.__setattr__(u.settings, "universe_password", "pw")
+    sent = []
+
+    class R:
+        def __init__(self, status, body):
+            self.status_code, self._body = status, body
+
+        def json(self):
+            return self._body
+    replies = [R(200, {"result": True, "data": []}), R(200, {"result": True, "data": [hist(0), "x"]}), R(401, {"result": False, "data": "ไม่พบอุปกรณ์"}), R(200, {"result": True, "data": {}})]
+    monkeypatch.setattr(u.httpx, "post", lambda url, json=None, auth=None, timeout=None: sent.append(json) or replies.pop(0))
+    try:
+        assert u.fetch_history(4665, "สระบุรี", 2, 1797897600000, 1797933604000) == []
+        assert sent[0] == {"deviceId": 4665, "province": "สระบุรี", "typeId": 2, "startTime": 1797897600000, "endTime": 1797933604000}   # Universe's own test request
+        assert u.fetch_history(4665, "สระบุรี", 3, 1, 2) == [hist(0)]
+        with pytest.raises(u.UniverseRefused):
+            u.fetch_history(4665, "สระบุรี", 2, 1, 2)
+        with pytest.raises(u.UniverseError):
+            u.fetch_history(4665, "สระบุรี", 2, 1, 2)
+    finally:
+        object.__setattr__(u.settings, "universe_user", "")
+        object.__setattr__(u.settings, "universe_password", "")
