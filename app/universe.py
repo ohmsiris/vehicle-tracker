@@ -26,6 +26,13 @@ stops, found by app/gps_routes.event_stops, the same rules as Cartrack's) -- and
 (notes KM_NOTE), so the day view, the usual route, the long-stop flags, the search and the maintenance plan read one place. Today
 is built from the points on every ask and not stored. What Universe cannot say stays unsaid: no engine-on minutes, no idling.
 
+Universe's own history (typeId 2) answered empty until 22 Dec 2026, when Universe said it was fixed. Since then it is asked too
+(backfill(): when the server starts, and each night before the days are made) and what it has is added to universe_points by the
+same keep rules -- the minutes lost to a restart, and the days before the collector existed. It is a second source, never the
+only one: a window that answers empty changes nothing, and what was asked and what came back is noted on the box's row
+(universe_devices.history_info, schema_v136) so it can be checked without Universe. typeId 3 (the PTO history: speed, door, fuel)
+is only counted there; its driver fields are never read.
+
 A truck Cartrack still reports (a fresh cartrack_odometer night) keeps its Cartrack days: its Universe points are collected, and
 not turned into days, so nothing is counted twice. Only a box whose plate is a truck here is ever asked. Universe sends no driver
 details with these calls, and none are kept. The rules are pure functions, unit-tested (tests/test_universe.py).
@@ -70,6 +77,11 @@ GEO_SECONDS = 24 * 3600
 KM_NOTE = "Universe อัตโนมัติ"  # the km_readings rows this module writes (and replaces on a re-run); see service_plan.GPS_NIGHTLY_NOTES
 TRIP_PREFIX = gr.UNIVERSE_TRIP  # cartrack_trips.trip_id of a trip made here starts with this (Cartrack's own are numbers)
 MAX_KM_PER_DAY = cartrack.MAX_KM_PER_DAY
+# Universe's own history (typeId 2): asked for what the collector did not see itself
+HISTORY_CHUNK_S = 6 * 3600    # one call asks this much
+HISTORY_PROBE_S = 2 * 3600    # the last two hours are asked first: empty while the box is reporting = history is not working, stop
+HISTORY_BACK_DAYS = 7         # the first time, and after a long silence: this far back
+HISTORY_OVERLAP_S = 300       # a run starts this much before where the last one got to
 
 
 class UniverseError(Exception):
@@ -119,6 +131,19 @@ def fetch_snapshot(device_id, province: str) -> dict:
     if status >= 400 or not isinstance(body.get("data"), dict):
         raise UniverseError(f"Universe ตอบ {status}")
     return body["data"]
+
+
+def fetch_history(device_id, province: str, type_id: int, start_ms: int, end_ms: int) -> list[dict]:
+    """POST /events typeId 2 (odometer + position history) or 3 (PTO history) of [start, end) in Unix ms: the "data" list."""
+    status, data = _post("/api/v1/events", {"deviceId": device_id, "province": province, "typeId": type_id,
+                                            "startTime": int(start_ms), "endTime": int(end_ms)})
+    body = data if isinstance(data, dict) else {}
+    if status == 401 or body.get("result") is False:
+        why = body.get("data") if isinstance(body.get("data"), str) else ""
+        raise UniverseRefused(f"Universe ไม่รับ ({str(why)[:80] or status})")
+    if status >= 400 or not isinstance(body.get("data"), list):
+        raise UniverseError(f"Universe ตอบ {status}")
+    return [r for r in body["data"] if isinstance(r, dict)]
 
 
 # ------------------------------------------------------------------ pure: the boxes
@@ -225,6 +250,77 @@ def speed_between(a: Optional[dict], b: dict) -> Optional[float]:
     if dt <= 0 or dt > SPEED_MAX_GAP_S:
         return None
     return round(gr.haversine((a["lat"], a["lng"]), (b["lat"], b["lng"])) / dt * 3.6, 1)
+
+
+# ------------------------------------------------------------------ pure: Universe's own history
+def history_samples(rows: list[dict], now: datetime) -> list[dict]:
+    """Pure. typeId 2 rows (the snapshot's fields, one per report) -> reports, oldest first, one per time."""
+    by = {}
+    for r in rows:
+        smp = sample_of(r, now)
+        if smp:
+            by.setdefault(smp["at"], smp)
+    return [by[k] for k in sorted(by)]
+
+
+def thin(samples: list[dict], last: Optional[dict] = None, prev: Optional[dict] = None) -> tuple[list[dict], Optional[dict], Optional[dict]]:
+    """Pure. A run of reports through decide(), as if the collector had read them one by one: (the ones to keep, the last kept,
+    the last read) -- the last two are handed to the next run so the rules carry over a window's edge."""
+    out = []
+    for smp in samples:
+        keep = decide(last, prev, smp)
+        out += keep
+        if keep:
+            last = keep[-1]
+        if not prev or smp["at"] > prev["at"]:
+            prev = smp
+    return out, last, prev
+
+
+def _no_driver(row: dict) -> dict:
+    """A row without what it says about the driver: those values are never kept, noted or logged."""
+    return {k: (v if not isinstance(v, str) else v[:120]) for k, v in row.items() if "driver" not in str(k).lower()}
+
+
+def _count(values) -> dict:
+    out: dict = {}
+    for v in values:
+        k = str(v)[:30]
+        out[k] = out.get(k, 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: -kv[1])[:8])
+
+
+def history_note(rows2: list[dict], rows3: list[dict], now: datetime) -> dict:
+    """Pure. What a history answer looked like, small enough to keep on the box's row: for typeId 2 how many rows, their keys, the
+    first and last time and the usual gap; for typeId 3 the same and what its speed / status / door / fuel fields hold. No driver
+    value is in it: only whether the field came filled."""
+    out: dict = {}
+    smp = history_samples(rows2, now)
+    gaps = sorted((b["at"] - a["at"]).total_seconds() for a, b in zip(smp, smp[1:]))
+    out["t2"] = {"rows": len(rows2), "read": len(smp), "keys": sorted({str(k) for r in rows2[:50] for k in r}),
+                 "first": gr.th_iso(smp[0]["at"]) if smp else None, "last": gr.th_iso(smp[-1]["at"]) if smp else None,
+                 "gap_s": gaps[len(gaps) // 2] if gaps else None, "sample": _no_driver(rows2[0]) if rows2 else None}
+    times = sorted(t for t in (parse_time(r.get("timeStamp")) for r in rows3) if t)
+    speeds = [v for v in (gr._num(r.get("speed")) for r in rows3) if v is not None]
+    fuel = [v for v in (gr._num(r.get("fuel")) for r in rows3) if v is not None]
+    out["t3"] = {"rows": len(rows3), "keys": sorted({str(k) for r in rows3[:50] for k in r}),
+                 "first": gr.th_iso(times[0]) if times else None, "last": gr.th_iso(times[-1]) if times else None,
+                 "speed_max": max(speeds) if speeds else None, "speed_moving": sum(1 for v in speeds if v > 0),
+                 "status": _count(r.get("last_status") for r in rows3), "door": _count(r.get("doorStatus") for r in rows3),
+                 "fuel": [min(fuel), max(fuel)] if fuel else None,
+                 "driver_filled": sum(1 for r in rows3 if any(v not in (None, "") for k, v in r.items() if "driver" in str(k).lower())),
+                 "sample": _no_driver(rows3[len(rows3) // 2]) if rows3 else None}
+    return out
+
+
+def history_windows(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Pure. [start, end) cut into calls of HISTORY_CHUNK_S, oldest first."""
+    out, a = [], start
+    while a < end:
+        b = min(end, a + timedelta(seconds=HISTORY_CHUNK_S))
+        out.append((a, b))
+        a = b
+    return out
 
 
 # ------------------------------------------------------------------ pure: a day from its points
@@ -622,6 +718,9 @@ def _loop() -> None:
                     poll()
                 finally:
                     _round_lock.release()
+                if not _state.get("history_started"):          # once a start: what Universe kept of the time this server was off
+                    _state["history_started"] = True
+                    threading.Thread(target=_history_run, name="universe-history", daemon=True).start()
         except UniverseRefused as exc:
             _state.update(auth_until=time.monotonic() + AUTH_BACKOFF, error=str(exc))
             logger.warning("universe: refused, nothing asked for %d min: %s", AUTH_BACKOFF // 60, exc)
@@ -629,6 +728,96 @@ def _loop() -> None:
             _state["error"] = str(exc) if isinstance(exc, UniverseError) else "บันทึกไม่สำเร็จ"
             logger.exception("universe: the round failed")
         time.sleep(max(5.0, POLL_SECONDS - (time.monotonic() - t0)))
+
+
+# ------------------------------------------------------------------ Universe's own history (I/O)
+_hist_lock = threading.Lock()
+
+
+def _ms(t: datetime) -> int:
+    return int(t.timestamp() * 1000)
+
+
+def backfill_box(d: dict, stored: dict, now: datetime) -> dict:
+    """One box: asks Universe's history from where the last run got to (HISTORY_BACK_DAYS at most) to now, adds what the keep
+    rules keep to universe_points (a point already there is left as it is), and notes the answer on the box's row. The last
+    HISTORY_PROBE_S are asked first: nothing there while the box is reporting means history is not working for it, and nothing
+    more is asked.
+    Returns {"rows", "kept", "to", "error"}. A refusal (401) is raised after the note is written: the caller stops the run."""
+    from app import supabase
+    read_at = now.isoformat()
+    floor = now - timedelta(days=HISTORY_BACK_DAYS)
+    got_to = gr.parse_ts(stored.get("history_to"))
+    start = max(floor, got_to - timedelta(seconds=HISTORY_OVERLAP_S)) if got_to else floor
+    probe_from = max(start, now - timedelta(seconds=HISTORY_PROBE_S))
+    rows = kept = 0
+    newest, err, refused, note = got_to, None, None, {}
+    try:
+        probe = fetch_history(d["device_id"], d["province"], 2, _ms(probe_from), _ms(now))
+        time.sleep(CALL_GAP)
+        try:
+            pto = fetch_history(d["device_id"], d["province"], 3, _ms(probe_from), _ms(now))
+        except UniverseRefused:
+            raise
+        except UniverseError as exc:
+            pto, note["t3_error"] = [], str(exc)
+        note.update(history_note(probe, pto, now))
+        last = prev = None
+        seen = gr.parse_ts(stored.get("gps_ts"))
+        quiet = not probe and (seen is None or seen < probe_from)      # the box itself has been silent: older windows may still answer
+        todo = [(a, b, None) for a, b in history_windows(start, probe_from)] + [(probe_from, now, probe)] if probe or quiet else []
+        for a, b, got in todo:
+            if got is None:
+                time.sleep(CALL_GAP)
+                got = fetch_history(d["device_id"], d["province"], 2, _ms(a), _ms(b))
+            smp = history_samples(got, now)
+            keep, last, prev = thin(smp, last, prev)
+            rows += len(got)
+            if keep:
+                supabase.insert("universe_points", [_point_row(d, k, read_at) for k in keep], on_conflict="vehicle_id,gps_ts", ignore_duplicates=True)
+                kept += len(keep)
+            if smp and (newest is None or smp[-1]["at"] > newest):
+                newest = smp[-1]["at"]
+    except UniverseRefused as exc:
+        err, refused = str(exc), exc
+    except UniverseError as exc:
+        err = str(exc)
+    note.update(asked_from=gr.th_iso(start), rows=rows, kept=kept, error=err)
+    supabase.update("universe_devices", {"device_id": f"eq.{d['device_id']}"},
+                    {"history_at": read_at, "history_to": gr.th_iso(newest) if newest else None, "history_info": note})
+    if refused:
+        raise refused
+    return {"device_id": d["device_id"], "rows": rows, "kept": kept, "to": gr.th_iso(newest) if newest else None, "error": err}
+
+
+def backfill(now: Optional[datetime] = None) -> list[dict]:
+    """Every Universe truck's history added to the points (see backfill_box). One run at a time. A refused call ends the run:
+    the next one is at the next start or the next night, never at once."""
+    now = now or cartrack.thai_now()
+    out = []
+    with _hist_lock:
+        devs = _state["devices"] or []
+        stored = {r["device_id"]: r for r in _device_rows()}
+        for i, d in enumerate(devs):
+            if d["device_id"] not in stored:
+                continue                                       # its row is written by the first round
+            if i:
+                time.sleep(CALL_GAP)
+            try:
+                out.append(backfill_box(d, stored[d["device_id"]], now))
+            except UniverseRefused as exc:
+                logger.warning("universe: history refused for box %s, run ended: %s", d["device_id"], exc)
+                break
+    _state["history"] = {"at": now.isoformat(), "boxes": out}
+    return out
+
+
+def _history_run() -> None:
+    try:
+        got = backfill()
+        logger.info("universe history: %s", got)
+    except Exception:
+        logger.exception("universe: the history run failed")
 
 
 # ------------------------------------------------------------------ a day, stored (I/O)
@@ -695,6 +884,10 @@ def _roll_run(today: date) -> None:
     if not _roll_lock.acquire(blocking=False):
         return
     try:
+        try:
+            backfill()                                         # yesterday's gaps first, so the day is made from all there is
+        except Exception:
+            logger.exception("universe: the history before the night's run failed")
         got = roll(today)
         _roll["day"] = today.isoformat()
         if got:
@@ -783,7 +976,9 @@ def status() -> dict:
         v = by.get(r.get("vehicle_id")) or {}
         out["trucks"].append({"vehicle_id": r.get("vehicle_id"), "truck": v.get("vehicle_number"), "branch": v.get("branch"),
                               "plate": v.get("plate_number"), "gps_ts": gr.th_iso(r.get("gps_ts")), "odometer_km": gr._num(r.get("odometer_km")),
-                              "expires": r.get("expires"), "days_here": r.get("vehicle_id") in mine})
+                              "expires": r.get("expires"), "days_here": r.get("vehicle_id") in mine,
+                              "history_at": gr.th_iso(r.get("history_at")), "history_to": gr.th_iso(r.get("history_to")),
+                              "history_rows": (r.get("history_info") or {}).get("rows"), "history_error": (r.get("history_info") or {}).get("error")})
     out["trucks"].sort(key=lambda t: (str(t["branch"] or ""), int(t["truck"]) if str(t["truck"] or "").isdigit() else 999))
     first = supabase.select("universe_points", {"select": "gps_ts", "order": "gps_ts.asc", "limit": "1"})
     out.update(ready=True, first_point=gr.th_iso(first[0]["gps_ts"]) if first else None)
