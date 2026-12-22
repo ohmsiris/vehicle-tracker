@@ -292,3 +292,14 @@ def test_before_schema_v130_a_truck_parts_bill_says_so_and_other_bills_leave_the
     row = {"due_date": "2027-01-16"}
     pu._fit_v130(row, {"purpose": "truck_parts"})
     assert row == {"due_date": "2027-01-16"}
+
+
+def test_the_bill_total_is_the_big_strip_of_the_truck_bill_not_a_small_line():
+    """Owner, 22 Dec 2026: "the total is too small ... like ซ่อมรถ" -- big figures on the tinted totals card, the bill's own total green or red."""
+    html = open("static/index.html", encoding="utf-8").read()
+    js = open("static/buy.js", encoding="utf-8").read()
+    assert '<div class="card totals" id="bnSum"></div>' in html and '<p class="small" id="bnSum">' not in html
+    render = js[js.index("function buRenderSum"):js.index("async function buSave")]
+    assert "totals-main" in render and "รวมทั้งสิ้น" in render and "fmtMoney(n)" in render
+    assert 'class: "bad"' in render and 'class: "good"' in render
+
