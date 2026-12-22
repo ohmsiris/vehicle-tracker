@@ -3634,6 +3634,38 @@ def api_tax_monthly_file(invoice_id: int, x_app_token: str = Header(default=""),
     return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
 
+@app.get("/api/tax-invoices/cn")
+def api_tax_cn(code: str = Query(...), month: str = Query(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ใบลดหนี้ ศูนย์จำหน่าย: the month's bills with CP's weighed kg, the ใบลดหนี้ made or as it would be."""
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    return _ti_call(tax_invoices.cn_view, code, month)
+
+
+@app.post("/api/tax-invoices/cn")
+def api_tax_cn_make(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Make the month's ใบลดหนี้ from the bills that weighed less than billed."""
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    return _ti_call(tax_invoices.make_cn, body.get("code"), body.get("month"), body, _who(x_app_token or token))
+
+
+@app.delete("/api/tax-invoices/cn/{cn_id}")
+def api_tax_cn_undo(cn_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    _ti_call(tax_invoices.undo_cn, cn_id)
+    return {"ok": True}
+
+
+@app.put("/api/tax-invoices/{row_id}/weighed")
+def api_tax_invoices_weighed(row_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """น้ำหนักจริง (CP's weigh-in) and เลขที่บิลส่งของ of one bill."""
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    return _ti_call(tax_invoices.set_weighed, row_id, body, _who(x_app_token or token))
+
+
 @app.get("/api/tax-invoices")
 def api_tax_invoices(month: str = Query(default=""), to: str = Query(default=""), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """A month of Kaeng Khoi's tax invoices: the rows, the summary by customer, the customers and their prices."""

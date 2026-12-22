@@ -78,3 +78,151 @@ def test_summary_takes_credit_notes_off_and_finds_doubles_and_gaps():
 def test_the_page_is_a_menu_of_its_own():
     assert users.MENUS["tax_invoices"]["group"] == "บัญชี"
     assert users.allowed(["tax_invoices"], "/api/tax-invoices-setup/prices") and not users.allowed(["payables"], "/api/tax-invoices")
+
+
+# ------------------------------------------------------------------ ใบลดหนี้ from the weighed kg (ศูนย์จำหน่าย; owner, 22 Dec 2026)
+def _bill(i, no, kg, weighed=None, **kw):
+    return {"id": i, "kind": "invoice", "doc_no": f"SRI-2569-0711{no:03d}", "doc_date": "2026-11-02", "month": "2026-11", "customer_code": "07", "kg": kg,
+            "price": 0.51, "amount": round(kg * 0.51, 2), "weighed_kg": weighed, "delivery_note": None, "cn_id": None, **kw}
+
+
+# CN2569/011 as the bookkeeper issued it on paper: the bill, its kg, the kg that was short
+PAPER = [(2, 7800, 30), (3, 3900, 120), (5, 7800, 670), (6, 5850, 130), (10, 3900, 130), (12, 5850, 60), (13, 7800, 440), (14, 7800, 650), (23, 5850, 100),
+         (26, 7800, 280), (27, 5850, 80), (31, 5850, 180)]
+
+
+def test_the_credit_note_of_a_month_carries_the_month():
+    assert ti.cn_number("2026-11") == "CN2569/011" and ti.cn_number("2027-01") == "CN2570/001"
+
+
+def test_short_bills_make_the_credit_note_like_the_paper_one():
+    bills = [_bill(no, no, kg, kg - short) for no, kg, short in PAPER]
+    bills += [_bill(1, 1, 3900, 4240), _bill(4, 4, 3900, 3900), _bill(7, 7, 7800)]          # over, exact, not weighed yet: not on it
+    lines = ti.cn_lines(bills)
+    assert [ln["doc_no"][-3:] for ln in lines] == [f"{no:03d}" for no, _, _ in PAPER]
+    assert lines[0]["amount"] == 15.3 and lines[2] == {"invoice_id": 5, "doc_no": "SRI-2569-0711005", "doc_date": "2026-11-02", "delivery_note": None,
+                                                       "kg": 670.0, "price": 0.51, "amount": 341.7}
+    assert ti.cn_sums(lines) == {"bills": 12, "kg": 2870.0, "price": 0.51, "amount": 1463.7, "vat": 102.46, "total": 1566.16}
+    assert ti.cn_draft(bills)["sums"]["words"] == "หนึ่งพันห้าร้อยหกสิบหกบาทสิบหกสตางค์"
+
+
+def test_the_month_against_the_scale_counts_what_was_over_too():
+    s = ti.weigh_stats([_bill(1, 1, 5850, 6180), _bill(2, 2, 7800, 7720), _bill(3, 3, 3900), _bill(4, 4, 5850, 5850)])
+    assert (s["bills"], s["weighed"], s["short_bills"], s["short_kg"], s["over_bills"], s["over_kg"], s["over_amount"]) == (4, 3, 1, 80.0, 1, 330.0, 168.3)
+    assert s["billed_kg"] == 23400.0
+
+
+@pytest.mark.parametrize("bill, data, words", [
+    (_bill(1, 1, 5850), {"weighed_kg": "580"}, "มากเกินไป"),                      # a digit dropped
+    (_bill(1, 1, 5850), {"weighed_kg": "58500"}, "มากเกินไป"),
+    (_bill(1, 1, 5850), {"weighed_kg": "abc"}, "ไม่ใช่ตัวเลข"),
+    (_bill(1, 1, 5850, 5800, cn_id=9), {"weighed_kg": "5700"}, "อยู่ในใบลดหนี้แล้ว"),     # on a ใบลดหนี้: its weight is locked
+    (_bill(1, 1, 5850, 5800, cn_id=9), {"weighed_kg": ""}, "อยู่ในใบลดหนี้แล้ว"),
+])
+def test_a_weighed_kg_that_is_refused(bill, data, words):
+    with pytest.raises(ti.TaxInvoiceError, match=words):
+        ti.clean_weighed(bill, data)
+
+
+def test_weighed_kg_and_delivery_note_as_typed():
+    assert ti.clean_weighed(_bill(1, 1, 5850), {"weighed_kg": "6,180"}) == {"weighed_kg": 6180.0}                # more than billed is a weight too
+    assert ti.clean_weighed(_bill(1, 1, 5850, 6180), {"weighed_kg": ""}) == {"weighed_kg": None}                 # taken out again
+    # the delivery-note number stays open on a bill that is on a ใบลดหนี้ (it changes no money); the same weight sent again is not a change
+    assert ti.clean_weighed(_bill(1, 1, 5850, 5800, cn_id=9), {"delivery_note": " 441/22026 ", "weighed_kg": "5800"}) == {"weighed_kg": 5800.0, "delivery_note": "441/22026"}
+    assert ti.bill_changed({"kg": "5850.00", "price": "0.5100", "customer_code": "07"}, {"kg": 5850, "price": 0.51, "customer_code": "07"}) is False
+    assert ti.bill_changed({"kg": "5850.00", "price": "0.5100", "customer_code": "07"}, {"kg": 5800, "price": 0.51, "customer_code": "07"}) is True
+
+
+class _FakeDb:
+    """tax_invoices and its customers in memory, with the few PostgREST filters these functions use."""
+
+    def __init__(self, rows):
+        self.rows, self.next_id = rows, 100
+
+    def _hit(self, r, params):
+        for k, v in params.items():
+            if k in ("select", "order"):
+                continue
+            op, _, arg = v.partition(".")
+            val = r.get(k)
+            if op == "eq" and str(val) != arg:
+                return False
+            if op == "in" and str(val) not in arg.strip("()").split(","):
+                return False
+        return True
+
+    def select(self, table, params=None):
+        if table == "tax_invoice_customers":
+            return [{"code": "07", "name": "CPF ศูนย์จำหน่าย", "mode": "kg", "cn_by_weight": True}, {"code": "P", "name": "CP ซิลเลอร์", "mode": "kg"}]
+        if table == "tax_invoice_prices":
+            return []
+        return [dict(r) for r in self.rows if self._hit(r, params or {})]
+
+    def insert(self, table, rows, **kw):
+        out = []
+        for r in rows:
+            self.next_id += 1
+            row = {"id": self.next_id, "cn_id": None, "weighed_kg": None, "delivery_note": None, **r}
+            self.rows.append(row)
+            out.append(dict(row))
+        return out
+
+    def update(self, table, match, values):
+        hit = [r for r in self.rows if self._hit(r, match)]
+        for r in hit:
+            r.update(values)
+        return [dict(r) for r in hit]
+
+    def delete(self, table, match):
+        gone = [r["id"] for r in self.rows if self._hit(r, match)]
+        self.rows[:] = [r for r in self.rows if r["id"] not in gone]
+        for r in self.rows:                                   # the foreign key: on delete set null
+            if r.get("cn_id") in gone:
+                r["cn_id"] = None
+
+
+@pytest.fixture
+def db(monkeypatch):
+    rows = [{**_bill(no, no, kg, kg - short), "branch": ti.BRANCH} for no, kg, short in PAPER]
+    rows += [{**_bill(1, 1, 3900, 4240), "branch": ti.BRANCH}, {**_bill(7, 7, 7800), "branch": ti.BRANCH}]
+    fake = _FakeDb(rows)
+    monkeypatch.setattr(ti.supabase, "select", fake.select)
+    monkeypatch.setattr(ti.supabase, "select_all", lambda table, params, page=1000: fake.select(table, params))
+    monkeypatch.setattr(ti.supabase, "insert", fake.insert)
+    monkeypatch.setattr(ti.supabase, "update", fake.update)
+    monkeypatch.setattr(ti.supabase, "delete", fake.delete)
+    return fake
+
+
+def test_the_credit_note_is_one_row_and_a_bill_is_on_one_only(db):
+    cn = ti.make_cn("07", "2026-11", {"doc_no": "CN2569/011", "doc_date": "2026-11-30", "reason": "น้ำหนักไม่ถึง"}, "tester")
+    assert (cn["kind"], cn["month"], cn["customer_code"], cn["kg"], cn["amount"], cn["vat"], cn["total"], cn["note"]) == \
+        ("credit_note", "2026-11", "07", 2870.0, 1463.7, 102.46, 1566.16, "น้ำหนักไม่ถึง")
+    on_it = [r for r in db.rows if r.get("cn_id") == cn["id"]]
+    assert len(on_it) == 12 and not any(r["doc_no"].endswith(("001", "007")) for r in on_it)            # the over one and the unweighed one are free
+    # the month's summary takes it off once: 14 bills less the one credit note
+    s = ti.summarize(db.rows, {"07": {"code": "07", "name": "x"}})["customers"][0]
+    assert s["credit_notes"] == 1 and s["amount"] == round(sum(r["amount"] for r in db.rows if r["kind"] == "invoice") - 1463.7, 2)
+    with pytest.raises(ti.TaxInvoiceError, match="เดือนนี้มีใบลดหนี้แล้ว"):                              # never a second one for the month
+        ti.make_cn("07", "2026-11", {"doc_no": "CN2569/099", "doc_date": "2026-11-30"}, "tester")
+    with pytest.raises(ti.TaxInvoiceError, match="อยู่ในใบลดหนี้แล้ว"):                                   # its bills: weight, kg and the bill itself are locked
+        ti.set_weighed(5, {"weighed_kg": "7000"}, "tester")
+    with pytest.raises(ti.TaxInvoiceError, match="อยู่ในใบลดหนี้แล้ว"):
+        ti.update(5, {"kg": 7000}, "tester")
+    with pytest.raises(ti.TaxInvoiceError, match="อยู่ในใบลดหนี้แล้ว"):
+        ti.delete(5)
+    assert ti.set_weighed(5, {"delivery_note": "441/22029"}, "tester")["bill"]["delivery_note"] == "441/22029"
+    # edited in the list: the number and date change, the sums and the month stay what the bills give
+    moved = ti.update(cn["id"], {"doc_no": "CN2569/011", "doc_date": "2026-12-02", "amount": "5", "kg": "1"}, "tester")
+    assert (moved["doc_date"], moved["month"], moved["amount"], moved["kg"]) == ("2026-12-02", "2026-11", 1463.7, 2870.0)
+    ti.undo_cn(cn["id"])
+    assert not any(r.get("cn_id") for r in db.rows) and not any(r["kind"] == "credit_note" for r in db.rows)
+    assert ti.set_weighed(5, {"weighed_kg": "7800"}, "tester")["draft"]["sums"]["bills"] == 11             # free again: corrected, one bill fewer
+
+
+def test_a_credit_note_typed_by_hand_blocks_one_from_the_weights(db):
+    db.rows.append({"id": 50, "branch": ti.BRANCH, "kind": "credit_note", "doc_no": "CN2569/011", "month": "2026-11", "customer_code": None, "amount": 1463.7, "cn_id": None})
+    with pytest.raises(ti.TaxInvoiceError, match=r"เดือนนี้มีใบลดหนี้แล้ว \(CN2569/011\)"):
+        ti.make_cn("07", "2026-11", {"doc_no": "CN2569/011", "doc_date": "2026-11-30"}, "tester")
+    with pytest.raises(ti.TaxInvoiceError, match="ไม่ได้ออกใบลดหนี้จากน้ำหนักจริง"):                      # only the customers marked for it
+        ti.make_cn("P", "2026-11", {"doc_no": "CN2569/011", "doc_date": "2026-11-30"}, "tester")

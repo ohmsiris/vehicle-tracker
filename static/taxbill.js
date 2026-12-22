@@ -8,12 +8,20 @@
 //  * the rest (ซันฟู้ด -- the owner's father does it --, credit notes, the occasional customers): the typed box, no bill file.
 // Server: app/tax_invoices.py.
 
-const tb_ = { code: null, next: null, monthly: null, busy: false };
+const tb_ = { code: null, next: null, monthly: null, busy: false, mode: "invoice" };
 const TB_KEY = "ti_bill_customer";
 const tbCustomers = () => ti_.data.customers.filter((c) => c.billing === "per_bill" || c.billing === "monthly");
 const tbToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 function tbMaker() {
+  // two modes (owner, 22 Dec 2026): ใบกำกับภาษี as it was, and ใบลดหนี้ from CP's weighed kg (taxcn.js) for the customers that get one
+  const cnCusts = ti_.data.customers.filter((c) => c.cn_by_weight && c.active !== false);
+  const setMode = (m) => { tb_.mode = m; $("tbMaker").replaceWith(tbMaker()); };
+  const modeSeg = cnCusts.length ? el("div", { class: "seg tb-mode" },
+    ...[["invoice", "ใบกำกับภาษี", ""], ["cn", "ใบลดหนี้", cnCusts.length === 1 ? cnCusts[0].name.replace(/^CPF\s*/, "") : ""]].map(([k, text, sub]) =>
+      el("button", { type: "button", class: `segbtn${tb_.mode === k ? " active" : ""}${k === "cn" ? " tb-cnbtn" : ""}`, onclick: () => setMode(k) }, text, sub ? el("span", { class: "small muted", text: ` ${sub}` }) : null))) : null;
+  const headRow = el("div", { class: "ti-entry-head tb-head" }, el("h3", { text: "ออกบิล" }), modeSeg);
+  if (tb_.mode === "cn" && cnCusts.length) return el("section", { class: "card ti-entry", id: "tbMaker" }, headRow, tcBox(cnCusts));
   if (!tb_.code) { try { tb_.code = localStorage.getItem(TB_KEY); } catch (e) { /* storage blocked */ } }
   const list = tbCustomers();
   if (!tb_.code || (tb_.code !== "other" && !list.some((c) => c.code === tb_.code))) tb_.code = list.length ? list[0].code : "other";
@@ -27,7 +35,7 @@ function tbMaker() {
   if (tb_.code === "other") body = tiEntry();
   else if (c.billing === "monthly") body = tbMonthly(c);
   else body = tbBill(c);
-  return el("section", { class: "card ti-entry", id: "tbMaker" }, el("div", { class: "ti-entry-head" }, el("h3", { text: "ออกบิล" })), chips, body);
+  return el("section", { class: "card ti-entry", id: "tbMaker" }, headRow, chips, body);
 }
 
 // ------------------------------------------------------------------ one bill per delivery
