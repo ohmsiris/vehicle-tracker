@@ -432,13 +432,16 @@ def match_reporter(reporter, drivers: list[dict]) -> Optional[dict]:
 
 def call_target(reporter, usage, main_driver: Optional[dict], drivers: list[dict]) -> Optional[dict]:
     """Who to ring about a request: {kind: 'driver' | 'reporter', name, phone}, or None.
-    A factory truck (รถหน้าโรง) -> the person who reported it; any other truck -> its main driver, and when it has none
-    (or no number) the reporter, if that name is a driver we know."""
-    if usage != FACTORY_USAGE and main_driver and main_driver.get("phone"):
-        return {"kind": "driver", "name": main_driver.get("nickname") or main_driver.get("name"), "phone": main_driver["phone"]}
+    A factory truck (รถหน้าโรง) -> the person who reported it, and when nobody we know did (a ถึงรอบบำรุง job has no
+    ผู้แจ้ง) its main driver; any other truck -> its main driver, and when it has none (or no number) the reporter, if
+    that name is a driver we know."""
+    own = ({"kind": "driver", "name": main_driver.get("nickname") or main_driver.get("name"), "phone": main_driver["phone"]}
+           if main_driver and main_driver.get("phone") else None)
+    if own and usage != FACTORY_USAGE:
+        return own
     d = match_reporter(reporter, drivers)
     # named as the card says ("ผู้แจ้ง ฉัตรชัย"), not by the nickname the number is saved under
-    return {"kind": "reporter", "name": str(reporter).strip(), "phone": d["phone"]} if d else None
+    return {"kind": "reporter", "name": str(reporter).strip(), "phone": d["phone"]} if d else own
 
 
 def with_call_targets(rows: list[dict], vehicles: list[dict], drivers: list[dict]) -> list[dict]:

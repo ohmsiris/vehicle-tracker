@@ -55,6 +55,13 @@ def test_a_factory_truck_rings_whoever_reported_it():
     assert fleet.call_target("ฉัตรชัย", "รถหน้าโรง", DRIVERS[0], DRIVERS)["kind"] == "reporter"
 
 
+def test_a_factory_truck_nobody_reported_rings_its_main_driver():
+    # a ถึงรอบบำรุง job has no ผู้แจ้ง: the truck's own driver is still the one to ask "รถปกติไหม?"
+    assert fleet.call_target(None, "รถหน้าโรง", DRIVERS[0], DRIVERS) == {"kind": "driver", "name": "ประสงค์ ใจดี", "phone": "063-167-8509"}
+    assert fleet.call_target("ใครก็ไม่รู้", "รถหน้าโรง", DRIVERS[1], DRIVERS) == {"kind": "driver", "name": "ไก่", "phone": "090-842-4064"}
+    assert fleet.call_target(None, "รถหน้าโรง", DRIVERS[5], DRIVERS) is None          # its driver has no number either
+
+
 def test_no_driver_and_no_known_reporter_means_nobody_to_call():
     assert fleet.call_target("ใครก็ไม่รู้", "รถหน้าโรง", None, DRIVERS) is None
     assert fleet.call_target(None, "รถสาย", None, DRIVERS) is None
