@@ -65,6 +65,10 @@ EMPTY_RUN = 21                # this many fetched days in a row with no trips of
 FLOOR = date(2024, 1, 1)      # and never further back than this
 GIVE_UP = 5                   # a day Cartrack fails on this many times stops the backfill (the reason is shown)
 DAYS_LISTED = 60              # the date strip of the day view
+# The trucks with Universe's box (owner, 22 Dec 2026; app/universe.py): their days are made from the points the app collects itself
+# and kept in the same tables, with a trip_id that starts with this -- Cartrack's own trip ids are numbers, so a Cartrack day
+# written again never touches them.
+UNIVERSE_TRIP = "u"
 
 
 # ------------------------------------------------------------------ small pure helpers
@@ -624,7 +628,7 @@ def _store(day: date, trips: dict, tracks: dict, *, vehicle_ids: Optional[list] 
     from app import supabase
     d = day.isoformat()
     if vehicle_ids is None:
-        supabase.delete("cartrack_trips", {"day": f"eq.{d}"})
+        supabase.delete("cartrack_trips", {"day": f"eq.{d}", "trip_id": f"not.like.{UNIVERSE_TRIP}*"})   # Cartrack's own; the Universe trucks' stay
     else:
         for vid in vehicle_ids:
             supabase.delete("cartrack_trips", {"day": f"eq.{d}", "vehicle_id": f"eq.{vid}"})
@@ -752,7 +756,11 @@ def day(vehicle_id: str, d: Optional[date] = None) -> dict:
     v = found[0]
     ready = has_v114()
     source = "cartrack"
-    if d == today:
+    from app import universe
+    uni = universe.owns(vehicle_id)             # a truck with Universe's box: its day comes from the points kept here
+    if uni:
+        trips, track, stops, source = universe.day_parts(vehicle_id, d, today, ready)
+    elif d == today:
         with _today_lock:
             hit = _today.get(vehicle_id)
             if hit and hit[0] == d and time.monotonic() - hit[1] < TODAY_SECONDS:
@@ -778,13 +786,19 @@ def day(vehicle_id: str, d: Optional[date] = None) -> dict:
         track, stops = t[0], t[3]
     usual = _usual(vehicle_id, d) if ready else []
     days = _days(vehicle_id, d) if ready else []
-    return day_view(v, d, trips, track, usual, days, source, ready, stops)
+    return {**day_view(v, d, trips, track, usual, days, source, ready, stops), "gps": "universe" if uni else "cartrack"}
 
 
 def live() -> dict:
-    """GET /api/gps/live: every truck's position now (the status call is kept LIVE_SECONDS)."""
+    """GET /api/gps/live: every truck's position now (the status call is kept LIVE_SECONDS). The trucks with Universe's box come
+    from what the app collected itself in the last minute (app/universe.py); with no Cartrack key they are the whole map."""
+    from app import universe
     now = cartrack.thai_now()
-    return {"at": now.isoformat(), "trucks": live_rows(_status_body(), _vehicles(), now.date())}
+    vehicles = _vehicles()
+    mine = universe.live(vehicles, now)
+    if not cartrack.configured() and mine:
+        return {"at": now.isoformat(), "trucks": universe.merge_live([], mine)}
+    return {"at": now.isoformat(), "trucks": universe.merge_live(live_rows(_status_body(), vehicles, now.date()), mine)}
 
 
 # ------------------------------------------------------------------ the nightly job and the backfill

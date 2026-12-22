@@ -47,6 +47,12 @@ class Settings:
     cartrack_user: str = ""
     cartrack_api_key: str = ""
     cartrack_base: str = "https://fleetapi-th.cartrack.com/rest"
+    # GPS Universe (owner, 22 Dec 2026): the trial trucks' boxes. HTTP Basic, user "account#username" + the user's password, as
+    # Universe's API guide says. They live only in the server's environment. app/universe.py asks each truck's latest report once
+    # a minute and keeps the points itself (Universe's own history answers empty).
+    universe_user: str = ""
+    universe_password: str = ""
+    universe_base: str = "https://universe-api-service.attg.cc"
     # เส้นทางรถ (GPS) on Google Maps (owner, 07/12/2026): a Google Maps Platform browser key, restricted in Google's console to this
     # site's address. It is a browser key (the page sends it to Google), handed only to the owner by /api/gps/map-config. Empty = the
     # page keeps the OpenStreetMap map.
@@ -67,6 +73,9 @@ def load_settings() -> Settings:
         cartrack_user=_env("CARTRACK_USER"),
         cartrack_api_key=_env("CARTRACK_API_KEY"),
         cartrack_base=_env("CARTRACK_BASE", "https://fleetapi-th.cartrack.com/rest").rstrip("/"),
+        universe_user=_env("UNIVERSE_USER"),
+        universe_password=_env("UNIVERSE_PASSWORD"),
+        universe_base=_env("UNIVERSE_BASE", "https://universe-api-service.attg.cc").rstrip("/"),
         google_maps_key=_env("GOOGLE_MAPS_KEY"),
     )
 

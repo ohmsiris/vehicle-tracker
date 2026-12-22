@@ -71,6 +71,8 @@ TABLES: dict[str, str] = {
     "cartrack_trips": "trip_id.asc",                       # เส้นทางรถ (GPS): trips, tracks and the days fetched (schema_v114, owner 7 Dec 2026)
     "cartrack_tracks": "vehicle_id.asc,day.asc",
     "cartrack_days": "day.asc",
+    "universe_devices": "device_id.asc",                   # GPS Universe: the boxes and the points the app collects itself (schema_v133, owner 22 Dec 2026)
+    "universe_points": "id.asc",
     "service_intervals": "vehicle_class.asc,item_key.asc",
     "service_snoozes": "vehicle_id.asc,item_key.asc",
     "mgr_types": "key.asc",

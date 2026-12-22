@@ -144,6 +144,8 @@ function gpState(t) {
   if (t.silent) return { key: "nobox", text: "กล่องไม่ส่งข้อมูล" };
   if (t.moving) return { key: "moving", text: "กำลังวิ่ง" };
   if (t.ignition) return { key: "idle", text: "จอดติดเครื่อง" };
+  // a truck with Universe's box (app/universe.py): its box does not say whether the engine runs -- "จอด", never "ดับเครื่อง"
+  if (t.ignition == null) return { key: "parked", text: "จอด", unknown: true };
   return { key: "parked", text: "ดับเครื่อง" };
 }
 const gpTruckName = (t) => `#${t.truck || "-"}${t.branch ? ` ${t.branch}` : ""}`;
@@ -625,11 +627,11 @@ function gpRenderLive() {
   const trucks = (gp.live.trucks || []).filter((t) => gpNum(t.lat) != null && gpNum(t.lng) != null).sort(gpTruckCmp);
   const atMs = gpMs(gp.live.at);
   $("gpLiveAt").textContent = `อัปเดต ${gpHMS(Number.isFinite(atMs) ? atMs : Date.now())} · ทุก 30 วินาที`;
-  const n = { moving: 0, idle: 0, parked: 0, nobox: 0 };
-  for (const t of trucks) n[gpState(t).key]++;
+  const n = { moving: 0, idle: 0, parked: 0, nobox: 0, stood: 0 };
+  for (const t of trucks) { const st = gpState(t); n[st.unknown ? "stood" : st.key]++; }
   fill($("gpLiveCounts"),
     el("strong", { text: `${trucks.length} คัน` }),
-    el("span", { text: ` · วิ่ง ${n.moving} · จอดติดเครื่อง ${n.idle} · ดับเครื่อง ${n.parked}` }),
+    el("span", { text: ` · วิ่ง ${n.moving} · จอดติดเครื่อง ${n.idle} · ดับเครื่อง ${n.parked}${n.stood ? ` · จอด ${n.stood}` : ""}` }),
     n.nobox ? el("span", { class: "muted", text: ` · กล่องปิด/ไม่ส่งข้อมูล ${n.nobox}` }) : null);
   gpLiveMarkers(trucks);
   if (!trucks.length) { fill($("gpBody"), el("p", { class: "card muted", text: "ยังไม่มีรถที่ GPS ส่งตำแหน่งมา" })); return; }
@@ -743,7 +745,7 @@ async function gpLoadDay() {
   if (!gp.vid) { fill($("gpBody"), el("p", { class: "card muted", text: "เลือกรถที่จะดูเส้นทาง" })); return; }
   const mine = ++gp.daySeq;
   const today = gp.day === gpToday();
-  fill($("gpBody"), gpLoading(today ? "กำลังถามเส้นทางวันนี้จาก Cartrack…" : "กำลังโหลด… (วันที่ยังไม่ได้เก็บไว้ ต้องถาม Cartrack อาจใช้เวลาราว 10–20 วินาที)"));
+  fill($("gpBody"), gpLoading(today ? "กำลังโหลดเส้นทางวันนี้…" : "กำลังโหลด… (วันที่ยังไม่ได้เก็บไว้ ต้องถาม Cartrack อาจใช้เวลาราว 10–20 วินาที)"));
   let d;
   try {
     d = await api(`/api/gps/day?vehicle_id=${encodeURIComponent(gp.vid)}&day=${encodeURIComponent(gp.day)}`);
@@ -766,7 +768,8 @@ function gpRenderDay(d) {
   const judged = (d.usual_days || 0) >= GP_USUAL_MIN_DAYS;
   fill($("gpNotes"),
     d.ready === false ? el("p", { class: "gp-note warn", text: "ยังไม่ได้เปิดที่เก็บประวัติเส้นทาง (ตารางในฐานข้อมูลยังไม่มี) — ดูได้เฉพาะที่ถาม Cartrack ตอนนี้" }) : null,
-    d.source === "cartrack" && d.day === gpToday() ? el("p", { class: "gp-note", text: "ข้อมูลวันนี้ถึงตอนนี้ (ยังไม่จบวัน)" }) : null,
+    (d.source === "cartrack" || d.source === "universe") && d.day === gpToday() ? el("p", { class: "gp-note", text: "ข้อมูลวันนี้ถึงตอนนี้ (ยังไม่จบวัน)" }) : null,
+    d.gps === "universe" ? el("p", { class: "gp-note muted", text: "คันนี้ใช้กล่อง GPS Universe — ระบบเก็บตำแหน่งเองทุก 1 นาที ไม่มีข้อมูลติดเครื่อง / ดับเครื่อง" }) : null,
     !judged ? el("p", { class: "gp-note muted", text: "ยังมีประวัติไม่พอบอกเส้นทางปกติ (ต้อง 7 วันขึ้นไป)" }) : null);
   gpDayMap(d);
   const bits = [
