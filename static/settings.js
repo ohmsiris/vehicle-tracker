@@ -226,6 +226,26 @@ function gpsMapLine(box) {
     .catch(() => box.remove());
 }
 
+// GPS Universe (owner, 22 Dec 2026): the trial trucks whose positions the app collects itself every minute (app/universe.py) --
+// which trucks, each one's latest report, since when points are kept, and what the collector last tripped on. /api/universe/status
+// reads the database only; a server without the route (404) or with no Universe login set shows nothing.
+function universeLine(box) {
+  const dmy = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
+  const hm = (s) => s.slice(11, 16);
+  api("/api/universe/status").then((r) => {
+    if (!r.configured) { box.remove(); return; }
+    if (!r.ready) { box.textContent = "GPS Universe: ยังไม่มีที่เก็บ (ต้องรัน schema_v133.sql)"; return; }
+    const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const trucks = (r.trucks || []).map((t) => `#${t.truck || "-"} ${t.gps_ts ? (t.gps_ts.slice(0, 10) === today ? hm(t.gps_ts) : dmy(t.gps_ts)) : "ยังไม่มีรายงาน"}`).join(" · ");
+    fill(box,
+      el("span", { text: `GPS Universe: เก็บตำแหน่งเองทุก 1 นาที ${(r.trucks || []).length} คัน` }),
+      trucks ? el("span", { text: ` (รายงานล่าสุด ${trucks})` }) : null,
+      r.first_point ? el("span", { text: ` · เก็บตั้งแต่ ${dmy(r.first_point)}` }) : null,
+      r.resting ? el("span", { class: "error", text: " · Universe ไม่รับการเข้าสู่ระบบ พักการถาม 30 นาที" }) : null,
+      r.error ? el("span", { class: "error", text: ` · ${r.error}` }) : null);
+  }).catch((err) => { if (err.status === 404) box.remove(); else box.textContent = `GPS Universe: ${err.message}`; });
+}
+
 // GPS รถ (Cartrack), step one: is the key in the server's settings working, and which of Cartrack's vehicles are trucks here?
 // The key itself is never typed or shown here: it lives in the server's settings (CARTRACK_USER, CARTRACK_API_KEY). The owner's
 // Cartrack user sees every branch of HQ, so the other vehicles are only counted. /api/cartrack/check (app/cartrack.py), owner only.
@@ -274,9 +294,11 @@ function gpsCard() {
   gpsStoreLine(store);
   const mapLine = el("div", { class: "muted small" });
   gpsMapLine(mapLine);
+  const uniLine = el("div", { class: "muted small" });
+  universeLine(uniLine);
   return el("section", { class: "card stshop" },
     el("div", { class: "muted small", text: "ชื่อผู้ใช้และ API key ของ Cartrack ใส่ไว้ในการตั้งค่าของเซิร์ฟเวอร์เท่านั้น (CARTRACK_USER, CARTRACK_API_KEY) ไม่ต้องพิมพ์ที่นี่ — ปุ่มนี้ถามครั้งเดียว ไม่บันทึกอะไร" }),
-    store, mapLine, el("div", { class: "pl-set-actions" }, btn), out, checks);
+    store, uniLine, mapLine, el("div", { class: "pl-set-actions" }, btn), out, checks);
 }
 
 // "ลองพิมพ์ชื่อในบิล": which shop a vendor text becomes, and by which word -- to check a word before trusting it

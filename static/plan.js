@@ -482,7 +482,8 @@ function truckPlanNodes(d) {
         : h.id ? el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: () => deleteRecord(h) }) : null))) : null;
   // the GPS box's nightly rows (app/cartrack.py, one a night) are summed per month here; the rest are listed one by one
   // (a row over several days -- a box that skipped a night -- is split by day; each row can still be opened and deleted)
-  const nightly = d.readings.filter((r) => r.kind === "gps" && r.notes === "Cartrack อัตโนมัติ");
+  // (app/universe.py writes the same kind of row for the trucks with Universe's box)
+  const nightly = d.readings.filter((r) => r.kind === "gps" && (r.notes === "Cartrack อัตโนมัติ" || r.notes === "Universe อัตโนมัติ"));
   const months = {};
   nightly.forEach((r) => {
     const s = new Date(`${String(r.start_date || r.end_date).slice(0, 10)}T00:00:00Z`), e = new Date(`${String(r.end_date).slice(0, 10)}T00:00:00Z`);
@@ -498,7 +499,7 @@ function truckPlanNodes(d) {
   const readings = d.readings.length ? el("details", { class: "card pl-hist" }, el("summary", { text: `ข้อมูลระยะทาง (${others.length + Object.keys(months).length})` }),
     ...Object.entries(months).sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([m, x]) => el("details", { class: "pl-hmonth" },
       el("summary", { class: "pl-hrow" }, el("span", { text: `${m.slice(5, 7)}/${Number(m.slice(0, 4)) + 543}` }), el("strong", { text: `GPS ${plKm(Math.round(x.km))}` }),
-        el("span", { class: "muted small", text: `Cartrack อัตโนมัติ ${x.days} วัน` })),
+        el("span", { class: "muted small", text: `${x.rows[0].notes} ${x.days} วัน` })),
       ...x.rows.map((r) => el("div", { class: "pl-hrow" },
         el("span", { text: r.start_date && r.start_date !== r.end_date ? `${beDate(r.start_date)} – ${beDate(r.end_date)}` : beDate(r.end_date) }),
         el("strong", { text: `GPS ${plKm(r.km)}` }), el("span", {}),

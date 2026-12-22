@@ -258,6 +258,11 @@ def tick() -> int:
     except Exception:
         logger.exception("gps routes hook failed")
     try:
+        from app import universe
+        universe.job()              # GPS Universe: the once-a-minute collector (started once) and yesterday's day (own threads; never raises)
+    except Exception:
+        logger.exception("universe gps hook failed")
+    try:
         return mgr.generate_recurring() if mgr.has_v12() else 0
     except Exception:
         logger.exception("recurring tickets job failed")

@@ -51,6 +51,7 @@ MIN_ODOMETER_SPAN = 30               # days between two odometer readings before
 # night missing is filled with the km per day and stays an estimate. The box counts its own km, not the dashboard's, so a real
 # reading is still asked for after GPS_READING_DAYS.
 GPS_NIGHTLY_NOTE = "Cartrack อัตโนมัติ"   # = app/cartrack.KM_NOTE
+GPS_NIGHTLY_NOTES = (GPS_NIGHTLY_NOTE, "Universe อัตโนมัติ")   # + app/universe.KM_NOTE: the trucks with Universe's box (22 Dec 2026)
 GPS_TRUST_NIGHTS = 14                # this many nightly rows in the last GPS_RATE_DAYS: the km per day is the GPS one
 GPS_RATE_DAYS = 30
 GPS_READING_DAYS = 180               # measured km only this long after a real dashboard reading
@@ -734,7 +735,7 @@ def _nightly_rows(readings: list[dict]) -> list[tuple[date, date, float]]:
     out = []
     for r in readings:
         s, e = parse_date(r.get("start_date")), parse_date(r.get("end_date"))
-        if r.get("kind") == "gps" and r.get("notes") == GPS_NIGHTLY_NOTE and s and e and e >= s and r.get("km") is not None:
+        if r.get("kind") == "gps" and r.get("notes") in GPS_NIGHTLY_NOTES and s and e and e >= s and r.get("km") is not None:
             out.append((s, e, float(r["km"])))
     return out
 

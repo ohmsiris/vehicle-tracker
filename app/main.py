@@ -2512,6 +2512,17 @@ def api_gps_day(vehicle_id: str, day: str = "", x_app_token: str = Header(defaul
         raise HTTPException(422, str(exc))
 
 
+@app.get("/api/universe/status")
+def api_universe_status(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """GPS Universe (owner, 22 Dec 2026): the trucks whose positions the app collects itself every minute, each one's latest report,
+    since when points are kept and what the collector last tripped on. The database only -- Universe is not asked. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import universe
+    return universe.status()
+
+
 @app.get("/api/gps/status")
 def api_gps_status(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """How far back the stored GPS days reach, and where the backfill is. The database only. The owner's alone."""
