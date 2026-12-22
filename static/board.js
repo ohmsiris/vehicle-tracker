@@ -99,13 +99,19 @@ function nicknameOf(r) {
 
 // The truck, as the heading of a card. The blue chip is its fleet number; a truck with no number of its own
 // (the "number" is just its plate) shows its nickname there instead, and one with both keeps the nickname beside the plate.
-function truckHead(r) {
+// link (owner, 22 Dec 2026): on a repair card the truck opens its own page. Both the chip and the plate are the link, so a truck
+// with no fleet number and no nickname (only a plate, e.g. 83-2919) opens its page too. A request with no truck in the roster has no link.
+function truckHead(r, { link = false } = {}) {
   const hasNumber = !!r.truck_number && !numberIsPlate(r), nick = nicknameOf(r);
-  const chip = hasNumber ? el("span", { class: "truckno", title: "เบอร์รถ", text: `#${r.truck_number}` })
-    : nick ? el("span", { class: "truckno", title: "ชื่อเรียกรถ", text: nick }) : null;
+  const href = link && r.vehicle_id ? `#truck=${r.vehicle_id}` : null;
+  const part = (tag, cls, title, text) => href
+    ? el("a", { class: `${cls} trucklink`, href, draggable: "false", title: "เปิดหน้าข้อมูลรถคันนี้", text })
+    : el(tag, { class: cls, title, text });
+  const chip = hasNumber ? part("span", "truckno", "เบอร์รถ", `#${r.truck_number}`)
+    : nick ? part("span", "truckno", "ชื่อเรียกรถ", nick) : null;
   return [
     chip,
-    el("strong", { class: "truckplate", text: r.plate || (r.truck_number && !hasNumber ? r.truck_number : "ไม่ระบุรถ") }),
+    part("strong", "truckplate", null, r.plate || (r.truck_number && !hasNumber ? r.truck_number : "ไม่ระบุรถ")),
     hasNumber && nick ? el("span", { class: "muted small", text: nick }) : null,
     historyTick(r),
   ].filter(Boolean);
@@ -503,7 +509,7 @@ function requestCard(r, kind) {
 
   const card = el("div", { class: `req${r.urgent ? " urgent" : ""}${overdue ? " late" : ""}`, "data-id": r.request_id },
     el("div", { class: "req-head" },
-      ...truckHead(r),
+      ...truckHead(r, { link: true }),
       r.branch ? el("span", { class: "muted small", text: r.branch }) : null,
       r.urgent ? el("span", { class: "badge urgent", text: "ด่วน" }) : null,
       overdue ? el("span", { class: "badge urgent", text: `เลยกำหนด ${overdue} วัน` }) : null,
@@ -596,7 +602,7 @@ function recentCard(r) {
   ].filter(Boolean).join(" · ");
   return el("div", { class: "req done" },
     el("div", { class: "req-head" },
-      ...truckHead(r),
+      ...truckHead(r, { link: true }),
       ...badges),
     el("p", { class: "req-problem", text: r.problem }),
     meta ? el("p", { class: "muted small", text: meta }) : null,

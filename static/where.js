@@ -69,7 +69,7 @@ function whereRow(r) {
   return el("div", { class: `truckrow${overdue ? " late" : ""}` },
     el("div", { class: "truckmain" },
       el("div", { class: "req-head" },
-        ...truckHead(r),
+        ...truckHead(r, { link: true }),
         r.branch ? el("span", { class: "muted small", text: r.branch }) : null,
         r.urgent ? el("span", { class: "badge urgent", text: "ด่วน" }) : null,
         overdue ? el("span", { class: "badge urgent", text: `เลยกำหนด ${overdue} วัน` }) : null),

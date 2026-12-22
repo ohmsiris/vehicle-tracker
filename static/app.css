@@ -645,6 +645,9 @@ label.check { display: inline-flex; align-items: center; gap: 8px; margin: 0; fo
 /* the truck on a card: its fleet number is a chip, so nothing else on the card looks like it */
 .truckno { font-weight: 700; font-size: 15px; background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 1px 10px; font-variant-numeric: tabular-nums; }
 .truckplate { font-size: 17px; font-weight: 650; }
+a.trucklink { text-decoration: none; cursor: pointer; }
+a.truckplate.trucklink { color: var(--text); }
+a.trucklink:hover, a.trucklink:focus-visible { text-decoration: underline; }
 .adddate { display: grid; gap: 4px; }
 .adddate label { margin: 0; font-size: 13px; color: var(--muted); }
 .adddate input { width: auto; }
