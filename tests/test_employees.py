@@ -451,3 +451,38 @@ def test_before_schema_v129_a_named_shift_saves_by_its_times_and_a_team_cannot_b
         em._fit_v129({"shift_name": "กะอาเล", "shift_start": None, "shift_end": None})
     monkeypatch.setattr(em, "has_v129", lambda: True)
     assert em._fit_v129({"shift_name": "กะอาเล", "shift_start": None})["shift_name"] == "กะอาเล"
+
+
+# --------------------------------------------------------------------------------------------- สแปร์ (owner 22 Dec 2026): a mark beside the position
+def test_spare_is_a_mark_on_a_driver_and_never_changes_the_position():
+    front = {"id": "9", "code": "SB-PD052", "full_name": "สาคร พรหมทอง", "position": "พนักงานขับรถหน้าโรง", "branch": "สระบุรี"}
+    assert em.clean_employee({"spare": True}, existing=front, others=OTHERS, today=TODAY) == {"spare": True}       # the position is not touched
+    assert em.clean_employee({"spare": False}, existing=front, others=OTHERS, today=TODAY) == {}                    # nothing to take off
+    assert em.clean_employee({"spare": False}, existing={**front, "spare": True}, others=OTHERS, today=TODAY) == {"spare": False}
+    assert em.clean_employee({"spare": "yes"}, existing=front, others=OTHERS, today=TODAY) == {}                    # only a real tick
+    # only a พนักงานขับรถ carries it: a tick on anyone else is dropped, and a spare moved to another job loses it
+    assert "spare" not in em.clean_employee(make(spare=True), others=OTHERS, today=TODAY)
+    assert em.clean_employee(make(position="พนักงานขับรถสาย", spare=True), others=OTHERS, today=TODAY)["spare"] is True
+    assert em.clean_employee({"position": "ช่าง"}, existing={**front, "spare": True}, others=OTHERS, today=TODAY) == {"position": "ช่าง", "spare": False}
+    assert em.is_spare({**front, "spare": True}) and not em.is_spare(front) and not em.is_spare({**front, "position": "ช่าง", "spare": True})
+    assert em.present({**front, "spare": True}, {})["spare"] is True and em.present(front, {})["spare"] is False
+
+
+def test_before_schema_v134_nobody_can_be_marked_spare(monkeypatch):
+    monkeypatch.setattr(em, "has_v134", lambda: False)
+    assert em._fit_v134({"spare": False, "phone": "1"}) == {"phone": "1"} and em._fit_v134({"phone": "1"}) == {"phone": "1"}
+    with pytest.raises(em.InvalidEmployee, match="schema_v134"):
+        em._fit_v134({"spare": True})
+    monkeypatch.setattr(em, "has_v134", lambda: True)
+    assert em._fit_v134({"spare": True}) == {"spare": True}
+
+
+def test_the_staff_form_has_the_spare_tick_for_drivers_only():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    page = (root / "static" / "index.html").read_text(encoding="utf-8")
+    js = (root / "static" / "employees.js").read_text(encoding="utf-8")
+    assert 'id="emdSpareRow" hidden' in page and 'id="emdSpare" type="checkbox"> สแปร์<' in page
+    for needle in ("function empSpareRow()", 'spare: $("emdSpare").checked', "empPosText(e)", '$("emdSpare").checked = !!(e && e.spare)'):
+        assert needle in js, needle
+    assert "alter table employees add column if not exists spare boolean not null default false;" in (root / "schema_v134.sql").read_text(encoding="utf-8")
