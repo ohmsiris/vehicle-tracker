@@ -134,7 +134,9 @@ function mfield(draft, key, label, { type = "text", list, placeholder, area = fa
 }
 
 function mselect(draft, key, label, options, { blank = "— ไม่ระบุ —", wide = false, onChange } = {}) {
-  const sel = el("select", { id: `mf_${key}` }, el("option", { value: "", text: blank }), ...options.map(([v, t]) => el("option", { value: v, text: t })));
+  // blank: null is a field that always has a value (ประเภทงาน, a machine's ประเภท): no empty choice, and the first one is the default
+  const sel = el("select", { id: `mf_${key}` }, blank === null ? null : el("option", { value: "", text: blank }), ...options.map(([v, t]) => el("option", { value: v, text: t })));
+  if (blank === null && !draft[key] && options.length) draft[key] = options[0][0];
   const cur = draft[key] || "";
   if (cur && !options.some(([v]) => v === cur)) sel.append(el("option", { value: cur, text: cur }));
   sel.value = cur;
@@ -256,7 +258,7 @@ async function renderMachinePage() {
     const d = mc.draft;
     cards.push(tkCard("ข้อมูลเครื่อง", el("div", { class: "mfields" },
       mselect(d, "branch", "สาขา", (state.branches || []).map((b) => [b, b]), { blank: "— เลือกสาขา —" }),
-      mselect(d, "kind", "ประเภท", mc.opts.kinds.map((k) => [k, k]), { blank: "เครื่อง", onChange: () => { mc.dirty = true; renderMachinePage(); } }),
+      mselect(d, "kind", "ประเภท", mc.opts.kinds.map((k) => [k, k]), { blank: null, onChange: () => { mc.dirty = true; renderMachinePage(); } }),
       d.kind === "บ่อซอง" ? null : mfield(d, "number", "เลขเครื่อง", { type: "number" }),
       mfield(d, "tube_type", "ชนิดหลอด", { list: "mdTubeList", placeholder: "หลอดใหญ่ / หลอดเหลี่ยม / หลอดเล็ก" }),
       mfield(d, "make", "ยี่ห้อ", { placeholder: "MYCOM / Sabroe" }), mfield(d, "model", "รุ่น", { placeholder: "8WB-HE" }),
@@ -407,7 +409,7 @@ function drawEventForm() {
   fill($("evdBody"),
     el("div", { class: "mfields" },
       mfield(d, "event_date", "วันที่ทำ", { type: "date", caption: true }),
-      mselect(d, "kind", "ประเภทงาน", mc.opts.event_kinds.map((k) => [k, k]), { blank: "ซ่อม" }),
+      mselect(d, "kind", "ประเภทงาน", mc.opts.event_kinds.map((k) => [k, k]), { blank: null }),
       mselect(d, "machine_id", "เครื่อง", mc.machines.filter((m) => m.active !== false || m.id === d.machine_id).map((m) => [m.id, m.name]),
         { blank: "— ไม่ใช่เครื่องใดเครื่องหนึ่ง (ระบุพื้นที่) —", wide: true, onChange: () => drawEventForm() }),
       noMachine ? mselect(d, "branch", "สาขา", (state.branches || []).map((b) => [b, b]), { blank: "— เลือกสาขา —" }) : null,
