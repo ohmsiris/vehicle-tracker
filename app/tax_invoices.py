@@ -992,6 +992,178 @@ def undo_cn(cn_id: int) -> None:
     supabase.delete("tax_invoices", {"id": f"eq.{int(cn_id)}"})
 
 
+# ---- the ใบลดหนี้ as an Excel file ----
+# The format is the bookkeeper's own paper (scan of CN2569/011), approved by the owner on 22 Dec 2026. It goes to the customer, so it keeps
+# HER font -- Cordia New 14 for everything -- not the Sarabun of the internal prints. A4 upright, one page wide, white, black lines.
+CN_FONT, CN_SIZE = "Cordia New", 14
+CN_SELLER = ("บริษัท สระบุรีวารีเทพ จำกัด (สาขาที่ 2 แก่งคอย)  เลขประจำตัวผู้เสียภาษี 0255557001245",
+             "150 หมู่ 8  ต.บ้านป่า  อ.แก่งคอย  จ.สระบุรี 18110  โทร. 081-423-4778, 098-084-5551, 098-084-5552")
+CN_REASON_LONG = {"น้ำหนักไม่ถึง": "น้ำหนักน้ำแข็งน้อยกว่าใบสั่งซื้อ"}     # the reason box under the lines, as her paper words it
+CN_COLS = (13, 22.5, 23.5, 12.5, 13.5, 16.5)            # her paper's column proportions
+CN_HEAD = ("วันที่ใบส่งของ", "เลขที่บิลส่งของ", "เลขที่ใบกำกับภาษี", "น้ำหนัก (ก.ก.)", "ราคาต่อหน่วย", "จำนวนเงิน(บาท)")
+CN_SIGN = "ลงชื่อ "
+CN_SIGN_PAD = " " * 9       # nine spaces of Cordia New are as wide as "ลงชื่อ " (22.95 against 23.47 pt at 14 pt): see sign() in cn_workbook
+
+
+def cn_day(iso: str) -> str:
+    """2026-11-02 -> "2 พ.ย. 69", as her paper writes its dates."""
+    d = date.fromisoformat(str(iso)[:10])
+    return f"{d.day} {TH_SHORT[d.month - 1]} {(d.year + 543) % 100}"
+
+
+def cn_party(code: str, name: str = "") -> dict:
+    """The customer's name, address and tax number for the head of the ใบลดหนี้: read from her own bill of that customer (bill_<code>.xlsx:
+    นาม / ที่อยู่ / เลขประจำตัวผู้เสียภาษี), so the two papers always say the same."""
+    out = {"name": name or "", "address": "", "tax_id": ""}
+    path = template(code)
+    if not path:
+        return out
+    _, ws = _workbook(path)
+    text = lambda ref: str(ws[ref].value or "").strip()      # noqa: E731  (her own spacing is kept: the address is typed with wide gaps)
+    out["name"], out["address"] = text("B6") or out["name"], text("B7")
+    m = re.search(r"\d{13}", text("A8"))
+    out["tax_id"] = m.group(0) if m else ""
+    return out
+
+
+def cn_workbook(cn: dict, lines: list[dict], original: float, party: dict) -> bytes:
+    """One ใบลดหนี้: her head, one row per bill that weighed short, then the reason box beside the five foot rows (the customer's bills of
+    the month before VAT, what they should have been, the difference, VAT, the total -- with the total in words) and the two signatures.
+    Numbers are written as numbers, not formulas: a downloaded file opens in Protected View, which does not calculate."""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, Side
+    from openpyxl.worksheet.page import PageMargins
+    from app.bahttext import bahttext
+    wb = Workbook()
+    ws = wb.active
+    ws.title = re.sub(r"[\\/*?:\[\]]", "-", cn["doc_no"])[:31]
+    thin, med = Side(style="thin"), Side(style="medium")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    for col, w in zip("ABCDEF", CN_COLS):
+        ws.column_dimensions[col].width = w
+    heights = {}
+
+    def put(ref, v, bold=False, h="left", border=None, fmt=None, indent=0):
+        c = ws[ref]
+        c.value, c.font, c.alignment = v, Font(name=CN_FONT, size=CN_SIZE, bold=bold), Alignment(horizontal=h, vertical="center", indent=indent)
+        if border:
+            c.border = border
+        if fmt:
+            c.number_format = fmt
+
+    put("A1", CN_SELLER[0], True)
+    put("A2", CN_SELLER[1])
+    for col in "ABCDEF":
+        ws[f"{col}2"].border = Border(bottom=med)
+    heights[3] = 12                                      # air between the long line and the title (owner, 22 Dec 2026)
+    ws.merge_cells("A4:D4")
+    put("A4", "ใบลดหนี้ (CREDIT NOTE)", True, "center")
+    put("E4", "เลขที่ :", True)
+    put("F4", cn["doc_no"])
+    put("A5", "ลูกค้า:")
+    ws.merge_cells("B5:D5")
+    put("B5", party.get("name") or cn.get("customer_name") or "")
+    put("E5", "วันที่วางบิล :", True)
+    put("F5", cn_day(cn["doc_date"]))
+    put("A6", "ที่อยู่ :")
+    ws.merge_cells("B6:D6")
+    put("B6", party.get("address") or "")
+    put("E6", "เหตุผลลดหนี้ :", True)
+    put("F6", cn.get("note") or CN_REASONS[0], True)
+    ws.merge_cells("B7:D7")
+    put("B7", f"เลขประจำตัวผู้เสียภาษี : {party.get('tax_id') or ''}")
+    head = 8
+    heights[head] = 23
+    for col, t in zip("ABCDEF", CN_HEAD):
+        put(f"{col}{head}", t, True, "center", box)
+    r = head
+    for ln in lines:
+        r += 1
+        put(f"A{r}", cn_day(ln["doc_date"]) if ln.get("doc_date") else "", h="center", border=box)
+        put(f"B{r}", ln.get("delivery_note") or "", h="center", border=box)
+        put(f"C{r}", ln["doc_no"], h="center", border=box)
+        put(f"D{r}", ln["kg"], h="center", border=box, fmt="#,##0.00")
+        put(f"E{r}", ln["price"], h="right", border=box, fmt="0.00##", indent=1)
+        put(f"F{r}", ln["amount"], h="center", border=box, fmt="#,##0.00")
+    r += 1                                               # her empty row that closes the lines
+    for col in "ABCDEF":
+        ws[f"{col}{r}"].border = box
+    ws.merge_cells(f"A{r}:C{r}")
+    sums = cn_sums(lines)
+    foot = [("มูลค่าตามใบกำกับภาษีเดิม", money(original)), ("มูลค่าที่ถูกต้อง", money(original - sums["amount"])), ("ผลต่าง", sums["amount"]),
+            ("ภาษีมูลค่าเพิ่ม", sums["vat"]), ("จำนวนเงินทั้งสิ้น", sums["total"])]
+    f0 = r + 1
+    for i, (label, v) in enumerate(foot):
+        rr = f0 + i
+        heights[rr] = 22
+        ws.merge_cells(f"D{rr}:E{rr}")
+        put(f"D{rr}", label, i < 3, "center", box)
+        ws[f"E{rr}"].border = box
+        put(f"F{rr}", v, i < 3, "right", box, "#,##0.00", indent=1)
+    reason = cn.get("note") or CN_REASONS[0]
+    put(f"A{f0}", "เหตุผล", True, "center")
+    ws.merge_cells(f"B{f0}:C{f0}")
+    put(f"B{f0}", CN_REASON_LONG.get(reason, reason), True, "center")
+    last = f0 + len(foot) - 1
+    ws.merge_cells(f"A{last}:C{last}")
+    put(f"A{last}", f"({bahttext(sums['total'])})", True)
+    for rr in range(f0, last + 1):                      # the outer lines of the reason box
+        top, bottom = (thin if rr in (f0, last) else None), (thin if rr == last else None)
+        ws[f"A{rr}"].border = Border(left=thin, top=top, bottom=bottom)
+        ws[f"B{rr}"].border = Border(top=top, bottom=bottom)
+        ws[f"C{rr}"].border = Border(right=thin, top=top, bottom=bottom)
+    s = last + 3
+
+    # Each position sits centred under its OWN dotted signature line (owner, 22 Dec 2026): the line and the position are both centred in
+    # the same merged cells, and the position starts with spaces as wide as "ลงชื่อ " so it centres on the dots, not on the whole line.
+    def sign(c0, c1, c2, dots, date_dots, position):
+        ws.merge_cells(f"{c0}{s}:{c1}{s}")
+        put(f"{c0}{s}", CN_SIGN + "." * dots, h="center")
+        put(f"{c2}{s}", "วันที่ " + "." * date_dots)
+        ws.merge_cells(f"{c0}{s + 1}:{c1}{s + 1}")
+        put(f"{c0}{s + 1}", CN_SIGN_PAD + position, h="center")
+
+    sign("A", "B", "C", 62, 34, "ผู้จัดทำ/ผู้ตรวจสอบ")
+    sign("D", "E", "F", 43, 24, "ผู้มีอำนาจอนุมัติ")
+    for rr in range(last + 1, s + 2):                   # the signature box
+        bottom = thin if rr == s + 1 else None
+        ws[f"A{rr}"].border = Border(left=thin, bottom=bottom)
+        ws[f"F{rr}"].border = Border(right=thin, bottom=bottom)
+        for col in "BCDE":
+            ws[f"{col}{rr}"].border = Border(bottom=bottom)
+    for rr in range(1, s + 2):
+        ws.row_dimensions[rr].height = heights.get(rr, 20)
+    ws.page_setup.paperSize, ws.page_setup.orientation = 9, "portrait"          # A4
+    ws.page_margins = PageMargins(left=0.3, right=0.3, top=0.35, bottom=0.3, header=0, footer=0)
+    ws.print_options.horizontalCentered = True
+    ws.print_area = f"A1:F{s + 1}"
+    ws.print_title_rows = f"{head}:{head}"               # a long month: the column heads again on the next page
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def cn_file(cn_id: int) -> tuple[bytes, str]:
+    """The Excel of a ใบลดหนี้ made from its bills (the ใบลดหนี้ mode): its lines are the bills on it; มูลค่าตามใบกำกับภาษีเดิม is every bill
+    of that customer in the month, before VAT."""
+    got = supabase.select("tax_invoices", {"select": "*", "id": f"eq.{int(cn_id)}"})
+    if not got or got[0]["kind"] != "credit_note":
+        raise TaxInvoiceError("ไม่พบใบลดหนี้นี้")
+    cn = got[0]
+    lines = cn_lines(_cn_bills(cn["id"]))
+    if not lines or not cn.get("customer_code"):
+        raise TaxInvoiceError("ใบลดหนี้นี้พิมพ์จากโปรแกรมไม่ได้ — ไม่ได้ออกจากน้ำหนักจริงของบิล")
+    if not cn.get("doc_date"):
+        raise TaxInvoiceError("ใบลดหนี้นี้ยังไม่มีวันที่")
+    code = cn["customer_code"]
+    original = weigh_stats(_month_bills(code, cn["month"]))["billed_amount"]
+    party = cn_party(code, cn.get("customer_name") or (_customers().get(code) or {}).get("name") or "")
+    return cn_workbook(cn, lines, original, party), f"ใบลดหนี้ {cn['doc_no'].replace('/', '-')}.xlsx"
+
+
 def set_printed(ids: list, printed: bool) -> dict:
     """Tick (or untick) "พิมพ์แล้ว" on these bills."""
     from datetime import datetime as _dt, timezone as _tz
