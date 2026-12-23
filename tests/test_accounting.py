@@ -87,3 +87,21 @@ def test_the_bookkeepers_cash_fuel_does_not_tick_the_papers_row():
     assert rows["midmonth"]["cash_fuel"] == {"entries": 51, "total": 49_127.0}
     both = {f["key"]: f for f in ac.feed_status(1, {"midmonth": (3, 900.0), ac.CASH_FUEL_PREFIX + "midmonth": (51, 49_127.0)}, {})}
     assert both["midmonth"]["state"] == "done" and both["midmonth"]["entries"] == 3
+
+
+def test_a_bill_with_lines_bought_for_the_other_branch_shares_its_cost_by_those_lines():
+    # owner, 23 Dec 2026: วิศวภัณฑ์ A001/408, a สระบุรี bill whose things are mostly แก่งคอย's (it keeps no stock yet)
+    b = {"id": "p1", "vendor_name": "วิศวภัณฑ์", "bill_date": "2026-12-22", "branch": "สระบุรี", "vat_mode": "none", "total": 30639, "purpose": "stock"}
+    lines = [{"branch": None, "line_total": 10000}, {"branch": "แก่งคอย", "line_total": 20000}, {"branch": "แก่งคอย", "line_total": 639}, {"branch": None, "line_total": None}]
+    e = ac.purchase_entry(b, lines)
+    cost = [(ln["branch"], ln["debit"]) for ln in e["lines"] if ln["account"] == "5510"]
+    assert cost == [("สระบุรี", 10000.0), ("แก่งคอย", 20639.0)] and balanced(e)                 # the bill's own branch first
+    assert [ln["branch"] for ln in e["lines"] if ln["account"] == "2100"] == ["สระบุรี"] and e["branch"] == "สระบุรี"   # one bill, one debt
+    # with VAT: the cost before VAT is shared, the parts add up to it to the satang, the VAT stays at the bill's branch
+    v = ac.purchase_entry({**b, "vat_mode": "excluded", "vat_amount": 700.01, "total": 10700.01}, [{"branch": None, "line_total": 1}, {"branch": "แก่งคอย", "line_total": 2}])
+    parts = [ln["debit"] for ln in v["lines"] if ln["account"] == "5510"]
+    assert parts == [3333.33, 6666.67] and round(sum(parts), 2) == 10000.0 and balanced(v)
+    assert [ln["branch"] for ln in v["lines"] if ln["account"] == "1400"] == ["สระบุรี"]
+    # every line bought for แก่งคอย: the whole cost is แก่งคอย's; no lines given, or none with a branch of its own: the bill's branch, as before
+    assert [(ln["branch"], ln["debit"]) for ln in ac.purchase_entry(b, [{"branch": "แก่งคอย", "line_total": 5}])["lines"] if ln["account"] == "5510"] == [("แก่งคอย", 30639.0)]
+    assert ac.purchase_entry(b, [{"branch": None, "line_total": 5}]) == ac.purchase_entry(b) == ac.purchase_entry(b, [])

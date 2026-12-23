@@ -303,3 +303,53 @@ def test_the_bill_total_is_the_big_strip_of_the_truck_bill_not_a_small_line():
     assert "totals-main" in render and "รวมทั้งสิ้น" in render and "fmtMoney(n)" in render
     assert 'class: "bad"' in render and 'class: "good"' in render
 
+
+
+# ------------------------------------------------------------- a line bought for the other branch (owner, 23 Dec 2026: วิศวภัณฑ์ A001/408)
+def test_a_line_keeps_a_branch_of_its_own_only_when_it_is_not_the_bills_and_only_on_a_stock_bill():
+    two = [{"description": "โซ่ KANA #80-1R", "quantity": 1, "unit_price": 1745, "branch": "แก่งคอย"},
+           {"description": "ลวดเชื่อม", "quantity": 5, "unit_price": 165, "branch": "สระบุรี"}, {"description": "ยอย MT-100", "quantity": 3, "unit_price": 1500}]
+    c = clean(bill(branch="สระบุรี", lines=two))
+    assert [ln["branch"] for ln in c["lines"]] == ["แก่งคอย", None, None]                       # the bill's own branch is not repeated on a line
+    assert [pu.line_branch(ln, c["bill"]) for ln in c["lines"]] == ["แก่งคอย", "สระบุรี", "สระบุรี"]
+    assert [pu.shelf_line(ln, c["bill"]) for ln in c["lines"]] == [False, True, True]            # แก่งคอย keeps no stock yet
+    assert [ln["branch"] for ln in clean(bill(lines=two))["lines"]] == ["แก่งคอย", "สระบุรี", None]    # a bill with no branch: each line says its own
+    assert [ln["branch"] for ln in clean(bill(branch="สระบุรี", purpose="repair", lines=two))["lines"]] == [None, None, None]
+    with pytest.raises(pu.InvalidPurchase, match="สาขา"):
+        clean(bill(lines=[{"description": "x", "quantity": 1, "branch": "ลพบุรี"}]))
+    assert pu.shelf_line({}, {}) and pu.shelf_line({"branch": None}, {"branch": "สระบุรี"}) and not pu.shelf_line({}, {"branch": "แก่งคอย"})
+    assert pu.bill_branches("สระบุรี", {"แก่งคอย", "สระบุรี"}) == ["สระบุรี", "แก่งคอย"] and pu.bill_branches("สระบุรี", ()) == ["สระบุรี"]
+    assert pu.bill_branches(None, ["แก่งคอย"]) == ["แก่งคอย"]
+
+
+def test_a_line_bought_for_a_branch_with_no_store_room_keeps_its_item_but_never_goes_on_the_shelf(monkeypatch):
+    written = {}
+    monkeypatch.setattr(pu.supabase, "insert", lambda table, rows, **kw: written.setdefault(table, []).extend(rows) or
+                        [{**r, "id": f"l{k}"} for k, r in enumerate(rows)])
+    monkeypatch.setattr(pu, "has_v31", lambda: False)
+    monkeypatch.setattr(pu, "has_v138", lambda: True)
+    items = [{"id": ITEM, "name": "ลูกปืน 6205", "aliases": [], "unit": "ตลับ"}]
+    line = {"description": "ลูกปืน 6205", "item_id": ITEM, "new_item": None, "unlinked_by_hand": False, "learn": False, "quantity": 3, "unit": "ตลับ",
+            "unit_price": 100, "line_total": 300, "unit_cost": 100, "unit_cost_ex_vat": 100, "machine_id": None, "used_for": None, "low_confidence_fields": [], "branch": None}
+    bill_row = {"bill_date": "2026-12-22", "bill_no": "A001/408", "branch": "สระบุรี", "total": 600}
+    saved, moves = pu._write_lines("b1", bill_row, {"purpose": "stock", "machine_id": None, "receive_stock": True,
+                                                    "lines": [line, {**line, "branch": "แก่งคอย"}]}, items, [])
+    assert [(s["item_id"], s["branch"]) for s in saved] == [(ITEM, None), (ITEM, "แก่งคอย")]     # both keep the item: the price is compared either way
+    assert [(m["purchase_line_id"], m["qty"]) for m in moves] == [("l0", 3.0)] and len(written["stock_moves"]) == 1   # only สระบุรี's 3 on the shelf
+    # matched later in รอจับคู่: the same rule
+    late = {"bill_date": "2026-12-22", "bill_no": "A001/408", "branch": "สระบุรี", "purpose": "stock", "receive_stock": True}
+    assert pu.late_receipt({"id": "l1", "quantity": 3, "branch": "แก่งคอย"}, late, items[0], []) is None
+    assert pu.late_receipt({"id": "l1", "quantity": 3, "branch": None}, late, items[0], []) is not None
+    assert pu.late_receipt({"id": "l1", "quantity": 3}, {**late, "branch": "แก่งคอย"}, items[0], []) is None        # a whole แก่งคอย bill
+    # before schema_v138 has been run: a line with a branch of its own says what is missing, any other bill saves as it did
+    monkeypatch.setattr(pu, "has_v138", lambda: False)
+    with pytest.raises(pu.InvalidPurchase, match="schema_v138"):
+        pu._write_lines("b1", bill_row, {"purpose": "stock", "machine_id": None, "receive_stock": True, "lines": [{**line, "branch": "แก่งคอย"}]}, items, [])
+    saved, _ = pu._write_lines("b1", bill_row, {"purpose": "stock", "machine_id": None, "receive_stock": True, "lines": [line]}, items, [])
+    assert "branch" not in saved[0]
+
+
+def test_the_bill_form_has_a_branch_pick_and_a_split_button_on_each_line_outside_the_tab_order():
+    js = open("static/buy.js", encoding="utf-8").read()
+    assert "function buSplitLine" in js and 'text: "แบ่ง"' in js and "branch: ln.branch || null" in js
+    assert js.count('tabindex: "-1"') >= 2                    # Tab still runs รายการ > จำนวน > หน่วย > ราคา > รวม > เป็นของ: the pick and แบ่ง are for the mouse

@@ -1300,6 +1300,14 @@ table.bu-lines td:nth-child(3), table.bu-lines td:nth-child(5), table.bu-lines t
 table.bu-lines td:nth-child(4) { width: 80px; }
 table.bu-lines td.bu-item { min-width: 220px; }
 table.bu-lines td.bu-item input { margin-top: 4px; }
+/* the check page of a bill: the lines table with its สาขา pick and the แบ่ง / ลบ buttons fits a 1920 screen without scrolling sideways */
+main:has(#purchaseNewView:not([hidden]) #bnReview:not([hidden])) { max-width: 1480px; }
+table.bu-lines td.bu-br { width: 116px; }
+table.bu-lines td.bu-br select { width: 110px; }
+table.bu-lines td.bu-br.other select { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+table.bu-lines td.bu-acts { white-space: nowrap; }
+table.bu-lines td.bu-acts .btn + .btn { margin-left: 4px; }
+.bu-brtag { display: inline-block; margin-left: 8px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
 table.bu-lines-view { min-width: 640px; }
 .bu-sum { font-weight: 650; text-align: right; }
 .prlist { display: grid; gap: 10px; }
