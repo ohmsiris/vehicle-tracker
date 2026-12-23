@@ -17,6 +17,7 @@ in several ratings the word is a pair "TR-N2/3+12-18A" (both must be on the bill
 Pure rules (clean_item, clean_move, on_hand) are unit-tested; the database calls are thin. Needs schema_v16.sql.
 """
 import re
+import time
 import uuid
 from datetime import date, timedelta
 from typing import Optional
@@ -26,6 +27,26 @@ from app.purchasing import NEEDS_V16, _machines, has_v16, items_with_aliases, pa
 
 MAX_QTY = 1_000_000
 MOVE_KINDS = ("in", "out", "count")
+# The one store room is สระบุรี's; แก่งคอย keeps no stock yet (owner, 23 Dec 2026). What is bought for แก่งคอย is received here like the
+# rest and leaves the shelf with an 'out' that says where it went (stock_moves.to_branch, schema_v138) -- "ส่งแก่งคอย", told apart from
+# what สระบุรี's own machines used. The cost stays where the bill booked it.
+SEND_BRANCHES = ("แก่งคอย",)
+NEEDS_V138 = "ต้องรัน schema_v138.sql ใน Supabase ก่อน จึงจะบันทึกส่งแก่งคอยได้"
+_probe138 = {"at": 0.0, "ok": False}
+
+
+def has_v138() -> bool:
+    """schema_v138.sql: where an 'out' went (stock_moves.to_branch)."""
+    now = time.time()
+    if now - _probe138["at"] < 30:
+        return _probe138["ok"]
+    try:
+        supabase.select("stock_moves", {"select": "to_branch", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe138.update(at=now, ok=ok)
+    return ok
 CODE_PREFIX = {"ไฟฟ้า": "E", "เชื่อม-ตัด": "W", "โซ่": "C", "น้ำยา-กาว": "G", "ท่อ-ประปา": "P", "สายพาน": "V", "ลูกปืน": "R", "น้ำมัน-จาระบี": "O"}      # the letter of an item's code by category (E012); other categories: X
 
 
@@ -174,6 +195,11 @@ def clean_move(data: dict, *, today: date, items: set, machines: set) -> dict:
     if machine_id and machine_id not in machines:
         raise InvalidStock("ไม่พบเครื่องนี้")
     row = {"item_id": item_id, "move_date": d.isoformat(), "kind": kind, "qty": qty, "machine_id": machine_id, "notes": _text(data.get("notes"), 300) or None}
+    to_branch = _text(data.get("to_branch"), 40) or None
+    if to_branch:                                             # ส่งแก่งคอย: an 'out' that left for the other branch (the key is only written then)
+        if kind != "out" or to_branch not in SEND_BRANCHES:
+            raise InvalidStock("ส่งไปสาขาอื่นได้เฉพาะการเบิกออก ไปสาขาที่ยังไม่มีห้องอะไหล่")
+        row["to_branch"] = to_branch
     if kind == "count":
         row["counted"] = counted                              # the caller turns it into the change as of the count's date
     return row
@@ -195,7 +221,7 @@ def clean_batch(data: dict, *, today: date, items: set, machines: set) -> list[d
             continue
         try:
             moves.append(clean_move({"kind": kind, "move_date": data.get("move_date"), "item_id": r.get("item_id"), "qty": r.get("qty"), "machine_id": r.get("machine_id"),
-                                     "notes": r.get("notes") or data.get("notes")}, today=today, items=items, machines=machines))
+                                     "notes": r.get("notes") or data.get("notes"), "to_branch": data.get("to_branch")}, today=today, items=items, machines=machines))
         except InvalidStock as exc:
             raise InvalidStock(f"แถวที่ {n}: {exc}")
     if not moves:
@@ -340,7 +366,7 @@ def overview() -> dict:
     for m in moves:
         if m.get("sheet_id"):
             counts[m["sheet_id"]] = counts.get(m["sheet_id"], 0) + 1
-    return {"ready": True, "items": out, "machines": machines, "today": today_th().isoformat(),
+    return {"ready": True, "items": out, "machines": machines, "today": today_th().isoformat(), "send_branches": list(SEND_BRANCHES) if has_v138() else [],
             "sheets": [{**s, "moves": counts.get(s["id"], 0)} for s in sheets[:8]]}
 
 
@@ -430,6 +456,8 @@ def add_move(data: dict) -> dict:
         raise InvalidStock("รายการนี้ตั้งเป็น “เทียบราคาเท่านั้น” — ไม่มียอดในสต็อก")
     mine = ledger.moves_of([item_id]) if item_id in items else []
     row = clean_move(data, today=today_th(), items=items, machines={m["id"] for m in _machines()})
+    if row.get("to_branch") and not has_v138():
+        raise InvalidStock(NEEDS_V138)
     if row["kind"] == "count":                                # the shelf as of the count's own date, not today's total
         row["qty"] = round(row.pop("counted") - on_hand(mine, until=row["move_date"]).get(item_id, 0), 4)
     done = ledger.settle(mine, [row])                         # a back-dated move: the next count after it keeps its number
@@ -447,6 +475,8 @@ def add_moves_batch(data: dict) -> dict:
     _require()
     items = {i["id"]: i for i in items_with_aliases()}
     moves = clean_batch(data, today=today_th(), items=set(items), machines={m["id"] for m in _machines()})
+    if any(m.get("to_branch") for m in moves) and not has_v138():
+        raise InvalidStock(NEEDS_V138)
     done = ledger.settle(_moves(), moves)                     # back-dated: the next count after each keeps its number
     try:
         supabase.insert("stock_moves", moves)
