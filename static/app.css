@@ -2882,9 +2882,11 @@ main:has(#cashFuelView:not([hidden]) .cf-review) { max-width: 1840px; }
 @media (max-width: 700px) { .pl-shopgrid { grid-template-columns: 1fr; } .pl-shopout { position: static; } }
 
 /* ผู้ใช้งาน: every menu, by sidebar section (13 Nov 2026) */
-.us-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 18px; margin: 6px 0 10px; }
+.us-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px 18px; margin: 6px 0 10px; }
 .us-group { background: var(--surface-2); border-radius: 10px; padding: 8px 12px; }
 .us-ghead { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.us-gnote { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.us-menus + .us-gnote { margin-top: 8px; }
 .us-group .us-menus { display: flex; flex-direction: column; gap: 2px; }
 
 /* เงินเดือนรายเดือน on the employee page (13 Nov 2026) */
