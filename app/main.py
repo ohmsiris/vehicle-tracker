@@ -2258,6 +2258,23 @@ def api_stock_key_sheet(body: dict = Body(...), x_app_token: str = Header(defaul
         raise HTTPException(409, str(exc))
 
 
+@app.get("/api/stock/room")
+def api_stock_room(date: str = Query(default="", max_length=10), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """นับทั้งห้อง: the shelf the records show on the count's date (what each row is compared with)."""
+    _check_token(x_app_token, token)
+    return _buy_call(stock.room_shelf, date)
+
+
+@app.post("/api/stock/room")
+def api_stock_room_count(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """นับทั้งห้อง: the typed counts, and (rest_match) every other item as checked and matching; 409 when the records moved meanwhile."""
+    _check_token(x_app_token, token)
+    try:
+        return _buy_call(stock.count_room, body)
+    except stock.RoomChanged as exc:
+        raise HTTPException(409, str(exc))
+
+
 @app.post("/api/stock/sheet.xlsx")
 def api_stock_sheet_xlsx(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
     """ใบเบิกอะไหล่ประจำสัปดาห์ as an Excel file (owner, 6 Dec 2026: it prints properly from Excel). The page sends its items in its own order
