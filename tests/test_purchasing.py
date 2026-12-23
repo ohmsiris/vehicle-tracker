@@ -345,7 +345,8 @@ def test_a_bills_send_list_has_one_row_per_shelf_item_with_what_came_what_went_a
              {"item_id": ITEM, "qty": -1, "notes": "จากบิล A001/380", "to_branch": "แก่งคอย"},                     # sent on from another bill
              {"item_id": ITEM, "qty": -2, "notes": "จากบิล A001/408"}, {"item_id": "p", "qty": 9}]               # an ordinary out with the same words: not a send
     rows = pu.send_rows(b, lines, items, moves)
-    assert [(r["item_name"], r["bill_qty"], r["sent"], r["on_hand"], len(r["lines"])) for r in rows] == [("ใบตัด", 6.0, 3.0, 4.0, 2), ("ลวดเชื่อม FT-51", None, 0.0, 0.0, 1)]
+    assert [(r["item_name"], r["bill_qty"], r["sent"], r["on_hand"], len(r["lines"])) for r in rows] == [
+        ("ใบตัด", 6.0, 3.0, 4.0, 2), ("ลวดเชื่อม FT-51", None, 0.0, 0.0, 1), ("ปิดแล้ว", 1.0, 0.0, 0.0, 1)]   # a closed item's things are on the shelf too
     assert pu.send_rows({"purpose": "stock"}, lines[:1], items, moves)[0]["sent"] == 0              # a bill with no number cannot tell its own sends
     assert pu.send_tag(b) == "จากบิล A001/408"
 
@@ -353,3 +354,4 @@ def test_a_bills_send_list_has_one_row_per_shelf_item_with_what_came_what_went_a
 def test_the_bill_window_and_the_item_panel_can_send_to_the_other_branch():
     js = open("static/buy.js", encoding="utf-8").read()
     assert "function buSendDialog" in js and 'to_branch: branch' in js and "send:${b}" in js and "skMoveBody(item, d)" in js
+    assert "ส่งเกินจำนวนที่บิลนี้ซื้อมา" in js                    # from a bill's window: never more than the bill brought

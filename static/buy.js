@@ -499,11 +499,15 @@ function buSendDialog(b, branch, errId) {
     el("p", { class: "muted small", text: `ใส่จำนวนที่ส่งไป${branch}ครั้งนี้ — เว้นว่าง = ยังอยู่ที่ห้องอะไหล่` }),
     el("div", { class: "mfields" }, mfield(d, "move_date", "วันที่ส่ง", { type: "date", caption: true })),
     el("div", { class: "bu-scroll" }, el("table", { class: "lines bu-lines-view busend" },
-      el("thead", {}, el("tr", {}, ...[["รายการในสต็อก"], ["จากบิลนี้", "r"], ["ส่งแล้ว", "r"], ["คงเหลือในห้อง", "r"], [`ส่งครั้งนี้`]].map(([t, c]) => el("th", { class: c || "", text: t })))),
+      el("thead", {}, el("tr", {}, ...[["รายการในสต็อก"], ["บิลนี้ซื้อมา", "r"], [`ส่ง${branch}ไปแล้ว`, "r"], ["คงเหลือในห้อง", "r"], [`ส่งครั้งนี้`]].map(([t, c]) => el("th", { class: c || "", text: t })))),
       el("tbody", {}, ...rows))),
   ], async () => {
     const out = boxes.filter(([, box]) => String(box.value).trim() !== "").map(([r, box]) => ({ item_id: r.item_id, qty: box.value }));
     if (!out.length) throw new Error("ยังไม่ได้ใส่จำนวนที่ส่ง");
+    // from THIS bill: never more than it brought (owner's first use, 23 Dec 2026: 9 สายพาน B-82 sent on a bill of 2 -- the whole shelf).
+    // Older things of the same item go out from the item's own ปรับยอด › ส่งแก่งคอย, not under this bill's name.
+    const over = boxes.filter(([r, box]) => String(box.value).trim() !== "" && r.bill_qty !== null && num(box.value) + r.sent > r.bill_qty + 1e-9).map(([r]) => r.item_name);
+    if (over.length) throw new Error(`ส่งเกินจำนวนที่บิลนี้ซื้อมา: ${over.join(", ")} — ของเก่าในห้องให้ส่งจาก “ปรับยอด” ของรายการนั้น`);
     const res = await api("/api/stock/moves/batch", jsonOpts("POST", { kind: "out", to_branch: branch, move_date: d.move_date, notes: b.send.tag, rows: out }));
     if (bu.stock) bu.stock = res;
     const minus = res.negative || [];
