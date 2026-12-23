@@ -101,8 +101,10 @@ async function openPurchaseBill(id, errId = "buError") {
   try { b = await api(`/api/purchases/${id}`); } catch (err) { showErr(errId, err.message); return; }
   const files = b.attachments.map((a, i) => el("button", { class: "btn small", type: "button", onclick: () => buView(a.url, a.mime_type, `${b.vendor || "บิล"} · ${a.mime_type === "application/pdf" ? "ไฟล์" : "รูป"} ${i + 1}`), text: a.mime_type === "application/pdf" ? `ไฟล์ ${i + 1}` : `รูป ${i + 1}` }));
   const vat = (BU_VAT.find(([k]) => k === b.vat_mode) || [, ""])[1];
+  const sentOf = Object.fromEntries(((b.send && b.send.rows) || []).filter((r) => r.sent).map((r) => [r.item_id, r]));
   const itemCell = (ln) => {
-    if (ln.item_name) return el("td", { text: ln.item_name });
+    if (ln.item_name) return el("td", {}, ln.item_name, sentOf[ln.item_id]
+      ? el("div", { class: "muted small", text: `ส่ง${b.send.branches[0]}แล้ว ${buQty(sentOf[ln.item_id].sent)} ${sentOf[ln.item_id].unit || ""}`.trim() }) : null);
     if (ln.not_stock) return el("td", {}, el("span", { class: "muted", text: "ไม่ใช่ของในสต็อก " }),          // undo: back to รอจับคู่
       el("button", { class: "btn small", type: "button", text: "เอากลับไปรอจับคู่", onclick: async () => {
         try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", { not_stock: false })); } catch (err) { showErr("buDlgError", err.message); return; }
@@ -126,6 +128,7 @@ async function openPurchaseBill(id, errId = "buError") {
     el("p", { class: "bu-sum", text: `ยอดบิล ${buMoney(b.total)} บาท` }),
     b.notes ? el("p", { class: "muted small", text: b.notes }) : null,
     el("div", { class: "pl-set-actions" }, el("button", { class: "btn small primary", type: "button", text: "แก้ไขบิลนี้", onclick: () => { $("buDialog").close(); buEditBill(b); } }),
+      ...(b.send && b.send.rows.length ? b.send.branches.map((br) => el("button", { class: "btn small", type: "button", text: `ส่ง${br}`, onclick: () => buSendDialog(b, br, errId) })) : []),
       el("button", { class: "btn small danger", type: "button", text: "ลบบิลนี้", onclick: async () => {
       if (!confirm("ลบบิลนี้ทั้งใบใช่ไหม? (รายการและราคาในบิลนี้จะหายไปด้วย)")) return;
       try { await api(`/api/purchases/${b.id}`, { method: "DELETE" }); } catch (err) { showErr("buDlgError", err.message); return; }
@@ -472,6 +475,42 @@ function buRenderQueue() {
     } }));
     return el("div", { class: `card bujob ${job.status}` }, el("div", {}, el("div", { class: "bujob-name", text: buJobTitle(job) }), status), el("div", { class: "bujob-actions" }, ...actions));
   }));
+}
+
+// ส่งแก่งคอย from a saved bill: the bill's shelf items, one row each -- what the bill brought, what was already sent on from it, what is on
+// the shelf now, and a box for what leaves this time. One save writes an เบิกออก per filled box (to_branch, noted "จากบิล <no>"); blank = stays.
+function buSendDialog(b, branch, errId) {
+  const d = { move_date: todayISO() };
+  const boxes = [];
+  const q = (n, unit) => (n === null || n === undefined ? "–" : `${buQty(n)} ${unit || ""}`.trim());
+  const rows = b.send.rows.map((r) => {
+    const box = el("input", { type: "number", step: "any", min: "0", inputmode: "decimal", "aria-label": `ส่ง${branch} ${r.item_name}` });   // no grey hint: it reads as typed
+    boxes.push([r, box]);
+    return el("tr", {},
+      el("td", {}, r.item_name, r.lines.some((t) => t !== r.item_name) ? el("div", { class: "muted small", text: r.lines.join(" · ") }) : null),
+      el("td", { class: "nowrap r", text: q(r.bill_qty, r.unit) }),
+      el("td", { class: "nowrap r", text: r.sent ? q(r.sent, r.unit) : "–" }),
+      el("td", { class: `nowrap r${r.on_hand < 0 ? " bad" : ""}`, text: q(r.on_hand, r.unit) }),
+      el("td", { class: "busend-q" }, box));
+  });
+  buOpenDialog(`ส่ง${branch} · ${b.vendor || "ไม่ระบุร้าน"} ${b.bill_no || ""}`.trim(), [
+    el("p", { class: "muted small", text: `ใส่จำนวนที่ส่งไป${branch}ครั้งนี้ — เว้นว่าง = ยังอยู่ที่ห้องอะไหล่` }),
+    el("div", { class: "mfields" }, mfield(d, "move_date", "วันที่ส่ง", { type: "date", caption: true })),
+    el("div", { class: "bu-scroll" }, el("table", { class: "lines bu-lines-view busend" },
+      el("thead", {}, el("tr", {}, ...[["รายการในสต็อก"], ["จากบิลนี้", "r"], ["ส่งแล้ว", "r"], ["คงเหลือในห้อง", "r"], [`ส่งครั้งนี้`]].map(([t, c]) => el("th", { class: c || "", text: t })))),
+      el("tbody", {}, ...rows))),
+  ], async () => {
+    const out = boxes.filter(([, box]) => String(box.value).trim() !== "").map(([r, box]) => ({ item_id: r.item_id, qty: box.value }));
+    if (!out.length) throw new Error("ยังไม่ได้ใส่จำนวนที่ส่ง");
+    const res = await api("/api/stock/moves/batch", jsonOpts("POST", { kind: "out", to_branch: branch, move_date: d.move_date, notes: b.send.tag, rows: out }));
+    if (bu.stock) bu.stock = res;
+    const minus = res.negative || [];
+    setTimeout(async () => {                             // the bill's window again, with what was sent
+      await openPurchaseBill(b.id, errId);
+      if (minus.length) showErr("buDlgError", `ส่งแล้ว แต่ยอดในห้องอะไหล่ติดลบ: ${minus.join(", ")} — ตรวจยอดรับเข้าหรือจำนวนที่ส่ง`);
+    }, 0);
+  });
+  if (boxes.length) boxes[0][1].focus();
 }
 
 function buRemoveJob(job, ask) {
@@ -1043,6 +1082,13 @@ function skChoice(d, key, label, values, newLabel) {
 
 const SK_MOVE = [["count", "นับได้จริง"], ["in", "รับเข้า"], ["out", "เบิกออก"]];
 const SK_MOVE_NAME = { in: "รับเข้า", out: "เบิกออก", count: "นับ" };
+// ส่งแก่งคอย (owner, 23 Dec 2026: แก่งคอย keeps no stock yet -- its things are received at สระบุรี and sent on): an เบิกออก that says where
+// it went. In ปรับยอด it is a choice of its own ("send:แก่งคอย"); the server gets kind "out" + to_branch.
+const skSendBranches = () => (bu.stock && bu.stock.send_branches) || [];
+function skMoveBody(item, d) {
+  const send = String(d.kind).startsWith("send:") ? d.kind.slice(5) : "";
+  return { item_id: item.id, ...d, kind: send ? "out" : d.kind, ...(send ? { to_branch: send } : {}) };
+}
 
 // ---- the item: everything about one part in one panel -- on hand + minimum, ปรับยอด, prices, movement history, its details, the switches
 async function openStockItem(item) {
@@ -1108,7 +1154,8 @@ function skAdjustBox(item) {
     for (const b of seg.children) b.classList.toggle("active", b.dataset.k === d.kind);
     qtyBox.querySelector("label").textContent = d.kind === "count" ? `นับได้จริง (${item.unit || "หน่วย"})` : `จำนวน (${item.unit || "หน่วย"})`;
   };
-  seg.append(...SK_MOVE.map(([k, t]) => el("button", { class: "modebtn", type: "button", role: "tab", "data-k": k, text: t, onclick: () => { d.kind = k; paint(); } })));
+  seg.append(...SK_MOVE.concat(skSendBranches().map((b) => [`send:${b}`, `ส่ง${b}`]))
+    .map(([k, t]) => el("button", { class: "modebtn", type: "button", role: "tab", "data-k": k, text: t, onclick: () => { d.kind = k; paint(); } })));
   const err = el("p", { class: "error", hidden: true });
   let taken = false;                                   // the typed move goes out once: by this button or by the panel's บันทึก, not both
   const save = el("button", { class: "btn small primary", type: "button", text: "บันทึกยอด", onclick: async () => {
@@ -1116,20 +1163,20 @@ function skAdjustBox(item) {
     taken = true;
     err.hidden = true;
     save.disabled = true;
-    try { bu.stock = await api("/api/stock/moves", jsonOpts("POST", { item_id: item.id, ...d })); }
+    try { bu.stock = await api("/api/stock/moves", jsonOpts("POST", skMoveBody(item, d))); }
     catch (e) { taken = false; err.textContent = e.message; err.hidden = false; save.disabled = false; return; }
     renderStock();
     const fresh = bu.stock.items.find((i) => i.id === item.id);
     if (fresh) openStockItem(fresh);
   } });
-  const box = el("details", { class: "skitem-sec skadjust" }, el("summary", { text: "ปรับยอด (นับได้จริง / รับเข้า / เบิกออก)" }), seg,
+  const box = el("details", { class: "skitem-sec skadjust" }, el("summary", { text: `ปรับยอด (${["นับได้จริง", "รับเข้า", "เบิกออก"].concat(skSendBranches().map((b) => `ส่ง${b}`)).join(" / ")})` }), seg,
     el("div", { class: "mfields" }, qtyBox, mfield(d, "move_date", "วันที่", { type: "date", caption: true }), mfield(d, "notes", "หมายเหตุ", { wide: true, maxlength: 300 })),
     err, el("div", { class: "pl-set-actions" }, save));
   box._pending = () => {
     if (taken || String(d.qty ?? "").trim() === "") return null;
     taken = true;
     save.disabled = true;
-    return { item_id: item.id, ...d };
+    return skMoveBody(item, d);
   };
   box._release = () => { taken = false; save.disabled = false; };
   paint();
@@ -1171,7 +1218,7 @@ async function skLoadMoves(item) {
   if (!box.isConnected) return;
   if (!history.length) { fill(box); return; }
   fill(box, el("details", {}, el("summary", { class: "small", text: `ความเคลื่อนไหว (${history.length})` }),
-    ...history.map((m) => el("div", { class: "prhist small" }, el("span", { text: buDmy(m.move_date) }), el("span", { text: SK_MOVE_NAME[m.kind] || m.kind }),
+    ...history.map((m) => el("div", { class: "prhist small" }, el("span", { text: buDmy(m.move_date) }), el("span", { text: m.kind === "out" && m.to_branch ? `ส่ง${m.to_branch}` : (SK_MOVE_NAME[m.kind] || m.kind) }),
       el("strong", { text: m.kind === "count" && Number(m.qty) === 0 ? "ตรงกับระบบ" : `${m.qty > 0 ? "+" : ""}${buQty(m.qty)}` }), el("span", { class: "muted", text: [m.machine_name, m.notes].filter(Boolean).join(" · ") }),
       m.purchase_line_id ? el("span", { class: "muted", text: "จากบิล" }) : m.sheet_id ? el("span", { class: "muted", text: "จากใบเบิก" })
         : el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: async () => {

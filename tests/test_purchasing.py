@@ -303,3 +303,53 @@ def test_the_bill_total_is_the_big_strip_of_the_truck_bill_not_a_small_line():
     assert "totals-main" in render and "รวมทั้งสิ้น" in render and "fmtMoney(n)" in render
     assert 'class: "bad"' in render and 'class: "good"' in render
 
+
+
+# ------------------------------------------------------------- ส่งแก่งคอย (owner, 23 Dec 2026: วิศวภัณฑ์ A001/408 -- receive at สระบุรี, then send out)
+def test_an_out_can_say_it_went_to_the_branch_with_no_store_room_and_nothing_else_can():
+    move = lambda **kw: sk.clean_move({"item_id": ITEM, "qty": 3, "move_date": "2026-10-22", **kw}, today=TODAY, items={ITEM}, machines=set())
+    sent = move(kind="out", to_branch="แก่งคอย")
+    assert sent["qty"] == -3 and sent["to_branch"] == "แก่งคอย" and sent["kind"] == "out"          # an เบิกออก like any other, plus where it went
+    assert "to_branch" not in move(kind="out") and "to_branch" not in move(kind="out", to_branch="")   # an ordinary out writes no such key
+    for bad in ({"kind": "in", "to_branch": "แก่งคอย"}, {"kind": "count", "to_branch": "แก่งคอย"}, {"kind": "out", "to_branch": "สระบุรี"}, {"kind": "out", "to_branch": "ลพบุรี"}):
+        with pytest.raises(sk.InvalidStock):
+            move(**bad)
+    batch = sk.clean_batch({"kind": "out", "to_branch": "แก่งคอย", "move_date": "2026-10-22", "notes": "จากบิล A001/408",
+                            "rows": [{"item_id": ITEM, "qty": 2}, {"item_id": "", "qty": ""}]}, today=TODAY, items={ITEM}, machines=set())
+    assert [(m["qty"], m["to_branch"], m["notes"]) for m in batch] == [(-2, "แก่งคอย", "จากบิล A001/408")]
+
+
+def test_before_schema_v138_sending_says_what_is_missing(monkeypatch):
+    monkeypatch.setattr(sk, "_require", lambda: None)
+    monkeypatch.setattr(sk, "has_v138", lambda: False)
+    monkeypatch.setattr(sk, "_machines", lambda: [])
+    monkeypatch.setattr(sk, "items_with_aliases", lambda: [{"id": ITEM, "name": "ลูกปืน 6205", "aliases": []}])
+    monkeypatch.setattr(sk.supabase, "select_all", lambda table, params: [{"id": ITEM, "price_only": False}] if table == "stock_items" else [])
+    with pytest.raises(sk.InvalidStock, match="schema_v138"):
+        sk.add_moves_batch({"kind": "out", "to_branch": "แก่งคอย", "rows": [{"item_id": ITEM, "qty": 1}]})
+    with pytest.raises(sk.InvalidStock, match="schema_v138"):
+        sk.add_move({"kind": "out", "to_branch": "แก่งคอย", "item_id": ITEM, "qty": 1})
+
+
+def test_a_bills_send_list_has_one_row_per_shelf_item_with_what_came_what_went_and_what_is_left():
+    other = "44444444-4444-4444-4444-444444444444"
+    items = [{"id": ITEM, "name": "ใบตัด", "unit": "กล่อง", "unit_sizes": {}}, {"id": other, "name": "ลวดเชื่อม FT-51", "unit": "กล่อง", "unit_sizes": {}},
+             {"id": "p", "name": "ข้อต่อโซ่ #80", "unit": "ตัว", "price_only": True}, {"id": "x", "name": "ปิดแล้ว", "unit": "ตัว", "active": False}]
+    b = {"bill_no": "A001/408", "purpose": "stock"}
+    lines = [{"description": "แผ่นตัดSTL คลีนิค 4 นิ้ว", "item_id": ITEM, "quantity": 3, "unit": "กล่อง"}, {"description": "แผ่นตัดเหล็ก คลีนิค 4 นิ้ว", "item_id": ITEM, "quantity": 3, "unit": "กล่อง"},
+             {"description": "ลวดเชื่อม YAWATA FT-51", "item_id": other, "quantity": 5, "unit": "ห่อ"},          # ห่อ on the bill, กล่อง on the shelf: not known
+             {"description": "ข้อต่อโซ่", "item_id": "p", "quantity": 5, "unit": "ตัว"}, {"description": "ของปิด", "item_id": "x", "quantity": 1, "unit": "ตัว"},
+             {"description": "กระดาษทราย #80", "item_id": None, "quantity": 7, "unit": "แผ่น"}]
+    moves = [{"item_id": ITEM, "qty": 4, "notes": "ยอดเริ่มต้น"}, {"item_id": ITEM, "qty": 6, "notes": "จากบิล A001/408"},
+             {"item_id": ITEM, "qty": -3, "notes": "จากบิล A001/408", "to_branch": "แก่งคอย"},                     # sent on from this bill
+             {"item_id": ITEM, "qty": -1, "notes": "จากบิล A001/380", "to_branch": "แก่งคอย"},                     # sent on from another bill
+             {"item_id": ITEM, "qty": -2, "notes": "จากบิล A001/408"}, {"item_id": "p", "qty": 9}]               # an ordinary out with the same words: not a send
+    rows = pu.send_rows(b, lines, items, moves)
+    assert [(r["item_name"], r["bill_qty"], r["sent"], r["on_hand"], len(r["lines"])) for r in rows] == [("ใบตัด", 6.0, 3.0, 4.0, 2), ("ลวดเชื่อม FT-51", None, 0.0, 0.0, 1)]
+    assert pu.send_rows({"purpose": "stock"}, lines[:1], items, moves)[0]["sent"] == 0              # a bill with no number cannot tell its own sends
+    assert pu.send_tag(b) == "จากบิล A001/408"
+
+
+def test_the_bill_window_and_the_item_panel_can_send_to_the_other_branch():
+    js = open("static/buy.js", encoding="utf-8").read()
+    assert "function buSendDialog" in js and 'to_branch: branch' in js and "send:${b}" in js and "skMoveBody(item, d)" in js

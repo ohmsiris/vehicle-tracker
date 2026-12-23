@@ -837,6 +837,47 @@ def update_bill(bill_id: str, payload: dict) -> dict:
     return {"bill_id": bill_id, "lines": len(saved)}
 
 
+def send_tag(bill: dict) -> str:
+    """The note of what a bill put on the shelf, and of what was sent on to another branch from it."""
+    return f"จากบิล {bill.get('bill_no') or ''}".strip()
+
+
+def send_rows(bill: dict, lines: list[dict], items: list[dict], moves: list[dict]) -> list[dict]:
+    """ส่งแก่งคอย from a saved bill: one row per shelf item the bill bought -- what the bill brought (in the shelf's unit; None when the
+    bill's unit is not known to the item), what is on the shelf now, and what was already sent on from this bill (the 'out' moves with a
+    to_branch and this bill's note), so the same things are not sent twice. A line with no item, or a price-only / closed item, has no
+    shelf and no row. Pure."""
+    by_id = {i["id"]: i for i in items}
+    tag = send_tag(bill)
+    rows: dict = {}
+    for ln in lines:
+        item = by_id.get(ln.get("item_id"))
+        if not item or item.get("price_only") or item.get("active") is False:
+            continue
+        factor = unit_factor(ln.get("unit"), item)
+        r = rows.setdefault(item["id"], {"item_id": item["id"], "item_name": item["name"], "unit": item.get("unit"), "lines": [], "bill_qty": 0.0, "on_hand": 0.0, "sent": 0.0})
+        r["lines"].append(ln.get("description"))
+        r["bill_qty"] = None if factor is None or r["bill_qty"] is None else round(r["bill_qty"] + float(ln.get("quantity") or 0) * factor, 4)
+    for m in moves:
+        r = rows.get(m.get("item_id"))
+        if not r:
+            continue
+        r["on_hand"] = round(r["on_hand"] + float(m.get("qty") or 0), 4)
+        if m.get("to_branch") and bill.get("bill_no") and (m.get("notes") or "") == tag:
+            r["sent"] = round(r["sent"] - float(m.get("qty") or 0), 4)
+    return list(rows.values())
+
+
+def _send_view(bill: dict, lines: list[dict], items: list[dict]) -> Optional[dict]:
+    """What the bill's window needs for ส่งแก่งคอย, or None: not a stock bill, saved without รับของเข้าสต็อก, or before schema_v138."""
+    from app import stock                                  # imports this module
+    if (bill.get("purpose") or "stock") != "stock" or bill.get("receive_stock") is False or not stock.has_v138():
+        return None
+    ids = sorted({ln["item_id"] for ln in lines if ln.get("item_id")})
+    moves = supabase.select_all("stock_moves", {"select": "item_id,qty,notes,to_branch", "item_id": f"in.({','.join(ids)})", "order": "id.asc"}) if ids else []
+    return {"branches": list(stock.SEND_BRANCHES), "tag": send_tag(bill), "rows": send_rows(bill, lines, items, moves)}
+
+
 def _vendor_names() -> dict:
     return {s["id"]: s["name"] for s in shops.snapshot()}
 
@@ -863,13 +904,15 @@ def bill_detail(bill_id: str) -> dict:
     b = rows[0]
     lines = supabase.select_all("purchase_lines", {"select": "*", "bill_id": f"eq.{bill_id}", "order": "line_number.asc"})
     atts = supabase.select_all("purchase_attachments", {"select": "*", "bill_id": f"eq.{bill_id}", "order": "sort_order.asc"})
-    items = {i["id"]: i["name"] for i in supabase.select_all("stock_items", {"select": "id,name", "order": "name.asc"})}
+    stock_items = supabase.select_all("stock_items", {"select": "id,name,unit,unit_sizes,price_only,active", "order": "name.asc"})
+    items = {i["id"]: i["name"] for i in stock_items}
     machines = {m["id"]: m["name"] for m in _machines()}
     b.pop("extraction", None)
     got = supabase.select("stock_moves", {"select": "id", "purchase_line_id": f"in.({','.join(l['id'] for l in lines)})", "limit": "1"}) if lines else []
     return {**b, "vendor": _vendor_names().get(b.get("vendor_id")) or b.get("vendor_name"), "purpose": b.get("purpose") or "stock", "machine_name": machines.get(b.get("machine_id")),
             "received_stock": (b["receive_stock"] is not False) if "receive_stock" in b else bool(got),       # null (a bill from before): received when matched
             "lines": [{**ln, "item_name": items.get(ln.get("item_id")), "machine_name": machines.get(ln.get("machine_id"))} for ln in lines],
+            "send": _send_view(b, lines, stock_items),
             "attachments": [{"id": a["id"], "mime_type": a["mime_type"], "url": supabase.public_url(a["storage_path"])} for a in atts]}
 
 
