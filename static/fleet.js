@@ -11,7 +11,7 @@
 const fleet = { vehicles: [], loaded: false, event: null };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FLEET_VIEWS = ["customers", "iceOrders", "cashFuel", "fohClean", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "sunfood", "oa", "purchases", "purchaseNew", "stock", "sheet", "stockKey"];
+const FLEET_VIEWS = ["customers", "iceOrders", "cashFuel", "fohClean", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "sunfood", "oa", "purchases", "purchaseNew", "stock", "sheet", "stockKey", "stockCount"];
 
 // ------------------------------------------------------------------ routing
 function route() {
@@ -75,6 +75,7 @@ function route() {
   if (h === "stock") return openStock();
   if (h === "stock-sheet") return openStockSheet();
   if (h === "stock-key") return openStockKey();
+  if (h === "stock-count") return openStockCount();
   const mach = /^machine=(.+)$/.exec(h);
   if (mach && (mach[1] === "new" || UUID_RE.test(mach[1]))) return openMachinePage(mach[1]);
   const t = /^truck=(.+)$/.exec(h);

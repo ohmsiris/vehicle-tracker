@@ -8,6 +8,7 @@
 //   #stock         สต็อก: one search box, category buttons, ต้องสั่ง (+ the order as LINE text), this week's paper form, the list; a row opens the
 //                  item (its prices, movement history, ปรับยอด, เทียบราคาเท่านั้น). One "+ เพิ่มรายการ" form.
 //   #stock-sheet   the one weekly paper form ใบเบิกอะไหล่ประจำสัปดาห์ (A4 portrait, two pages) · #stock-key  keying it in, on one screen
+//   #stock-count   นับทั้งห้อง: the whole room on one screen, only the items that do not match are typed
 //   #prices, #price=<id>   the old เทียบราคา menu (removed): they open สต็อก
 // The suppliers are kept on the settings page (ตั้งค่า), with the words that find them on a bill.
 // Data: /api/purchases*, /api/stock* (app/purchasing.py, app/stock.py). Loaded BEFORE app.js.
@@ -23,6 +24,7 @@ const bu = {
   nextId: 1, running: 0, timer: null, notice: "",
   bills: [], wait: null, waitAll: false, stock: null,
   skCat: "",               // the category button chosen on สต็อก ("" = ทั้งหมด, SK_ORDER = ต้องสั่ง)
+  room: null,              // นับทั้งห้อง being typed: { date, counter, vals: { item id: "3" }, have: { item id: the shelf on that date }, q, only } (vals are kept on this device until saved)
   key: null,               // คีย์ใบเบิก being typed: { week_from, week_to, mechanic, vals: { item id: "3" } } (kept while you go and look at something)
   dlgSave: null,
 };
@@ -1031,7 +1033,9 @@ function skRenderWeek() {
       : `ใบเบิกสัปดาห์นี้: ยังไม่ได้คีย์${last ? ` (ล่าสุดคีย์ถึง ${buDmy(last.week_to)})` : ""}` }),
     el("span", { class: "grow" }),
     el("button", { class: "btn primary small", type: "button", text: "คีย์ใบเบิก", onclick: () => goHash("#stock-key") }),
-    el("button", { class: "btn small", type: "button", text: "พิมพ์ใบ", onclick: () => goHash("#stock-sheet") }));
+    el("button", { class: "btn small", type: "button", text: "พิมพ์ใบ", onclick: () => goHash("#stock-sheet") }),
+    el("button", { class: "btn small", type: "button", text: "นับทั้งห้อง", onclick: () => goHash("#stock-count") }),
+    el("span", { class: "skweek-room muted small", text: s.room_count ? `นับทั้งห้องล่าสุด ${buDmy(s.room_count.date)} · ตรวจ ${s.room_count.checked} รายการ · ไม่ตรง ${s.room_count.differ}` : "ยังไม่เคยนับทั้งห้อง" }));
 }
 
 // one standard name per item: ชนิด + ยี่ห้อ + รุ่น + สเปค (the server builds it too; an item without a ชนิด keeps the name it was typed with)
@@ -1377,6 +1381,9 @@ function initBuy() {
   $("shBack").addEventListener("click", () => goHash("#stock"));
   $("kyBack").addEventListener("click", () => goHash("#stock"));
   $("kySave").addEventListener("click", () => skKeySave(false));
+  $("rcBack").addEventListener("click", () => goHash("#stock"));
+  $("rcSave").addEventListener("click", rcCheck);
+  $("rcQ").addEventListener("input", () => { if (bu.room) { bu.room.q = $("rcQ").value; rcFilter(); } });
   $("buDlgCancel").addEventListener("click", () => $("buDialog").close());
   $("buViewerClose").addEventListener("click", () => $("buViewer").close());
   $("buViewer").addEventListener("click", (e) => { if (e.target === $("buViewer")) $("buViewer").close(); });          // a click on the dim area closes it
@@ -1575,6 +1582,232 @@ async function skKeySave(replace) {
   bu.stock = r;
   bu.key = null;
   if (r.negative && r.negative.length) alert(`บันทึก ${r.written} รายการแล้ว\nแต่ของเหล่านี้ในระบบติดลบ (เช็คว่านับยอดหรือจำนวนที่ติ๊กถูกไหม):\n- ${r.negative.join("\n- ")}`);
+  goHash("#stock");
+}
+
+
+// ================================================================== นับทั้งห้อง (#stock-count)
+// The whole room on one screen, in the paper's order (owner, 23 Dec 2026: "only write those that don't match, counting the whole room would be
+// tedious" -- one button for the whole room). Every stocked item with what the records say is there on the count's date and one box: a number is
+// typed ONLY where the shelf differs (0 = none there). One save: the typed items are counts (like ปรับยอด › นับได้จริง); every other item is
+// written as checked and matching -- its quantity is kept, never zeroed. An item the records show below nothing cannot "match" and is named
+// until it is counted. What is typed is kept on this device until it is saved, so a locked phone or a refresh loses nothing.
+const RC_KEY = "icebox.stockCount";
+const rc = { rows: new Map(), inputs: [] };           // item id -> { item, row, input, diff } of the page as drawn
+
+function rcDraft() {
+  try { const d = JSON.parse(localStorage.getItem(RC_KEY) || "null"); return d && typeof d === "object" && d.vals && typeof d.vals === "object" ? d : null; } catch (_) { return null; }
+}
+function rcKeep() {
+  const r = bu.room;
+  try { localStorage.setItem(RC_KEY, JSON.stringify({ date: r.date, counter: r.counter, vals: r.vals })); } catch (_) { /* a full or private store: the page still holds it */ }
+}
+const rcTyped = () => !!(bu.room && Object.values(bu.room.vals).some((v) => String(v).trim() !== ""));
+
+// one row's state: { typed, bad, val, have, d } -- d = counted minus the records (below 0 = ขาด, above = เกิน)
+function rcState(i) {
+  const raw = String(bu.room.vals[i.id] ?? "").trim(), have = Number(bu.room.have[i.id] || 0);
+  if (raw === "") return { typed: false, have };
+  const val = Number(raw.replace(/,/g, ""));
+  if (!/^[\d.,]+$/.test(raw) || !Number.isFinite(val) || val < 0) return { typed: true, bad: true, have };
+  return { typed: true, val, have, d: Math.round((val - have) * 10000) / 10000 };
+}
+const rcPrice = (i) => (i.last && i.last.unit_cost !== null && i.last.unit_cost !== undefined ? Number(i.last.unit_cost) : null);
+
+async function openStockCount() {
+  showView("stockCount");
+  showErr("rcError", "");
+  $("rcSave").disabled = true;
+  try {
+    await buFetchStock();
+    if (!bu.room) {
+      const d = rcDraft(), today = bu.stock.today || todayISO();
+      bu.room = { date: d && /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") && d.date <= today ? d.date : today, counter: (d && d.counter) || "", vals: d ? d.vals : {}, have: {}, q: "", only: false };
+    }
+    await rcFetchShelf();
+  } catch (err) { fill($("rcList")); fill($("rcKpis")); fill($("rcCats")); showErr("rcError", `โหลดสต็อกไม่สำเร็จ: ${err.message} — กดรีเฟรชหน้า`); return; }
+  $("rcSave").disabled = false;
+  $("rcQ").value = bu.room.q;
+  renderStockCount();
+}
+
+// what the records say is on the shelf on the count's date (a count keyed the day after still compares with that day)
+async function rcFetchShelf() {
+  const r = await api(`/api/stock/room?date=${encodeURIComponent(bu.room.date)}`);
+  bu.room.have = r.have || {};
+  bu.room.date = r.date;
+}
+
+function renderStockCount() {
+  const r = bu.room, items = skSheetItems();
+  const date = el("input", { type: "date", id: "rcDate", max: bu.stock.today || todayISO() });
+  date.value = r.date;
+  date.addEventListener("change", async () => {
+    if (!date.value || date.value === r.date) return;
+    const was = r.date;
+    r.date = date.value;
+    showErr("rcError", "");
+    try { await rcFetchShelf(); } catch (err) { r.date = was; showErr("rcError", err.message); }
+    rcKeep();
+    renderStockCount();
+  });
+  const who = el("input", { type: "text", id: "rcWho", maxlength: "60", autocomplete: "off" });
+  who.value = r.counter;
+  who.addEventListener("input", () => { r.counter = who.value; rcKeep(); });
+  fill($("rcHead"), el("div", { class: "mfield" }, el("label", { for: "rcDate", text: "วันที่นับ" }), date), el("div", { class: "mfield" }, el("label", { for: "rcWho", text: "ผู้นับ" }), who));
+  rc.rows = new Map();
+  rc.inputs = [];
+  const blocks = [];
+  let cat = null, cols = null;
+  for (const i of items) {
+    if (skCatKey(i) !== cat) {
+      cat = skCatKey(i);
+      cols = el("div", { class: "rccols" });
+      blocks.push(el("section", { class: "rcblock", "data-cat": cat }, el("div", { class: "rcband" }, el("span", { text: skCatLabel(cat) }), el("span", { class: "rcband-n muted small" })), cols));
+    }
+    const x = el("input", { type: "text", inputmode: "decimal", autocomplete: "off", placeholder: "นับได้", "aria-label": `นับได้ ${i.name}` });
+    x.value = r.vals[i.id] ?? "";
+    x.addEventListener("input", () => { if (x.value.trim() === "") delete r.vals[i.id]; else r.vals[i.id] = x.value; rcKeep(); rcPaintRow(i.id); rcSum(); });
+    x.addEventListener("keydown", (e) => {
+      const step = e.key === "Enter" || e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const shown = rc.inputs.filter((n) => !n.closest("[hidden]")), n = shown[shown.indexOf(x) + step];
+      if (n) { n.focus(); n.select(); } else if (step > 0) $("rcSave").focus();
+    });
+    const diff = el("span", { class: "rc-diff" });
+    const row = el("label", { class: "rcrow" }, el("span", { class: "rc-name" }, el("span", { class: "rc-code", text: i.code || "" }), i.name),
+      el("span", { class: "rc-have" }), el("span", { class: "rc-in" }, x), diff);
+    rc.rows.set(i.id, { item: i, row, input: x, diff, block: blocks[blocks.length - 1] });
+    rc.inputs.push(x);
+    cols.append(row);
+  }
+  fill($("rcList"), ...(blocks.length ? blocks : [el("p", { class: "muted empty", text: "ยังไม่มีรายการในสต็อก" })]));
+  const jump = (k) => { const b = blocks.find((n) => n.dataset.cat === k); if (b) b.scrollIntoView({ block: "start", behavior: "smooth" }); };
+  fill($("rcCats"), ...blocks.map((b) => el("button", { class: "skcat", type: "button", "data-cat": b.dataset.cat, onclick: () => jump(b.dataset.cat) }, skCatLabel(b.dataset.cat), el("span", { class: "n" }))),
+    el("button", { class: `skcat rc-only${r.only ? " on" : ""}`, type: "button", "aria-pressed": String(r.only), onclick: (e) => { r.only = !r.only; e.currentTarget.classList.toggle("on", r.only); e.currentTarget.setAttribute("aria-pressed", String(r.only)); rcFilter(); } }, "เฉพาะที่ใส่แล้ว", el("span", { class: "n", id: "rcOnlyN" })));
+  for (const id of rc.rows.keys()) rcPaintRow(id);
+  rcSum();
+  rcFilter();
+}
+
+function rcPaintRow(id) {
+  const o = rc.rows.get(id);
+  if (!o) return;
+  const i = o.item, s = rcState(i);
+  o.row.className = `rcrow${!s.typed ? (s.have < 0 ? " minus" : "") : s.bad ? " bad" : s.d === 0 ? " same" : s.d < 0 ? " short" : " over"}`;
+  const have = o.row.querySelector(".rc-have");
+  have.textContent = `${buQty(s.have)} ${i.unit || ""}`.trim();
+  o.diff.textContent = !s.typed ? (s.have < 0 ? "ติดลบ ต้องนับ" : "") : s.bad ? "ไม่ใช่ตัวเลข" : s.d === 0 ? "ตรง" : s.d < 0 ? `ขาด ${buQty(-s.d)}` : `เกิน ${buQty(s.d)}`;
+}
+
+// the numbers of the whole count: what is typed, how it differs, what it is worth at the last price paid. What is short and what is over are
+// added up apart, never netted: a box too many of one thing does not make up for a part missing of another.
+function rcTotals() {
+  const t = { total: 0, typed: 0, same: 0, bad: [], short: [], over: [], minus: [], lost: 0, extra: 0, noPrice: 0 };
+  for (const i of skSheetItems()) {
+    const s = rcState(i);
+    t.total++;
+    if (!s.typed) { if (s.have < 0) t.minus.push(i); continue; }
+    t.typed++;
+    if (s.bad) { t.bad.push(i); continue; }
+    if (s.d === 0) { t.same++; continue; }
+    (s.d < 0 ? t.short : t.over).push({ item: i, ...s });
+    const price = rcPrice(i);
+    if (price === null) t.noPrice++; else if (s.d < 0) t.lost += price * s.d; else t.extra += price * s.d;
+  }
+  t.rest = t.total - t.typed - t.minus.length;                 // saved as checked and matching
+  return t;
+}
+
+function rcSum() {
+  if (!bu.room) return;
+  const t = rcTotals();
+  const tile = (cls, label, big, small) => el("div", { class: `rckpi${cls ? ` ${cls}` : ""}` }, el("div", { class: "rckpi-l", text: label }), el("div", { class: "rckpi-n" }, big, small ? el("small", { text: ` ${small}` }) : null));
+  fill($("rcKpis"),
+    tile("", "ทั้งห้อง", String(t.total), `รายการ · ใส่แล้ว ${t.typed}`),
+    tile(t.short.length ? "bad" : "", "ขาด", String(t.short.length), `รายการ · ${buMoney(t.lost)} บาท`),
+    tile(t.over.length ? "over" : "", "เกิน", String(t.over.length), `รายการ · ${buMoney(t.extra)} บาท`),
+    tile("ok", "ที่เหลือ = ตรง", String(t.rest + t.same), "รายการ"),
+    t.short.length + t.over.length ? el("div", { class: "rckpi-note muted small", text: `มูลค่าคิดจากราคาซื้อล่าสุด${t.noPrice ? ` · ${t.noPrice} รายการที่ไม่ตรงยังไม่มีราคาซื้อ` : ""}` }) : null);
+  const per = new Map();
+  for (const o of rc.rows.values()) { const k = skCatKey(o.item), c = per.get(k) || { n: 0, typed: 0 }; c.n++; if (rcState(o.item).typed) c.typed++; per.set(k, c); }
+  for (const b of $("rcCats").querySelectorAll("[data-cat]")) { const c = per.get(b.dataset.cat) || { n: 0, typed: 0 }; b.querySelector(".n").textContent = c.typed ? `${c.typed}/${c.n}` : String(c.n); b.classList.toggle("part", c.typed > 0); }
+  for (const b of $("rcList").querySelectorAll(".rcblock")) { const c = per.get(b.dataset.cat) || { n: 0, typed: 0 }; b.querySelector(".rcband-n").textContent = c.typed ? `${c.n} รายการ · ใส่แล้ว ${c.typed}` : `${c.n} รายการ`; }
+  const only = $("rcOnlyN");
+  if (only) only.textContent = String(t.typed);
+  fill($("rcSum"), el("strong", { text: t.typed ? `ใส่แล้ว ${t.typed} รายการ` : "ยังไม่ได้ใส่" }), ` · ที่เหลือ ${t.rest} รายการ บันทึกว่าตรง คงยอดเดิม`,
+    t.minus.length ? el("span", { class: "rc-warn", text: ` · ติดลบ ${t.minus.length} รายการ ต้องใส่จำนวนที่นับได้` }) : null);
+}
+
+// the search box and "เฉพาะที่ใส่แล้ว": rows (and a หมวด with none left) are hidden, never removed -- what is typed stays
+function rcFilter() {
+  const r = bu.room, tokens = r.q.trim().split(/\s+/).map(skNorm).filter(Boolean);
+  for (const o of rc.rows.values()) {
+    const h = tokens.length ? skHay(o.item) : "";
+    o.row.hidden = (tokens.length && !tokens.every((t) => h.includes(t))) || (r.only && !rcState(o.item).typed);
+  }
+  for (const b of $("rcList").querySelectorAll(".rcblock")) b.hidden = !b.querySelector(".rcrow:not([hidden])");
+}
+
+// ตรวจก่อนบันทึก: only what differs is listed; the rest is said in one line, and saved with one button
+function rcCheck() {
+  if (!bu.room || !bu.stock || $("rcSave").disabled) return;
+  showErr("rcError", "");
+  const r = bu.room, t = rcTotals();
+  if (t.bad.length) {
+    showErr("rcError", `จำนวนไม่ใช่ตัวเลข: ${t.bad.map((i) => `${i.code || ""} ${i.name}`.trim()).join(", ")}`);
+    const first = rc.rows.get(t.bad[0].id);
+    if (first) { r.q = ""; r.only = false; $("rcQ").value = ""; rcFilter(); first.input.focus(); }
+    return;
+  }
+  const d = { rest: true };
+  const differ = [...t.short, ...t.over].sort((a, b) => a.d - b.d);
+  const worth = (x) => { const p = rcPrice(x.item); return p === null ? null : p * x.d; };
+  const rest = el("input", { type: "checkbox", id: "rcRest" });
+  rest.checked = true;
+  const chips = el("div", { class: "rcchips" });
+  const paint = () => fill(chips, el("span", { class: "rcchip short", text: `ขาด ${t.short.length}` }), el("span", { class: "rcchip over", text: `เกิน ${t.over.length}` }),
+    el("span", { class: "rcchip ok", text: `ตรง ${t.same + (d.rest ? t.rest : 0)}` }), d.rest && !t.minus.length ? null : el("span", { class: "rcchip", text: `ยังไม่ตรวจ ${t.minus.length + (d.rest ? 0 : t.rest)}` }));
+  rest.addEventListener("change", () => { d.rest = rest.checked; paint(); });
+  paint();
+  buOpenDialog(`ตรวจก่อนบันทึก · นับทั้งห้อง ${buDmy(r.date)}`, [
+    el("p", { class: "muted small", text: "ยอดในระบบจะถูกปรับเป็นจำนวนที่นับได้ ลงวันที่นับ · ผลต่างทุกรายการเก็บไว้ในความเคลื่อนไหวของรายการนั้น" }),
+    chips,
+    differ.length ? el("div", { class: "bu-scroll" }, el("table", { class: "lines rctable" },
+      el("thead", {}, el("tr", {}, ...[["รหัส"], ["รายการที่ไม่ตรง"], ["ในระบบ", "r"], ["นับได้", "r"], ["ผลต่าง", "r"], ["มูลค่า (บาท)", "r"]].map(([h, c]) => el("th", { class: c || "", text: h })))),
+      el("tbody", {}, ...differ.map((x) => el("tr", {}, el("td", { class: "small muted nowrap", text: x.item.code || "" }), el("td", { text: x.item.name }),
+        el("td", { class: "r nowrap", text: `${buQty(x.have)} ${x.item.unit || ""}`.trim() }), el("td", { class: "r nowrap" }, el("strong", { text: buQty(x.val) }), ` ${x.item.unit || ""}`),
+        el("td", { class: `r nowrap ${x.d < 0 ? "rc-short" : "rc-over"}`, text: x.d < 0 ? `ขาด ${buQty(-x.d)}` : `เกิน ${buQty(x.d)}` }),
+        el("td", { class: `r nowrap ${worth(x) === null ? "muted" : x.d < 0 ? "rc-short" : "rc-over"}`, text: worth(x) === null ? "ไม่มีราคา" : buMoney(worth(x)) })))),
+      el("tfoot", {},
+        el("tr", {}, el("td", { colspan: "5" }, el("strong", { text: "มูลค่าที่ขาด" }), t.noPrice ? el("span", { class: "muted small", text: ` (ราคาซื้อล่าสุด · ไม่รวม ${t.noPrice} รายการที่ยังไม่มีราคา)` }) : null),
+          el("td", { class: "r nowrap rc-short", text: buMoney(t.lost) })),
+        el("tr", {}, el("td", { colspan: "5" }, el("strong", { text: "มูลค่าที่เกิน" })), el("td", { class: "r nowrap rc-over", text: buMoney(t.extra) })))))
+      : el("p", { class: "rc-none", text: t.typed ? "ที่ใส่มาตรงกับในระบบทุกรายการ" : "ไม่ได้ใส่จำนวนเลย = ทั้งห้องตรงกับในระบบ" }),
+    el("label", { class: "rcrest", for: "rcRest" }, rest, el("span", {}, el("strong", { text: `ที่เหลือ ${t.rest} รายการตรงกับในระบบ` }), " — บันทึกว่าตรวจแล้ววันนี้ ยอดไม่เปลี่ยน ไม่ถูกปรับเป็น 0",
+      el("span", { class: "muted small", text: " (เอาติ๊กออก = บันทึกเฉพาะที่ใส่ ที่เหลือถือว่ายังไม่ได้ตรวจ)" }))),
+    t.minus.length ? el("p", { class: "warn-text small", text: `ในระบบติดลบและยังไม่ได้ใส่จำนวน ไม่ถูกบันทึกว่าตรง: ${t.minus.map((i) => `${i.code || ""} ${i.name}`.trim()).join(", ")}` }) : null,
+  ], () => rcSave(d.rest));
+}
+
+async function rcSave(restMatch) {
+  const r = bu.room, items = skSheetItems();
+  const rows = items.filter((i) => String(r.vals[i.id] ?? "").trim() !== "").map((i) => ({ item_id: i.id, counted: String(r.vals[i.id]).trim().replace(/,/g, "") }));
+  const seen = Object.fromEntries(items.map((i) => [i.id, Number(r.have[i.id] || 0)]));
+  let out;
+  try { out = await api("/api/stock/room", jsonOpts("POST", { move_date: r.date, counter: r.counter, rows, rest_match: restMatch, seen })); }
+  catch (err) {
+    if (err.status === 409) {                                // the records moved while the room was counted: show the new numbers, keep what is typed
+      try { await buFetchStock(); await rcFetchShelf(); } catch (_) { /* the message below still says what happened */ }
+      renderStockCount();
+    }
+    throw err;
+  }
+  bu.stock = out;
+  bu.room = null;
+  try { localStorage.removeItem(RC_KEY); } catch (_) { /* nothing kept */ }
+  if (out.left && out.left.length) alert(`บันทึก ${out.written} รายการแล้ว (ไม่ตรง ${out.differ})\nยังไม่ถูกบันทึกว่าตรง ต้องนับ:\n- ${out.left.join("\n- ")}`);
   goHash("#stock");
 }
 

@@ -9,7 +9,7 @@ moves; nothing is stored twice.
 
 How the room is run -- three doors (owner, 3 Dec 2026): IN = saving a purchase bill (a part not known yet is created there); OUT = the one weekly
 paper form ใบเบิกอะไหล่ประจำสัปดาห์ (ticks for parts, a "เหลือ" box for consumables), keyed once a week on one screen (key_sheet); a correction = a count
-by the owner (the เหลือ boxes, or ปรับยอด on one item). An item marked price_only ("เทียบราคาเท่านั้น") keeps its prices but is never on the shelf. Every item has ONE standard name, built from its parts:
+by the owner (the เหลือ boxes, ปรับยอด on one item, or นับทั้งห้อง: the whole room in one go, count_room). An item marked price_only ("เทียบราคาเท่านั้น") keeps its prices but is never on the shelf. Every item has ONE standard name, built from its parts:
     ชนิด + ยี่ห้อ + รุ่น + สเปค     e.g. "แมกเนติก Fuji SC-N8 220V", "โอเวอร์โหลด Mitsubishi TH-T25 18-26A"
 (compose_name). The model code is the word a bill is matched by (spaces, dashes and capitals do not matter: SC-N2 = SCN2 = sc n2); where one model comes
 in several ratings the word is a pair "TR-N2/3+12-18A" (both must be on the bill line).
@@ -56,6 +56,10 @@ class InvalidStock(ValueError):
 
 class NotFound(Exception):
     pass
+
+
+class RoomChanged(Exception):
+    """นับทั้งห้อง: the shelf in the records moved while the room was being counted; str() is a Thai message naming the items."""
 
 
 class SheetExists(Exception):
@@ -321,6 +325,91 @@ def clean_sheet(data: dict, *, today: date, items: dict) -> tuple[dict, list[dic
     return sheet, moves
 
 
+# ------------------------------------------------------------------ นับทั้งห้อง: the whole room counted in one go
+ROOM_NOTE = "นับทั้งห้อง"                                     # every move of a room count starts its note with this (overview finds the last one by it)
+
+
+def clean_room(data: dict, *, today: date, items: dict, have: dict) -> tuple[list[dict], list[dict]]:
+    """นับทั้งห้อง (owner, 23 Dec 2026: "only write those that don't match, counting the whole room would be tedious" -- one button for the
+    whole room): {move_date, counter, rows: [{item_id, counted}], rest_match, seen: {item id: the quantity the page showed}} ->
+    (the count moves, the stocked items left unchecked).
+
+    A row typed = that item counted at that number (0 = none there; blank rows are skipped). With rest_match every other stocked item is
+    written as a count that MATCHED (the change is 0: the quantity is kept, never zeroed, and the history shows the shelf was checked that
+    day). Without it only the typed rows are written and the rest stay unchecked. Never written as matching:
+      - an item the records show below nothing (nothing can match a minus: it must be counted, and is named until it is);
+      - an item the page did not show (added while the room was being counted).
+    `have` = the shelf on the count's date. An untyped item whose shelf is no longer what the page showed refuses the whole save
+    (RoomChanged): "it matches" was said about another number. All or nothing: a bad row is named by its code and name."""
+    try:
+        d = date.fromisoformat(str(data.get("move_date") or today.isoformat()))
+    except ValueError:
+        raise InvalidStock("วันที่นับไม่ถูกต้อง")
+    if d > today or d.year >= 2400:
+        raise InvalidStock("วันที่นับยังมาไม่ถึง")
+    raw = data.get("rows")
+    if not isinstance(raw, list):
+        raise InvalidStock("ไม่มีรายการให้บันทึก")
+    seen = data.get("seen") if isinstance(data.get("seen"), dict) else {}
+    counter = _text(data.get("counter"), 60)
+    note = f"{ROOM_NOTE} {d.day:02d}/{d.month:02d}/{d.year + 543}" + (f" ({counter})" if counter else "")
+    move = lambda item_id, counted: {"item_id": item_id, "move_date": d.isoformat(), "kind": "count", "qty": None, "counted": counted, "notes": note}
+    moves, typed = [], set()
+    for r in raw:
+        r = r if isinstance(r, dict) else {}
+        if r.get("counted") is None or str(r.get("counted")).strip() == "":
+            continue
+        item = items.get(str(r.get("item_id") or ""))
+        label = f"{item.get('code') or ''} {item['name']}".strip() if item else "แถวหนึ่ง"
+        try:
+            if item is None:
+                raise InvalidStock("ไม่พบรายการนี้")
+            if not stocked(item):
+                raise InvalidStock("รายการนี้ไม่ได้เก็บสต็อกแล้ว")
+            if item["id"] in typed:
+                raise InvalidStock("ใส่ซ้ำสองแถว")
+            counted = _qty(r.get("counted"), "จำนวนที่นับได้", allow_zero=True)
+        except InvalidStock as exc:
+            raise InvalidStock(f"{label}: {exc}")
+        typed.add(item["id"])
+        moves.append(move(item["id"], counted))
+    rest = [i for i in items.values() if stocked(i) and i["id"] not in typed]
+    if not data.get("rest_match"):
+        if not moves:
+            raise InvalidStock("ยังไม่ได้ใส่จำนวนเลยสักแถว")
+        return moves, rest
+    moved, left = [], []
+    for i in rest:
+        qty = round(float(have.get(i["id"], 0)), 4)
+        if i["id"] not in seen or qty < 0:
+            left.append(i)
+            continue
+        try:
+            shown = round(float(seen[i["id"]]), 4)
+        except (TypeError, ValueError):
+            left.append(i)
+            continue
+        if shown != qty:
+            moved.append(f"{(i.get('code') or '')} {i['name']}".strip() + f" ({shown:g} → {qty:g})")
+            continue
+        moves.append(move(i["id"], qty))
+    if moved:
+        raise RoomChanged("ยอดในระบบเปลี่ยนระหว่างที่นับ: " + ", ".join(sorted(moved)[:12]) + (f" และอีก {len(moved) - 12} รายการ" if len(moved) > 12 else "")
+                          + " — หน้าจอโหลดยอดใหม่แล้ว ดูรายการเหล่านี้อีกครั้ง")
+    if not moves:
+        raise InvalidStock("ไม่มีรายการให้บันทึก")
+    return moves, left
+
+
+def last_room_count(rows: list[dict]) -> Optional[dict]:
+    """The latest นับทั้งห้อง from its moves (newest first): {date, checked, differ}."""
+    if not rows:
+        return None
+    day = max(str(r.get("move_date") or "")[:10] for r in rows)
+    mine = [r for r in rows if str(r.get("move_date") or "")[:10] == day]
+    return {"date": day, "checked": len({r["item_id"] for r in mine}), "differ": len({r["item_id"] for r in mine if float(r.get("qty") or 0)})}
+
+
 def overlapping(sheets: list[dict], week_from: str, week_to: str) -> list[dict]:
     """The keyed sheets whose week shares a day with this one."""
     return [s for s in sheets if str(s["week_from"]) <= week_to and str(s["week_to"]) >= week_from]
@@ -343,11 +432,11 @@ def _sheets() -> list[dict]:
 def overview() -> dict:
     if not (supabase.configured() and has_v16()):
         return {"ready": False, "items": [], "machines": [], "sheets": []}
-    items, moves, lines, machines, sheets = supabase.parallel(
+    items, moves, lines, machines, sheets, room = supabase.parallel(
         items_with_aliases, _moves,
         lambda: supabase.select_all("purchase_lines", {"select": "item_id,unit_cost,unit_cost_ex_vat,quantity,unit,bill_id,created_at,purchase_bills(bill_date,vendor_name,vendor_id)",
                                                       "item_id": "not.is.null", "order": "created_at.desc"}),
-        _machines, _sheets)
+        _machines, _sheets, _room_moves)
     have = on_hand(moves)
     from app import shops
     names = {s["id"]: s["name"] for s in shops._load()}
@@ -367,7 +456,7 @@ def overview() -> dict:
         if m.get("sheet_id"):
             counts[m["sheet_id"]] = counts.get(m["sheet_id"], 0) + 1
     return {"ready": True, "items": out, "machines": machines, "today": today_th().isoformat(), "send_branches": list(SEND_BRANCHES) if has_v138() else [],
-            "sheets": [{**s, "moves": counts.get(s["id"], 0)} for s in sheets[:8]]}
+            "sheets": [{**s, "moves": counts.get(s["id"], 0)} for s in sheets[:8]], "room_count": last_room_count(room)}
 
 
 def create_item(data: dict) -> dict:
@@ -539,6 +628,53 @@ def key_sheet(data: dict) -> dict:
     out = overview()
     out["written"] = len(rows)
     out["negative"] = sorted(items[i]["name"] for i in {m["item_id"] for m in rows} if have.get(i, 0) < 0)
+    return out
+
+
+def _room_moves() -> list[dict]:
+    """The moves of the room counts, newest first (enough for the latest count: a room is a few hundred items)."""
+    return supabase.select("stock_moves", {"select": "item_id,qty,move_date", "notes": f"like.{ROOM_NOTE}*", "order": "move_date.desc,created_at.desc", "limit": "1000"})
+
+
+def room_shelf(day) -> dict:
+    """นับทั้งห้อง: what the records say is on the shelf on the count's date -- {date, have: {item id: qty}} (today when no date is given)."""
+    _require()
+    today = today_th()
+    try:
+        d = date.fromisoformat(str(day or today.isoformat()))
+    except ValueError:
+        raise InvalidStock("วันที่นับไม่ถูกต้อง")
+    if d > today:
+        raise InvalidStock("วันที่นับยังมาไม่ถึง")
+    return {"date": d.isoformat(), "have": on_hand(_moves(), until=d.isoformat())}
+
+
+def count_room(data: dict) -> dict:
+    """นับทั้งห้อง: write the whole room's count in one go (clean_room) -- a count per typed item, and with rest_match a count that matched
+    for every other one. Each is against the shelf on the count's own date, like ปรับยอด › นับได้จริง; a count dated before a later one
+    leaves that later count showing what was counted then (app/ledger.py)."""
+    _require()
+    items = {i["id"]: i for i in items_with_aliases()}
+    every = _moves()
+    today = today_th()
+    try:
+        day = date.fromisoformat(str(data.get("move_date") or today.isoformat())).isoformat()
+    except ValueError:
+        raise InvalidStock("วันที่นับไม่ถูกต้อง")
+    have = on_hand(every, until=day)
+    rows, left = clean_room(data, today=today, items=items, have=have)
+    for m in rows:                                             # a count that matched is kept too (qty 0): it shows the shelf was checked
+        m["qty"] = round(m.pop("counted") - have.get(m["item_id"], 0), 4)
+    done = ledger.settle(every, rows)                         # back-dated: a count saved for a later day keeps its number
+    try:
+        supabase.insert("stock_moves", rows)
+    except Exception:
+        ledger.undo(done)
+        raise
+    out = overview()
+    out["written"] = len(rows)
+    out["differ"] = sum(1 for m in rows if m["qty"])
+    out["left"] = sorted(f"{(i.get('code') or '')} {i['name']}".strip() for i in left) if data.get("rest_match") else []
     return out
 
 

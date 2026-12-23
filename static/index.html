@@ -966,6 +966,29 @@
     </div>
   </section>
 
+  <section id="stockCountView" hidden>
+    <div class="evbar rcbar">
+      <button id="rcBack" class="btn small" type="button">← สต็อก</button>
+      <h2 class="page-title kytitle">นับทั้งห้อง</h2>
+      <span class="muted small rcsub">ห้องอะไหล่ สระบุรี · ลำดับเดียวกับใบเบิก</span>
+      <span class="grow"></span>
+      <div id="rcHead" class="rchead"></div>
+    </div>
+    <div id="rcKpis" class="rckpis"></div>
+    <div class="rctools">
+      <div id="rcCats" class="skcats"></div>
+      <input id="rcQ" type="search" placeholder="ค้นหา รหัส ชื่อ รุ่น" aria-label="ค้นหารายการ" autocomplete="off">
+    </div>
+    <p class="muted small rchint"><strong>ใส่เฉพาะรายการที่นับได้ไม่ตรงกับในระบบ</strong> · ที่ไม่ได้ใส่ = ตรง คงยอดเดิม ไม่ถูกปรับเป็น 0 · ของหมดจริงใส่ 0 <span class="rckb">· Enter หรือลูกศรลง ไปช่องถัดไป · ที่พิมพ์ไว้เก็บในเครื่องนี้จนกดบันทึก</span></p>
+    <div id="rcList" class="rclist"></div>
+    <div class="kybar">
+      <p class="error" id="rcError" hidden></p>
+      <span class="small" id="rcSum"></span>
+      <span class="grow"></span>
+      <button id="rcSave" class="btn primary" type="button">บันทึกการนับ</button>
+    </div>
+  </section>
+
   <!-- ============ ตั้งค่า: one page, a list of sections on the left, one section shown at a time (static/settings.js) ============ -->
   <section id="settingsView" hidden>
     <div class="page-head stx-head"><h2 class="page-title">ตั้งค่า</h2></div>

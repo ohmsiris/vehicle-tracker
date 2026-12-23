@@ -109,7 +109,7 @@ MENUS = {
     # บิลซื้อของ + สต็อก rights), and its old pages open สต็อก
     "purchases": {"label": "บิลซื้อของ", "group": "เครื่องจักร", "pos": 5, "nav": ["navPurchases"], "hash": "#purchases", "also": ["#purchase-new"],
                   "api": ["/api/purchases", "/api/prices", "/api/pdf/"]},
-    "stock": {"label": "สต็อก", "group": "เครื่องจักร", "pos": 7, "nav": ["navStock"], "hash": "#stock", "also": ["#stock-sheet", "#stock-key", "#prices", "#price="],
+    "stock": {"label": "สต็อก", "group": "เครื่องจักร", "pos": 7, "nav": ["navStock"], "hash": "#stock", "also": ["#stock-sheet", "#stock-key", "#stock-count", "#prices", "#price="],
               "api": ["/api/stock"]},
 }
 ALWAYS = ("/api/meta", "/api/auth/")          # every signed-in person
