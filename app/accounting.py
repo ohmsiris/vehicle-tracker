@@ -159,30 +159,10 @@ def truck_entry(event: dict, lines: list[dict], vehicle: Optional[dict]) -> Opti
             "doc_type": "tax_invoice" if vat else "bill", "lines": out_lines}
 
 
-def branch_shares(bill: dict, lines: Optional[list[dict]]) -> list[tuple]:
-    """How a bill's cost is shared between the branches it bought for: [(branch, share of 1)], the bill's own branch first. A line with
-    a branch of its own (purchase_lines.branch: bought for แก่งคอย on a สระบุรี bill) takes its line_total's part of the bill; the lines
-    without one follow the bill. One branch -- or no line amounts to share by -- is the whole bill at its own branch."""
-    own = bill.get("branch")
-    sums: dict = {}
-    for ln in lines or []:
-        amount = _money(ln.get("line_total"))
-        if amount > 0:
-            b = ln.get("branch") or own
-            sums[b] = sums.get(b, 0.0) + amount
-    whole = sum(sums.values())
-    if len(sums) < 2 or whole <= 0:
-        return [(next(iter(sums), own) if sums else own, 1.0)]
-    return [(b, sums[b] / whole) for b in sorted(sums, key=lambda b: (b != own, str(b)))]
-
-
-def purchase_entry(bill: dict, lines: Optional[list[dict]] = None) -> Optional[dict]:
+def purchase_entry(bill: dict) -> Optional[dict]:
     """A factory purchase bill -> one entry: machine repair (5500) or parts & supplies (5510), VAT to Input VAT, owed to the shop.
     Bought for the trucks with no truck named: spare tyres -> truck tyres (6110), a parts shop's invoice (อะไหล่รถ) -> truck repairs (6100).
-    A reference-only bill (a price list, no money) makes no entry.
-    `lines` = the bill's lines ({branch, line_total}): a bill with lines bought for another branch (owner, 23 Dec 2026: a สระบุรี bill whose
-    things are mostly แก่งคอย's) has its cost shared between the branches by those lines' amounts. The VAT and what is owed to the shop
-    stay at the bill's own branch -- one bill, one debt."""
+    A reference-only bill (a price list, no money) makes no entry."""
     if bill.get("purpose") == "reference":
         return None
     total = _money(bill.get("total"))
@@ -193,14 +173,7 @@ def purchase_entry(bill: dict, lines: Optional[list[dict]] = None) -> Optional[d
     purpose = bill.get("purpose")
     account = {"repair": "5500", "tyres": "6110", "truck_parts": "6100"}.get(purpose or "", "5510")        # for the trucks (no truck named): never factory parts
     branch = bill.get("branch")
-    net = round(total - vat, 2)
-    shares = branch_shares(bill, lines)
-    out_lines, left = [], net
-    for n, (b, share) in enumerate(shares):
-        amount = left if n == len(shares) - 1 else round(net * share, 2)     # the last branch takes what is left: the parts add up to the bill
-        left = round(left - amount, 2)
-        out_lines.append(_line(account, amount, branch=b, machine_id=bill.get("machine_id")))
-    lines = out_lines
+    lines = [_line(account, round(total - vat, 2), branch=branch, machine_id=bill.get("machine_id"))]
     if vat:
         lines.append(_line("1400", vat, branch=branch))
     lines.append(_line("2100", credit=total, branch=branch))
@@ -424,24 +397,6 @@ def sync_program(start: date, end: date, force: bool = False) -> int:
         return n
 
 
-def _lines_of_split_bills(bill_ids: list) -> dict:
-    """{bill id: its lines (branch, line_total)} for the bills with a line bought for another branch than the bill's (schema_v138;
-    before it has been run no bill is split)."""
-    out: dict = {}
-    try:
-        split = set()
-        for i in range(0, len(bill_ids), 100):
-            split |= {ln["bill_id"] for ln in supabase.select_all("purchase_lines", {"select": "bill_id", "branch": "not.is.null",
-                                                                                     "bill_id": f"in.({','.join(bill_ids[i:i + 100])})", "order": "id.asc"})}
-        ids = sorted(split)
-        for i in range(0, len(ids), 100):
-            for ln in supabase.select_all("purchase_lines", {"select": "bill_id,branch,line_total", "bill_id": f"in.({','.join(ids[i:i + 100])})", "order": "id.asc"}):
-                out.setdefault(ln["bill_id"], []).append(ln)
-    except supabase.SupabaseError:
-        return {}
-    return out
-
-
 def _sync_program(lo: str, hi: str) -> int:
     events = supabase.select_all("maintenance_events", {"select": "id,vehicle_id,event_date,vendor,performed_by,branch,total_cost,summary",
                                                         "status": "eq.confirmed", "event_date": f"gte.{lo}", "and": f"(event_date.lte.{hi})", "order": "id.asc"})
@@ -454,9 +409,8 @@ def _sync_program(lo: str, hi: str) -> int:
     vehicles = {v["id"]: v for v in supabase.select_all("vehicles", {"select": "id,branch,vehicle_number,plate_number", "order": "id.asc"})}
     bills = supabase.select_all("purchase_bills", {"select": "id,vendor_name,bill_date,bill_no,branch,vat_mode,vat_amount,total,purpose,machine_id",
                                                    "bill_date": f"gte.{lo}", "and": f"(bill_date.lte.{hi})", "order": "id.asc"})
-    bill_lines = _lines_of_split_bills([b["id"] for b in bills])
     entries = [x for x in (truck_entry(e, lines_by.get(e["id"], []), vehicles.get(e["vehicle_id"])) for e in events) if x]
-    entries += [x for x in (purchase_entry(b, bill_lines.get(b["id"])) for b in bills) if x]
+    entries += [x for x in (purchase_entry(b) for b in bills) if x]
     supabase.delete("acc_entries", {"source": f"in.({','.join(PROGRAM_SOURCES)})", "entry_date": f"gte.{lo}", "and": f"(entry_date.lte.{hi})"})
     _insert_entries(entries)
     return len(entries) + _sync_cash_fuel(lo, hi, vehicles)

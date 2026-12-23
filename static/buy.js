@@ -63,7 +63,7 @@ async function openPurchases() {
   buNeedsV16("buNeedsV16", r.ready);
   bu.bills = r.bills;
   buFillSelect($("buVendor"), "ทุกร้าน", [...new Set(bu.bills.map((b) => b.vendor).filter(Boolean))].sort());
-  buFillSelect($("buBranch"), "ทุกสาขา", [...new Set(bu.bills.flatMap((b) => buBranches(b)))].sort());
+  buFillSelect($("buBranch"), "ทุกสาขา", [...new Set(bu.bills.map((b) => b.branch).filter(Boolean))].sort());
   renderPurchases();
   await buLoadWaiting();
 }
@@ -79,7 +79,7 @@ function buPeriodStart(kind) {
 function renderPurchases() {
   const q = $("buQ").value.trim().toLowerCase(), vendor = $("buVendor").value, branch = $("buBranch").value, from = buPeriodStart($("buPeriod").value);
   const rows = bu.bills.filter((b) => (!q || [b.vendor, b.vendor_name, b.bill_no].filter(Boolean).join(" ").toLowerCase().includes(q))
-    && (!vendor || b.vendor === vendor) && (!branch || buBranches(b).includes(branch)) && (!from || b.bill_date >= from));
+    && (!vendor || b.vendor === vendor) && (!branch || b.branch === branch) && (!from || b.bill_date >= from));
   const refs = rows.filter((b) => b.purpose === "reference").length;
   const total = rows.reduce((s, b) => s + (b.purpose === "reference" ? 0 : Number(b.total || 0)), 0);       // a reference parts list is not money spent
   fill($("buCount"), `${rows.length} บิล · รวม ${buMoney(total)} บาท${refs ? ` (ไม่นับบิลอ้างอิง ${refs} ใบ)` : ""}`);
@@ -92,12 +92,9 @@ function renderPurchases() {
       el("td", {}, el("strong", { text: b.vendor || "ไม่ระบุร้าน" }), buPurposeText(b) || b.source === "manual" ? el("span", { class: "muted small", text: ` · ${[buPurposeText(b), b.source === "manual" ? "กรอกเอง" : null].filter(Boolean).join(" · ")}` }) : null),
       el("td", { class: "small bb-no", text: b.bill_no || "" }),
       el("td", { class: "r bb-n", text: String(b.lines) }),
-      el("td", { class: "small bb-br", text: buBranches(b).join(" + ") }),
+      el("td", { class: "small bb-br", text: b.branch || "" }),
       el("td", { class: `r nowrap bubill-total${b.purpose === "reference" ? " muted" : ""}`, text: b.purpose === "reference" ? `(${buMoney(b.total)} ไม่นับ)` : buMoney(b.total) })))))));
 }
-
-// every branch a bill bought for: its own, then its lines' other ones (a สระบุรี bill with แก่งคอย lines = "สระบุรี + แก่งคอย")
-function buBranches(b) { return b.branches && b.branches.length ? b.branches : (b.branch ? [b.branch] : []); }
 
 async function openPurchaseBill(id, errId = "buError") {
   let b;
@@ -115,13 +112,12 @@ async function openPurchaseBill(id, errId = "buError") {
     return el("td", { class: "muted", text: (b.purpose || "stock") === "stock" ? "ยังไม่ระบุ (รอจับคู่)" : "–" });
   };
   buOpenDialog(`${b.vendor || "ไม่ระบุร้าน"} · ${buDmy(b.bill_date)}`, [
-    el("p", { class: "muted small", text: [buPurposeText(b), b.bill_no ? `เลขที่ ${b.bill_no}` : null, [b.branch, ...new Set(b.lines.map((ln) => ln.branch).filter((x) => x && x !== b.branch))].filter(Boolean).join(" + "), vat, b.due_date ? `ครบกำหนดจ่าย ${buDmy(b.due_date)}` : null, b.source === "manual" ? "กรอกเอง ไม่มีบิล" : null].filter(Boolean).join(" · ") }),
+    el("p", { class: "muted small", text: [buPurposeText(b), b.bill_no ? `เลขที่ ${b.bill_no}` : null, b.branch, vat, b.due_date ? `ครบกำหนดจ่าย ${buDmy(b.due_date)}` : null, b.source === "manual" ? "กรอกเอง ไม่มีบิล" : null].filter(Boolean).join(" · ") }),
     files.length ? el("div", { class: "chips" }, ...files) : null,
     el("div", { class: "bu-scroll" }, el("table", { class: "lines bu-lines-view" },
       el("thead", {}, el("tr", {}, ...["รายการในบิล", "เป็นของ", "จำนวน", "รวม", "ต่อหน่วยจริง"].map((t) => el("th", { text: t })))),
       el("tbody", {}, ...b.lines.map((ln) => el("tr", {},
-        el("td", {}, ln.description, ln.branch && ln.branch !== b.branch ? el("span", { class: "bu-brtag", text: ln.branch }) : null,
-          ln.machine_name || ln.used_for ? el("div", { class: "muted small", text: [ln.machine_name, ln.used_for].filter(Boolean).join(" · ") }) : null,
+        el("td", {}, ln.description, ln.machine_name || ln.used_for ? el("div", { class: "muted small", text: [ln.machine_name, ln.used_for].filter(Boolean).join(" · ") }) : null,
           ln.product_code || ln.discount_pct ? el("div", { class: "muted small", text: [ln.product_code ? `รหัส ${ln.product_code}` : null, ln.discount_pct ? `ราคาต่อหน่วย ${buMoney(ln.unit_price)} ส่วนลด ${buQty(ln.discount_pct)}%` : null].filter(Boolean).join(" · ") }) : null),
         itemCell(ln),
         el("td", { class: "nowrap", text: `${buQty(ln.quantity)} ${ln.unit || ""}`.trim() }),
@@ -199,8 +195,7 @@ function renderWaitingQuiet() {                      // re-draw without losing a
 function buWaitRow(ln) {
   const s = ln.suggest;
   const info = [ln.vendor || "ไม่ระบุร้าน", ln.quantity != null ? `${buQty(ln.quantity)} ${ln.unit || ""}`.trim() : null,
-    ln.unit_cost == null ? null : `${buMoney(ln.unit_cost)} ฿/${ln.unit || "หน่วย"}`, ln.product_code ? `รหัส ${ln.product_code}` : null,
-    ln.no_shelf ? `ของ${ln.branch} — จับคู่ไว้เทียบราคา ไม่เข้าสต็อก` : null].filter(Boolean).join(" · ");
+    ln.unit_cost == null ? null : `${buMoney(ln.unit_cost)} ฿/${ln.unit || "หน่วย"}`, ln.product_code ? `รหัส ${ln.product_code}` : null].filter(Boolean).join(" · ");
   const left = [el("span", { class: "small nowrap", text: buDmy(ln.bill_date) }),
     el("div", { class: "buwait-desc" }, ln.description, el("div", { class: "muted small buwait-info", text: info }))];
   const btn = (text, onclick, primary = false, disabled = false) => el("button", { class: `btn small${primary ? " primary" : ""}`, type: "button", text, onclick, disabled });
@@ -493,7 +488,7 @@ async function buEditBill(b) {
   if (!bu.opts) { try { await buLoadOptions(); } catch (err) { showErr("buError", err.message); return; } }
   const lines = b.lines.map((ln) => ({ ...buBlankLine(), description: ln.description, product_code: ln.product_code || "", quantity: ln.quantity ?? "", unit: ln.unit || "", unit_price: ln.unit_price ?? "", line_total: ln.line_total ?? "", discount_pct: ln.discount_pct ?? "",
     item_id: ln.item_id || "", auto_item: ln.item_id || "", used_for: ln.used_for || "", unlinked_by_hand: !ln.item_id, low_confidence_fields: ln.low_confidence_fields || [],
-    not_stock: !!ln.not_stock, branch: ln.branch && ln.branch !== b.branch ? ln.branch : "" }));
+    not_stock: !!ln.not_stock }));
   const review = { source: b.source, purpose: b.purpose || "stock", machine_id: b.machine_id || (b.purpose === "repair" ? BU_NOT_MACHINE : ""), machine_model: b.machine_model || "",
     vendor_id: b.vendor_id || "", vendor_name: b.vendor_name || "", new_vendor: b.vendor_id ? "" : (b.vendor_name || ""), bill_date: String(b.bill_date).slice(0, 10), bill_no: b.bill_no || "", due_date: b.due_date ? String(b.due_date).slice(0, 10) : "",
     branch: b.branch || "", vat_mode: b.vat_mode || "none", subtotal: b.subtotal ?? "", vat_amount: b.vat_amount ?? "", discount: b.discount ?? "", total: b.total ?? "", notes: b.notes || "",
@@ -612,33 +607,7 @@ function buView(url, type, name, getTurns, setTurns) {
 }
 
 function buBlankLine() {
-  return { description: "", quantity: "", unit: "", unit_price: "", line_total: "", discount_pct: "", item_id: "", new_item: null, learn: false, unlinked_by_hand: false, used_for: "", low_confidence_fields: [], branch: "" };
-}
-
-// A line's own สาขา (schema_v138): "" = the bill's. A สระบุรี bill whose things are partly แก่งคอย's (owner, 23 Dec 2026): the แก่งคอย
-// lines cost แก่งคอย and stay off the shelf (it has no store room yet -- bu.opts.stock_branches), their item is kept for the prices.
-function buLineBranch(d, ln) { return ln.branch || d.branch || ""; }
-function buNoShelf(d, ln) { const b = buLineBranch(d, ln); return !!b && !(bu.opts.stock_branches || bu.opts.branches).includes(b); }
-
-// แบ่ง: one bill line shared by the two branches (6 กล่อง, 3 each) becomes two lines -- half the quantity each, the amounts adding up to
-// the line's as before, the new one at the other branch. The numbers stay boxes: 4 and 2 is typed over them.
-function buSplitLine(d, i) {
-  const ln = d.lines[i];
-  const here = buLineBranch(d, ln) || bu.opts.branches[0];
-  const other = bu.opts.branches.find((b) => b !== here) || "";
-  const q = num(ln.quantity);
-  const a = Number.isInteger(q) && q >= 2 ? Math.ceil(q / 2) : q / 2;
-  const copy = { ...ln, new_item: ln.new_item ? { ...ln.new_item } : null, low_confidence_fields: [...(ln.low_confidence_fields || [])],
-    quantity: q ? q - a : "", branch: other === d.branch ? "" : other };
-  if (ln.line_total !== "" && ln.line_total !== null && q) {
-    const whole = num(ln.line_total), first = Math.round(whole * a / q * 100) / 100;
-    ln.line_total = first;
-    copy.line_total = Math.round((whole - first) * 100) / 100;
-  }
-  if (q) ln.quantity = a;
-  if (!ln.branch && here !== d.branch) ln.branch = here;
-  d.lines.splice(i + 1, 0, copy);
-  buRenderLines();
+  return { description: "", quantity: "", unit: "", unit_price: "", line_total: "", discount_pct: "", item_id: "", new_item: null, learn: false, unlinked_by_hand: false, used_for: "", low_confidence_fields: [] };
 }
 
 // The same rule as the server (app/shops.py explain): lower-case, no spaces / dots / dashes; "a+b" = both parts;
@@ -699,8 +668,7 @@ function buRenderReview() {
       flag("date", mfield(d, "bill_date", "วันที่ในบิล", { type: "date", caption: true })),
       flag("bill_no", mfield(d, "bill_no", "เลขที่บิล", { maxlength: 60 })),
       mfield(d, "due_date", "ครบกำหนดจ่าย (ถ้ามี)", { type: "date", caption: true }),
-      mselect(d, "branch", "สาขา", bu.opts.branches.map((b) => [b, b]), { blank: "— ไม่ระบุ —",
-        onChange: () => { for (const ln of d.lines) if (ln.branch === d.branch) ln.branch = ""; buRenderLines(); } }),
+      mselect(d, "branch", "สาขา", bu.opts.branches.map((b) => [b, b]), { blank: "— ไม่ระบุ —" }),
       flag("vat_mode", mselect(d, "vat_mode", "VAT", BU_VAT, { blank: "— เลือก —", onChange: buRenderSum })),
       // this shop's earlier bills were all another VAT kind (วิบูลย์: no VAT, read as "VAT added"): suggest, never switch by itself
       d.vendor_vat && d.vendor_vat !== d.vat_mode && BU_VAT.some(([k]) => k === d.vendor_vat) ? el("div", { class: "mfield hint" },
@@ -716,14 +684,7 @@ function buRenderReview() {
       : d.purpose === "tyres" ? "บิลยางสำรอง: นับเป็นค่ายางรถ ค้างจ่ายร้าน ไม่ขึ้นประวัติรถคันไหน ไม่รับเข้าห้องอะไหล่"
       : d.purpose === "truck_parts" ? "บิลอะไหล่รถ: นับเป็นค่าซ่อมรถ ค้างจ่ายร้าน ไม่รับเข้าห้องอะไหล่โรงงาน" : "บิลอ้างอิง: ไม่รับเข้าสต็อก และไม่นับเงินที่ไหนเลย" })
       : el("label", { class: "mgcheck" }, (() => { const c = el("input", { type: "checkbox" }); c.checked = d.receive_stock; c.addEventListener("change", () => { d.receive_stock = c.checked; }); return c; })(),
-      "รับของเข้าสต็อกด้วย", el("span", { class: "muted small", text: " (ของที่ซื้อเข้าสต็อกก่อนเสมอ — เอาติ๊กออกเฉพาะบิลที่ไม่ใช่ของเข้าห้องอะไหล่)"
-        + (buNoStoreNames() ? ` · บรรทัดของ${buNoStoreNames()}ไม่เข้าสต็อก` : "") })));
-}
-
-// the branches with no store room yet ("แก่งคอย"), for the notes; "" when every branch has one or the line's สาขา is not there yet
-function buNoStoreNames() {
-  if (!bu.opts.line_branch_ready) return "";
-  return bu.opts.branches.filter((b) => !(bu.opts.stock_branches || bu.opts.branches).includes(b)).join(" / ");
+      "รับของเข้าสต็อกด้วย", el("span", { class: "muted small", text: " (ของที่ซื้อเข้าสต็อกก่อนเสมอ — เอาติ๊กออกเฉพาะบิลที่ไม่ใช่ของเข้าห้องอะไหล่)" })));
 }
 
 function buItemSelect(ln, onChange) {
@@ -739,14 +700,7 @@ function buRenderLines() {
   const d = bu.cur.review;
   // ส่วนลด % (a parts shop's own column: ราคาต่อหน่วย, ส่วนลด, ราคาสุทธิ): shown on a truck-parts bill and wherever a line was read with one
   const withDiscount = d.purpose === "truck_parts" || d.lines.some((ln) => ln.discount_pct !== "" && ln.discount_pct !== null && ln.discount_pct !== undefined);
-  const withBranch = (d.purpose || "stock") === "stock" && !!bu.opts.line_branch_ready;     // a line's own สาขา: a stock bill's only
   const rows = d.lines.map((ln, i) => {
-    const brSel = withBranch ? el("select", { "aria-label": "สาขาของบรรทัดนี้", tabindex: "-1" },
-      d.branch ? null : el("option", { value: "", text: "—" }), ...bu.opts.branches.map((b) => el("option", { value: b, text: b }))) : null;
-    if (brSel) {
-      brSel.value = buLineBranch(d, ln);
-      brSel.addEventListener("change", () => { ln.branch = brSel.value === d.branch ? "" : brSel.value; buRenderLines(); });
-    }
     const inp = (key, attrs = {}) => {
       const x = el("input", { type: attrs.type || "text", ...attrs });
       x.value = ln[key] ?? "";
@@ -783,16 +737,13 @@ function buRenderLines() {
       el("td", {}, inp("unit_price", { type: "number", "aria-label": "ราคาต่อหน่วย" })),
       withDiscount ? el("td", {}, inp("discount_pct", { type: "number", "aria-label": "ส่วนลด %" })) : null,
       el("td", {}, inp("line_total", { type: "number", "aria-label": "รวม" })),
-      withBranch ? el("td", { class: `bu-br${ln.branch ? " other" : ""}` }, brSel, buNoShelf(d, ln) ? el("div", { class: "muted small", text: "ไม่เข้าสต็อก" }) : null) : null,
       d.purpose === "tyres" ? el("td", { class: "bu-item muted small", text: "ยางสำรอง — ไม่ผูกกับรายการในห้องอะไหล่" })
         : d.purpose === "truck_parts" ? el("td", { class: "bu-item muted small", text: ln.product_code ? `รหัส ${ln.product_code}` : "อะไหล่รถ" })
         : el("td", { class: "bu-item" }, itemSel, newName, ln.auto_item && ln.item_id === ln.auto_item ? el("div", { class: "muted small", text: "รู้แล้วว่าเป็นของอะไร" }) : null),
-      el("td", { class: "bu-acts" },
-        withBranch ? el("button", { class: "btn small", type: "button", tabindex: "-1", title: "แบ่งบรรทัดนี้เป็นสองบรรทัด สาขาละบรรทัด", text: "แบ่ง", onclick: () => buSplitLine(d, i) }) : null,
-        el("button", { class: "btn small", type: "button", title: "ลบบรรทัดนี้", text: "✕", onclick: () => { d.lines.splice(i, 1); if (!d.lines.length) d.lines.push(buBlankLine()); buRenderLines(); } })));
+      el("td", {}, el("button", { class: "btn small", type: "button", title: "ลบบรรทัดนี้", text: "✕", onclick: () => { d.lines.splice(i, 1); if (!d.lines.length) d.lines.push(buBlankLine()); buRenderLines(); } })));
   });
   fill($("bnLines"), el("table", { class: "lines bu-lines" },
-    el("thead", {}, el("tr", {}, ...["#", "รายการในบิล", "จำนวน", "หน่วย", "ราคา/หน่วย", withDiscount ? "ส่วนลด %" : null, "รวม", withBranch ? "สาขา" : null, d.purpose === "truck_parts" ? "รหัสสินค้า" : "เป็นของ (สำหรับเทียบราคา)", ""]
+    el("thead", {}, el("tr", {}, ...["#", "รายการในบิล", "จำนวน", "หน่วย", "ราคา/หน่วย", withDiscount ? "ส่วนลด %" : null, "รวม", d.purpose === "truck_parts" ? "รหัสสินค้า" : "เป็นของ (สำหรับเทียบราคา)", ""]
       .filter((t) => t !== null).map((t) => el("th", { text: t })))),
     el("tbody", {}, ...rows)));
   buRenderSum();
@@ -843,8 +794,7 @@ async function buSave(allowDuplicates = false) {
     lines: lines.map((ln) => ({ description: ln.description, product_code: ln.product_code || null, quantity: ln.quantity, unit: ln.unit, unit_price: ln.unit_price, line_total: ln.line_total,
       discount_pct: ln.discount_pct === "" ? null : ln.discount_pct,
       item_id: ln.item_id || null, new_item: ln.new_item, learn: ln.learn, unlinked_by_hand: !!ln.unlinked_by_hand, used_for: ln.used_for || null,
-      low_confidence_fields: ln.low_confidence_fields || [], not_stock: !!ln.not_stock && !ln.item_id && !ln.new_item,
-      branch: ln.branch || null })),
+      low_confidence_fields: ln.low_confidence_fields || [], not_stock: !!ln.not_stock && !ln.item_id && !ln.new_item })),
   };
   const fd = new FormData();
   fd.append("payload", JSON.stringify(payload));

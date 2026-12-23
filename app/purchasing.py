@@ -31,10 +31,6 @@ logger = logging.getLogger("vehicle_tracker.purchasing")
 VAT_RATE = 0.07
 VAT_MODES = ("included", "excluded", "none")
 BRANCHES = ["สระบุรี", "แก่งคอย"]
-# The sites with a store room in the app. แก่งคอย keeps no stock yet (owner, 23 Dec 2026: "most of these items are for kaengkhoi but we
-# dont keep stock there yet"): a bill line bought for it costs แก่งคอย (app/accounting.py splits the bill by its lines' branches), keeps
-# its item for the prices, and never goes on สระบุรี's shelf. The day แก่งคอย counts its own room, its name goes in here.
-STOCK_BRANCHES = ("สระบุรี",)
 MAX_LINES = 200
 MAX_MONEY = 10_000_000
 MAX_QTY = 1_000_000
@@ -51,7 +47,6 @@ PURPOSES = {"stock": "ซื้อเข้าสต็อก", "repair": "ซ�
             "truck_parts": "อะไหล่รถ (ไม่ระบุคัน)"}
 TRUCK_PURPOSES = ("tyres", "truck_parts")      # for the trucks, not the factory: no store-room item, no machine; the shop can be a repair shop
 NEEDS_V130 = "ต้องรัน schema_v130.sql ใน Supabase ก่อน จึงจะบันทึกบิลอะไหล่รถได้"
-NEEDS_V138 = "ต้องรัน schema_v138.sql ใน Supabase ก่อน จึงจะแยกสาขาเป็นรายบรรทัดได้"
 MAX_DISCOUNT_PCT = 100
 
 
@@ -156,24 +151,6 @@ def line_costs(lines: list[dict], vat_mode: str, total: Optional[float]) -> list
     return out
 
 
-def _line_branch_in(value) -> Optional[str]:
-    branch = _text(value, 40) or None
-    if branch and branch not in BRANCHES:
-        raise InvalidPurchase("สาขาของบรรทัดไม่ถูกต้อง")
-    return branch
-
-
-def line_branch(line: dict, bill: dict) -> Optional[str]:
-    """Where a bill line's things went: its own branch (schema_v138), else the bill's."""
-    return line.get("branch") or bill.get("branch")
-
-
-def shelf_line(line: dict, bill: dict) -> bool:
-    """Does this line's branch have a store room (STOCK_BRANCHES)? A bill with no branch at all is the store room's, as before."""
-    branch = line_branch(line, bill)
-    return not branch or branch in STOCK_BRANCHES
-
-
 def clean_line(ln: dict, *, items: set, machines: set) -> dict:
     description = _text(ln.get("description"), 300)
     if not description:
@@ -202,7 +179,6 @@ def clean_line(ln: dict, *, items: set, machines: set) -> dict:
         "not_stock": bool(ln.get("not_stock")) and not new_item and not ln.get("item_id"),
         "machine_id": _uuid_or_none(ln.get("machine_id"), "เครื่อง", machines),
         "used_for": _text(ln.get("used_for"), 120) or None,
-        "branch": _line_branch_in(ln.get("branch")),
         "low_confidence_fields": [f for f in (ln.get("low_confidence_fields") or []) if isinstance(f, str)][:10],
     }
 
@@ -247,9 +223,6 @@ def clean_bill(data: dict, *, today: date, vendors: set, items: set, machines: s
     if purpose in TRUCK_PURPOSES:                              # spare truck tyres / truck parts are not store-room items: never linked, never made one
         for ln in lines:
             ln.update(item_id=None, new_item=None, learn=False, not_stock=True, unlinked_by_hand=True)   # unlinked_by_hand: no auto-match on save
-    for ln in lines:                                           # a line's own branch: a stock bill's only, and only when it is not the bill's
-        if purpose != "stock" or ln["branch"] == branch:
-            ln["branch"] = None
     return {
         "purpose": purpose, "machine_id": machine_id, "machine_model": machine_model,
         "bill": {
@@ -546,23 +519,6 @@ def has_v130() -> bool:
     return ok
 
 
-_probe138 = {"at": 0.0, "ok": False}
-
-
-def has_v138() -> bool:
-    """schema_v138.sql: a bill line's own branch (purchase_lines.branch)."""
-    now = time.time()
-    if now - _probe138["at"] < 30:
-        return _probe138["ok"]
-    try:
-        supabase.select("purchase_lines", {"select": "branch", "limit": "1"})
-        ok = True
-    except supabase.SupabaseError:
-        ok = False
-    _probe138.update(at=now, ok=ok)
-    return ok
-
-
 def _fit_v130(bill: dict, clean: dict) -> None:
     """Before schema_v130.sql: an อะไหล่รถ bill is refused with the reason, the new columns are left out of the write."""
     if has_v130():
@@ -580,7 +536,6 @@ def options() -> dict:
     pick = lambda kind: [{"id": s["id"], "name": s["name"], "active": s.get("active", True)} for s in shops.of_kind(kind, all_shops)]  # noqa: E731
     machines = _machines()
     return {"ready": True, "suppliers": pick("supplier"), "tyre_shops": pick("repair"), "items": items_with_aliases(), "machines": machines, "branches": BRANCHES,
-            "stock_branches": list(STOCK_BRANCHES), "line_branch_ready": has_v138(),
             "purposes": PURPOSES, "machine_models": machine_models(machines), "purpose_ready": has_v30()}
 
 
@@ -780,9 +735,6 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
     Returns (the saved lines, the stock moves written)."""
     by_name = {i["name"].lower(): i["id"] for i in items}
     taken = {a.lower() for i in items for a in i["aliases"]}
-    v138 = has_v138()
-    if not v138 and any(ln.get("branch") for ln in clean["lines"]):
-        raise InvalidPurchase(NEEDS_V138)
     rows = []
     for n, ln in enumerate(clean["lines"]):
         item_id = _create_item(ln["new_item"], by_name) if ln["new_item"] else ln["item_id"]
@@ -790,7 +742,7 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
             hit = match_item(line_text(ln), items)               # a line typed in by hand finds its item like a read one
             item_id = hit["id"] if hit else None
         known = next((i for i in items if i["id"] == item_id), None)
-        if item_id and known and clean["receive_stock"] and clean["purpose"] == "stock" and shelf_line(ln, bill) and unit_factor(ln["unit"], known) is None:
+        if item_id and known and clean["receive_stock"] and clean["purpose"] == "stock" and unit_factor(ln["unit"], known) is None:
             item_id = None                                      # a unit the item does not know (ลัง vs แพ็ก): it waits in รอจับคู่, where the size is asked
         if item_id and (ln["learn"] or ln["new_item"]):
             _learn(item_id, ln["description"], taken)
@@ -800,8 +752,7 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
                      "unit_cost_ex_vat": ln["unit_cost_ex_vat"], "machine_id": ln["machine_id"], "used_for": ln["used_for"],
                      "low_confidence_fields": ln["low_confidence_fields"], **({"brand": detect_brand(ln["description"])} if has_v31() else {}),
                      **({"product_code": ln.get("product_code")} if has_v120() else {}),
-                     **({"discount_pct": ln.get("discount_pct")} if has_v130() else {}),
-                     **({"branch": ln.get("branch")} if v138 else {})})
+                     **({"discount_pct": ln.get("discount_pct")} if has_v130() else {})})
     saved = supabase.insert("purchase_lines", rows)
     moves: list[dict] = []
     if clean["receive_stock"]:
@@ -809,8 +760,7 @@ def _write_lines(bill_id: str, bill: dict, clean: dict, items: list[dict], suppl
         by_id = {i["id"]: i for i in items}
         moves = [{"item_id": s["item_id"], "move_date": bill["bill_date"], "kind": "in", "qty": float(s["quantity"]) * (unit_factor(s.get("unit"), by_id.get(s["item_id"], {})) or 1),
                   "purchase_line_id": s["id"],
-                  "notes": f"จากบิล {bill.get('bill_no') or ''}".strip()} for s in saved if s.get("item_id") and s.get("quantity") and s["item_id"] not in price_only
-                 and shelf_line(s, bill)]                                     # a line bought for a branch with no store room stays off the shelf
+                  "notes": f"จากบิล {bill.get('bill_no') or ''}".strip()} for s in saved if s.get("item_id") and s.get("quantity") and s["item_id"] not in price_only]
         if moves:
             supabase.insert("stock_moves", moves)
     if clean["purpose"] == "repair":                          # the machine's history gets the repair (deleted with the bill)
@@ -899,19 +849,9 @@ def list_bills(limit: int = 100) -> dict:
                                                "order": "bill_date.desc,created_at.desc", "limit": str(max(1, min(500, limit)))})
     names = _vendor_names()
     machines = {m["id"]: m["name"] for m in _machines()}
-    also: dict = {}                                            # the bills with lines bought for another branch than the bill's own (schema_v138)
-    if has_v138():
-        for ln in supabase.select_all("purchase_lines", {"select": "bill_id,branch", "branch": "not.is.null", "order": "id.asc"}):
-            also.setdefault(ln["bill_id"], set()).add(ln["branch"])
     return {"ready": True, "bills": [{**b, "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name"), "purpose": b.get("purpose") or "stock",
                                       "machine_name": machines.get(b.get("machine_id")),
-                                      "branches": bill_branches(b.get("branch"), also.get(b["id"], ())),
                                       "lines": (b.pop("purchase_lines", None) or [{"count": 0}])[0]["count"]} for b in bills], "purposes": PURPOSES}
-
-
-def bill_branches(own: Optional[str], of_lines) -> list[str]:
-    """Every branch a bill bought for: its own first, then its lines' other ones in the order of BRANCHES. Pure."""
-    return ([own] if own else []) + [b for b in BRANCHES if b in set(of_lines) and b != own]
 
 
 def bill_detail(bill_id: str) -> dict:
@@ -1011,7 +951,7 @@ def link_line(line_id: str, data: dict) -> dict:
     lines still waiting."""
     _require()
     _uuid_or_none(line_id, "บรรทัด")
-    rows = supabase.select("purchase_lines", {"select": "id,bill_id,description,unit,quantity,item_id" + (",branch" if has_v138() else ""), "id": f"eq.{line_id}"})
+    rows = supabase.select("purchase_lines", {"select": "id,bill_id,description,unit,quantity,item_id", "id": f"eq.{line_id}"})
     if not rows:
         raise NotFound()
     ln = rows[0]
@@ -1049,10 +989,9 @@ def link_line(line_id: str, data: dict) -> dict:
 
 def late_receipt(line: dict, bill: dict, item: dict, moves: list[dict]) -> Optional[dict]:
     """The 'in' move a stock bill's line gets when it is matched to an item after the bill was saved, or None: not a stock bill, a bill saved
-    without รับของเข้าสต็อก, a line bought for a branch with no store room, no quantity, a price-only / inactive item, or the line already on
-    the shelf. A count dated after the bill does
+    without รับของเข้าสต็อก, no quantity, a price-only / inactive item, or the line already on the shelf. A count dated after the bill does
     not stop it: the caller has that count take the difference (app/ledger.py), so the count still shows what was counted. Pure."""
-    if (bill.get("purpose") or "stock") != "stock" or bill.get("receive_stock") is False or not shelf_line(line, bill):
+    if (bill.get("purpose") or "stock") != "stock" or bill.get("receive_stock") is False:
         return None
     if not line.get("quantity") or item.get("price_only") or item.get("active") is False:
         return None
@@ -1064,7 +1003,7 @@ def late_receipt(line: dict, bill: dict, item: dict, moves: list[dict]) -> Optio
 
 
 def _receive_late(line: dict, item: dict) -> None:
-    bills = supabase.select("purchase_bills", {"select": "bill_date,bill_no,branch,receive_stock" + (",purpose" if has_v30() else ""), "id": f"eq.{line['bill_id']}"})
+    bills = supabase.select("purchase_bills", {"select": "bill_date,bill_no,receive_stock" + (",purpose" if has_v30() else ""), "id": f"eq.{line['bill_id']}"})
     if not bills:
         return
     moves = ledger.moves_of([item["id"]])
@@ -1084,8 +1023,8 @@ def waiting_lines() -> dict:
     if not (supabase.configured() and has_v16()):
         return {"ready": False, "lines": []}
     rows = supabase.select_all("purchase_lines", {"select": "id,bill_id,description,quantity,unit,unit_cost,unit_cost_ex_vat,line_total,created_at,"
-                                                  + ("product_code,suggestion," if has_v120() else "") + ("branch," if has_v138() else "")
-                                                  + "purchase_bills(bill_date,vendor_id,vendor_name,bill_no,branch" + (",purpose" if has_v30() else "") + ")",
+                                                  + ("product_code,suggestion," if has_v120() else "")
+                                                  + "purchase_bills(bill_date,vendor_id,vendor_name,bill_no" + (",purpose" if has_v30() else "") + ")",
                                                   "item_id": "is.null", "not_stock": "is.false", "order": "created_at.desc"})
     names = _vendor_names()
     out = []
@@ -1094,8 +1033,7 @@ def waiting_lines() -> dict:
         if (b.get("purpose") or "stock") != "stock":
             continue
         out.append({**ln, "bill_date": b.get("bill_date"), "bill_no": b.get("bill_no"), "vendor_id": b.get("vendor_id"),
-                    "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name"),
-                    "branch": line_branch(ln, b), "no_shelf": not shelf_line(ln, b)})      # no_shelf: matched for its price only (แก่งคอย)
+                    "vendor": names.get(b.get("vendor_id")) or b.get("vendor_name")})
     out.sort(key=lambda r: (str(r["bill_date"]), r.get("created_at") or ""), reverse=True)
     if not has_v120():
         return {"ready": True, "lines": out, "suggest": False}
