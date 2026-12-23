@@ -20,7 +20,7 @@
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function n(x) { var v = parseFloat(String(x == null ? "" : x).replace(/,/g, "")); return isFinite(v) ? v : 0; }
   function fmt(v, d) { return n(v).toLocaleString("th-TH", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }); }
-  function money(v) { var x = n(v); return fmt(x, x % 1 ? 2 : 0); }
+  function money(v) { return fmt(n(v), 2); }               // money always shows 2 decimals (owner, 23 Dec 2026)
   function store(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* full / blocked */ } }
   function load(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
   function nowHM() { var d = new Date(); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
@@ -716,7 +716,7 @@
     html += '<div class="box"><h3>' + ic("cash", "s") + "นับเงิน</h3>" + (S.boot.notes || []).map(function (note) {
       var c = n(cash[String(note)]); counted += c * note;
       return '<div class="cashrow"><b>' + fmt(note) + ' ×</b><input class="num" data-note="' + note + '" inputmode="numeric" pattern="[0-9]*" value="' + (c || "") + '" placeholder="0"' + dis +
-        '><span class="sub">' + (c ? "฿" + fmt(c * note) : "") + "</span></div>";
+        '><span class="sub">' + (c ? "฿" + fmt(c * note, 2) : "") + "</span></div>";
     }).join("");
     counted += n(cash.coins);
     html += '<div class="cashrow"><b>เหรียญ</b><input class="num wide" data-note="coins" inputmode="decimal" value="' + (n(cash.coins) || "") + '" placeholder="฿"' + dis + '><span class="sub"></span></div>';

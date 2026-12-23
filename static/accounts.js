@@ -90,7 +90,7 @@ async function loadAccounts() {
   renderAccounts();
 }
 
-const acxMoney = (n) => (n < 0 ? `(${baht(Math.abs(n))})` : baht(n));
+const acxMoney = (n) => (n < 0 ? `(${fmtMoney(Math.abs(n))})` : fmtMoney(n));
 
 function renderAccounts() {
   const d = acx.data, p = d.pnl;
@@ -107,12 +107,12 @@ function renderAccounts() {
       return el("div", { class: `acx-feed ${f.state}` },
         el("span", { class: "acx-feed-icon", text: icon }),
         el("div", {}, el("strong", { text: f.en }), el("span", { class: "muted small", text: ` · ${f.th} · ${ACX_FROM[f.from]}` }),
-          el("div", { class: "small muted", text: f.state === "auto" || f.state === "partial" ? `อยู่ในโปรแกรมแล้ว · ${f.entries} รายการ · ${baht(f.total)} ฿${f.note ? ` · ${f.note}` : ""}`
-            : f.state === "done" ? `ลงบัญชีแล้ว${f.entries ? ` · ${f.entries} รายการ · ${baht(f.total)} ฿` : ""}${waiting ? ` · อีก ${waiting} ไฟล์ยังไม่ได้ลงบัญชี` : ""}`
+          el("div", { class: "small muted", text: f.state === "auto" || f.state === "partial" ? `อยู่ในโปรแกรมแล้ว · ${f.entries} รายการ · ${fmtMoney(f.total)} ฿${f.note ? ` · ${f.note}` : ""}`
+            : f.state === "done" ? `ลงบัญชีแล้ว${f.entries ? ` · ${f.entries} รายการ · ${fmtMoney(f.total)} ฿` : ""}${waiting ? ` · อีก ${waiting} ไฟล์ยังไม่ได้ลงบัญชี` : ""}`
             : f.state === "none" ? "ไม่มีในงวดนี้"
             : f.state === "pending" ? (f.note || "ยังไม่ได้ลง")
             : f.state === "received" ? (drops.length ? "ได้รับไฟล์แล้ว · ยังไม่ได้ลงบัญชี (กด ลงบัญชี ที่กล่องรับไฟล์ด้านบน)" : "ได้รับไฟล์แล้ว · ยังไม่ได้ลงตัวเลข") : "ยังไม่ได้ใส่ — โยนไฟล์ลงกล่องด้านบน" }),
-          f.cash_fuel ? el("div", { class: "small muted", text: `น้ำมันเงินสดที่พนักงานบัญชีติ๊กแล้ว ${f.cash_fuel.entries} รายการ · ${baht(f.cash_fuel.total)} ฿ — ลงให้อัตโนมัติ ไม่ใช่เอกสารเบิก` }) : null,
+          f.cash_fuel ? el("div", { class: "small muted", text: `น้ำมันเงินสดที่พนักงานบัญชีติ๊กแล้ว ${f.cash_fuel.entries} รายการ · ${fmtMoney(f.cash_fuel.total)} ฿ — ลงให้อัตโนมัติ ไม่ใช่เอกสารเบิก` }) : null,
           drops.length ? el("div", { class: "acx-files" }, ...drops.map((x) => el("button", { class: `linkbtn small acx-src${x.booked ? "" : " waiting"}`, type: "button",
             title: x.booked ? "ลงบัญชีจากไฟล์นี้" : "ไฟล์นี้ยังไม่ได้ลงบัญชี", text: `${x.booked ? "จากไฟล์" : "รอลงบัญชี"}: ${x.file_name}`, onclick: () => ibxPreview(x.id) }))) : null,
           myFiles.length ? el("div", { class: "acx-files" }, ...myFiles.map(acxFileChip)) : null),
@@ -167,13 +167,13 @@ function acxDocs(docs) {
   const bad = money.filter((x) => x.status === "mismatch").length;
   const row = (x) => {
     const diff = (x.read_total ?? 0) - (x.written_total ?? 0);
-    const state = x.status === "ok" ? ["✓", "ok", "ตรงยอด"] : x.status === "checked" ? ["✓", "ok", "ตรวจแล้ว"] : ["!", "warn", `ต่าง ${baht(Math.abs(diff))} ฿`];
+    const state = x.status === "ok" ? ["✓", "ok", "ตรงยอด"] : x.status === "checked" ? ["✓", "ok", "ตรวจแล้ว"] : ["!", "warn", `ต่าง ${fmtMoney(Math.abs(diff))} ฿`];
     return el("div", { class: `acx-doc ${state[1]}` },
       el("span", { class: "acx-doc-icon", text: state[0] }),
       el("div", {}, el("button", { class: "linkbtn acx-doc-open", type: "button", text: x.title || `หน้า ${x.page}`, onclick: () => acxReview(x.id) }),
         el("div", { class: "small muted", text: [ACX_KIND[x.kind], x.file_name, x.note].filter(Boolean).join(" · ") })),
-      el("div", { class: "acx-doc-num" }, el("strong", { text: x.written_total != null ? `${baht(x.written_total)} ฿` : "" }),
-        el("div", { class: "small muted", text: x.status === "mismatch" ? `อ่านได้ ${baht(x.read_total)} · ${state[2]}` : state[2] }),
+      el("div", { class: "acx-doc-num" }, el("strong", { text: x.written_total != null ? `${fmtMoney(x.written_total)} ฿` : "" }),
+        el("div", { class: "small muted", text: x.status === "mismatch" ? `อ่านได้ ${fmtMoney(x.read_total)} · ${state[2]}` : state[2] }),
         x.status === "mismatch" ? el("button", { class: "linkbtn small", type: "button", text: "ดูต้นฉบับแล้ว ✓", onclick: () => acxDocChecked(x) }) : null));
   };
   return el("div", { class: "card acx-feeds" },
@@ -199,15 +199,15 @@ function acxFuel(f) {
   const typedSum = f.table ? f.trucks.reduce((a, t) => a + (t.typed || 0), 0) : 0;
   return el("div", { class: "card acx-feeds" },
     el("h3", { text: "Fuel by truck · น้ำมันรายคัน" }),
-    el("p", { class: "muted small", text: `เงินสด ${baht(sum)} ฿ ใน ${f.days} วัน · กม. ประมาณจาก GPS หรือเลขไมล์`
+    el("p", { class: "muted small", text: `เงินสด ${fmtMoney(sum)} ฿ ใน ${f.days} วัน · กม. ประมาณจาก GPS หรือเลขไมล์`
       + (f.has_card ? ` · สีแดง = บาท/กม. เกิน 2 เท่าของคันทั่วไป (${f.median_baht_per_km ?? "–"} ฿/กม.)` : " · ยังไม่มีน้ำมันบัตร (บางจาก / PT) — บาท/กม. จะมีความหมายเมื่อใส่บัตรแล้ว")
-      + (f.no_truck ? ` · ไม่ระบุรถ ${baht(f.no_truck)} ฿` : "") + (f.table ? ` · ใบพิมพ์ของออฟฟิศ ${baht(f.table.total)} ฿ (ลายมือ ${baht(sum)} ฿ — ต่าง ${baht(sum - typedSum)} ฿ คือคันที่ไม่อยู่ในใบพิมพ์)` : "") }),
+      + (f.no_truck ? ` · ไม่ระบุรถ ${fmtMoney(f.no_truck)} ฿` : "") + (f.table ? ` · ใบพิมพ์ของออฟฟิศ ${fmtMoney(f.table.total)} ฿ (ลายมือ ${fmtMoney(sum)} ฿ — ต่าง ${fmtMoney(sum - typedSum)} ฿ คือคันที่ไม่อยู่ในใบพิมพ์)` : "") }),
     el("div", { class: "acx-fuel" },
       el("div", { class: "acx-fuel-row head small muted" }, ...["รถ", "เงินสด (ครั้ง)", "บัตร", "ใบพิมพ์", "กม.", "฿/กม."].map((t) => el("span", { text: t }))),
       ...f.trucks.map((t) => el("div", { class: `acx-fuel-row${t.high ? " bad" : ""}` },
         el("span", { text: `#${t.number}${t.branch && t.branch !== $("acxBranch").value && $("acxBranch").value ? ` (${t.branch})` : ""}` }),
-        el("strong", { text: `${baht(t.cash)} (${t.fills})` }), el("span", { class: "muted", text: t.card ? baht(t.card) : "–" }),
-        el("span", { class: t.typed != null && t.typed !== t.cash ? "warn-text" : "muted", text: f.table ? (t.typed != null ? baht(t.typed) : "ไม่มี") : "" }),
+        el("strong", { text: `${fmtMoney(t.cash)} (${t.fills})` }), el("span", { class: "muted", text: t.card ? fmtMoney(t.card) : "–" }),
+        el("span", { class: t.typed != null && t.typed !== t.cash ? "warn-text" : "muted", text: f.table ? (t.typed != null ? fmtMoney(t.typed) : "ไม่มี") : "" }),
         el("span", { class: "muted", text: t.km ? `${baht(t.km)} (${t.km_source})` : "ไม่มีข้อมูล" }),
         el("span", { text: t.baht_per_km ?? "–" })))));
 }
@@ -244,7 +244,7 @@ async function acxRouteSales(month) {
     if (err.status !== 409 || !confirm(err.message)) { if (err.status !== 409) alert(err.message); return; }
     try { r = await send(true); } catch (err2) { alert(err2.message); return; }
   }
-  alert(`ลงแล้ว ${r.entries} สาย · ${baht(r.total)} ฿`);
+  alert(`ลงแล้ว ${r.entries} สาย · ${fmtMoney(r.total)} ฿`);
   await loadAccounts();
 }
 
@@ -325,7 +325,7 @@ async function acxReview(docId) {
     if (!money) { fill(totalBox, null); return; }
     const s = Math.round(sum() * 100) / 100, w = doc.written_total;
     const ok = w == null || Math.abs(s - w) < 0.5;
-    fill(totalBox, el("span", { class: ok ? "ok-text" : "warn-text", text: ok ? `✓ ตรงยอด ${baht(s)} ฿` : `รวมบรรทัด ${baht(s)} ฿ · บนกระดาษ ${baht(w)} ฿ · ต่าง ${baht(Math.abs(s - w))} ฿` }));
+    fill(totalBox, el("span", { class: ok ? "ok-text" : "warn-text", text: ok ? `✓ ตรงยอด ${fmtMoney(s)} ฿` : `รวมบรรทัด ${fmtMoney(s)} ฿ · บนกระดาษ ${fmtMoney(w)} ฿ · ต่าง ${fmtMoney(Math.abs(s - w))} ฿` }));
   };
   const rowEl = (r) => {
     const date = el("input", { type: "date", value: r.date || "" });
@@ -414,7 +414,7 @@ function acxElectricity(meters) {
         el("span", { text: n(x.kwh_total) }),
         el("span", { class: x.peak_share > 0.3 ? "warn-text" : "", text: `${n(x.peak_share * 100)}%` }),
         el("span", { text: n(x.demand_peak_kw, 1) }),
-        el("span", { text: n(x.demand_charge) }),
+        el("span", { text: n(x.demand_charge, 2) }),
         el("span", { class: x.kvar_over > 0 ? "warn-text" : "muted", text: `${n(x.kvar_max, 1)} / ${n(x.kvar_limit, 1)}` }),
         el("span", { class: x.pf_charge ? "warn-text" : "muted", text: x.pf_charge ? n(x.pf_charge, 2) : "–" }),
         el("strong", { text: n(x.total, 2) }),
@@ -486,8 +486,8 @@ function acxProfitBars(ms) {
     g.append(sv("rect", { x: bx, y: Math.min(y(v), y(0)), width: s.bar, height: Math.abs(y(v) - y(0)), rx: 4, fill: v < 0 ? "var(--bad)" : "var(--ok)" }),
       sv("text", { x: bx + s.bar / 2, y: v < 0 ? y(v) + 13 : y(v) - 5, "text-anchor": "middle", class: "el-tick" }, document.createTextNode(acxPct(v, m.revenue))),
       sv("rect", { x: s.x(i), y: P.t, width: s.w, height: H - P.t - P.b, fill: "transparent" }));
-    elTip(g, () => [elMon(m.month), ["รายได้", `${elN(m.revenue)} ฿`], ["ต้นทุน + ค่าใช้จ่าย", `${elN(m.cogs + m.selling + m.admin)} ฿`],
-      ["กำไรสุทธิ", `${elN(v)} ฿ · ${acxPct(v, m.revenue)}`, v < 0 ? "var(--bad)" : "var(--ok)"]]);
+    elTip(g, () => [elMon(m.month), ["รายได้", `${elN(m.revenue, 2)} ฿`], ["ต้นทุน + ค่าใช้จ่าย", `${elN(m.cogs + m.selling + m.admin, 2)} ฿`],
+      ["กำไรสุทธิ", `${elN(v, 2)} ฿ · ${acxPct(v, m.revenue)}`, v < 0 ? "var(--bad)" : "var(--ok)"]]);
     svg.append(g);
   });
   elXLabels(svg, ms.map((m) => ({ bill_period: m.month })), s);
@@ -506,8 +506,8 @@ function acxTwoLines(ms) {
     const g = sv("g", { class: "el-hit" });
     g.append(sv("circle", { cx: a[i][0], cy: a[i][1], r: 4.5, class: "el-dot" }), sv("circle", { cx: b[i][0], cy: b[i][1], r: 4.5, class: "el-dot", style: "fill: var(--el-peak)" }),
       sv("rect", { x: s.x(i), y: EL_P.t, width: s.w, height: EL_H - EL_P.t - EL_P.b, fill: "transparent" }));
-    elTip(g, () => [elMon(m.month), ["รายได้", `${elN(m.revenue)} ฿`, "var(--el-off)"], ["ต้นทุน + ค่าใช้จ่าย", `${elN(cost[i])} ฿`, "var(--el-peak)"],
-      ["ส่วนต่าง", `${elN(m.revenue - cost[i])} ฿`]]);
+    elTip(g, () => [elMon(m.month), ["รายได้", `${elN(m.revenue, 2)} ฿`, "var(--el-off)"], ["ต้นทุน + ค่าใช้จ่าย", `${elN(cost[i], 2)} ฿`, "var(--el-peak)"],
+      ["ส่วนต่าง", `${elN(m.revenue - cost[i], 2)} ฿`]]);
     svg.append(g);
   });
   elXLabels(svg, ms.map((m) => ({ bill_period: m.month })), s);
@@ -525,7 +525,7 @@ function acxTopCosts(accounts, revenue) {
       sv("rect", { x: lab, y: yy, width: Math.max(1, w), height: H, rx: 4, fill: col[r.section] }),
       sv("text", { x: lab + w + 6, y: yy + H / 2 + 4, class: "el-tick" }, document.createTextNode(acxPct(r.total, revenue))),
       sv("rect", { x: 0, y: yy - gap / 2, width: W, height: H + gap, fill: "transparent" }));
-    elTip(g, () => [`${r.en} · ${r.th}`, ["ทั้งปี", `${elN(r.total)} ฿`], ["% ของรายได้", acxPct(r.total, revenue)]]);
+    elTip(g, () => [`${r.en} · ${r.th}`, ["ทั้งปี", `${elN(r.total, 2)} ฿`], ["% ของรายได้", acxPct(r.total, revenue)]]);
     svg.append(g);
   });
   return svg;

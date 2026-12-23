@@ -52,8 +52,8 @@ async function ssOverview() {
         el("b", { class: "ss-block-no", text: r.truck_no.replace("KK-", "แก่งคอย ") }),
         el("span", { class: "ss-block-who" }, el("strong", { text: r.driver_name || "—" }), el("span", { class: "muted small", text: r.name || "" }))),
       el("div", { class: "ss-block-num" },
-        el("b", { text: isToday ? `฿${elN(t.amount || 0)}` : "—" }),
-        el("span", { class: "muted small", text: isToday ? `วันนี้ · ${t.customers || 0}/${r.customers} ร้าน` : last ? `ล่าสุด ${ssDmy(last.day)} ฿${elN(t.amount || 0)}` : `ลูกค้า ${r.customers} ร้าน` })),
+        el("b", { text: isToday ? `฿${elN(t.amount || 0, 2)}` : "—" }),
+        el("span", { class: "muted small", text: isToday ? `วันนี้ · ${t.customers || 0}/${r.customers} ร้าน` : last ? `ล่าสุด ${ssDmy(last.day)} ฿${elN(t.amount || 0, 2)}` : `ลูกค้า ${r.customers} ร้าน` })),
       el("div", { class: "ss-block-badges" },
         r.walkins ? el("span", { class: "badge bad", text: `เพิ่มลูกค้าเอง ${r.walkins}` }) : null,
         r.unsent ? el("span", { class: "badge bad", text: `ไม่ได้ส่ง ${r.unsent} วัน` }) : null,
@@ -221,7 +221,7 @@ function ssDayTab() {
       el("td", { class: "small", text: c.free ? "ฟรี" : c.billing === "invoice" ? `${ssPrice(c)} วางบิล` : ssPrice(c) }),
       ...P.map((p) => el("td", { class: "c" }, ssNumIn(ln.q[p.key], (v) => { ssSetQ(c, p.key, v); ssPaintRow(c, cells); }, { "aria-label": `${c.name} ${p.label}` }))),
       cells.amount,
-      el("td", { class: "r muted", text: ln.before ? elN(ln.before) : "" }),
+      el("td", { class: "r muted", text: ln.before ? elN(ln.before, 2) : "" }),
       el("td", { class: "r" }, c.billing === "invoice" || c.walkin ? null : ssNumIn(ln.s.old_paid, (v) => {
         const s = ss_.doc.sales[String(c.id)] || (ss_.doc.sales[String(c.id)] = { q: {} });
         if (v === "") delete s.old_paid; else s.old_paid = ssN(v);
@@ -301,15 +301,15 @@ function ssPaintRow(c, cells) {
     ain.placeholder = ln.byPrice ? elN(ln.byPrice) : "";
     ain.classList.toggle("set", ln.set);
     if (note) {
-      note.textContent = ln.unpriced ? "ไม่มีราคา — ใส่ยอดเอง" : ln.set && Math.abs(ln.byPrice - ln.amount) >= 1 && ln.byPrice ? `ตามราคา ${elN(ln.byPrice)}` : "";
+      note.textContent = ln.unpriced ? "ไม่มีราคา — ใส่ยอดเอง" : ln.set && Math.abs(ln.byPrice - ln.amount) >= 1 && ln.byPrice ? `ตามราคา ${elN(ln.byPrice, 2)}` : "";
       note.className = `ss-amtnote small ${ln.unpriced ? "warn-text" : "muted"}`;
     }
-  } else cells.amount.textContent = ln.amount ? elN(ln.amount) : "";
-  cells.after.textContent = ln.invoice ? (ln.amount ? "วางบิล" : "") : ln.after >= 1 ? elN(ln.after) : "";
+  } else cells.amount.textContent = ln.amount ? elN(ln.amount, 2) : "";
+  cells.after.textContent = ln.invoice ? (ln.amount ? "วางบิล" : "") : ln.after >= 1 ? elN(ln.after, 2) : "";
   cells.after.className = `r${ln.after >= 1 && !ln.invoice ? " warn-text" : ""}`;
   const inp = cells.paid.querySelector("input");
   if (inp) inp.placeholder = ln.amount ? elN(ln.amount) : "";
-  else cells.paid.textContent = ln.invoice ? "" : c.walkin && ln.amount ? elN(ln.amount) : c.free && ln.sold ? "ฟรี" : "";
+  else cells.paid.textContent = ln.invoice ? "" : c.walkin && ln.amount ? elN(ln.amount, 2) : c.free && ln.sold ? "ฟรี" : "";
   cells.amount.parentElement && cells.amount.parentElement.classList.toggle("sold", ln.sold);
 }
 
@@ -320,11 +320,11 @@ function ssPaintNumbers() {
   const tile = (label, value, sub, cls = "") => el("div", { class: "ss-tile" }, el("span", { class: "muted small", text: label }), el("b", { class: cls, text: value }), sub ? el("span", { class: "muted small", text: sub }) : null);
   const diff = t.hasCash ? t.counted - t.expected : null;
   fill(box,
-    tile("ขายรวม", `฿${elN(t.amount)}`, `${t.shops}/${ss_.data.customers.length} ร้าน`),
-    tile("เงินสดต้องมี", `฿${elN(t.expected)}`, t.old ? `รวมจ่ายเก่า ฿${elN(t.old)}` : ""),
-    tile("นับได้", t.hasCash ? `฿${elN(t.counted)}` : "—", diff != null && Math.abs(diff) >= 1 ? `${diff > 0 ? "เกิน" : "ขาด"} ฿${elN(Math.abs(diff))}` : t.hasCash ? "ตรง" : "", diff != null && Math.abs(diff) >= 1 ? "warn-text" : ""),
-    tile("ค้าง (ขายเชื่อ)", `฿${elN(t.credit)}`),
-    tile("วางบิล", `฿${elN(t.invoiced)}`),
+    tile("ขายรวม", `฿${elN(t.amount, 2)}`, `${t.shops}/${ss_.data.customers.length} ร้าน`),
+    tile("เงินสดต้องมี", `฿${elN(t.expected, 2)}`, t.old ? `รวมจ่ายเก่า ฿${elN(t.old, 2)}` : ""),
+    tile("นับได้", t.hasCash ? `฿${elN(t.counted, 2)}` : "—", diff != null && Math.abs(diff) >= 1 ? `${diff > 0 ? "เกิน" : "ขาด"} ฿${elN(Math.abs(diff), 2)}` : t.hasCash ? "ตรง" : "", diff != null && Math.abs(diff) >= 1 ? "warn-text" : ""),
+    tile("ค้าง (ขายเชื่อ)", `฿${elN(t.credit, 2)}`),
+    tile("วางบิล", `฿${elN(t.invoiced, 2)}`),
     tile("วิ่ง", t.km != null ? `${elN(t.km)} กม.` : "—"));
   const sold = $("ssSoldRow");
   if (sold) fill(sold, el("td", { text: "ขาย (จากตาราง)" }), ...P.map((p) => el("td", { class: "c", text: t.sold[p.key] ? elN(t.sold[p.key]) : "" })), el("td", {}));
@@ -344,21 +344,21 @@ function ssPaintNumbers() {
   const foot = $("ssFootRow");
   if (foot) fill(foot, el("td", {}), el("td", { text: `รวม ${t.shops} ร้าน` }), el("td", {}),
     ...P.map((p) => el("td", { class: "c", text: t.sold[p.key] ? elN(t.sold[p.key]) : "" })),
-    el("td", { class: "r", text: elN(t.amount) }), el("td", {}), el("td", { class: "r", text: t.old ? elN(t.old) : "" }),
-    el("td", { class: "r", text: elN(t.cash) }), el("td", { class: "r", text: t.credit ? elN(t.credit) : "" }));
+    el("td", { class: "r", text: elN(t.amount, 2) }), el("td", {}), el("td", { class: "r", text: t.old ? elN(t.old, 2) : "" }),
+    el("td", { class: "r", text: elN(t.cash, 2) }), el("td", { class: "r", text: t.credit ? elN(t.credit, 2) : "" }));
   const cash = ss_.doc.cash || {};
-  ss_.data.notes.concat(["coins"]).forEach((n) => { const c = $(`ssCash${n}`); if (c) c.textContent = ssN(cash[String(n)]) ? elN(ssN(cash[String(n)]) * (n === "coins" ? 1 : n)) : ""; });
+  ss_.data.notes.concat(["coins"]).forEach((n) => { const c = $(`ssCash${n}`); if (c) c.textContent = ssN(cash[String(n)]) ? elN(ssN(cash[String(n)]) * (n === "coins" ? 1 : n), 2) : ""; });
   const sb = $("ssSplitBody");
   if (sb) {
-    const row = (label, v, cls = "") => el("tr", { class: cls }, el("td", { text: label }), el("td", { class: "r", text: `฿${elN(v)}` }));
+    const row = (label, v, cls = "") => el("tr", { class: cls }, el("td", { text: label }), el("td", { class: "r", text: `฿${elN(v, 2)}` }));
     fill(sb, row("เงินสด", t.cash), row("วางบิล", t.invoiced), t.credit >= 1 ? row("ค้าง (ขายเชื่อ)", t.credit) : null,
       row("ขายทั้งหมด", t.amount, "ss-totrow"), t.old >= 1 ? row("+ เก็บหนี้เก่า (จ่ายเก่า)", t.old, "muted") : null);
   }
   const put = (id, v) => { const c = $(id); if (c) c.textContent = v; };
-  put("ssCashTot", t.hasCash ? `฿${elN(t.counted)}` : "—");
-  put("ssCashWant", `฿${elN(t.expected)}`);
+  put("ssCashTot", t.hasCash ? `฿${elN(t.counted, 2)}` : "—");
+  put("ssCashWant", `฿${elN(t.expected, 2)}`);
   put("ssCashDiffL", diff == null ? "" : Math.abs(diff) < 1 ? "ตรง" : diff > 0 ? "เกิน" : "ขาด");
-  put("ssCashDiff", diff == null || Math.abs(diff) < 1 ? "" : `฿${elN(Math.abs(diff))}`);
+  put("ssCashDiff", diff == null || Math.abs(diff) < 1 ? "" : `฿${elN(Math.abs(diff), 2)}`);
   ["ssCashDiffL", "ssCashDiff"].forEach((id) => { const c = $(id); if (c) c.className = `${id === "ssCashDiff" ? "r " : ""}${diff != null && Math.abs(diff) >= 1 ? "warn-text b" : "ok-text"}`; });
 }
 
@@ -432,7 +432,7 @@ function ssCustomersTab() {
     tile("ลูกค้าในสาย", String(d.customers.length)),
     tile("ถังที่ให้ยืม", String(nBins)),
     tile("วางบิล · ฟรี", `${d.customers.filter((c) => c.billing === "invoice").length} · ${d.customers.filter((c) => c.free).length}`),
-    tile("ค้างรวม", `฿${elN(owed)}`, owed ? "warn-text" : ""),
+    tile("ค้างรวม", `฿${elN(owed, 2)}`, owed ? "warn-text" : ""),
     clashes ? tile("ถังซ้ำกับร้านอื่น — ตรวจ", String(clashes), "warn-text") : null);
   const q = el("input", { type: "text", class: "ss-find", placeholder: "หาร้าน หรือ เลขถัง", value: ss_.q || "",
     oninput: (e) => { ss_.q = e.target.value; ssPaintCustomerRows(body); } });
@@ -473,7 +473,7 @@ function ssPaintCustomerRows(body) {
       (c.bins_clash || []).length ? el("span", { class: "badge warn", title: "ใบงานเดิมเขียนถังนี้ แต่ถังอยู่ที่ร้านอื่น", text: `ซ้ำ ${c.bins_clash.join(", ")}` }) : null),
     ...P.map((p) => el("td", { class: "c", text: c.prices && c.prices[p.key] ? elN(c.prices[p.key]) : "" })),
     el("td", { class: "small muted", text: [c.billing === "invoice" ? "วางบิล" : "", c.free ? "ฟรี" : ""].filter(Boolean).join(" · ") }),
-    el("td", { class: `r${ssN(d.owed_before[String(c.id)]) >= 1 ? " warn-text" : ""}`, text: ssN(d.owed_before[String(c.id)]) >= 1 ? elN(d.owed_before[String(c.id)]) : "" }))));
+    el("td", { class: `r${ssN(d.owed_before[String(c.id)]) >= 1 ? " warn-text" : ""}`, text: ssN(d.owed_before[String(c.id)]) >= 1 ? elN(d.owed_before[String(c.id)], 2) : "" }))));
 }
 
 async function ssFindBin(text, out) {

@@ -726,7 +726,7 @@ async function openLinkBill(r) {
     btn.onclick = () => pick(b, btn);
     return el("div", { class: "linkbill" },
       el("div", { class: "linkbill-head" }, el("strong", { text: beDate(b.event_date) }),
-        el("span", { class: "muted small", text: [b.vendor || b.performed_by, b.total_cost ? `${baht(b.total_cost)} บาท` : null].filter(Boolean).join(" · ") }), btn),
+        el("span", { class: "muted small", text: [b.vendor || b.performed_by, b.total_cost ? `${fmtMoney(b.total_cost)} บาท` : null].filter(Boolean).join(" · ") }), btn),
       el("p", { class: "small", text: b.lines.length ? b.lines.join(" · ") + (b.line_count > b.lines.length ? ` · อีก ${b.line_count - b.lines.length} รายการ` : "") : (b.notes || "ไม่มีรายการ") }),
       b.closes.length ? el("p", { class: "muted small", text: `ปิดงานไปแล้ว: ${b.closes.join(" · ")}` }) : null);
   });

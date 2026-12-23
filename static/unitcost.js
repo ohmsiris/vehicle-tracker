@@ -64,7 +64,7 @@ function ucMonth(m) {
       el("div", {}, el("span", { class: "muted small", text: "ต้นทุนหน้าโรง" }), el("b", { text: `${elN(c.plant_per_kg, 2)} ฿` })),
       el("div", {}, el("span", { class: "muted small", text: "ส่งถึงลูกค้า" }), el("b", { text: `${elN(c.delivered_per_kg, 2)} ฿` })),
       el("div", { class: left < 0 ? "uc-bad" : "uc-good" }, el("span", { class: "small", text: "เหลือ" }), el("b", { text: `${left < 0 ? "−" : ""}${elN(Math.abs(left), 2)} ฿` }))),
-    c.bought_ice ? el("p", { class: "muted small", text: `รายได้หักน้ำแข็งที่ซื้อจากสาขาอื่นมาขายต่อ ${elN(c.bought_ice)} ฿ ออกแล้ว` }) : null);
+    c.bought_ice ? el("p", { class: "muted small", text: `รายได้หักน้ำแข็งที่ซื้อจากสาขาอื่นมาขายต่อ ${elN(c.bought_ice, 2)} ฿ ออกแล้ว` }) : null);
   const cats = uc_.data.categories;
   const table = el("div", { class: "card acx-feeds" }, el("h3", { text: "แยกตามประเภทต้นทุน" }),
     el("div", { class: "uc-table" },
@@ -72,7 +72,7 @@ function ucMonth(m) {
       ...cats.map((c) => el("div", { class: "uc-tr" },
         el("span", {}, el("i", { class: "uc-dot", style: `background:${UC_COLOR[c.key]}` }), c.label),
         el("span", { text: elN(m.tube.per_unit[c.key], 2) }), el("span", { text: elN(m.block.per_unit[c.key], 2) }),
-        el("span", { class: "muted", text: elN(m.tube.total[c.key] + m.block.total[c.key]) }))),
+        el("span", { class: "muted", text: elN(m.tube.total[c.key] + m.block.total[c.key], 2) }))),
       el("div", { class: "uc-tr total" }, el("span", { text: "ส่งถึงลูกค้า" }), el("span", { text: elN(m.tube.delivered, 2) }), el("span", { text: elN(m.block.delivered, 2) }), el("span", {}))));
   return el("div", {},
     el("p", { class: "uc-head" }, el("strong", { text: `ต้นทุนต่อหน่วย · ${elMon(m.month)}` }), el("span", { class: "muted small", text: ` (${beDate(m.start)} – ${beDate(m.end)}) · ${uc_.data.branch}` })),

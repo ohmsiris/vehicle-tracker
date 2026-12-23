@@ -470,9 +470,9 @@ def test_kk_invoice_tile_compares_the_month_so_far_with_the_same_days_last_month
     t = h.tile_kk_invoice(rows_, TODAY)
     assert (t["key"], t["value"], t["unit"]) == ("kk_invoice", 600, "฿")                        # the credit note is taken off
     assert t["chip"] == {"text": "ถึง 20/11", "tone": "ok"} and t["delta"] is None
-    assert t["note"] == "01-20/11 2,100 · +5% จาก 01-20/10"                                     # 2,100 against 2,000 (01-20/10), not against 7,000
+    assert t["note"] == "01-20/11 2,100.00 · +5% จาก 01-20/10"                                     # 2,100 against 2,000 (01-20/10), not against 7,000
     assert len(t["spark"]) == 20 and t["spark"][1] == 1500 and t["spark"][-1] == 600 and t["spark"][0] == 0
-    assert h.tile_kk_invoice([inv("2026-11-20", 700)], TODAY)["note"] == "01-20/11 700"
+    assert h.tile_kk_invoice([inv("2026-11-20", 700)], TODAY)["note"] == "01-20/11 700.00"
     assert h.tile_kk_invoice([], TODAY) == {"key": "kk_invoice", "label": "แก่งคอย ออกใบกำกับ", "ready": False}
 
 
@@ -485,10 +485,10 @@ def test_repair_spend_is_compared_like_for_like_not_with_the_whole_month():
               ev("2026-10-21", 200), ev("2026-10-22", 5000), ev("2026-09-30", 7000)]                           # 22/10 is past 01-21/10
     t = h.tile_repair_mtd(events, TODAY)
     assert (t["key"], t["label"], t["value"], t["unit"]) == ("repair_mtd", "ค่าซ่อมรถ 01-21/11", 150, "฿")
-    assert t["delta"] == {"text": "−25%", "tone": "good"} and t["note"] == "จาก 01-21/10 (200)"                 # lower spend is good
+    assert t["delta"] == {"text": "−25%", "tone": "good"} and t["note"] == "จาก 01-21/10 (200.00)"                 # lower spend is good
     assert t["chip"] == {"text": "ถึง 21/11", "tone": "ok"} and t["link"] == "#dash"
     up = h.tile_repair_mtd([ev("2026-11-05", 300), ev("2026-10-05", 200), ev("2026-10-20", 9000)], TODAY)
-    assert up["label"] == "ค่าซ่อมรถ 01-05/11" and up["note"] == "จาก 01-05/10 (200)"                             # as far as the bills reach
+    assert up["label"] == "ค่าซ่อมรถ 01-05/11" and up["note"] == "จาก 01-05/10 (200.00)"                             # as far as the bills reach
     assert up["delta"] == {"text": "+50%", "tone": "bad"} and up["chip"]["tone"] == "bad"                       # newest bill 16 days old
 
 
@@ -496,7 +496,7 @@ def test_repair_spend_is_compared_up_to_the_day_the_bills_reach_not_up_to_today(
     def daily(month, days):
         return [ev(f"2026-{month:02d}-{d:02d}", 20000) for d in days]
     half = h.tile_repair_mtd(daily(10, range(1, 32)) + daily(11, range(1, 15)), TODAY)             # the same spend a day, bills typed to the 14th
-    assert (half["label"], half["value"], half["note"]) == ("ค่าซ่อมรถ 01-14/11", 280000, "จาก 01-14/10 (280,000)")
+    assert (half["label"], half["value"], half["note"]) == ("ค่าซ่อมรถ 01-14/11", 280000, "จาก 01-14/10 (280,000.00)")
     assert half["delta"] == {"text": "0%", "tone": "flat"} and half["chip"] == {"text": "ถึง 14/11", "tone": "warn"}
     first = h.tile_repair_mtd(daily(11, range(1, 31)), date(2026, 12, 1))                          # the 1st: no bill yet is not "-100%"
     assert (first["label"], first["value"], first["delta"], first["note"]) == ("ค่าซ่อมรถ 12/2026", 0, None, "เดือนนี้ยังไม่มีบิล")
@@ -522,7 +522,7 @@ def test_percent_changes_read_like_the_page_shows_them():
 
 def test_payables_tile_warns_when_a_bill_is_over_sixty_days():
     t = h.tile_payables({"owed": 253958.89, "shops": 4, "bills": 34, "over60": 109331.0})
-    assert (t["key"], t["value"], t["note"], t["tone"], t["link"]) == ("payables", 253959, "4 ร้าน · เกิน 60 วัน 109,331", "warn", "#payables")
+    assert (t["key"], t["value"], t["note"], t["tone"], t["link"]) == ("payables", 253959, "4 ร้าน · เกิน 60 วัน 109,331.00", "warn", "#payables")
     calm = h.tile_payables({"owed": 1000, "shops": 1, "over60": 0})
     assert calm["tone"] == "" and calm["note"] == "1 ร้าน · ไม่มีบิลเกิน 60 วัน" and calm["chip"] == {"text": "สด", "tone": "ok"}
 
@@ -904,4 +904,4 @@ def test_parts_bought_long_ago_that_no_job_used_are_a_line_for_the_owner():
     assert h.todo_truck_parts({"ready": True, "pieces": 0, "baht": 0, "oldest": None}) == []
     (it,) = h.todo_truck_parts({"ready": True, "pieces": 3, "baht": 1590.88, "oldest": "2026-12-17", "lines": 2})
     assert it["level"] == "warn" and it["title"] == "อะไหล่รถ 3 ชิ้น ซื้อเกิน 14 วัน ยังไม่มีงานซ่อมที่ใช้"
-    assert it["detail"] == "1,591 บาท · เก่าสุดซื้อ 17/12/2026" and it["link"] == "#purchases/parts"
+    assert it["detail"] == "1,590.88 บาท · เก่าสุดซื้อ 17/12/2026" and it["link"] == "#purchases/parts"

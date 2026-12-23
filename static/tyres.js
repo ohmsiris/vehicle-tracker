@@ -142,7 +142,7 @@ function tyrePanel(d, v) {
       kv("ใส่เมื่อ", t.fitted_on ? `${beDate(t.fitted_on)} · ${tyAge(w.months)}` : "ไม่ทราบ"),
       kv("ไมล์ตอนใส่", t.fitted_km != null ? `${baht(t.fitted_km)} กม.` : ""),
       kv("ใช้ไปแล้ว", w.km_used != null ? `~${baht(w.km_used)} กม.` : ""),
-      kv("ราคา / ร้าน", [t.price != null ? `${baht(t.price)} ฿/เส้น` : null, t.vendor].filter(Boolean).join(" · ")),
+      kv("ราคา / ร้าน", [t.price != null ? `${fmtMoney(t.price)} ฿/เส้น` : null, t.vendor].filter(Boolean).join(" · ")),
       kv("ที่มา", t.source === "spare" ? "ยางสำรองจากสต็อก" : ""),
       kv("หมายเหตุ", t.notes))
       : el("p", { class: "muted small", text: "ยังไม่มีข้อมูลยางล้อนี้" }),

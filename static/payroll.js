@@ -340,8 +340,7 @@ const pwBaht = (v) => {
   if (v == null || v === "") return "";
   const n = Number(v);
   if (!Number.isFinite(n)) return "";
-  const whole = Math.abs(n - Math.round(n)) < 0.005;
-  return (whole ? Math.round(n) : n).toLocaleString("en-US", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 });
+  return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 
 // which pay form a person is on: the server's money.form; without it the same rule as app/payroll_money.py form_of (แก่งคอย: one
@@ -807,7 +806,7 @@ function pwUnmatched(list) {
   if (!rows.length) return null;
   const body = el("ul", { class: "pw-who", id: "pwUnmatched", hidden: !pw_.unmatched },
     ...rows.map((r) => el("li", {}, pwMark("info", "จับคู่กับพนักงานไม่ได้"),
-      el("span", {}, el("b", { text: r.who || "ไม่มีชื่อ" }), ` — ${pwN(r.amount)} บาท`, r.why ? ` · ${r.why}` : null,
+      el("span", {}, el("b", { text: r.who || "ไม่มีชื่อ" }), ` — ${fmtMoney(r.amount)} บาท`, r.why ? ` · ${r.why}` : null,
         r.file ? el("span", { class: "muted", text: ` · ${r.file}` }) : null))));
   const btn = el("button", { class: "pw-fold", type: "button", "aria-expanded": String(pw_.unmatched), "aria-controls": "pwUnmatched" },
     `ชื่อในใบเบิกที่จับคู่กับพนักงานไม่ได้ ${pwN(rows.length)} รายการ`, el("span", { class: "pw-fold-chev", "aria-hidden": "true", text: "›" }));
@@ -1083,8 +1082,8 @@ function pwDetail(p, cols) {
   const off = cols.filter((c) => !used.includes(c));
   // two rates inside the period (a raise, a change of work) are both said: the rate cell's own words, "350 / 400"
   const has2 = p.rate2 != null && p.rate2 !== "";
-  const rateSay = !has2 && (cells.rate || {}).text ? cells.rate.text : pwN(p.rate);
-  const rate = pwGone(p) ? "" : p.rate != null && p.rate !== "" ? `ค่าแรง ${rateSay} บาท/วัน${has2 ? ` · อัตราที่สอง ${pwN(p.rate2)} บาท/วัน` : ""}` : "ยังไม่มีค่าแรงในระบบ";
+  const rateSay = !has2 && (cells.rate || {}).text ? cells.rate.text : fmtMoney(p.rate);
+  const rate = pwGone(p) ? "" : p.rate != null && p.rate !== "" ? `ค่าแรง ${rateSay} บาท/วัน${has2 ? ` · อัตราที่สอง ${fmtMoney(p.rate2)} บาท/วัน` : ""}` : "ยังไม่มีค่าแรงในระบบ";
   const st = p.status || {};
   const missing = (p.missing || []).filter(Boolean);
   return el("div", { class: "pw-panel" },

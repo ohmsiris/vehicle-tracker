@@ -95,7 +95,7 @@ function renderRoutes() {
     el("div", { class: "card el-panel" }, el("div", { class: "el-panel-head" }, el("h3", { text: "ยอดขายแต่ละคันไปไหน" }),
       el("span", { class: "muted small", text: `${elMon(from)}–${elMon(to)} · เรียงตามกำไร · ความยาวแท่ง = ยอดขาย` })),
       elLegend(RT_PARTS.map(([, t, c]) => [t, c])), rtSplit(rows)),
-    el("div", { class: "card el-panel" }, elChart("ยอดขาย เทียบ ยอดขายต่อน้ำมัน 1 บาท", `เส้นประ = ค่ากลาง (ยอด ${elShort(medS || 0)} · ${elN(medR, 1)} บาท/บาท) แบ่ง 4 กลุ่ม`,
+    el("div", { class: "card el-panel" }, elChart("ยอดขาย เทียบ ยอดขายต่อน้ำมัน 1 บาท", `เส้นประ = ค่ากลาง (ยอด ${elShort(medS || 0)} · ${elN(medR, 2)} บาท/บาท) แบ่ง 4 กลุ่ม`,
         rtWide(() => rtScatter(ranked, medS, medR)), elLegend(Object.values(RT_GROUPS).map(([t, , c]) => [t, c])))),
     el("div", { class: "card el-panel" }, elChart("กำไรรถสายรวมทุกคัน รายเดือน", "ยอดขายรวมแยกส่วน · เดือนที่ขีดลาย = น้ำมันไม่ครบ",
         rtWide(rtMonthly), elLegend(RT_PARTS.map(([, t, c]) => [t, c])))),
@@ -122,7 +122,7 @@ function rtKpis(rows, ranked, medR, n) {
     tile("น้ำมัน", `${elShort(sum("fuel"))} ฿`, sales ? `${elN((sum("fuel") / sales) * 100, 1)}% ของยอดขาย` : null),
     tile("ค่าแรงคนขับ", `${elShort(sum("pay"))} ฿`, sales ? `${elN((sum("pay") / sales) * 100, 1)}% ของยอดขาย` : null),
     tile("กำไรรถสาย (ก่อนค่าน้ำแข็ง)", `${elShort(profit)} ฿`, sales ? `${elN((profit / sales) * 100, 1)}% ของยอดขาย` : null),
-    tile("ยอดขายต่อน้ำมัน 1 บาท", `${elN(medR, 1)} ฿`, "ค่ากลางของทุกคัน"),
+    tile("ยอดขายต่อน้ำมัน 1 บาท", `${elN(medR, 2)} ฿`, "ค่ากลางของทุกคัน"),
     tile("คันที่ต้องดู", `${watch} คัน`, "ยอดต่ำกว่ากลาง + น้ำมันสูงกว่ากลาง"));
 }
 
@@ -148,9 +148,9 @@ function rtSplit(rows) {
     if (r.profit < 0) g.append(sv("text", { x: x(acc) + 6, y: y + H / 2 + 4, class: "el-val warn" }, document.createTextNode(`ขาดทุน ${elShort(-r.profit)}`)));
     else g.append(sv("text", { x: x(acc) + 6, y: y + H / 2 + 4, class: "el-tick" }, document.createTextNode(elShort(r.profit))));
     g.append(sv("rect", { x: 0, y: y - gap / 2, width: W, height: H + gap, fill: "transparent" }));
-    elTip(g, () => [`${rtName(r)} · ${rtDriver(r)} (${r.plate || ""})`, ["ยอดขาย", `${elN(r.sales)} ฿`],
-      ...RT_PARTS.map(([k, t, c]) => [t, `${elN(r[k])} ฿${r.sales && k !== "profit" ? ` · ${elN((r[k] / r.sales) * 100, 1)}%` : ""}`, c]),
-      ["ยอดขายต่อน้ำมัน 1 บาท", r.perFuel ? elN(r.perFuel, 1) : "–"], r.drivers.length ? ["คนขับในช่วงนี้", r.drivers.join(", ")] : null].filter(Boolean));
+    elTip(g, () => [`${rtName(r)} · ${rtDriver(r)} (${r.plate || ""})`, ["ยอดขาย", `${elN(r.sales, 2)} ฿`],
+      ...RT_PARTS.map(([k, t, c]) => [t, `${elN(r[k], 2)} ฿${r.sales && k !== "profit" ? ` · ${elN((r[k] / r.sales) * 100, 1)}%` : ""}`, c]),
+      ["ยอดขายต่อน้ำมัน 1 บาท", r.perFuel ? elN(r.perFuel, 2) : "–"], r.drivers.length ? ["คนขับในช่วงนี้", r.drivers.join(", ")] : null].filter(Boolean));
     svg.append(g);
   });
   return svg;
@@ -176,8 +176,8 @@ function rtScatter(rows, medS, medR) {
     const cx = x(r.sales), cy = y(r.perFuel);
     g.append(sv("circle", { cx, cy, r: 6, fill: RT_GROUPS[r.group][2], class: "rt-dot" }), sv("circle", { cx, cy, r: 14, fill: "transparent" }));
     if (notable.has(r)) g.append(sv("text", { x: cx + 9, y: cy + 4, class: "el-tick" }, document.createTextNode(rtName(r))));
-    elTip(g, () => [`${rtName(r)} · ${rtDriver(r)}`, [RT_GROUPS[r.group][0], "", RT_GROUPS[r.group][2]], ["ยอดขาย", `${elN(r.sales)} ฿`],
-      ["น้ำมัน", `${elN(r.fuel)} ฿`], ["ยอดขายต่อน้ำมัน 1 บาท", elN(r.perFuel, 1)], ["กำไรรถสาย", `${elN(r.profit)} ฿`]]);
+    elTip(g, () => [`${rtName(r)} · ${rtDriver(r)}`, [RT_GROUPS[r.group][0], "", RT_GROUPS[r.group][2]], ["ยอดขาย", `${elN(r.sales, 2)} ฿`],
+      ["น้ำมัน", `${elN(r.fuel, 2)} ฿`], ["ยอดขายต่อน้ำมัน 1 บาท", elN(r.perFuel, 2)], ["กำไรรถสาย", `${elN(r.profit, 2)} ฿`]]);
     svg.append(g);
   });
   return svg;
@@ -210,7 +210,7 @@ function rtMonthly() {
     });
     if (m.status === "short") g.append(sv("rect", { x: bx, y: y(acc), width: s.bar, height: y(0) - y(acc), fill: "url(#rtHatch)" }));
     g.append(sv("rect", { x: s.x(i), y: EL_P.t, width: s.w, height: EL_H - EL_P.t - EL_P.b, fill: "transparent" }));
-    elTip(g, () => [`${elMon(m.month)} · ${RT_STATUS[m.status][0]}`, ["ยอดขาย", `${elN(m.sales)} ฿`], ...RT_PARTS.map(([k, t, c]) => [t, `${elN(m[k])} ฿`, c])]);
+    elTip(g, () => [`${elMon(m.month)} · ${RT_STATUS[m.status][0]}`, ["ยอดขาย", `${elN(m.sales, 2)} ฿`], ...RT_PARTS.map(([k, t, c]) => [t, `${elN(m[k], 2)} ฿`, c])]);
     svg.append(g);
   });
   elXLabels(svg, ms.map((m) => ({ bill_period: m.month })), s);
@@ -245,7 +245,7 @@ function rtTable(rows) {
     el("span", { text: rtK(r.sales) }), el("span", { text: rtK(r.fuel) }), el("span", { text: rtK(r.pay) }), el("span", { text: rtK(r.repairs) }),
     el("strong", { class: r.profit < 0 ? "warn-text" : "", text: rtK(r.profit) }),
     el("span", { text: r.margin == null ? "–" : `${elN(r.margin * 100)}%` }),
-    el("span", { text: r.perFuel ? elN(r.perFuel, 1) : "–" }),
+    el("span", { text: r.perFuel ? elN(r.perFuel, 2) : "–" }),
     el("span", { class: "muted", text: r.fuelPerKm ? elN(r.fuelPerKm, 2) : "–" }),
     el("span", { text: rtK(r.perMonth) })));
     if (rt_.open === r.vehicle_id) out.push(rtTruckMonths(r));
@@ -260,13 +260,13 @@ function rtTruckMonths(r) {
   const st = Object.fromEntries(rt_.data.months.map((m) => [m.month, m.status]));
   return el("div", { class: "rt-detail" },
     el("div", { class: "el-chart-title", text: `${rtName(r)} · ${r.plate || ""} · คนขับตอนนี้: ${r.driver_now || "–"}` }),
-    elStack(ms.map((x) => ({ ...x, profit: Math.max(0, x.profit) })), RT_PARTS.slice().reverse().map(([k, t2, c]) => [k, t2, c]), (v) => `${elN(v)} ฿`),
+    elStack(ms.map((x) => ({ ...x, profit: Math.max(0, x.profit) })), RT_PARTS.slice().reverse().map(([k, t2, c]) => [k, t2, c]), (v) => `${elN(v, 2)} ฿`),
     el("div", { class: "acx-elec-row rt-mrow head small muted" }, ...["เดือน", "คนขับ", "ยอดเขียน", "ยอดเต็ม", "น้ำมัน", "ค่าแรง", "ซ่อม", "กำไร", "กม."].map((h) => el("span", { text: h }))),
     ...[...ms].reverse().map((x) => el("div", { class: "acx-elec-row rt-mrow small" },
       el("span", { class: st[x.bill_period] === "short" ? "muted" : "", title: (x.notes || []).join(" · "),
         text: elMon(x.bill_period) + (st[x.bill_period] === "short" ? " *" : "") + ((x.notes || []).length ? ` · ${x.notes.join(" · ")}` : "") }),
       el("span", { text: x.drivers.map((d) => d.split(" ")[0]).join(" / ") || "–" }),
-      el("span", { text: elN(x.written) }), el("span", { text: elN(x.sales) }), el("span", { text: elN(x.fuel) }), el("span", { text: elN(x.pay) }),
-      el("span", { text: elN(x.repairs) }), el("strong", { class: x.profit < 0 ? "warn-text" : "", text: elN(x.profit) }), el("span", { class: "muted", text: x.km ? elN(x.km) : "–" }))),
+      el("span", { text: elN(x.written, 2) }), el("span", { text: elN(x.sales, 2) }), el("span", { text: elN(x.fuel, 2) }), el("span", { text: elN(x.pay, 2) }),
+      el("span", { text: elN(x.repairs, 2) }), el("strong", { class: x.profit < 0 ? "warn-text" : "", text: elN(x.profit, 2) }), el("span", { class: "muted", text: x.km ? elN(x.km) : "–" }))),
     el("p", { class: "muted small", text: "* น้ำมันเดือนนั้นยังไม่มีแยกคัน" }));
 }

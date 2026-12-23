@@ -355,3 +355,40 @@ def test_the_bill_window_and_the_item_panel_can_send_to_the_other_branch():
     js = open("static/buy.js", encoding="utf-8").read()
     assert "function buSendDialog" in js and 'to_branch: branch' in js and "send:${b}" in js and "skMoveBody(item, d)" in js
     assert "ส่งเกินจำนวนที่บิลนี้ซื้อมา" in js                    # from a bill's window: never more than the bill brought
+
+
+# ------------------------------------------------------------- the same part in two voltages (owner, 23 Dec 2026: an S-T25 24VAC line was matched to the 220V one)
+COILS = [{"id": "t12-24", "name": "แมกเนติก Mitsubishi S-T12 24V", "aliases": ["S-T12"]},
+         {"id": "t12-220", "name": "แมกเนติก Mitsubishi S-T12 220V", "aliases": ["แมกเนติก S T12 20A 1NO+1NC 220V", "S-T12+220V", "แมกเนติก S-T12 20A 1NO+1NC"]},
+         {"id": "t25-220", "name": "แมกเนติก Mitsubishi S-T25 220V", "aliases": ["S-T25", "แมกเนติก S-T25 32A 2NO+2NC"]},
+         {"id": "t25-24", "name": "แมกเนติก Mitsubishi S-T25 24V", "aliases": ["S-T25+24V"]},
+         {"id": "t35", "name": "แมกเนติก Mitsubishi S-T35 220V", "aliases": ["S-T35"]},
+         {"id": "belt", "name": "สายพาน 5V-1000", "aliases": ["5V-1000"]}]
+
+
+def test_a_voltage_is_read_off_a_line_and_a_belts_5v_is_not_one():
+    assert pu.voltages("แมกเนติก S-T25 24VAC MITSU MIS-T25 24VAC") == {24}
+    assert pu.voltages("คอยล์ AC220V") == {220} and pu.voltages("มอเตอร์ 380 V 3 เฟส") == {380} and pu.voltages("หลอด 230V") == {220}
+    assert pu.voltages("สายพาน 5V-1000") == set() and pu.voltages("แมกเนติก S-T12 20A 1NO+1NC") == set() and pu.voltages(None) == set()
+
+
+def test_a_line_that_says_24v_is_never_matched_to_the_220v_item():
+    assert pu.match_item("แมกเนติก S-T25 24VAC MITSU MIS-T25 24VAC", COILS)["id"] == "t25-24"       # "24V" is found in "24VAC"
+    assert pu.match_item("แมกเนติก S-T12 24VAC MITSU MIS-T12 24VAV", COILS)["id"] == "t12-24"
+    assert pu.match_item("แมกเนติก S-T12 20A 1NO+1NC 220V", COILS)["id"] == "t12-220"
+    assert pu.match_item("แมกเนติก S-T25 380V", COILS) is None                                         # a voltage neither item is
+    assert pu.match_item("สายพาน 5V-1000", COILS)["id"] == "belt"
+
+
+def test_a_line_with_no_voltage_is_not_decided_by_the_model_two_voltages_share():
+    assert pu.match_item("แมกเนติก S-T25 40A", COILS) is None                                          # S-T25 alone: 220V or 24V? it waits
+    assert pu.match_item("แมกเนติก S-T12 MIS-T12", COILS) is None
+    assert pu.match_item("แมกเนติก S-T25 32A 2NO+2NC MIS-T25", COILS)["id"] == "t25-220"               # a whole line matched by hand before decides
+    assert pu.match_item("แมกเนติก S-T12 20A 1NO+1NC MIS-T12", COILS)["id"] == "t12-220"
+    assert pu.match_item("แมกเนติก S-T35 40A", COILS)["id"] == "t35"                                   # one voltage only: the model is enough
+
+
+def test_the_bill_form_matches_by_voltage_the_same_way():
+    js = open("static/buy.js", encoding="utf-8").read()
+    assert "function buVoltages(" in js and "buVoltClash(said, own)" in js and '"(?:AC|DC)?"' in js
+    assert "[x.value, ln.product_code].filter(Boolean)" in js

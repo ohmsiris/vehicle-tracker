@@ -191,7 +191,7 @@ def test_the_grid_markup_has_no_buttons_in_cells_and_groups_the_rows(tmp_path):
                sel: (html.match(/class="atc[^"]*\\bsel\\b[^"]*" data-d="([^"]+)"/) || [])[1], current: (html.match(/aria-current="true"/g) || []).length,
                dots: (html.match(/class="dot"/g) || []).length, today: /class="atg-d today" title="20\\/11\\/2026"/.test(html), we: (html.match(/atg-d we/g) || []).length,
                escaped: html.includes("ลามิน &lt;ทดสอบ&gt;") && !html.includes("<ทดสอบ>"), rates: html.includes("SB-PD001 · 390/344"),
-               open: html.includes('<span class="atg-open">ค้าง 3</span>'), sum: html.includes('<td class="atg-sum"><span>โรงงาน 9</span><span>เด็กรถ 1</span><span class="t-warn">หัก 200 ฿</span></td>'),
+               open: html.includes('<span class="atg-open">ค้าง 3</span>'), sum: html.includes('<td class="atg-sum"><span>โรงงาน 9</span><span>เด็กรถ 1</span><span class="t-warn">หัก 200.00 ฿</span></td>'),
                plainSum: html.includes('<td class="atg-sum"><span>2 วัน</span><span>11:19 ชม.</span></td>'),
                width: (html.match(/style="width:max\\((\\d+)px, 100%\\)"/) || [])[1], phoneSum: phone.includes("atg-sum"),
                phoneWidth: (phone.match(/style="width:max\\((\\d+)px, 100%\\)"/) || [])[1],

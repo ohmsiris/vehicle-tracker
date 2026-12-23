@@ -22,9 +22,9 @@ const HM_DAYS = ["อาทิตย์", "จันทร์", "อังคา
 const HM_SERIES = ["var(--el-off)", "var(--el-peak)", "var(--el-hol)", "var(--el-dem)"];      // the electricity page's chart colours, so charts agree
 const hmIsNum = (v) => (typeof v === "number" || (typeof v === "string" && v.trim() !== "")) && Number.isFinite(Number(v));
 // 118907 -> "118,907" ; -10435 -> "−10,435" (a real minus sign) ; nothing -> "–"
-function hmNum(v, digits = 0) {
+function hmNum(v, digits = 0, min = 0) {
   if (!hmIsNum(v)) return "–";
-  const s = Math.abs(Number(v)).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: digits });
+  const s = Math.abs(Number(v)).toLocaleString("en-US", { minimumFractionDigits: min, maximumFractionDigits: digits });
   return (Number(v) < 0 && /[1-9]/.test(s) ? "−" : "") + s;
 }
 const hmSigned = (v) => (hmIsNum(v) && Number(v) > 0 ? "+" : "") + hmNum(v);
@@ -111,7 +111,7 @@ function hmTile(t) {
   const label = el("span", { text: t.label || t.key || "" });
   if (t.ready === false) return el("div", { class: "hm-tile off" }, el("div", { class: "hm-k" }, label), hmNone());
   const tone = hmTone(t.tone, ["warn", "bad"]);
-  const value = typeof t.value === "string" ? t.value : hmNum(t.value, t.unit === "฿" ? 0 : 2);            // baht never shows decimals
+  const value = typeof t.value === "string" ? t.value : hmNum(t.value, 2, t.unit === "฿" ? 2 : 0);            // money always shows 2 decimals (owner, 23 Dec 2026)
   const after = [t.unit, t.suffix].filter(Boolean).join(" ");
   const delta = t.delta && t.delta.text ? el("span", { class: `hm-delta ${hmTone(t.delta.tone, ["good", "bad"]) || "flat"}`, text: t.delta.text }) : null;
   return hmLinked(t.link, `hm-tile ${tone}`.trim(),
@@ -129,7 +129,7 @@ function hmProfitCard(p) {
   return el("section", { class: "card hm-card" },
     head(p.month ? hmChip(hmMonth(p.month)) : null),
     el("div", { class: "hm-profit" },
-      num("รวม", `${hmNum(p.total)} ฿`),
+      num("รวม", `${hmNum(p.total, 2, 2)} ฿`),
       ...(Array.isArray(p.branches) ? p.branches : []).map((b) => num(b.name || "", hmSigned(b.value), !hmIsNum(b.value) || !Number(b.value) ? "" : Number(b.value) > 0 ? "up" : "down"))),
     p.note ? el("div", { class: "hm-sub hm-note", text: p.note }) : null);
 }
@@ -170,7 +170,7 @@ function hmLineChart(sd) {
   let hi = Math.ceil(max / step) * step;
   if (hi <= lo) hi = lo + step;
   const W = hmChartW(), H = W < 500 ? 180 : 200, P = { l: 46, r: 18, t: 18, b: 24 };
-  const { svg, y } = hmFrame(W, H, P, lo, hi, step, `ยอดขายรถสายรายวัน ${hmDMY(days[0])} ถึง ${hmDMY(days[days.length - 1])} ล่าสุด ${hmNum(nums[nums.length - 1])} บาท`);
+  const { svg, y } = hmFrame(W, H, P, lo, hi, step, `ยอดขายรถสายรายวัน ${hmDMY(days[0])} ถึง ${hmDMY(days[days.length - 1])} ล่าสุด ${hmNum(nums[nums.length - 1], 2, 2)} บาท`);
   const inner = W - P.l - P.r, n = days.length, slot = n > 1 ? inner / (n - 1) : inner;
   const x = (i) => (n > 1 ? P.l + slot * i : P.l + inner / 2);
   let run = [];                                                                        // a day without a number breaks the line instead of drawing a false zero
@@ -187,7 +187,7 @@ function hmLineChart(sd) {
       sv("line", { x1: x(i), x2: x(i), y1: P.t, y2: H - P.b, class: "hm-guide" }),
       sv("circle", { cx: x(i), cy: y(vals[i]), r: 4, class: i === last ? "hm-dot on" : "hm-dot" }),
       sv("rect", { x: x(i) - slot / 2, y: 0, width: slot, height: H - P.b, fill: "transparent" }));
-    elTip(g, () => [hmDayFull(day), ["ยอดขายรถสาย", `${hmNum(vals[i])} ฿`, HM_SERIES[0]]]);
+    elTip(g, () => [hmDayFull(day), ["ยอดขายรถสาย", `${hmNum(vals[i], 2, 2)} ฿`, HM_SERIES[0]]]);
     svg.append(g);
   });
   if (last >= 0) svg.append(sv("text", { x: x(last) - 7, y: y(vals[last]) - 9, "text-anchor": "end", class: "el-val" }, document.createTextNode(hmNum(vals[last]))));

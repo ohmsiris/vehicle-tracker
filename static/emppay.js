@@ -17,7 +17,7 @@ const EP_GENERIC = /^(|เงิน|วันทำงาน\/เงิน|OT\.?
 const EP_REFUND = "#b9b6ad";
 const EP_SAVE = "#eb6834", EP_LOAN = "#a24bb0";            // the balance lines: the same colours as their deductions
 const epMon = (p) => elMon(p);
-const epB = (v) => elN(v, Math.abs(v % 1) > 0.004 ? 2 : 0);
+const epB = (v) => elN(v, 2);
 const epHas = (v) => v != null && !Number.isNaN(v);
 const epDet = (m) => m.details || {};
 

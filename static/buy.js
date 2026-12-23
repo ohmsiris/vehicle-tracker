@@ -30,7 +30,7 @@ const bu = {
 const BU_VAT = [["none", "ไม่มี VAT"], ["excluded", "VAT 7% บวกเพิ่มท้ายบิล"], ["included", "ราคารวม VAT แล้ว"]];
 const BU_NEW_ITEM = "__new";
 const BU_PARALLEL = 3;
-const buMoney = (n) => (n === null || n === undefined || n === "" ? "–" : Number(n).toLocaleString("th-TH", { maximumFractionDigits: 2 }));
+const buMoney = (n) => (n === null || n === undefined || n === "" ? "–" : Number(n).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const buQty = (n) => (n === null || n === undefined ? "–" : Number(n).toLocaleString("th-TH", { maximumFractionDigits: 3 }));
 const buClock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
@@ -567,7 +567,7 @@ function buMakeReview(draft, purpose = "stock") {
     subtotal: d.subtotal ?? "", vat_amount: d.vat_amount ?? "", discount: d.discount ?? "", total: d.total ?? "", notes: "", receive_stock: true,
     low: d.low_confidence_fields || [],
     lines: (d.line_items || []).map((ln) => {
-      const found = ln.item_id ? { id: ln.item_id } : buMatch(ln.description);          // the item list may have changed while the bill waited
+      const found = ln.item_id ? { id: ln.item_id } : buMatch([ln.description, ln.product_code].filter(Boolean).join(" "));          // the item list may have changed while the bill waited
       return { ...buBlankLine(), ...ln, item_id: found ? found.id : "", auto_item: found ? found.id : "",
         quantity: ln.quantity ?? "", unit: ln.unit || "", unit_price: ln.unit_price ?? "", line_total: ln.line_total ?? "", discount_pct: ln.discount_pct ?? "" };
     }),
@@ -667,20 +667,41 @@ function buWordRegex(word) {
   const esc = (c) => c.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
   const pre = ascii(chars[0]) ? "(?<![A-Za-z0-9])" : "";
   const post = ascii(chars[chars.length - 1]) ? "(?![A-Za-z0-9]|[-/]\\d+(?![A-Za-z]))" : "";
-  return new RegExp(pre + chars.map(esc).join("[\\s\\-_.\"']*") + post, "i");
+  const volt = /^\d{2,3}v$/i.test(chars.join("")) ? "(?:AC|DC)?" : "";              // a voltage is the same word however the bill ends it: 24V = 24VAC
+  return new RegExp(pre + chars.map(esc).join("[\\s\\-_.\"']*") + volt + post, "i");
 }
 
+// the coil / supply voltage a line or an item's name states ("24VAC", "220 V"); the same rule as the server's voltages()
+const BU_VOLT_AS = { 100: 110, 230: 220, 240: 220, 400: 380, 415: 380 }, BU_VOLTS = [12, 24, 48, 110, 200, 220, 380];
+function buVoltages(text) {
+  const out = new Set();
+  for (const m of String(text || "").matchAll(/(?<![0-9.])(\d{2,3})\s*V(?:AC|DC)?(?![A-Za-z0-9])/gi)) {
+    const v = BU_VOLT_AS[Number(m[1])] || Number(m[1]);
+    if (BU_VOLTS.includes(v)) out.add(v);
+  }
+  return out;
+}
+const buVoltClash = (a, b) => a.size > 0 && b.size > 0 && ![...a].some((v) => b.has(v));
+
+// The same part in two voltages is two items: a line that says 24V is never the 220V one, and a line that says no voltage is not decided by a word
+// both of them carry (the bare model). The same rule as the server's match_item.
 function buMatch(description) {
   const text = String(description || "");
   if (!text.trim() || !bu.opts) return null;
+  const said = buVoltages(text), volts = new Map(bu.opts.items.map((it) => [it.id, buVoltages(it.name)]));
   let best = null, bestLen = 0;
   for (const it of bu.opts.items) {
+    const own = volts.get(it.id);
+    if (buVoltClash(said, own)) continue;
     for (const w of [...(it.aliases || []), it.name]) {
       const parts = String(w).split("+").map((p) => p.trim()).filter(Boolean);
       const regexes = parts.map(buWordRegex);
       if (!parts.length || regexes.some((r) => !r)) continue;
       const len = parts.reduce((s, p) => s + buNorm(p).length, 0);
-      if (len > bestLen && regexes.every((r) => r.test(text))) { best = it; bestLen = len; }
+      if (len > bestLen && regexes.every((r) => r.test(text))) {
+        if (own.size && !said.size && bu.opts.items.some((o) => o.id !== it.id && buVoltClash(volts.get(o.id), own) && regexes.every((r) => r.test(o.name)))) continue;
+        best = it; bestLen = len;
+      }
     }
   }
   return best;
@@ -755,7 +776,7 @@ function buRenderLines() {
       if (key === "discount_pct") { x.min = "0"; x.max = "100"; }
       if (key === "description") x.addEventListener("change", () => {
         if (ln.new_item || (ln.item_id && ln.item_id !== ln.auto_item) || ln.unlinked_by_hand) return;    // chosen by hand: leave it
-        const hit = buMatch(x.value);
+        const hit = buMatch([x.value, ln.product_code].filter(Boolean).join(" "));     // with the shop's code, as the server matches
         ln.item_id = hit ? hit.id : "";
         ln.auto_item = ln.item_id;
         buRenderLines();
