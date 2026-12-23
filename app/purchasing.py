@@ -845,14 +845,15 @@ def send_tag(bill: dict) -> str:
 def send_rows(bill: dict, lines: list[dict], items: list[dict], moves: list[dict]) -> list[dict]:
     """ส่งแก่งคอย from a saved bill: one row per shelf item the bill bought -- what the bill brought (in the shelf's unit; None when the
     bill's unit is not known to the item), what is on the shelf now, and what was already sent on from this bill (the 'out' moves with a
-    to_branch and this bill's note), so the same things are not sent twice. A line with no item, or a price-only / closed item, has no
-    shelf and no row. Pure."""
+    to_branch and this bill's note), so the same things are not sent twice. A line with no item, or a price-only item, has no shelf and
+    no row. A CLOSED item has one: the bill put its things on the shelf all the same (owner, 23 Dec 2026: "no 208" -- ลูกปืน UCF208, closed
+    because สระบุรี does not use it, bought for แก่งคอย). Pure."""
     by_id = {i["id"]: i for i in items}
     tag = send_tag(bill)
     rows: dict = {}
     for ln in lines:
         item = by_id.get(ln.get("item_id"))
-        if not item or item.get("price_only") or item.get("active") is False:
+        if not item or item.get("price_only"):
             continue
         factor = unit_factor(ln.get("unit"), item)
         r = rows.setdefault(item["id"], {"item_id": item["id"], "item_name": item["name"], "unit": item.get("unit"), "lines": [], "bill_qty": 0.0, "on_hand": 0.0, "sent": 0.0})
