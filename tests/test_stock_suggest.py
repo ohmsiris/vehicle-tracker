@@ -219,6 +219,24 @@ def test_no_brand_no_confirm_until_one_is_picked(monkeypatch):
     assert not f.linked and not f.inserted                                       # picking a brand changes nothing in the stock
 
 
+def test_a_thing_with_no_brand_is_named_by_the_rest_once_the_owner_says_so(monkeypatch):
+    # owner, 23 Dec 2026: กระดาษทราย #120 -- "ไม่ทราบยี่ห้อ" with five brands to pick from, and no way to say it has none
+    raw = ss.finalize(entry(brand="", brand_from="none"), LINE, ITEMS, [])
+    f = Fake({**LINE, "item_id": None, "suggestion": raw}, ITEMS)
+    f.install(monkeypatch)
+    ss.act("00000000-0000-0000-0000-000000000001", {"no_brand": True})
+    saved = f.updated[-1][1]["suggestion"]
+    assert saved["no_brand"] and saved["item"]["brand"] == "" and saved["sure"] and not f.linked and not f.inserted   # nothing in the stock yet
+    v = ss.decorate([{**LINE, "suggestion": saved}], ITEMS)[0]["suggest"]
+    assert not v["needs_brand"] and v["sure"] and v["name"] == ss.compose_name(raw["item"]["kind"], "", raw["item"]["model"], raw["item"]["spec"])
+    assert "ไม่ทราบยี่ห้อ" not in v["name"]
+    ss.act("00000000-0000-0000-0000-000000000001", {"brand": "Fuji"})                # a brand picked after all wins
+    again = f.updated[-1][1]["suggestion"]
+    assert again["item"]["brand"] == "Fuji" and not again["no_brand"] and again["brand_from"] == "owner"
+    js = open("static/buy.js", encoding="utf-8").read()
+    assert 'text: "ไม่มียี่ห้อ"' in js and "no_brand: true" in js
+
+
 def test_a_linked_line_cannot_be_confirmed_again(monkeypatch):
     f = Fake({**LINE, "item_id": "i-scn2", "suggestion": None}, ITEMS)
     f.install(monkeypatch)

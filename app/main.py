@@ -2206,7 +2206,7 @@ def api_purchase_delete(bill_id: str, x_app_token: str = Header(default=""), tok
 @app.patch("/api/purchases/lines/{line_id}")
 def api_purchase_line(line_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)
-    if "accept" in body or "brand" in body:                   # รอจับคู่'s ✓ / a brand picked for a suggestion (app/stock_suggest.py)
+    if "accept" in body or "brand" in body or "no_brand" in body:    # รอจับคู่'s ✓ / a brand picked (or "it has none") for a suggestion (app/stock_suggest.py)
         return _buy_call(stock_suggest.act, line_id, body)
     return _buy_call(purchasing.link_line, line_id, body)
 

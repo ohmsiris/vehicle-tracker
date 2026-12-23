@@ -120,7 +120,7 @@ async function openPurchaseBill(id, errId = "buError") {
       el("thead", {}, el("tr", {}, ...["รายการในบิล", "เป็นของ", "จำนวน", "รวม", "ต่อหน่วยจริง"].map((t) => el("th", { text: t })))),
       el("tbody", {}, ...b.lines.map((ln) => el("tr", {},
         el("td", {}, ln.description, ln.machine_name || ln.used_for ? el("div", { class: "muted small", text: [ln.machine_name, ln.used_for].filter(Boolean).join(" · ") }) : null,
-          ln.product_code || ln.discount_pct ? el("div", { class: "muted small", text: [ln.product_code ? `รหัส ${ln.product_code}` : null, ln.discount_pct ? `ราคาต่อหน่วย ${buMoney(ln.unit_price)} ส่วนลด ${buQty(ln.discount_pct)}%` : null].filter(Boolean).join(" · ") }) : null),
+          ln.product_code || ln.discount_pct ? el("div", { class: "muted small", text: [ln.product_code ? `รหัสร้าน ${ln.product_code}` : null, ln.discount_pct ? `ราคาต่อหน่วย ${buMoney(ln.unit_price)} ส่วนลด ${buQty(ln.discount_pct)}%` : null].filter(Boolean).join(" · ") }) : null),
         itemCell(ln),
         el("td", { class: "nowrap", text: `${buQty(ln.quantity)} ${ln.unit || ""}`.trim() }),
         el("td", { class: "nowrap", text: buMoney(ln.line_total) }),
@@ -198,7 +198,7 @@ function renderWaitingQuiet() {                      // re-draw without losing a
 function buWaitRow(ln) {
   const s = ln.suggest;
   const info = [ln.vendor || "ไม่ระบุร้าน", ln.quantity != null ? `${buQty(ln.quantity)} ${ln.unit || ""}`.trim() : null,
-    ln.unit_cost == null ? null : `${buMoney(ln.unit_cost)} ฿/${ln.unit || "หน่วย"}`, ln.product_code ? `รหัส ${ln.product_code}` : null].filter(Boolean).join(" · ");
+    ln.unit_cost == null ? null : `${buMoney(ln.unit_cost)} ฿/${ln.unit || "หน่วย"}`, ln.product_code ? `รหัสร้าน ${ln.product_code}` : null].filter(Boolean).join(" · ");
   const left = [el("span", { class: "small nowrap", text: buDmy(ln.bill_date) }),
     el("div", { class: "buwait-desc" }, ln.description, el("div", { class: "muted small buwait-info", text: info }))];
   const btn = (text, onclick, primary = false, disabled = false) => el("button", { class: `btn small${primary ? " primary" : ""}`, type: "button", text, onclick, disabled });
@@ -238,6 +238,8 @@ function buWaitRow(ln) {
         s.needs_brand
           ? el("div", { class: "buwait-flag" }, el("span", { text: "บิลไม่ได้บอกยี่ห้อ เลือก:" }),
               ...s.choices.map((b) => el("button", { class: "chip-btn", type: "button", text: b, onclick: () => buPickBrand(ln, b) })),
+              // ไม่มียี่ห้อ (owner, 23 Dec 2026: กระดาษทราย): the name is the rest -- ชนิด + เบอร์ + สเปค -- and ใช้ชื่อนี้ opens
+              el("button", { class: "chip-btn", type: "button", text: "ไม่มียี่ห้อ", onclick: () => buPickBrand(ln, "") }),
               el("button", { class: "chip-btn", type: "button", text: "อื่นๆ…", onclick: () => { const b = (prompt("ยี่ห้อ", "") || "").trim(); if (b) buPickBrand(ln, b); } }))
           : (parts ? el("div", { class: "muted small buwait-why", text: parts }) : null),
         s.unit_ask ? el("div", { class: "buwait-flag", text: s.unit_ask }) : null);
@@ -268,8 +270,8 @@ async function buAccept(ln, body) {
   renderWaiting();
 }
 
-async function buPickBrand(ln, brand) {
-  try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", { brand })); } catch (err) { showErr("buError", err.message); return; }
+async function buPickBrand(ln, brand) {                 // "" = ไม่มียี่ห้อ
+  try { bu.wait = await api(`/api/purchases/lines/${ln.id}`, jsonOpts("PATCH", brand ? { brand } : { no_brand: true })); } catch (err) { showErr("buError", err.message); return; }
   renderWaiting();
 }
 
@@ -777,7 +779,7 @@ function buRenderLines() {
       withDiscount ? el("td", {}, inp("discount_pct", { type: "number", "aria-label": "ส่วนลด %" })) : null,
       el("td", {}, inp("line_total", { type: "number", "aria-label": "รวม" })),
       d.purpose === "tyres" ? el("td", { class: "bu-item muted small", text: "ยางสำรอง — ไม่ผูกกับรายการในห้องอะไหล่" })
-        : d.purpose === "truck_parts" ? el("td", { class: "bu-item muted small", text: ln.product_code ? `รหัส ${ln.product_code}` : "อะไหล่รถ" })
+        : d.purpose === "truck_parts" ? el("td", { class: "bu-item muted small", text: ln.product_code ? `รหัสร้าน ${ln.product_code}` : "อะไหล่รถ" })
         : el("td", { class: "bu-item" }, itemSel, newName, ln.auto_item && ln.item_id === ln.auto_item ? el("div", { class: "muted small", text: "รู้แล้วว่าเป็นของอะไร" }) : null),
       el("td", {}, el("button", { class: "btn small", type: "button", title: "ลบบรรทัดนี้", text: "✕", onclick: () => { d.lines.splice(i, 1); if (!d.lines.length) d.lines.push(buBlankLine()); buRenderLines(); } })));
   });
