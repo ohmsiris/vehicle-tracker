@@ -27,7 +27,11 @@ PW_TRIES, LOCK_MINUTES, INVITE_DAYS, MIN_PW = 5, 10, 7, 8
 # on it -- the same as the owner. Mapped page by page (13 Nov 2026) from each page's own calls to the server.
 # The one page that can NOT be given is the home page (#home, /api/home): it sums up every part of the business, so it is the owner's
 # alone (owner, 21 Nov 2026) -- no entry here, and the endpoint itself checks for the owner.
-GROUPS = ["หน้าแรก", "บัญชี", "รถสาย", "ผู้จัดการ", "พนักงาน", "รถ", "เครื่องจักร"]
+GROUPS = ["หน้าแรก", "บัญชี", "รถสาย", "ผู้จัดการ", "พนักงาน", "รถ", "เครื่องจักร", "ตั้งค่า"]
+# Lines under a section's ticks on the ผู้ใช้งาน page. ตั้งค่า (owner, 23 Dec 2026): the ticks there are named after the sections of the
+# ตั้งค่า page they open; this says where the rest of that page's sections come from.
+GROUP_NOTES = {"ตั้งค่า": ["การแจ้งเตือน · ประเภทของเรื่อง · สถานที่ เป็นของบอร์ดผู้จัดการ", "ระยะซ่อมบำรุง มากับเมนู แผนซ่อมบำรุงรถ",
+                          "ส่วนอื่นของหน้าตั้งค่า (GPS, LINE, มิเตอร์ไฟ, ผู้ใช้งาน ฯลฯ) เฉพาะเจ้าของ"]}
 _BILL = ['/api/events', '/api/categorize', '/api/summarize', '/api/pdf/']     # /api/pdf/: splitting a picked PDF into its pages, its pages as pictures
 _TRUCK = ['/api/vehicles', '/api/drivers', '/api/tyres', '/api/plan/']
 _ACC_PNL = ['/api/accounts/report', '/api/accounts/year', '/api/accounts/unit-cost', '/api/accounts/entries', '/api/accounts/docs',
@@ -60,7 +64,10 @@ MENUS = {
     # The settings of every page are sections of ONE ตั้งค่า page (owner, 22 Dec 2026): #settings/<section>. Its sidebar button
     # (navSettings) is shown to whoever has a menu with a section there -- app_settings, mgr_settings, maintenance_plan (static/settings.js
     # ST_SECTIONS) -- and each person sees only the sections of their own menus; the old #mgr-settings / #plan-settings links still open.
-    "mgr_settings": {"label": "ตั้งค่าบอร์ด", "group": "ผู้จัดการ", "pos": 5, "nav": [], "hash": "#settings/notify", "also": ["#settings", "#mgr-settings"],
+    # On the ผู้ใช้งาน page the two settings-only menus are ticked in a ตั้งค่า box of their own, named after the sections they open
+    # (owner, 23 Dec 2026: the list still said ตั้งค่าบอร์ด under ผู้จัดการ and ตั้งค่า (ร้าน / อู่) under รถ); the keys are the same, so
+    # nobody's access changed. ระยะซ่อมบำรุง stays part of แผนซ่อมบำรุงรถ: both are /api/plan/.
+    "mgr_settings": {"label": "การแจ้งเตือน · ประเภทของเรื่อง · สถานที่", "group": "ตั้งค่า", "pos": 2, "nav": [], "hash": "#settings/notify", "also": ["#settings", "#mgr-settings"],
                      "api": ["/api/mgr/settings", "/api/mgr/types", "/api/mgr/places", "/api/today"]},
     "employees": {"label": "รายชื่อพนักงาน (รวมค่าจ้าง)", "group": "พนักงาน", "pos": 1, "nav": ["navEmployees"], "hash": "#employees", "also": ["#employee="],
                   "api": ["/api/employees", "/api/rates/", "/api/hr/"]},
@@ -86,9 +93,9 @@ MENUS = {
     "truck_roster": {"label": "ทะเบียนรถ", "group": "รถ", "pos": 6, "nav": ["navRoster"], "hash": "#roster", "also": ["#truck="], "api": [*_TRUCK]},
     "odometers": {"label": "จดเลขไมล์", "group": "รถ", "pos": 7, "nav": ["navOdometers"], "hash": "#odometers", "api": ["/api/plan/odometer-sheet", "/api/plan/readings"]},
     "tyre_stock": {"label": "ยางสำรอง", "group": "รถ", "pos": 8, "nav": ["navTyreStock"], "hash": "#tyre-stock", "api": ["/api/tyre-stock"]},
-    "maintenance_plan": {"label": "แผนซ่อมบำรุงรถ", "group": "รถ", "pos": 9, "nav": ["navPlan"], "hash": "#plan", "also": ["#plan-settings", "#settings"],
+    "maintenance_plan": {"label": "แผนซ่อมบำรุงรถ (รวมตั้งค่าระยะ)", "group": "รถ", "pos": 9, "nav": ["navPlan"], "hash": "#plan", "also": ["#plan-settings", "#settings"],
                          "api": ["/api/plan/", "/api/vehicles"]},
-    "app_settings": {"label": "ตั้งค่า (ร้าน / อู่)", "group": "รถ", "pos": 10, "nav": ["navSettings"], "hash": "#settings", "api": ["/api/settings/shops"]},
+    "app_settings": {"label": "ร้านซ่อม / อู่ · ร้านค้า / ผู้ขาย", "group": "ตั้งค่า", "pos": 1, "nav": ["navSettings"], "hash": "#settings", "api": ["/api/settings/shops"]},
     "machinery": {"label": "ภาพรวมเครื่องจักร", "group": "เครื่องจักร", "pos": 1, "nav": ["navMachIndex"], "hash": "#machinery", "also": ["#machine="],
                   "api": ["/api/machinery", "/api/machines", "/api/machine-mechanics", "/api/machine-parts", "/api/machine-events", "/api/machine-readings"]},
     "machine_parts": {"label": "อะไหล่และสเปค", "group": "เครื่องจักร", "pos": 2, "nav": ["navMachParts"], "hash": "#machine-parts",
@@ -327,7 +334,7 @@ def list_users() -> dict:
                     "owner": u.get("role") == "owner",
                     "password_set": bool(u["pw_hash"]), "invite_open": bool(u["invite_expires"]) and
                     datetime.fromisoformat(u["invite_expires"]) > datetime.now(timezone.utc), "sessions": sess.get(u["id"], [])})
-    return {"users": out, "menus": menu_options(), "invite_days": INVITE_DAYS}
+    return {"users": out, "menus": menu_options(), "group_notes": GROUP_NOTES, "invite_days": INVITE_DAYS}
 
 
 def create_user(name: str, username: str, menus, owner: bool = False) -> dict:

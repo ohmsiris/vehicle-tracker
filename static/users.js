@@ -160,7 +160,8 @@ function usShowLink(name, code) {
   dlg.showModal();
 }
 
-// every page, by sidebar section (owner, 13 Nov 2026); a section's own tick ticks / unticks all of its menus
+// every page, by sidebar section (owner, 13 Nov 2026); a section's own tick ticks / unticks all of its menus. The ตั้งค่า page's
+// sections that can be given are a box of their own, with a line on where its other sections come from (23 Dec 2026)
 function usMenuBoxes(selected, prefix) {
   const groups = [];
   us_.data.menus.forEach((m) => { const g = groups.find((x) => x.name === m.group); if (g) g.menus.push(m); else groups.push({ name: m.group || "", menus: [m] }); });
@@ -170,7 +171,8 @@ function usMenuBoxes(selected, prefix) {
     const all = el("input", { type: "checkbox", checked: boxes.every((b) => b.checked), onchange: (e) => boxes.forEach((b) => { b.checked = e.target.checked; }) });
     return el("div", { class: "us-group" },
       el("label", { class: "us-ghead" }, all, el("strong", { text: ` ${g.name}` })),
-      el("div", { class: "us-menus" }, ...g.menus.map((m, i) => el("label", { class: "us-menu" }, boxes[i], ` ${m.label}`))));
+      el("div", { class: "us-menus" }, ...g.menus.map((m, i) => el("label", { class: "us-menu" }, boxes[i], ` ${m.label}`))),
+      ...((us_.data.group_notes || {})[g.name] || []).map((t) => el("p", { class: "us-gnote", text: t })));
   }));
 }
 const usPicked = (root, prefix) => [...root.querySelectorAll(`input[data-menu="${prefix}"]:checked`)].map((x) => x.value);

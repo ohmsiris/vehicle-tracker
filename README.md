@@ -722,6 +722,8 @@ the outside world, rounds and inspections. A group at the top of the sidebar wit
   `mgr_settings`); a person with their own sign-in sees the ตั้งค่า menu when they have one of those, and only its sections. A section
   without a menu is the owner's alone, and the server refuses its paths to anyone else as before. A new section = one entry in
   `ST_SECTIONS` + one `stSec_<key>` box in `index.html` (`tests/test_settings_page.py` checks the two agree).
+  On the ผู้ใช้งาน page the two settings-only menus (`app_settings`, `mgr_settings`) are ticked in a ตั้งค่า box of their own, named
+  after the sections they open; ระยะซ่อมบำรุง comes with แผนซ่อมบำรุงรถ (`GROUP_NOTES`: the lines under the box say so).
 - **Beside each name**: how many (shops, types, people), switched on / off (รูปและวิดีโอ, AMR), or something to look at in red / amber
   (GPS trucks whose box check found something, LINE names nobody has matched yet) -- `stBadge`, read when the page opens.
 - **The shops are one list** (a card per shop made the page pages long): a row is the name, its words, its phone numbers and ใช้งาน

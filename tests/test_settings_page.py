@@ -78,3 +78,23 @@ def test_the_home_page_links_open_the_right_section():
     import inspect
     src = inspect.getsource(home)
     assert '"link": "#settings/amr"' in src and src.count('link="#settings/gps"') == 2 and '"#settings"' not in src
+
+
+def test_the_people_page_ticks_the_settings_sections_in_a_box_of_their_own():
+    """owner, 23 Dec 2026: the list of menus still said ตั้งค่าบอร์ด under ผู้จัดการ and ตั้งค่า (ร้าน / อู่) under รถ."""
+    opts = users.menu_options()
+    box = [m for m in opts if m["group"] == "ตั้งค่า"]
+    assert [m["key"] for m in box] == ["app_settings", "mgr_settings"] and opts[-2:] == box       # its own box, after every sidebar section
+    assert not any(m["label"].startswith("ตั้งค่า") for m in opts)                                # no menu is called ตั้งค่า any more
+    labels = {m["key"]: m["label"] for m in opts}
+    mine = lambda menu: [s["label"] for s in sections() if s["menu"] == menu]      # noqa: E731
+    assert labels["app_settings"] == " · ".join(mine("app_settings")) == "ร้านซ่อม / อู่ · ร้านค้า / ผู้ขาย"    # the sections' own names
+    assert mine("maintenance_plan") == ["ระยะซ่อมบำรุง"] and "ตั้งค่าระยะ" in labels["maintenance_plan"]
+    assert all(g in " ".join(users.GROUP_NOTES["ตั้งค่า"]) for g in ("บอร์ดผู้จัดการ", "ระยะซ่อมบำรุง", "แผนซ่อมบำรุงรถ", "เฉพาะเจ้าของ"))
+    assert labels["mgr_settings"] == " · ".join(mine("mgr_settings")) == "การแจ้งเตือน · ประเภทของเรื่อง · สถานที่"
+    # the keys, pages and server paths are what they were: nobody's access changed with the names
+    assert users.MENUS["app_settings"]["api"] == ["/api/settings/shops"] and users.MENUS["app_settings"]["nav"] == ["navSettings"]
+    assert users.MENUS["mgr_settings"]["api"] == ["/api/mgr/settings", "/api/mgr/types", "/api/mgr/places", "/api/today"]
+    assert users.GROUP_NOTES["ตั้งค่า"] and set(users.GROUP_NOTES) <= set(users.GROUPS)
+    js = (STATIC / "users.js").read_text(encoding="utf-8")
+    assert "group_notes" in js and "us-gnote" in js
