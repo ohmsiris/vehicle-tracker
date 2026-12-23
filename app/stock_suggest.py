@@ -218,7 +218,8 @@ def decorate(lines: list[dict], items: list[dict]) -> list[dict]:
             if same:
                 view = {"action": "match", "item_id": same["id"], "name": same["name"], "code": same.get("code"), "why": "มีรายการนี้แล้ว", "sure": bool(raw.get("sure"))}
             else:
-                needs_brand = not p.get("brand") and not is_brand_free(p.get("kind"))
+                # no_brand: the owner said the thing has none (กระดาษทราย, 23 Dec 2026) -- the name is ชนิด + รุ่น + สเปค, nothing more is asked
+                needs_brand = not p.get("brand") and not is_brand_free(p.get("kind")) and not raw.get("no_brand")
                 view = {"action": "new", "name": name, "kind": p.get("kind") or "", "brand": p.get("brand") or "", "model": p.get("model") or "",
                         "spec": p.get("spec") or "", "category": p.get("category") or "", "unit": p.get("unit") or "",
                         "needs_brand": needs_brand, "choices": raw.get("choices") or [], "why": BRAND_FROM.get(raw.get("brand_from") or "none", ""),
@@ -363,6 +364,7 @@ def _view(ln: dict, items: list[dict]) -> Optional[dict]:
 
 def act(line_id: str, data: dict) -> dict:
     """{"brand": "Fuji"}: the brand picked for a suggestion that had none (nothing is saved to the stock yet).
+    {"no_brand": true}: the thing has no brand (sandpaper): the suggestion stops asking for one, its name is the rest (nothing saved yet either).
     {"accept": true}: do what the suggestion says. {"accept": true, "name": "..."}: a new item by the name typed (or the item of that name).
     Returns the waiting lines."""
     purchasing._require()
@@ -372,10 +374,12 @@ def act(line_id: str, data: dict) -> dict:
     items = items_with_aliases()
     if not data.get("accept"):
         brand = _t(data.get("brand"), 40)
+        none = bool(data.get("no_brand")) and not brand
         raw = ln.get("suggestion") if isinstance(ln.get("suggestion"), dict) else None
-        if not brand or not raw or raw.get("action") != "new":
+        if not (brand or none) or not raw or raw.get("action") != "new":
             raise InvalidPurchase("เลือกยี่ห้อไม่ได้สำหรับบรรทัดนี้")
-        raw = {**raw, "item": {**raw.get("item", {}), "brand": brand}, "brand_from": "owner", "sure": bool((raw.get("item") or {}).get("kind"))}
+        raw = {**raw, "item": {**raw.get("item", {}), "brand": brand}, "brand_from": "none" if none else "owner", "no_brand": none,
+               "sure": bool((raw.get("item") or {}).get("kind"))}
         supabase.update("purchase_lines", {"id": f"eq.{line_id}"}, {"suggestion": raw})
         return purchasing.waiting_lines()
     if "name" in data:
