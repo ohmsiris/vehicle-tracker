@@ -8,7 +8,7 @@ const tparts = { data: null, tab: "bills", box: null };
 const tpDm = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}` : ""; };       // 18/12 (the bill's row carries the year)
 const TP_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const tpMonth = (ym) => { const m = /^(\d{4})-(\d{2})/.exec(ym || ""); return m ? `${TP_MONTHS[+m[2] - 1]} ${+m[1] + 543}` : ""; };
-const tpBaht = (n) => Math.round(Number(n || 0)).toLocaleString("th-TH");
+const tpBaht = (n) => fmtMoney(n);
 
 function tpShowTab(tab) {
   tparts.tab = tab === "parts" ? "parts" : "bills";

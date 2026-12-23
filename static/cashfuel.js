@@ -128,7 +128,7 @@ function cfPendingCard() {
     p.length ? el("div", { class: "cf-queue" }, ...p.map((x, i) => el("button", { class: `cf-qitem${x.to_check ? " warn" : ""}`, type: "button",
       onclick: () => goHash(`#cash-fuel/review/${x.id}`) },
       el("b", { text: `รูปที่ ${i + 1}` }),
-      el("span", { class: "small", text: `${cfRange(x.from, x.to)} · ${x.lines} รายการ · ฿${elN(x.total)}` }),
+      el("span", { class: "small", text: `${cfRange(x.from, x.to)} · ${x.lines} รายการ · ฿${elN(x.total, 2)}` }),
       x.status === "error" ? el("span", { class: "badge bad", text: "อ่านไม่สำเร็จ" })
         : x.to_check ? el("span", { class: "badge warn", text: `ต้องดูกับรูป ${x.to_check} รายการ` }) : el("span", { class: "badge ok", text: "อ่านชัดทุกรายการ" }),
       el("span", { class: "cf-qgo", text: "ตรวจ ›" }))))
@@ -146,11 +146,11 @@ function cfMonthCard() {
   const cur = d.periods.find((p) => p.batch === cf_.batch) || d.periods[0];
   const label = (p) => p.batch === 0 ? "ทั้งเดือน" : p.batch === 1 ? "ครึ่งแรก" : "ครึ่งหลัง";
   const cards = el("div", { class: "cf-pick" },
-    el("div", { class: "cf-ptot" }, el("span", { class: "cf-ptotal", text: `฿${elN(cur.total)}` }),
+    el("div", { class: "cf-ptot" }, el("span", { class: "cf-ptotal", text: `฿${elN(cur.total, 2)}` }),
       el("span", { class: "muted small", text: cur.fills ? `${label(cur)} · ${cur.fills} ครั้ง · ${cur.trucks} คัน` : "ยังไม่มีรายการที่ยืนยัน" }),
-      cur.other_total ? el("span", { class: "small", text: `คนขับรถสาย ฿${elN(cur.route_total)} · ไม่ใช่คนขับรถสาย ฿${elN(cur.other_total)}` }) : null),
+      cur.other_total ? el("span", { class: "small", text: `คนขับรถสาย ฿${elN(cur.route_total, 2)} · ไม่ใช่คนขับรถสาย ฿${elN(cur.other_total, 2)}` }) : null),
     el("div", { class: "seg" }, ...d.periods.map((p) => el("button", { type: "button", class: `segbtn${cf_.batch === p.batch ? " active" : ""}`,
-      title: `${cfRange(p.from, p.to)} · ฿${elN(p.total)}`, onclick: () => { cf_.batch = p.batch; cfHome(); } },
+      title: `${cfRange(p.from, p.to)} · ฿${elN(p.total, 2)}`, onclick: () => { cf_.batch = p.batch; cfHome(); } },
       label(p), p.batch ? el("span", { class: "cf-segsub", text: cfRange(p.from, p.to) }) : null))));
   return el("section", { class: "card cf-card" }, el("h3", { text: cf_.rules.by_driver ? "3 · รายการค่าน้ำมัน (ส่ง HQ)" : "3 · ค่าน้ำมันแต่ละคัน" }), nav,
     el("p", { class: "muted small", text: "นับเฉพาะรูปที่ยืนยันแล้ว · งวดดูจากวันที่ของแต่ละรายการเอง" }), cards, cfSummary());
@@ -183,10 +183,10 @@ function cfSummary() {
         el("td", { text: Object.entries(g.drivers).sort((a, b) => b[1] - a[1]).map(([n]) => n).slice(0, 2).join(", ") }),
         el("td", { class: "small" }, ...g.fills.slice().sort((a, b) => a.day.localeCompare(b.day)).map((l) =>
           el("button", { class: "cf-fill", type: "button", title: l.page_id ? "เปิดรูปที่อ่านรายการนี้" : "เพิ่มเอง",
-            text: `${cfShort(l.day)} ${elN(l.amount)}`, onclick: () => l.page_id && goHash(`#cash-fuel/review/${l.page_id}`) }))),
-        el("td", { class: "r" }, el("b", { text: elN(g.fills.reduce((x, l) => x + Number(l.amount || 0), 0)) })));
+            text: `${cfShort(l.day)} ${elN(l.amount, 2)}`, onclick: () => l.page_id && goHash(`#cash-fuel/review/${l.page_id}`) }))),
+        el("td", { class: "r" }, el("b", { text: elN(g.fills.reduce((x, l) => x + Number(l.amount || 0), 0), 2) })));
   const route = rows.filter((g) => g.route), other = rows.filter((g) => !g.route);
-  const totRow = (label, gs) => el("tr", { class: "tot" }, el("td", { colspan: "4", class: "r", text: label }), el("td", { class: "r" }, el("b", { text: elN(sum(gs)) })));
+  const totRow = (label, gs) => el("tr", { class: "tot" }, el("td", { colspan: "4", class: "r", text: label }), el("td", { class: "r" }, el("b", { text: elN(sum(gs), 2) })));
   const q = new URLSearchParams({ month: cf_.month, batch: cf_.batch, branch: cf_.branch }).toString();
   return el("div", { class: "cf-summary" },
     el("div", { class: "ss-custbar" }, el("b", { text: `${cf_.batch ? (cf_.batch === 1 ? "ครึ่งแรก " : "ครึ่งหลัง ") : "ทั้งเดือน "}${cfRange(p.from, p.to)}` }),
@@ -291,9 +291,9 @@ async function cfReview(id) {
     fill(totRow, el("td", {}),
       el("td", { colspan: "3" }, el("div", { text: `รวมทั้งหน้า ${d.lines.length} รายการ` }),
         w == null ? null : el("div", { class: `small ${Math.abs(gap) < 1 ? "ok-text" : "warn-text"}`,
-          text: `ยอดรวมที่เขียนในรูป ฿${elN(w)}${other ? ` (มีรายการอื่นที่ไม่ใช่น้ำมัน ฿${elN(other)})` : ""} · ${Math.abs(gap) < 1 ? "ตรง" : `ไม่ตรง ต่าง ฿${elN(Math.abs(gap))}`}` }),
-        foh ? el("div", { class: "small muted", text: `รถสาย ฿${elN(total())} · หน้าโรง ฿${elN(foh)}` }) : null),
-      el("td", { class: "cf-amount", text: `฿${elN(all)}` }), el("td", {}));
+          text: `ยอดรวมที่เขียนในรูป ฿${elN(w, 2)}${other ? ` (มีรายการอื่นที่ไม่ใช่น้ำมัน ฿${elN(other, 2)})` : ""} · ${Math.abs(gap) < 1 ? "ตรง" : `ไม่ตรง ต่าง ฿${elN(Math.abs(gap), 2)}`}` }),
+        foh ? el("div", { class: "small muted", text: `รถสาย ฿${elN(total(), 2)} · หน้าโรง ฿${elN(foh, 2)}` }) : null),
+      el("td", { class: "cf-amount", text: `฿${elN(all, 2)}` }), el("td", {}));
     confirmBtn.textContent = d.page.confirmed ? "ยืนยันแล้ว" : "ยืนยันหน้านี้";
     confirmBtn.disabled = !!openNo.length || d.page.confirmed;
     why.textContent = d.page.confirmed || !openNo.length ? "" : `ยังกดไม่ได้: แถวที่ ${openNo.slice(0, 6).join(", ")}${openNo.length > 6 ? " …" : ""} ยังต้องดู (สีส้ม)`;

@@ -275,15 +275,15 @@ def test_a_money_figure_is_never_shown_as_final_when_it_is_not(tmp_path):
               {"items": items, "m": {"items": {"wage": items[3]}, "net": {"value": None, "state": "miss", "partial": None, "why": ""},
                                      "save_cf": {"value": 21300.0, "state": "ok", "why": ""}, "missing": ["ค่าแรง (ยังไม่ได้แยกวันออกรถ (344))"]}}, tmp_path)
     assert got["items"] == [
-        {"text": "9,936", "cls": "", "title": "ค่าแรง: 27 วัน × 368"},
-        {"text": "350", "cls": "carry", "title": "ค่าแรง: ใช้ค่าแทน — ส่วนกลาง: อ่านไม่ชัด"},
-        {"text": "4,000", "cls": "part", "title": "ค่าแรง: ยังไม่ครบ (ที่รู้แล้ว 4,000) — รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว"},
+        {"text": "9,936.00", "cls": "", "title": "ค่าแรง: 27 วัน × 368"},
+        {"text": "350.00", "cls": "carry", "title": "ค่าแรง: ใช้ค่าแทน — ส่วนกลาง: อ่านไม่ชัด"},
+        {"text": "4,000.00", "cls": "part", "title": "ค่าแรง: ยังไม่ครบ (ที่รู้แล้ว 4,000.00) — รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว"},
         {"text": "ยังไม่ครบ", "cls": "miss", "title": "ค่าแรง: ยังไม่ได้แยกวันออกรถ (344)"},
         {"text": "", "cls": "na", "title": None}, {"text": "1,703.90", "cls": "", "title": None}, {"text": "", "cls": "na", "title": None}]
-    assert got["baht"] == ["1,000", "1,703.90", "-250", "0", "", "", "9,150"]
+    assert got["baht"] == ["1,000.00", "1,703.90", "-250.00", "0.00", "", "", "9,150.00"]        # money always shows 2 decimals (owner, 23 Dec 2026)
     # a total that is not final says what it waits for
     assert got["net"] == {"text": "ยังไม่ครบ", "cls": "miss", "title": "รับสุทธิ: ค่าแรง (ยังไม่ได้แยกวันออกรถ (344))"}
-    assert got["wage"]["cls"] == "miss" and got["bal"] == {"text": "21,300", "cls": "", "title": None}
+    assert got["wage"]["cls"] == "miss" and got["bal"] == {"text": "21,300.00", "cls": "", "title": None}
     assert got["none"] == {"text": "", "cls": "na", "title": None}
 
 
@@ -333,8 +333,8 @@ def test_the_totals_row_and_the_export_status(tmp_path):
                     moved: pwExportView(DATA.moved), hq: pwExportView(DATA.hq), empty: pwExportView(null),
                     lying: pwExportView({ ok: true, undone: [{ kind: "period", why: "x" }] }) })""",
               {"t": t, "st": st, "ready": ready, "done": done, "moved": moved, "hq": hq}, tmp_path)
-    assert got["net"] == {"text": "551,361", "cls": "part", "title": "รวมเฉพาะส่วนที่รู้แล้ว — ยังไม่ครบ 9 คน"}
-    assert got["sav"] == {"text": "11,500", "cls": "", "title": None} and got["none"]["cls"] == "na"
+    assert got["net"] == {"text": "551,361.00", "cls": "part", "title": "รวมเฉพาะส่วนที่รู้แล้ว — ยังไม่ครบ 9 คน"}
+    assert got["sav"] == {"text": "11,500.00", "cls": "", "title": None} and got["none"]["cls"] == "na"
     # not ready: the button is off and says how many; the month's own items first, a person's row carries his id for the jump
     w = got["wait"]
     assert (w["enabled"], w["n"], w["tone"], w["button"]) == (False, 14, "miss", "ยังส่งออกไม่ได้ — เคลียร์ 14 รายการก่อน")
@@ -363,8 +363,8 @@ def test_the_balances_are_spelled_out(tmp_path):
     d = {"forms": {"drv": {"totals": {"pay": {"cash": {"label": "เงินสด"}, "none": {"label": "ยังไม่ระบุ"}}}}}}
     got = run("""[pwSaveSay(DATA.ok), pwOweSay(DATA.ok), pwSaveSay(DATA.gone), pwOweSay(DATA.gone), pwSaveSay(null),
                   pwPaidSay(DATA.d, "drv", "cash"), pwPaidSay(DATA.d, "drv", null), pwPaidSay({}, "fac", "cash")]""", {"ok": ok, "gone": gone, "d": d}, tmp_path)
-    assert got == ["ยกมา 59,000 + หักงวดนี้ 500 = ยกไป 59,500 (ตามใบ HQ 10/2026)", "ยกมา 6,000 − หักงวดนี้ 2,000 (ทำบัตร 1,500) = ยกไป 4,000",
-                   "ยกมา 4,000 − คืน 4,000 (ยังไม่ครบ) = ยกไป ยังไม่ครบ (ตามใบ HQ 09/2026) — รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว", "ไม่มีเงินกู้ค้าง",
+    assert got == ["ยกมา 59,000.00 + หักงวดนี้ 500.00 = ยกไป 59,500.00 (ตามใบ HQ 10/2026)", "ยกมา 6,000.00 − หักงวดนี้ 2,000.00 (ทำบัตร 1,500.00) = ยกไป 4,000.00",
+                   "ยกมา 4,000.00 − คืน 4,000.00 (ยังไม่ครบ) = ยกไป ยังไม่ครบ (ตามใบ HQ 09/2026) — รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว", "ไม่มีเงินกู้ค้าง",
                    "ยกมา ยังไม่ครบ = ยกไป ยังไม่ครบ", "เงินสด", "ยังไม่ระบุ", "ยังไม่ระบุ"]
 
 

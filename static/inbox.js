@@ -249,8 +249,8 @@ function ibxRow(f, month) {
   const sums = f.file_total != null || f.rows_total != null
     ? el("div", { class: "small" }, f.file_total != null && f.rows_total != null
       ? el("span", { class: ibxSame(f.file_total, f.rows_total) ? "ok-text" : "warn-text",
-        text: ibxSame(f.file_total, f.rows_total) ? `✓ ${baht(f.rows_total)} ฿` : `ในไฟล์ ${baht(f.file_total)} · รวมแถว ${baht(f.rows_total)} ฿` })
-      : el("span", { text: `${baht(f.rows_total ?? f.file_total)} ฿` })) : null;
+        text: ibxSame(f.file_total, f.rows_total) ? `✓ ${fmtMoney(f.rows_total)} ฿` : `ในไฟล์ ${fmtMoney(f.file_total)} · รวมแถว ${fmtMoney(f.rows_total)} ฿` })
+      : el("span", { text: `${fmtMoney(f.rows_total ?? f.file_total)} ฿` })) : null;
   const acts = [];
   if (f.status === "needs_choice" || (f.pending && f.pending.status === "needs_choice")) acts.push(btn(ibxChoiceLabel(f), () => ibxPreview(f.id), "btn small primary"));
   if (["read", "booked", "stored", "needs_choice"].includes(f.status) || (f.batches || []).length) {
@@ -282,7 +282,7 @@ function ibxRow(f, month) {
       f.flags ? el("div", { class: "small warn-text", text: `มีจุดที่ควรตรวจ ${f.flags} จุด — เปิดดูรายการ` }) : null,
       busy ? el("div", { class: "small muted", text: "กำลังทำรายการ… รอสักครู่" }) : null),
     el("div", { class: "ibx-num" }, ibxBadge(f), sums,
-      f.status === "booked" && f.booked_total != null ? el("div", { class: "small muted", text: `ลงบัญชี ${baht(f.booked_total)} ฿${f.booked_at ? ` · ${ibxWhen(f.booked_at)}` : ""}` }) : null),
+      f.status === "booked" && f.booked_total != null ? el("div", { class: "small muted", text: `ลงบัญชี ${fmtMoney(f.booked_total)} ฿${f.booked_at ? ` · ${ibxWhen(f.booked_at)}` : ""}` }) : null),
     el("div", { class: "ibx-actions" }, ...acts));
 }
 
@@ -333,7 +333,7 @@ async function ibxBook(f) {
   const ran = await ibxRun(f.id, async () => {
     try {
       const r = await api(`/api/accounts/inbox/${f.id}/book`, { method: "POST" });
-      ibx.msgs = [{ text: `${f.file_name}: ลงบัญชีแล้ว ${baht(r.booked_total || 0)} ฿${r.rebooked ? ` · ลงใหม่ ${ibxInt(r.rebooked)} ไฟล์ที่เกี่ยวข้องให้ด้วย` : ""}` }, ...ibxRebookFailed(r)];
+      ibx.msgs = [{ text: `${f.file_name}: ลงบัญชีแล้ว ${fmtMoney(r.booked_total || 0)} ฿${r.rebooked ? ` · ลงใหม่ ${ibxInt(r.rebooked)} ไฟล์ที่เกี่ยวข้องให้ด้วย` : ""}` }, ...ibxRebookFailed(r)];
     } catch (err) { ibx.msgs = [{ text: `${f.file_name}: ${err.message}`, bad: true }]; }
   });
   if (!ran) return;

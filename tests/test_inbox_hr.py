@@ -262,11 +262,11 @@ def test_two_people_equally_like_the_name_is_nobody():
 # ------------------------------------------------------------------ what is there now, and where it goes
 def test_what_is_there_now_for_each_example(read):
     v = hr_view()
-    assert v["p14:loan:SB-FR024"]["dest"] == "พนักงาน · นายโชอู (SB-FR024) · เงินกู้ 5,000 ผ่อน 1,000/เดือน"
+    assert v["p14:loan:SB-FR024"]["dest"] == "พนักงาน · นายโชอู (SB-FR024) · เงินกู้ 5,000.00 ผ่อน 1,000.00/เดือน"
     assert v["p14:loan:SB-FR024"]["now"] == "ยังไม่มีเงินกู้ที่ผ่อนอยู่" and v["p14:loan:SB-FR024"]["block"] is None
     rc = v["p15:role_change:SB-PD011"]
-    assert rc["dest"] == "พนักงาน · นายจำเนียน พิลาแก้ว (SB-PD011) · เปลี่ยนตำแหน่ง → พนักงานขับรถหน้าโรง 400/วัน จาก 18/11/2569"
-    assert rc["now"] == ("ตอนนี้: พนักงานขับรถสาย สาขาสระบุรี · ค่าแรง 350/วัน (ตั้งแต่ 01/10/2569) · กลุ่มคิดเงิน DRV-E"
+    assert rc["dest"] == "พนักงาน · นายจำเนียน พิลาแก้ว (SB-PD011) · เปลี่ยนตำแหน่ง → พนักงานขับรถหน้าโรง 400.00/วัน จาก 18/11/2569"
+    assert rc["now"] == ("ตอนนี้: พนักงานขับรถสาย สาขาสระบุรี · ค่าแรง 350.00/วัน (ตั้งแต่ 01/10/2569) · กลุ่มคิดเงิน DRV-E"
                          " · ยังไม่ได้ตั้งวันสุดท้ายที่ขับรถสาย")
     nw = v["p16:warning:SB-PD007"]
     assert nw["dest"] == "พนักงาน · นายนาวิน (SB-PD007) · หนังสือเตือนครั้งที่ 1" and nw["now"] == "ยังไม่มีหนังสือเตือนในระบบ · ฉบับนี้จะเป็นครั้งที่ 1"
@@ -280,7 +280,7 @@ def test_what_is_there_now_for_each_example(read):
     assert tu["now"].startswith("ลาออกแล้ว วันสุดท้าย 02/11/2569 — ในกระดาษ 02/06/2569 ไม่ตรงกัน") and tu["block"] is None
     assert tu["dest"] == "พนักงาน · นายตู่ (SB-FR101) · แก้วันสุดท้ายเป็น 02/06/2569"
     ek = v["p2:l2:loan"]
-    assert ek["now"] == "เงินกู้ที่ผ่อนอยู่: เงินกู้ทั่วไป 10,000 ผ่อน 2,500/เดือน เริ่ม 12/2569 (กู้ 21/11/2569) — มีแล้ว (ยอดเดียวกัน ไม่บันทึกซ้ำ)"
+    assert ek["now"] == "เงินกู้ที่ผ่อนอยู่: เงินกู้ทั่วไป 10,000.00 ผ่อน 2,500.00/เดือน เริ่ม 12/2569 (กู้ 21/11/2569) — มีแล้ว (ยอดเดียวกัน ไม่บันทึกซ้ำ)"
     assert ek["block"] == "มีเงินกู้นี้แล้ว" and ek["employee"]["code"] == "SB-PD032"
     out = inbox.get(FID, True, "ok")["hr"]
     assert out["pending"] == 8 and out["read"] and not out["can_read"] and "พนักงานขับรถหน้าโรง" in out["options"]["positions"]
@@ -311,7 +311,7 @@ def test_a_loan_memo_is_recorded_once(db, read):
     assert len(new) == 1 and (new[0]["amount"], new[0]["repay_mode"], new[0]["repay_amount"], new[0]["first_month"]) == (5000.0, "monthly_fixed", 1000.0, "2026-12-01")
     assert new[0]["memo_ref"] == "เอกสาร 341.pdf หน้า 14"
     it = items_of(db)["p14:loan:SB-FR024"]
-    assert it["status"] == "applied" and it["result"] == "นายโชอู (SB-FR024) · เงินกู้ 5,000 ผ่อน 1,000/เดือน เริ่ม 12/2569" and it["applied_by"] == "เจ้าของ"
+    assert it["status"] == "applied" and it["result"] == "นายโชอู (SB-FR024) · เงินกู้ 5,000.00 ผ่อน 1,000.00/เดือน เริ่ม 12/2569" and it["applied_by"] == "เจ้าของ"
     with pytest.raises(inbox.InboxError, match="บันทึกซ้ำไม่ได้"):
         inbox_hr.apply(FID, "p14:loan:SB-FR024", {})
     assert len([ln for ln in db.t["employee_loans"] if ln["employee_id"] == uid(1)]) == 1
@@ -334,7 +334,7 @@ def test_warnings_get_their_level_and_the_fine(db, read):
     inbox_hr.apply(FID, "p17:warning:SB-FR034", {})
     w = [d for d in db.t["employee_documents"] if d["employee_id"] == uid(4) and d["doc_date"] == "2026-11-23"][0]
     assert (w["warning_level"], w["status"], w["content"]["penalty_amount"], w["content"]["offence"]) == (2, "signed", 1000.0, "หยุดงานโดยไม่แจ้ง")
-    assert items_of(db)["p17:warning:SB-FR034"]["result"] == "นายลามิน (SB-FR034) · หนังสือเตือนครั้งที่ 2 (เซ็นแล้ว) · หักเงิน 1,000 (ลงวันที่ 23/11/2569)"
+    assert items_of(db)["p17:warning:SB-FR034"]["result"] == "นายลามิน (SB-FR034) · หนังสือเตือนครั้งที่ 2 (เซ็นแล้ว) · หักเงิน 1,000.00 (ลงวันที่ 23/11/2569)"
     inbox_hr.apply(FID, "p16:warning:SB-PD007", {"fields": {"punishment": "ไม่อนุมัติเบี้ยขยัน (งวด พ.ย.)"}})
     n = [d for d in db.t["employee_documents"] if d["employee_id"] == uid(3)][0]
     assert n["warning_level"] == 1 and n["content"]["punishment"] == "ไม่อนุมัติเบี้ยขยัน (งวด พ.ย.)" and n["content"]["penalty_amount"] is None
@@ -378,7 +378,7 @@ def test_a_role_change_writes_the_change_and_the_rate_payroll_reads(db, read):
     assert rate_spans(db.t["employee_rates"], date(2026, 10, 26), date(2026, 11, 25)) == [(350.0, date(2026, 10, 26), date(2026, 11, 17)),
                                                                                        (400.0, date(2026, 11, 18), date(2026, 11, 25))]
     it = items_of(db)["p15:role_change:SB-PD011"]
-    assert it["status"] == "applied" and it["result"].startswith("นายจำเนียน พิลาแก้ว (SB-PD011) · เปลี่ยนตำแหน่ง → พนักงานขับรถหน้าโรง จาก 18/11/2569 · ค่าแรง 400/วัน")
+    assert it["status"] == "applied" and it["result"].startswith("นายจำเนียน พิลาแก้ว (SB-PD011) · เปลี่ยนตำแหน่ง → พนักงานขับรถหน้าโรง จาก 18/11/2569 · ค่าแรง 400.00/วัน")
     assert db.t["hr_suggestions"] == []                                     # the row the old constraint refused; nothing else lost
     db.refuse_role_change = False
     db.t["inbox_files"][0]["preview"]["hr_items"].append({**it, "id": "p15:again", "status": "pending"})
@@ -390,7 +390,7 @@ def test_loan_terms_change_the_loan_it_finds(db, pv):
     items = inbox_hr.build_items([ai_item(page=14, kind="loan_terms", employee_code="SB-PD032", repay_amount=2000, first_month="2027-01-01")],
                                  inbox_hr.sources(pv), PEOPLE)
     file_row(db, {**pv, "hr_items": items})
-    assert hr_view()["p14:loan_terms:SB-PD032"]["now"].startswith("เงินกู้ที่จะเปลี่ยน: เงินกู้ทั่วไป 10,000 ผ่อน 2,500/เดือน")
+    assert hr_view()["p14:loan_terms:SB-PD032"]["now"].startswith("เงินกู้ที่จะเปลี่ยน: เงินกู้ทั่วไป 10,000.00 ผ่อน 2,500.00/เดือน")
     inbox_hr.apply(FID, "p14:loan_terms:SB-PD032", {})
     assert (db.t["employee_loans"][0]["repay_amount"], db.t["employee_loans"][0]["first_month"]) == (2000.0, "2027-01-01")
 

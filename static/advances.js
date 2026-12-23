@@ -52,7 +52,7 @@ function advParse(text) {
   if (!/^\d+(\.\d+)?$/.test(t)) return { ok: false, err: "ใส่เป็นตัวเลข" };
   const n = Number(t);
   if (!Number.isInteger(n)) return { ok: false, err: "ใส่เป็นบาทเต็ม ไม่มีสตางค์" };
-  if (n > ADV_MAX) return { ok: false, err: `เกิน ${advN(ADV_MAX)} บาท` };
+  if (n > ADV_MAX) return { ok: false, err: `เกิน ${fmtMoney(ADV_MAX)} บาท` };
   return { ok: true, value: n };
 }
 
@@ -128,7 +128,7 @@ function advSheetCard(s) {
   const hint = locked
     ? el("p", { class: "muted small", text: "ยืนยันแล้ว — แก้ไม่ได้ ใช้ยอดนี้ในหน้าคำนวณเงินเดือน" + (adv_.data.owner ? " · กด “แก้ไขอีกครั้ง” ถ้าต้องแก้" : " · ถ้าต้องแก้ ให้เจ้าของเปิดแก้ไข") })
     : drv
-      ? el("p", { class: "muted small", text: `ติ๊ก = เบิก ${advN(ADV_FLAT)} บาท · ระบบติ๊กให้ทุกคนที่เบิกได้แล้ว — เอาติ๊กออกถ้าไม่เบิก หรือพิมพ์ยอดถ้าไม่เท่า ${advN(ADV_FLAT)} · พิมพ์ใบให้${s.form === "drv" ? "คนขับ" : "พนักงาน"}ลงชื่อ ไม่ต้องกดยืนยัน · ↑ ↓ Enter เลื่อนช่องเหมือน Excel` })
+      ? el("p", { class: "muted small", text: `ติ๊ก = เบิก ${fmtMoney(ADV_FLAT)} บาท · ระบบติ๊กให้ทุกคนที่เบิกได้แล้ว — เอาติ๊กออกถ้าไม่เบิก หรือพิมพ์ยอดถ้าไม่เท่า ${fmtMoney(ADV_FLAT)} · พิมพ์ใบให้${s.form === "drv" ? "คนขับ" : "พนักงาน"}ลงชื่อ ไม่ต้องกดยืนยัน · ↑ ↓ Enter เลื่อนช่องเหมือน Excel` })
       : el("p", { class: "muted small", text: "พิมพ์ใบเปล่า → ให้พนักงานเขียนยอดและลงชื่อ → สแกนหรือถ่ายรูปแล้วอัปโหลด → ตรวจกับสแกนทีละแถว → ยืนยันรายการ · หรือพิมพ์ยอดเองได้เลย" });
   const card = el("section", { class: "card adv-card" },
     el("div", { class: "adv-shead" }, el("h3", { text: s.title || `รายการเบิกกลางเดือน : ${advFormName(s.form)}` }), status),
@@ -248,7 +248,7 @@ function advBlocker(s) {
   const unsure = no((r) => r.unsure);
   if (unsure.length) return `ยังกดไม่ได้: ลำดับ ${list(unsure)} อ่านไม่ชัด — ดูกับสแกน แล้วกด “ถูกแล้ว” หรือแก้ยอด`;
   const wrong = no(advBadAmt);
-  if (wrong.length) return `ยังกดไม่ได้: ลำดับ ${list(wrong)} ยอดใช้ไม่ได้ (เกิน ${advN(ADV_MAX)} บาท หรือมีสตางค์) — แก้ยอด`;
+  if (wrong.length) return `ยังกดไม่ได้: ลำดับ ${list(wrong)} ยอดใช้ไม่ได้ (เกิน ${fmtMoney(ADV_MAX)} บาท หรือมีสตางค์) — แก้ยอด`;
   const gone = no((r) => r.gone && r.amount != null);
   if (gone.length) return `ยังกดไม่ได้: ลำดับ ${list(gone)} ไม่อยู่ในรายชื่อของใบนี้แล้วแต่มียอด — ล้างยอด`;
   const odd = no((r) => !advCan(r) && r.amount != null);
@@ -265,7 +265,7 @@ async function advConfirm(s, btn) {
   const why = advBlocker(s);
   if (why) { showErr("advError", why); advPaintTotals(); return; }
   const list = s.rows.filter(advHas), total = list.reduce((a, r) => a + Number(r.amount), 0);
-  if (!confirm(`ยืนยันรายการเบิกกลางเดือน ${advFormName(s.form)} เดือน ${adv_.data.label || adv_.data.month}\n${list.length} คน รวม ${advN(total)} บาท\n\nยืนยันแล้วแก้ไม่ได้ (เจ้าของเปิดแก้ได้) — ยอดนี้ใช้คิดเงินเดือน`)) { advPaintTotals(); return; }
+  if (!confirm(`ยืนยันรายการเบิกกลางเดือน ${advFormName(s.form)} เดือน ${adv_.data.label || adv_.data.month}\n${list.length} คน รวม ${fmtMoney(total)} บาท\n\nยืนยันแล้วแก้ไม่ได้ (เจ้าของเปิดแก้ได้) — ยอดนี้ใช้คิดเงินเดือน`)) { advPaintTotals(); return; }
   // scan pages no read got through: their people would count as "not drawn" -- only when she says she typed those pages herself
   const unread = (s.read && s.read.retry) || [];
   if (unread.length && !confirm(`สแกนหน้า ${unread.join(", ")} อ่านไม่ได้\n\nพิมพ์ยอดของคนในหน้านั้นครบแล้วใช่ไหม? คนที่ไม่มียอดจะนับว่าไม่ได้เบิก\n(ถ้ายังไม่ได้พิมพ์ กด ยกเลิก แล้วกด “อ่านใหม่”)`)) { advPaintTotals(); return; }
@@ -415,7 +415,7 @@ function advRow(s, r, i) {
   const drv = advAsIs(s), locked = advLocked(s), owner = !!adv_.data.owner;
   const tr = el("tr", { class: "adv-row", "data-id": String(r.id) });
   const amt = el("input", { type: "text", inputmode: "numeric", class: "adv-amt", autocomplete: "off", "aria-label": `ยอดเบิก ${r.name || r.code || ""}` });
-  const tick = drv ? el("input", { type: "checkbox", class: "adv-tick", "aria-label": `เบิก ${advN(ADV_FLAT)} บาท ${r.name || ""}`, title: `ติ๊ก = เบิก ${advN(ADV_FLAT)} บาท` }) : null;
+  const tick = drv ? el("input", { type: "checkbox", class: "adv-tick", "aria-label": `เบิก ${fmtMoney(ADV_FLAT)} บาท ${r.name || ""}`, title: `ติ๊ก = เบิก ${fmtMoney(ADV_FLAT)} บาท` }) : null;
   const err = el("div", { class: "error small adv-err", hidden: true });
   const notes = el("div", { class: "adv-notes" });
   const nameCell = el("td", { class: "adv-c-name" }, el("b", { text: r.name || "" }));
@@ -484,8 +484,8 @@ function advRow(s, r, i) {
     amt.placeholder = !can && !locked ? "ยังเบิกไม่ได้" : "";
     if (document.activeElement !== amt && !amt.classList.contains("flagged")) amt.value = r.amount == null ? "" : advN(r.amount);
     if (tick) tick.checked = advHas(r);
-    amt.title = r.source === "scan" && r.read_text != null ? `อ่านจากสแกน: “${r.read_text}”` : r.source === "auto" ? `ระบบใส่ให้ ${advN(ADV_FLAT)} — แก้ได้` : "";
-    nameCell.title = r.earned != null ? `ค่าแรงถึงวันนี้ ${advN(r.earned)} บาท (เห็นเฉพาะเจ้าของ)` : "";
+    amt.title = r.source === "scan" && r.read_text != null ? `อ่านจากสแกน: “${r.read_text}”` : r.source === "auto" ? `ระบบใส่ให้ ${fmtMoney(ADV_FLAT)} — แก้ได้` : "";
+    nameCell.title = r.earned != null ? `ค่าแรงถึงวันนี้ ${fmtMoney(r.earned)} บาท (เห็นเฉพาะเจ้าของ)` : "";
     tr.hidden = adv_.only && !advCheckRow(r);
     const chips = [];
     if (!r.eligible) {
@@ -495,7 +495,7 @@ function advRow(s, r, i) {
         const box = el("input", { type: "checkbox", checked: !!r.allowed, disabled: locked });
         box.addEventListener("change", () => {
           if (!box.checked && r.amount != null) {
-            if (!confirm(`ยกเลิกการอนุญาต ${r.name || ""} — ยอด ${advN(r.amount)} บาทจะถูกล้าง?`)) { box.checked = true; return; }
+            if (!confirm(`ยกเลิกการอนุญาต ${r.name || ""} — ยอด ${fmtMoney(r.amount)} บาทจะถูกล้าง?`)) { box.checked = true; return; }
             save({ allowed: false, amount: null });
           } else save({ allowed: box.checked });
         });
@@ -505,13 +505,13 @@ function advRow(s, r, i) {
     const leaveSay = r.leaving ? r.leaving_text || `ลาออก ${advDmy(r.leaving)}` : "";
     if (leaveSay) chips.push(el("span", { class: "adv-chip muted", text: leaveSay }));
     if (r.warn) chips.push(el("span", { class: "adv-chip warn", text: r.warn_text || "ค่าแรงถึงวันนี้ยังไม่ถึง 3,000",
-      title: r.earned != null ? `ค่าแรงถึงวันนี้ ${advN(r.earned)} บาท (เห็นเฉพาะเจ้าของ)` : "เตือนเท่านั้น — เบิกได้" }));
+      title: r.earned != null ? `ค่าแรงถึงวันนี้ ${fmtMoney(r.earned)} บาท (เห็นเฉพาะเจ้าของ)` : "เตือนเท่านั้น — เบิกได้" }));
     if (r.unsure) {
       chips.push(el("span", { class: "adv-chip warn", text: `อ่านไม่ชัด${r.read_text != null ? ` · อ่านได้ “${r.read_text || "ว่าง"}”` : ""}` }));
       if (!locked && !can && r.amount != null) {
         chips.push(el("button", { class: "btn small", type: "button", text: "ล้างยอด", title: "คนนี้ยังเบิกไม่ได้", onclick: () => { amt.value = ""; save({ amount: null }); } }));
       } else if (!locked && advBadAmt(r)) {
-        chips.push(el("span", { class: "adv-chip bad", text: `ยอดใช้ไม่ได้ (เกิน ${advN(ADV_MAX)} บาท หรือมีสตางค์) — พิมพ์ยอดที่ถูก` }));
+        chips.push(el("span", { class: "adv-chip bad", text: `ยอดใช้ไม่ได้ (เกิน ${fmtMoney(ADV_MAX)} บาท หรือมีสตางค์) — พิมพ์ยอดที่ถูก` }));
       } else if (!locked) {
         chips.push(el("button", { class: "btn small primary", type: "button", text: "ถูกแล้ว", title: "ดูกับสแกนแล้ว ยอดถูกต้อง",
           onclick: async () => { const o = adv_.timers.get(r.id); if (o) o.fire(); await advSettled(); save({ unsure: false }); } }));
@@ -567,12 +567,12 @@ function advPaintTotals() {
     const s = d.forms[k], n = $(`advTabSum_${k}`);
     if (!s || !n || s.missing) return;
     const list = s.rows.filter(advHas);
-    n.textContent = `${list.length} คน · รวม ${advN(list.reduce((a, r) => a + Number(r.amount), 0))} บาท`;
+    n.textContent = `${list.length} คน · รวม ${fmtMoney(list.reduce((a, r) => a + Number(r.amount), 0))} บาท`;
   });
   const s = advSheet();
   if (!s || s.missing) return;
   const list = s.rows.filter(advHas), total = list.reduce((a, r) => a + Number(r.amount), 0);
-  if ($("advFootTotal")) $("advFootTotal").textContent = advN(total);
+  if ($("advFootTotal")) $("advFootTotal").textContent = fmtMoney(total);
   if ($("advFootCount")) $("advFootCount").textContent = `${list.length} คนเบิก จาก ${s.rows.length} คน`;
   const btn = $("advConfirm"), why = $("advWhy");
   let w = advLocked(s) ? "" : advBlocker(s);         // the drivers' and แก่งคอย's sheets have no confirm, but what is wrong on them is still said

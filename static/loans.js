@@ -16,7 +16,7 @@ function lnParseSub(sub) {
   return m ? m[1] : null;
 }
 
-const lnMoney = (n) => Number(n || 0).toLocaleString("th-TH", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const lnMoney = (n) => Number(n || 0).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const lnMonthLabel = (ym) => (ym ? beMonth(ym) : "");
 // the day the salary of pay month ym (26th - 25th) goes out: the 1st of the next month, "2027-01" -> "01/02/2570" (owner, 16 Dec 2026)
 const lnPayDay = (ym) => { if (!ym) return ""; const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return `01/${String(m % 12 + 1).padStart(2, "0")}/${(m === 12 ? y + 1 : y) + 543}`; };

@@ -249,7 +249,21 @@ def word_regex(word: str):
     body = _SEP.join(re.escape(c) for c in chars)
     pre = r"(?<![A-Za-z0-9])" if chars[0].isascii() and chars[0].isalnum() else ""
     post = r"(?![A-Za-z0-9]|[-/]\d+(?![A-Za-z]))" if chars[-1].isascii() and chars[-1].isalnum() else ""
+    if re.fullmatch(r"\d{2,3}[Vv]", "".join(chars)):
+        body += "(?:AC|DC)?"                                     # a voltage is the same word however the bill ends it: 24V = 24VAC
     return re.compile(pre + body + post, re.I)
+
+
+# The coil / supply voltage a bill line or an item's name states ("24VAC", "220 V", "AC220V"). Only the voltages parts are sold in: a belt's "5V" is not one.
+_VOLT = re.compile(r"(?<![0-9.])(\d{2,3})\s*V(?:AC|DC)?(?![A-Za-z0-9])", re.I)
+_VOLT_AS = {100: 110, 230: 220, 240: 220, 400: 380, 415: 380}
+_VOLTS = {12, 24, 48, 110, 200, 220, 380}
+
+
+def voltages(text: Optional[str]) -> set[int]:
+    """The voltages a text states (230V and 240V are 220V, 400V and 415V are 380V). Pure."""
+    found = {_VOLT_AS.get(int(m.group(1)), int(m.group(1))) for m in _VOLT.finditer(str(text or ""))}
+    return found & _VOLTS
 
 
 def line_text(ln: dict) -> str:
@@ -258,12 +272,19 @@ def line_text(ln: dict) -> str:
 
 
 def match_item(description: Optional[str], items: list[dict]) -> Optional[dict]:
-    """The stock item a bill line means, by the item's words and name (the longest word wins; "a+b" needs both parts), or None."""
+    """The stock item a bill line means, by the item's words and name (the longest word wins; "a+b" needs both parts), or None.
+    The same part in two voltages is two items (S-T25 220V and S-T25 24V, owner 23 Dec 2026): a line that says 24V is never the 220V one, and a
+    line that says no voltage is not decided by a word both of them carry (the bare model) -- it waits to be matched by hand, which teaches the line."""
     text = str(description or "")
     if not text.strip():
         return None
+    said = voltages(text)
+    volts = {it["id"]: voltages(it["name"]) for it in items}
     best = None
     for it in items:
+        own = volts[it["id"]]
+        if said and own and not said & own:
+            continue
         for w in [*it.get("aliases", []), it["name"]]:
             parts = [p.strip() for p in str(w).split("+") if p.strip()]
             regexes = [word_regex(p) for p in parts]
@@ -271,6 +292,9 @@ def match_item(description: Optional[str], items: list[dict]) -> Optional[dict]:
                 continue
             size = sum(len(re.sub(r"[\s\-_.\"']", "", p)) for p in parts)
             if (best is None or size > best[0]) and all(r.search(text) for r in regexes):
+                if own and not said and any(o["id"] != it["id"] and volts[o["id"]] and not volts[o["id"]] & own
+                                            and all(r.search(o["name"]) for r in regexes) for o in items):
+                    continue
                 best = (size, it, w)
     return {"id": best[1]["id"], "name": best[1]["name"], "word": best[2]} if best else None
 

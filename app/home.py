@@ -131,7 +131,7 @@ def month_text(month: str) -> str:
 
 
 def baht(x) -> str:
-    return f"{round(_num(x)):,}"
+    return f"{_num(x):,.2f}"               # money always shows 2 decimals (owner, 23 Dec 2026)
 
 
 def _count(n: int, limit: int = SHOWN) -> int:

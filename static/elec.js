@@ -97,12 +97,12 @@ function elKpis(meters) {
   return el("div", {},
     el("p", { class: "muted small", text: `เดือนล่าสุดที่มีครบทุกมิเตอร์: ${elMon(last)} · รวม ${meters.length} มิเตอร์` }),
     el("div", { class: "acx-kpis" },
-      tile("ค่าไฟรวม (รวม VAT)", total, (v) => `${elN(v)} ฿`),
+      tile("ค่าไฟรวม (รวม VAT)", total, (v) => `${elN(v, 2)} ฿`),
       tile("หน่วยที่ใช้", kwh, (v) => elN(v), true, " kWh"),
       tile("บาทต่อหน่วย", (p) => total(p) / kwh(p), (v) => elN(v, 2), true, " ฿"),
       tile("สัดส่วนช่วง Peak", (p) => sum(p, (x) => x.kwh_peak) / kwh(p), (v) => elN(v * 100, 1), true, "%"),
-      tile("ค่า demand", (p) => sum(p, (x) => x.demand_charge), (v) => `${elN(v)} ฿`),
-      tile("ค่า power factor", (p) => sum(p, (x) => x.pf_charge), (v) => `${elN(v)} ฿`)));
+      tile("ค่า demand", (p) => sum(p, (x) => x.demand_charge), (v) => `${elN(v, 2)} ฿`),
+      tile("ค่า power factor", (p) => sum(p, (x) => x.pf_charge), (v) => `${elN(v, 2)} ฿`)));
 }
 
 // ---- one meter: four small charts
@@ -112,12 +112,12 @@ function elMeterPanel(m) {
   return el("div", { class: "card el-panel" },
     el("div", { class: "el-panel-head" }, el("h3", { text: m.combined ? m.meter : `มิเตอร์ ${m.meter}` }),
       el("span", { class: "muted small", text: m.combined ? `${m.branch} · มิเตอร์ ${m.ca_no} · เฉพาะเดือนที่มีบิลครบทุกมิเตอร์` : `${m.branch} · CA ${m.ca_no}` }),
-      pfYear ? el("span", { class: "badge warn", text: `⚠ เสียค่า power factor ${elN(pfYear)} ฿ ใน ${ms.filter((x) => x.pf_charge).length} เดือน` }) : null),
+      pfYear ? el("span", { class: "badge warn", text: `⚠ เสียค่า power factor ${elN(pfYear, 2)} ฿ ใน ${ms.filter((x) => x.pf_charge).length} เดือน` }) : null),
     el("div", { class: "el-grid" }, elChart("หน่วยไฟ (kWh) แยกช่วงเวลา", "ส้ม = Peak จ–ศ 09:00–22:00 (แพง) · ฟ้า = Off-peak · เขียวน้ำทะเล = วันหยุด",
       elStack(ms, [["kwh_peak", "Peak", "var(--el-peak)"], ["kwh_offpeak", "Off-peak", "var(--el-off)"], ["kwh_holiday", "วันหยุด", "var(--el-hol)"]], (v) => `${elN(v)} kWh`),
       elLegend([["Peak", "var(--el-peak)"], ["Off-peak", "var(--el-off)"], ["วันหยุด", "var(--el-hol)"]])),
     elChart("Demand สูงสุดช่วง Peak (kW)", m.combined ? "บวก demand สูงสุดของแต่ละมิเตอร์ (แต่ละตัวสูงสุดคนละเวลา)" : "ตัวนี้ตัวเดียวกำหนดค่า demand ทั้งเดือน — 15 นาทีที่สูงที่สุดของช่วง Peak",
-      elLine(ms, "demand_peak_kw", (x) => `${elN(x.demand_peak_kw, 1)} kW · ค่า demand ${elN(x.demand_charge)} ฿`)),
+      elLine(ms, "demand_peak_kw", (x) => `${elN(x.demand_peak_kw, 1)} kW · ค่า demand ${elN(x.demand_charge, 2)} ฿`)),
     m.combined
       ? elChart("ค่า power factor ต่อเดือน (บาท)", "kVAR เกินเพดานของแต่ละมิเตอร์ — เลือกสาขาเพื่อดูทีละมิเตอร์",
         elStack(ms, [["pf_charge", "ค่า PF", "var(--warn)"]], (v) => `${elN(v, 2)} ฿`))
@@ -125,7 +125,7 @@ function elMeterPanel(m) {
         elKvar(ms)),
     elChart("ค่าไฟต่อเดือน (บาท)", "แยกส่วน: ค่าพลังงาน Peak / Off-peak · ค่า demand · Ft · ค่า PF · VAT",
       elStack(ms, [["energy_peak", "พลังงาน Peak", "var(--el-peak)"], ["energy_offpeak", "พลังงาน Off-peak", "var(--el-off)"], ["demand_charge", "ค่า demand", "var(--el-dem)"],
-        ["ft_amount", "Ft", "var(--el-ft)"], ["pf_charge", "ค่า PF", "var(--warn)"], ["vat", "VAT", "var(--el-vat)"]], (v) => `${elN(v)} ฿`),
+        ["ft_amount", "Ft", "var(--el-ft)"], ["pf_charge", "ค่า PF", "var(--warn)"], ["vat", "VAT", "var(--el-vat)"]], (v) => `${elN(v, 2)} ฿`),
       elLegend([["พลังงาน Peak", "var(--el-peak)"], ["พลังงาน Off-peak", "var(--el-off)"], ["Demand", "var(--el-dem)"], ["Ft", "var(--el-ft)"], ["ค่า PF", "var(--warn)"], ["VAT", "var(--el-vat)"]]))));
 }
 
@@ -268,8 +268,8 @@ function elTable(meters) {
         el("span", { text: elMon(x.bill_period) + (x.estimated ? " *" : ""), title: x.estimated ? "PEA ประมาณหน่วย (ไม่ได้อ่านมิเตอร์)" : "" }),
         el("span", { text: elN(x.kwh_total) }),
         el("span", { class: x.peak_share > 0.3 ? "warn-text" : "", text: `${elN(x.peak_share * 100)}%` }),
-        el("span", { text: elN(x.demand_peak_kw, 1) }), el("span", { text: elN(x.demand_charge) }),
+        el("span", { text: elN(x.demand_peak_kw, 1) }), el("span", { text: elN(x.demand_charge, 2) }),
         el("span", { class: x.kvar_over > 0 ? "warn-text" : "muted", text: x.kvar_max == null ? "–" : `${elN(x.kvar_max, 1)} / ${elN(x.kvar_limit, 1)}` }),
         el("span", { class: x.pf_charge ? "warn-text" : "muted", text: x.pf_charge ? elN(x.pf_charge, 2) : "–" }),
-        el("span", { text: elN(x.ft_amount) }), el("strong", { text: elN(x.total, 2) }), el("span", { text: elN(x.baht_per_kwh, 2) }))))));
+        el("span", { text: elN(x.ft_amount, 2) }), el("strong", { text: elN(x.total, 2) }), el("span", { text: elN(x.baht_per_kwh, 2) }))))));
 }

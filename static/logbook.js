@@ -164,7 +164,7 @@ async function renderTruckHeader() {
     el("div", { class: "vstats" },
       stat("ซ่อมล่าสุด", v.last_service_date ? `${beDate(v.last_service_date)} · ${ago(v.days_since_service)}` : "ยังไม่มีประวัติ"),
       stat("ซ่อมทั้งหมด", `${v.repairs_total} ครั้ง`),
-      stat("ค่าซ่อมรวม", `${baht(v.spend_total)} ฿`),
+      stat("ค่าซ่อมรวม", `${fmtMoney(v.spend_total)} ฿`),
       stat("ไมล์ล่าสุดที่บันทึก", v.last_known_mileage ? `${baht(v.last_known_mileage)} กม.${v.next_service_mileage ? ` → ${baht(v.next_service_mileage)}` : ""}` : "–")));
 }
 
@@ -250,7 +250,7 @@ function logRow(r) {
       el("div", { class: isEvent && r.summary ? "evsummary" : "evpreview", text: what }),
       el("div", { class: "muted small", text: meta.filter(Boolean).join(" · ") }),
       r.from_requests && r.from_requests.length ? el("div", { class: "muted small", text: `จากงานแจ้งซ่อม: ${r.from_requests.map((q) => q.problem).join(" · ")}` }) : null),
-    el("div", { class: "evtotal", text: r.total_cost ? `${baht(r.total_cost)} ฿` : "–" }));
+    el("div", { class: "evtotal", text: r.total_cost ? `${fmtMoney(r.total_cost)} ฿` : "–" }));
 }
 
 function openLogRow(r) {
@@ -261,7 +261,7 @@ function openLogRow(r) {
 function renderLog() {
   const s = lg.stats;
   const parts = [`พบ ${lg.total} งาน`];
-  if (s.total_cost) parts.push(`ค่าซ่อมรวม ${baht(s.total_cost)} ฿`);
+  if (s.total_cost) parts.push(`ค่าซ่อมรวม ${fmtMoney(s.total_cost)} ฿`);
   if (s.trucks) parts.push(`${s.trucks} คัน`);
   $("lgSummary").replaceChildren(el("strong", { text: parts.join(" · ") }),
     ...Object.entries(s.by_status).map(([k, n]) => el("span", { class: `badge ${LOG_STATUS_BADGE[k]}`.trim(), text: `${logStatusLabel(k)} ${n}` })));

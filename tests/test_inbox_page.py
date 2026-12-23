@@ -258,7 +258,7 @@ def test_rows_draw_superseded_choices_and_local_dates(tmp_path):
     assert "ลงบัญชี" not in got["sup"] and got["supBadge"] == "ถูกแทนที่ด้วย new.xlsx"
     assert got["choice"][0] == "เลือกเดือน · เลือกสาขา" and got["choiceBadge"] == "เลือกเดือน · เลือกสาขา"
     assert "ส่งเมื่อ 26 พ.ย. 2569" in got["readText"]
-    assert "ลงบัญชี 12,345 ฿ · 26 พ.ย. 2569" in got["bookedText"]
+    assert "ลงบัญชี 12,345.00 ฿ · 26 พ.ย. 2569" in got["bookedText"]
 
 
 def test_double_click_on_book_sends_one_request_and_disables_the_files_buttons(tmp_path):
@@ -277,7 +277,7 @@ def test_double_click_on_book_sends_one_request_and_disables_the_files_buttons(t
     })()""" % FILES, tmp_path, dom=True)
     assert got["calls"] == ["/api/accounts/inbox/r1/book"]
     assert got["during"] and all(got["during"]) and not any(got["others"])
-    assert got["busy"] == 0 and got["msg"] == "read.xlsx: ลงบัญชีแล้ว 1,000 ฿"
+    assert got["busy"] == 0 and got["msg"] == "read.xlsx: ลงบัญชีแล้ว 1,000.00 ฿"
 
 
 def test_superseded_and_booked_files_ask_before_booking_or_rereading(tmp_path):

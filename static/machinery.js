@@ -364,7 +364,7 @@ async function loadEvents(reset) {
     showErr("mlError", `โหลดบันทึกซ่อมบำรุงไม่สำเร็จ: ${err.message}`);
     return;
   }
-  fill($("mlSummary"), el("strong", { text: `พบ ${mc.events.total} รายการ${mc.events.stats.total_cost ? ` · ค่าใช้จ่ายรวม ${baht(mc.events.stats.total_cost)} ฿` : ""}` }));
+  fill($("mlSummary"), el("strong", { text: `พบ ${mc.events.total} รายการ${mc.events.stats.total_cost ? ` · ค่าใช้จ่ายรวม ${fmtMoney(mc.events.stats.total_cost)} ฿` : ""}` }));
   fill($("mlList"), ...(mc.events.rows.length ? mc.events.rows.map(eventRow) : [el("p", { class: "muted empty", text: "ยังไม่มีบันทึก — กด “+ บันทึกงาน”" })]));
   const left = mc.events.total - mc.events.rows.length;
   $("mlMore").hidden = left <= 0;
@@ -383,7 +383,7 @@ function eventRow(e) {
       el("div", { class: "evsummary", text: e.summary }),
       e.reason ? el("div", { class: "muted small", text: `เหตุผล: ${e.reason}` }) : null,
       meta ? el("div", { class: "muted small", text: meta }) : null),
-    el("div", { class: "evtotal", text: e.cost ? `${baht(e.cost)} ฿` : "–" }));
+    el("div", { class: "evtotal", text: e.cost ? `${fmtMoney(e.cost)} ฿` : "–" }));
 }
 
 // ---- a report (form in a dialog)

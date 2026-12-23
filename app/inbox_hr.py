@@ -534,7 +534,7 @@ def my(iso) -> str:
 
 def baht(x) -> str:
     v = float(x or 0)
-    return f"{v:,.0f}" if abs(v - round(v)) < 0.005 else f"{v:,.2f}"
+    return f"{v:,.2f}"               # money always shows 2 decimals (owner, 23 Dec 2026)
 
 
 def _in(ids) -> str:

@@ -92,7 +92,7 @@ def money(x) -> float:
 
 
 def baht(x: float) -> str:
-    return f"{x:,.0f}"
+    return f"{x:,.2f}"               # money always shows 2 decimals (owner, 23 Dec 2026)
 
 
 def worst(*states: str) -> str:

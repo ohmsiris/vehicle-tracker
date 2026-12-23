@@ -24,7 +24,7 @@ const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo:
 const AT_DECISIONS = [["approve", "อนุมัติ"], ["half", "ครึ่งวัน"], ["full_penalty", "เต็ม + ใบเตือน + หักเงิน"], ["unpaid", "ไม่จ่าย"],
   ["double", "ควบกะ (2 วัน)"]];                       // owner, 29 Nov 2026: a ควบกะ the scans do not show -- twice the pay
 const AT_DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
-const atMoney = (n) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
+const atMoney = (n) => Number(n || 0).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const atHM = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 const atKey = (eid, date) => `${eid}|${date}`;
 // the flags the owner decides; "twice": a driver's / เด็กรถ's two shifts on one day (owner, 30 Nov 2026, SB-PD051 06/11)
@@ -287,7 +287,7 @@ function atChips(p) {
       c.open + atTruckExtra(p) ? el("span", { class: "badge urgent", title: atTruckOpen(p) ? `รวมเด็กรถอัตโนมัติรอตรวจ ${atTruckOpen(p)} วัน` : null,
         text: `ค้าง ${c.open + atTruckExtra(p)}` }) : (c.decided ? el("span", { class: "badge ok", text: "ตัดสินครบ" }) : null),
       c.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(c.ot_minutes)} ชม.` }) : null,
-      p.truck ? el("span", { class: "badge", title: `วันเด็กรถคิด ${atNum(p.truck.rate2)} บาท (นับตามที่ตัดสินแล้ว เหมือนหน้าคำนวณเงินเดือน)`, text: atTruckSplit(p.truck) }) : null,
+      p.truck ? el("span", { class: "badge", title: `วันเด็กรถคิด ${atMoney(p.truck.rate2)} บาท (นับตามที่ตัดสินแล้ว เหมือนหน้าคำนวณเงินเดือน)`, text: atTruckSplit(p.truck) }) : null,
       atTruckOpen(p) ? el("span", { class: "badge warn", text: `เด็กรถอัตโนมัติ ${atTruckOpen(p)} วัน รอตรวจ` }) : null,
       p.deduct ? el("span", { class: "badge", text: `หัก ${atMoney(p.deduct)} ฿` }) : null,
       el("span", { class: "muted small", text: `${c.days} วัน · ${atHM(c.minutes)} ชม.` }));

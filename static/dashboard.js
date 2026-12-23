@@ -63,14 +63,14 @@ function renderDashboard() {
   renderKpis(d);
   renderMonthly(d);
   renderBars("chartCategory", d.by_category.map((c) => ({
-    label: c.category, sub: c.category_en, value: c.amount, text: `${baht(c.amount)} · ${Math.round(c.share * 100)}%`,
+    label: c.category, sub: c.category_en, value: c.amount, text: `${fmtMoney(c.amount)} · ${Math.round(c.share * 100)}%`,
   })), "ยังไม่มีรายการในบิลช่วงนี้");
   renderBars("chartTrucks", d.top_trucks.map((t) => ({
     label: [t.truck_number ? `#${t.truck_number}` : null, t.plate].filter(Boolean).join(" "),
-    sub: `${t.count} ครั้ง${t.last_date ? ` · ล่าสุด ${beDate(t.last_date)}` : ""}`, value: t.amount, text: baht(t.amount),
+    sub: `${t.count} ครั้ง${t.last_date ? ` · ล่าสุด ${beDate(t.last_date)}` : ""}`, value: t.amount, text: fmtMoney(t.amount),
   })), "ยังไม่มีข้อมูลรถ");
   renderBars("chartVendors", d.top_vendors.map((v) => ({
-    label: v.vendor, sub: `${v.count} ครั้ง`, value: v.amount, text: baht(v.amount),
+    label: v.vendor, sub: `${v.count} ครั้ง`, value: v.amount, text: fmtMoney(v.amount),
   })), "ยังไม่มีข้อมูลร้าน");
   renderFleet(d);
 
@@ -104,7 +104,7 @@ function renderKpis(d) {
   let vs = "";
   if (k.spend_last_month > 0) {
     const pct = Math.round(((k.spend_this_month - k.spend_last_month) / k.spend_last_month) * 100);
-    vs = `เดือนก่อน ${baht(k.spend_last_month)} (${pct >= 0 ? "+" : ""}${pct}%)`;
+    vs = `เดือนก่อน ${fmtMoney(k.spend_last_month)} (${pct >= 0 ? "+" : ""}${pct}%)`;
   } else if (k.spend_last_month === 0 && d.months > 1) {
     vs = "เดือนก่อนไม่มีค่าซ่อม";
   }
@@ -125,8 +125,8 @@ function renderKpis(d) {
       "นับครั้งซ่อมละ 1 จากทุกที่มา: บิล/บันทึก + งานที่ปิดโดยไม่มีบิล + งานที่ซ่อมแล้วรอบิล (ถ้าบิลเข้าภายหลังจะไม่นับซ้ำ)"),
   );
   $("kpiMoney").replaceChildren(
-    kpi("ค่าซ่อมเดือนนี้", `${baht(k.spend_this_month)} ฿`, `จาก ${k.repairs_this_month} บิล/บันทึก · ${vs}`.replace(/ · $/, "")),
-    kpi(`ค่าซ่อม ${d.months} เดือน`, `${baht(k.spend_period)} ฿`, `จาก ${k.repairs_period} บิล/บันทึก`),
+    kpi("ค่าซ่อมเดือนนี้", `${fmtMoney(k.spend_this_month)} ฿`, `จาก ${k.repairs_this_month} บิล/บันทึก · ${vs}`.replace(/ · $/, "")),
+    kpi(`ค่าซ่อม ${d.months} เดือน`, `${fmtMoney(k.spend_period)} ฿`, `จาก ${k.repairs_period} บิล/บันทึก`),
   );
 }
 
@@ -139,7 +139,7 @@ function renderMonthly(d) {
   }
   box.replaceChildren(el("div", { class: "cols" }, ...d.monthly.map((m, i) => {
     const current = i === d.monthly.length - 1;
-    return el("div", { class: "col", title: `${beMonth(m.month)}: ${baht(m.spend)} บาท · ซ่อม ${m.repairs} ครั้ง` },
+    return el("div", { class: "col", title: `${beMonth(m.month)}: ${fmtMoney(m.spend)} บาท · ซ่อม ${m.repairs} ครั้ง` },
       el("span", { class: "col-val", text: m.spend ? compactBaht(m.spend) : "" }),
       el("div", { class: "col-track" }, el("div", { class: `col-bar${current ? " current" : ""}`, style: `height:${Math.max(m.spend ? 3 : 0, (m.spend / max) * 100)}%` })),
       // month over the full พ.ศ. year, on two lines so the year is never cut or ambiguous
@@ -180,7 +180,7 @@ function renderFleet(d) {
       el("td", { text: f.last_service_date ? `${beDate(f.last_service_date)} (${f.days_since_service} วันก่อน)` : "–" }),
       el("td", { text: f.last_known_mileage ? `${baht(f.last_known_mileage)}${f.next_service_mileage ? ` → ${baht(f.next_service_mileage)}` : ""}` : "–" }),
       el("td", { text: [f.open_requests ? `รอซ่อม ${f.open_requests}` : null, f.at_shop_requests ? `อยู่ที่อู่ ${f.at_shop_requests}` : null, f.awaiting_bill_requests ? `รอบิล ${f.awaiting_bill_requests}` : null].filter(Boolean).join(" · ") || "–" }),
-      el("td", { class: "num", text: f.spend_period ? baht(f.spend_period) : "–" }),
+      el("td", { class: "num", text: f.spend_period ? fmtMoney(f.spend_period) : "–" }),
       el("td", {}, ...f.flags.map((fl) => el("span", { class: `badge ${FLAG_LABELS[fl][1]}`.trim(), text: FLAG_LABELS[fl][0] })))))));
 }
 

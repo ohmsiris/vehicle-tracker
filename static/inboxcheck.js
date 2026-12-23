@@ -1105,7 +1105,7 @@ const ickWorkTemplate = (kind) => `--wk-cols: ${ICK_WORK_GRID[kind === "trip" ? 
 const ICK_WORK_CMP = ["days", "trip", "ot"];                      // what the pay page compares between the two papers (app/payroll.py _cross)
 const ickWorkFig = (f, x) => {
   const t = Number(x).toLocaleString("en-US", { maximumFractionDigits: 2 });
-  return f === "days" ? `${t} วัน` : f === "ot" ? `OT ${t} ชม.` : `ค่าเที่ยว ${t}`;
+  return f === "days" ? `${t} วัน` : f === "ot" ? `OT ${t} ชม.` : `ค่าเที่ยว ${Number(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 const ickWorkFigs = (v, fields) => fields.map((f) => ickWorkFig(f, ickWorkNorm(f, v.v[f]))).join(" · ");
 
@@ -1714,7 +1714,7 @@ async function ickBook() {
   await ibxRun(f.id, async () => {
     try {
       const r = await api(`/api/accounts/inbox/${f.id}/book`, { method: "POST" });
-      ibx.msgs = [{ text: `${f.file_name}: ลงบัญชีแล้ว ${baht(r.booked_total || 0)} ฿${r.rebooked ? ` · ลงใหม่ ${ibxInt(r.rebooked)} ไฟล์ที่เกี่ยวข้องให้ด้วย` : ""}` }, ...ibxRebookFailed(r)];
+      ibx.msgs = [{ text: `${f.file_name}: ลงบัญชีแล้ว ${fmtMoney(r.booked_total || 0)} ฿${r.rebooked ? ` · ลงใหม่ ${ibxInt(r.rebooked)} ไฟล์ที่เกี่ยวข้องให้ด้วย` : ""}` }, ...ibxRebookFailed(r)];
       ok = true;
     } catch (err) { ick.msg = { text: err.message, bad: true }; }
   });

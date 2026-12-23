@@ -69,9 +69,9 @@ function amKpis() {
   return el("div", {}, head, el("div", { class: "acx-kpis" },
     tile("เดินช่วงกลางวัน (วันทำงาน 12–17 น.)", `${elN(m.day_kw)} kW`, c ? `เทียบ ${elMon(am_.cmp)}: ${elN(c.day_kw)} kW` : "เครื่องที่ยังเดินช่วงราคาแพง"),
     tile("สัดส่วนช่วง Peak", `${elN(m.peak_share * 100, 1)}%`, c ? `เทียบ ${elMon(am_.cmp)}: ${elN(c.peak_share * 100, 1)}%` : `${elN(m.kwh.A)} kWh ช่วง Peak`),
-    tile("จ่ายเพิ่มเพราะใช้ไฟช่วง Peak", `${elN(m.peak_premium)} ฿`, `เทียบราคา Off-peak (+${elN(d.rates.peak - d.rates.off, 2)} ฿/หน่วย) ก่อน VAT`),
-    tile("เปิดก่อน 22:00 / ปิดหลัง 09:00", `${m.early.days + m.late.days} วัน`, shift ? `${elN(shift)} ฿` : "ไม่มี — ตรงเวลา", shift > 2000 ? "warn-tile" : ""),
-    tile("Demand: 15 นาทีที่สูงผิดปกติ", spike ? `${elN(spike)} ฿` : "ไม่มี", spike ? `${m.spikes.length} มิเตอร์ · ดูรายการด้านล่าง` : "ค่า demand ตามวันปกติ", spike ? "warn-tile" : "")));
+    tile("จ่ายเพิ่มเพราะใช้ไฟช่วง Peak", `${elN(m.peak_premium, 2)} ฿`, `เทียบราคา Off-peak (+${elN(d.rates.peak - d.rates.off, 2)} ฿/หน่วย) ก่อน VAT`),
+    tile("เปิดก่อน 22:00 / ปิดหลัง 09:00", `${m.early.days + m.late.days} วัน`, shift ? `${elN(shift, 2)} ฿` : "ไม่มี — ตรงเวลา", shift > 2000 ? "warn-tile" : ""),
+    tile("Demand: 15 นาทีที่สูงผิดปกติ", spike ? `${elN(spike, 2)} ฿` : "ไม่มี", spike ? `${m.spikes.length} มิเตอร์ · ดูรายการด้านล่าง` : "ค่า demand ตามวันปกติ", spike ? "warn-tile" : "")));
 }
 
 // ---- shared frame for the wide charts: one y scale, round steps, the peak-price hours shaded
@@ -134,7 +134,7 @@ function amPremium() {
   const d = am_.data;
   const rows = d.months.map((m) => ({ bill_period: m, prem: d.by_month[m].peak_premium, shift: d.by_month[m].early.baht + d.by_month[m].late.baht }));
   return elChart("จ่ายเพิ่มเพราะใช้ไฟช่วง Peak (บาท)", "หน่วยช่วง Peak × ส่วนต่างราคา Peak–Off-peak · ส่วนใหญ่มาจากเครื่องที่เดินกลางวัน ไม่ใช่เปิดก่อนเวลา",
-    elStack(rows, [["prem", "ส่วนต่างค่าไฟ Peak", "var(--el-peak)"]], (v) => `${elN(v)} ฿`));
+    elStack(rows, [["prem", "ส่วนต่างค่าไฟ Peak", "var(--el-peak)"]], (v) => `${elN(v, 2)} ฿`));
 }
 
 // ---- the month's early starts / late stops and demand spikes
@@ -144,9 +144,9 @@ function amList() {
   const name = (ca) => { const mt = d.meters.find((x) => x.ca_no === ca); return mt ? `มิเตอร์ ${mt.name}` : ca; };
   const items = [
     ...ev.map((e) => el("li", {}, el("a", { href: "#", onclick: (x) => { x.preventDefault(); am_.day = e.day; amLoadDay(true); }, text: `${e.day.slice(8)}/${e.day.slice(5, 7)}` }),
-      ` · ${e.kind === "early" ? `เปิดเครื่องก่อน 22:00 ตั้งแต่ ${e.at}` : `ปิดเครื่องหลัง 09:00 ถึง ${e.at}`} · ${elN(e.kwh)} kWh ≈ ${elN(e.baht)} ฿`)),
+      ` · ${e.kind === "early" ? `เปิดเครื่องก่อน 22:00 ตั้งแต่ ${e.at}` : `ปิดเครื่องหลัง 09:00 ถึง ${e.at}`} · ${elN(e.kwh)} kWh ≈ ${elN(e.baht, 2)} ฿`)),
     ...m.spikes.map((s) => el("li", {}, el("a", { href: "#", onclick: (x) => { x.preventDefault(); am_.day = s.at.slice(0, 10); amLoadDay(true); }, text: `${s.at.slice(8, 10)}/${s.at.slice(5, 7)} ${s.at.slice(11)}` }),
-      ` · ${name(s.ca_no)} ขึ้นไป ${elN(s.kw, 1)} kW (วันปกติสูงสุด ~${elN(s.normal_kw)} kW) → ค่า demand ทั้งเดือนเพิ่ม ≈ ${elN(s.baht)} ฿`)),
+      ` · ${name(s.ca_no)} ขึ้นไป ${elN(s.kw, 1)} kW (วันปกติสูงสุด ~${elN(s.normal_kw)} kW) → ค่า demand ทั้งเดือนเพิ่ม ≈ ${elN(s.baht, 2)} ฿`)),
   ];
   return el("div", { class: "el-chart" }, el("div", { class: "el-chart-title", text: `รายการ ${elMon(am_.month)}` }),
     items.length ? el("ul", { class: "am-list" }, ...items) : el("p", { class: "muted small", text: "ไม่มีการเปิดก่อนเวลา / ปิดช้า และไม่มี 15 นาทีที่สูงผิดปกติ" }),

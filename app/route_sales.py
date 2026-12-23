@@ -241,16 +241,16 @@ def compute(doc: dict, customers: dict, returns: Optional[dict] = None, km_start
             flags.append(f"{label}: {said} แต่หน้าโรงนับ {office_back[k]:g}")
     has_cash = bool(doc.get("cash"))
     if has_cash and abs(counted - expected_cash) >= 1:
-        flags.append(f"เงิน{'เกิน' if counted > expected_cash else 'ขาด'} {abs(counted - expected_cash):,.0f} บาท")
+        flags.append(f"เงิน{'เกิน' if counted > expected_cash else 'ขาด'} {abs(counted - expected_cash):,.2f} บาท")
     if km is not None and (km < 0 or km > 600):
         flags.append(f"ไมล์ดูไม่ถูก ({km:,.0f} กม.)")
     for w in walkins:
-        flags.append(f"ลูกค้าเพิ่มเอง: {w['name']} ฿{w['amount']:,.0f} — ยังไม่อยู่ในรายชื่อสาย")
+        flags.append(f"ลูกค้าเพิ่มเอง: {w['name']} ฿{w['amount']:,.2f} — ยังไม่อยู่ในรายชื่อสาย")
     flags += flags_extra
     if factory:
-        flags.append(f"ลด / แจกเพราะน้ำแข็งเสีย (โรงงาน) {factory:,.0f} บาท — ไม่หักค่าคอมคนขับ")
+        flags.append(f"ลด / แจกเพราะน้ำแข็งเสีย (โรงงาน) {factory:,.2f} บาท — ไม่หักค่าคอมคนขับ")
     if other_waived:
-        flags.append(f"ส่วนลด / แจกฟรี อื่นๆ {other_waived:,.0f} บาท — ตรวจว่าอนุญาตแล้ว")
+        flags.append(f"ส่วนลด / แจกฟรี อื่นๆ {other_waived:,.2f} บาท — ตรวจว่าอนุญาตแล้ว")
     return {"loaded": loaded, "sold": sold, "left": left, "returned": returned if back else None, "diff": diff, "free": free_q,
             "returned_by": "office" if office_back else "driver" if driver_back else None, "returned_driver": driver_back or None,
             "returned_from": from_k or None,

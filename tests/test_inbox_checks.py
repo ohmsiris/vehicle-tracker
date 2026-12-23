@@ -276,7 +276,7 @@ def test_file_totals():
     c = ac.file_totals_check([_file("a", key, 845000, 845000, 845000)], {key: (40, 1690000)}, SB)
     assert c["state"] == "bad" and "ตอนนี้ในบัญชีมี 1,690,000" in c["rows"][0]["text"]                # doubled after booking
     c = ac.file_totals_check([_file("a", key, 845000, 840000, 840000)], {key: (19, 840000)}, SB)
-    assert c["state"] == "bad" and "ยอดในไฟล์ 845,000 แต่แถวรวมได้ 840,000" in c["rows"][0]["text"]    # read short
+    assert c["state"] == "bad" and "ยอดในไฟล์ 845,000.00 แต่แถวรวมได้ 840,000.00" in c["rows"][0]["text"]    # read short
     files = [_file("old", key, 1, 1, 1, "2026-11-01"), _file("new", key, 845000, 845000, 845000, "2026-11-05")]
     c = ac.file_totals_check(files, {key: (20, 845000)}, SB)
     assert c["state"] == "ok" and any("ถูกแทน" in r["text"] for r in c["rows"])                         # re-dropped: the latest owns it
@@ -301,7 +301,7 @@ def test_usual_check():
     c = ac.usual_check("2026-10", by, SB, names)
     assert c["state"] == "warn" and c["data"]["warn"] == 2 and len(c["data"]["months"]) == 6
     texts = [r["text"] for r in c["rows"]]
-    assert any(t.startswith("5300 เกลือ: 90,000 ปกติ 40,000 (+125%)") for t in texts)
+    assert any(t.startswith("5300 เกลือ: 90,000.00 ปกติ 40,000.00 (+125%)") for t in texts)
     assert any(t.startswith("7100") and "ยังไม่มีเดือนนี้" in t for t in texts)                          # 54,000 usual, 0 now
     assert any(t.startswith("6300") and "ใหม่เดือนนี้" in t for t in texts)
     assert not any(t.startswith(("5100", "7900")) for t in texts)

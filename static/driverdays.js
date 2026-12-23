@@ -73,7 +73,7 @@ const ddEmptyRow = (r) => ddNum(r.money) === null && !Object.values(r.qty || {})
   && !Object.values(r.parts || {}).some((v) => ddNum(v) !== null);
 function ddPhoneText(p) {
   const q = dd_.sheet.products.filter((x) => p.qty[x.key]).map((x) => `${x.label} ${elN(p.qty[x.key])}`).join(" · ");
-  return `ใบขายมือถือ (${p.sent ? "ส่งแล้ว" : "ยังไม่ส่ง"}): ${q || "–"}${p.money != null ? ` · เงิน ${elN(p.money, p.money % 1 ? 2 : 0)}` : ""}`;
+  return `ใบขายมือถือ (${p.sent ? "ส่งแล้ว" : "ยังไม่ส่ง"}): ${q || "–"}${p.money != null ? ` · เงิน ${elN(p.money, 2)}` : ""}`;
 }
 function ddPhoneDiffers(r, p) {
   if (ddEmptyRow(r)) return false;
@@ -180,7 +180,7 @@ function ddTotals(cols) {
     const sumOf = (list) => list.reduce((a, r) => a + (Number(ddNum(c.key === "money" ? r.money : c.part ? (r.parts || {})[c.part] : (r.qty || {})[c.key])) || 0), 0);
     const a = sumOf(own), b = sumOf(spare);
     const cell = $(`ddT_${c.key}`), cell2 = $(`ddS_${c.key}`);
-    const dec = (x) => ((c.key === "money" || c.part) && x % 1 ? 2 : 0);
+    const dec = () => (c.key === "money" || c.part ? 2 : 0);
     if (cell) cell.textContent = elN(a, dec(a));
     if (cell2) cell2.textContent = spare.length ? elN(b, dec(b)) : "";
   });
@@ -268,7 +268,7 @@ function ddSummary() {
     el("td", { class: "r", title: x.spare_dates.map(ddDMY).join(", "), text: x.spare_days ? String(x.spare_days) : "–" }),
     el("td", { class: "r", title: (x.as_spare_dates || []).map(ddDMY).join(", "), text: x.as_spare_days ? String(x.as_spare_days) : "–" }),
     ...prods.map((p) => el("td", { class: "r", text: x.qty[p.key] ? elN(x.qty[p.key]) : "–" })),
-    el("td", { class: "r" }, el("b", { text: elN(x.money, x.money % 1 ? 2 : 0) }))));
+    el("td", { class: "r" }, el("b", { text: elN(x.money, 2) }))));
   return el("section", { class: "card dd-sum" },
     el("h3", { text: `สรุปเดือน ${ddMonthTH(ov.month)} · ${ddDMY(ov.start)} – ${ddDMY(ov.end)}` }),
     el("div", { class: "lc-wrap" }, el("table", { class: "lc-table dd-sumtable" },
