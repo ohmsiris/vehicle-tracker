@@ -4581,7 +4581,7 @@ main:has(#settingsView:not([hidden])) { max-width: 1840px; }
   .stx-test { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* ============ ร้านสาขา · 7-11 เปิดใหม่ (chainstores.js): two tabs of รถสาย · ใบขาย ============ */
+/* ============ ร้านสาขา · สาขาเปิดใหม่ (chainstores.js): two tabs of รถสาย · ใบขาย ============ */
 :root { --cs-7: #3b82c9; --cs-7-soft: #e4f0fb; --cs-7-text: #1f62a8; --cs-b: #8a63d2; --cs-b-soft: #efe8fb; --cs-b-text: #6a3fc0;
   --cs-l: #2aa397; --cs-l-soft: #e2f3f1; --cs-l-text: #17756b; --cs-c: #d9822b; --cs-c-soft: #fbeedd; --cs-c-text: #a25a10; }
 [data-theme="dark"] { --cs-7-soft: #1c3550; --cs-7-text: #9cc8f2; --cs-b-soft: #32264f; --cs-b-text: #c6adf5; --cs-l-soft: #173a37; --cs-l-text: #7fd6cc; --cs-c-soft: #46301a; --cs-c-text: #f0b477; }
@@ -4614,7 +4614,7 @@ main:has(#salesSheetsView:not([hidden]) .cs-cols) { max-width: 1840px; }      /*
 .cs-table td:nth-child(1), .cs-table td:nth-child(2) { white-space: nowrap; }
 .cs-regtable td:nth-child(4), .cs-regtable td:nth-child(5) { white-space: nowrap; }
 .cs-pooltable td:nth-child(4), .cs-pooltable td:nth-child(5), .cs-pooltable td:nth-child(6) { white-space: nowrap; }
-.cs-pooltable td:nth-child(3) { min-width: 240px; }
+.cs-pooltable td:nth-child(3) { min-width: 200px; }
 .cs-table tr:last-child td { border-bottom: 0; }
 .cs-row { cursor: pointer; } .cs-row:hover td, .cs-row:focus td { background: var(--surface-2); } .cs-row:focus { outline: none; }
 .cs-code { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -4637,7 +4637,7 @@ main:has(#salesSheetsView:not([hidden]) .cs-cols) { max-width: 1840px; }      /*
 .cs-att:first-of-type { border-top: 0; }
 .cs-act { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
 .cs-act .btn, .cs-chgbtn .btn, .cs-att .btn, .cs-foot .btn { white-space: nowrap; }
-.cs-act .cs-sel { min-width: 200px; flex: 0 1 300px; }
+.cs-act .cs-sel { min-width: 170px; flex: 0 1 300px; }
 .cs-sel { height: 38px; min-width: 230px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; }
 .cs-map { border: 0; background: none; padding: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .cs-done { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--ok-soft); color: var(--ok); font-weight: 600; }
@@ -4649,7 +4649,29 @@ main:has(#salesSheetsView:not([hidden]) .cs-cols) { max-width: 1840px; }      /*
 .cs-drop.cs-over { border-color: var(--accent); box-shadow: var(--ring); }
 .cs-up { margin: 8px 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); font-size: 13px; display: grid; gap: 4px; }
 .cs-mailrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
-.cs-mapdlg { width: min(1100px, 96vw); } .cs-mapimg { display: block; max-width: 100%; max-height: 80vh; margin: 10px auto 0; }
+/* the map popup: a real map on the left, the coordinates and the closest รถสาย on the right */
+.cs-mapdlg { width: min(1500px, 96vw); max-width: 96vw; } .cs-mapimg { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 8px; }
+.cs-mapbody { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 16px; margin-top: 10px; align-items: start; }
+.cs-mapbox { height: min(680px, 74vh); border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--surface-2, var(--surface)); position: relative; }
+.cs-mapbox.cs-nomap { display: grid; place-items: center; padding: 12px; overflow: auto; }
+.cs-mapside { display: flex; flex-direction: column; gap: 12px; max-height: min(680px, 74vh); overflow: auto; }
+.cs-llcard { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.cs-llrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cs-ll { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .01em; user-select: all; white-space: nowrap; }
+.cs-llnone { font-size: 16px; font-weight: 600; }
+.cs-llparts { display: flex; gap: 18px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.cs-llfrom { display: flex; align-items: center; gap: 8px; }
+.cs-llacts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.cs-llacts a.btn { text-decoration: none; }
+.cs-llform { display: flex; gap: 8px; margin-top: 4px; } .cs-llform[hidden] { display: none; }
+.cs-llin { flex: 1; min-width: 0; }
+.cs-picbox { border: 1px solid var(--border); border-radius: 10px; padding: 8px; } .cs-picbox[hidden] { display: none; }
+.cs-near .cs-h4 { margin: 0 0 2px; }
+.cs-nrow { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+.cs-nrow.far { opacity: .7; }
+.cs-ntruck strong { font-size: 15px; white-space: nowrap; }
+.cs-npass .badge { white-space: nowrap; }
+@media (max-width: 900px) { .cs-mapbody { grid-template-columns: 1fr; } .cs-mapbox { height: 46vh; } .cs-mapside { max-height: none; } }
 .cs-histdlg { width: min(760px, 96vw); }
 .cs-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px 18px; margin: 12px 0 4px; }
 .cs-fact { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; align-items: baseline; }

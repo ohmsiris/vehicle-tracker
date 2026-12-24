@@ -24,7 +24,7 @@ async function openSalesSheets(sub = "") {
   showErr("ssError", "");
   const [rid, part] = sub.split("/");
   document.querySelector("#salesSheetsView .page-head").hidden = !!rid;     // inside a driver: no big title
-  if (rid === "chains" || rid === "pool") {                                  // ร้านสาขา · 7-11 เปิดใหม่ (chainstores.js)
+  if (rid === "chains" || rid === "pool") {                                  // ร้านสาขา · สาขาเปิดใหม่ (chainstores.js)
     ss_.routeId = null;
     document.querySelector("#salesSheetsView .page-head").hidden = false;
     return csOpen(rid);

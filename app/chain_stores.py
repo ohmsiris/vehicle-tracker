@@ -16,6 +16,13 @@
 * CP's notices about a store already on a sheet (renovation, closure, a moved opening day) are SHOWN against the store. Nothing is ever
   taken off a sheet by itself: เลิกส่ง is a button.
 * Drivers cannot add a shop or change a price (app/route_sales.py); a branch code is on one sheet only.
+* Big C (owner, 24 Dec 2026: "yes go ahead"): its "นำส่ง PO New Store <code>_ICE" mails join the same pool -- the first carries the PO
+  as a PDF (the branch, the first delivery day, the address), a second one the branch's name and coordinates in its text. Lotus's sends
+  no such mail.
+* Where a branch is (owner, 24 Dec 2026, of CP's picture in a popup: "this is bad design ... have a google maps link and latitude long
+  should be formatted"): the coordinates are kept as numbers -- Big C's from its mail, 7-11's read once off CP's map picture (they are
+  only IN the picture) and waiting for the owner's ยืนยัน, or pasted by the owner -- and the page draws a real map with the trucks whose
+  stored routes pass closest (app/gps_near.py).
 """
 import hashlib
 import io
@@ -227,25 +234,29 @@ def read_report(sheets: dict) -> dict:
 
 def notice_key(n: dict) -> str:
     """One notice = what it says (kind, code, every field): the same row in two reports, or a mail forwarded twice, is one."""
-    blob = json.dumps([n["kind"], n["code"], n.get("name") or "", n["data"]], sort_keys=True, ensure_ascii=False, default=str)
+    parts = [n["kind"], n["code"], n.get("name") or "", n["data"]]
+    if (n.get("chain") or "7-11") != "7-11":           # 7-11's keys stay what they were before the other chains had notices
+        parts.append(n["chain"])
+    blob = json.dumps(parts, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 
 
 # ============================================================================================ the pool's dates (pure)
-_PLACE_KEYS = ("tambon", "amphoe", "province", "zip", "address", "region")
+_PLACE_KEYS = ("tambon", "amphoe", "province", "zip", "address", "region", "lat", "lng", "po", "po_date")
 
 
 def replay(notices: list[dict]) -> dict:
     """One branch's notices, in the order CP made them (not the order the mails reached us) -> what the pool shows: the name, the opening
     day (and the day it was before a postponement), the day goods go in, the place. A renovation or a closure is about a store that is
-    already open: it changes none of these."""
+    already open: it changes none of these. Two new-store notices add up (Big C says the delivery day in one mail and the place in the
+    next): the later one wins where both speak."""
     out = {"name": None, "open_date": None, "prev_open_date": None, "deliver_date": None, "place": {}}
     for n in sorted(notices, key=lambda n: (n.get("cp_date") or "9999", n.get("id") or 0)):
         d = n.get("data") or {}
         if n["kind"] == "preopen":
             out["name"] = n.get("name") or out["name"]
-            out["open_date"], out["deliver_date"] = d.get("open_date"), d.get("deliver_date")
-            out["place"] = {k: d[k] for k in _PLACE_KEYS if d.get(k)}
+            out["open_date"], out["deliver_date"] = d.get("open_date") or out["open_date"], d.get("deliver_date") or out["deliver_date"]
+            out["place"] = {**out["place"], **{k: d[k] for k in _PLACE_KEYS if d.get(k)}}
         elif n["kind"] == "postpone" and d.get("open_date"):
             before = out["open_date"] or d.get("old_open_date")
             if before and before != d["open_date"]:
@@ -395,7 +406,11 @@ def notice_line(n: dict, short: bool = False) -> str:
         return f"เลื่อนเปิด จาก {dmy(d.get('old_open_date'))} เป็น {dmy(d.get('open_date'))}"
     if k == "edit":
         return f"แก้ไขข้อมูลร้าน: {d.get('subject') or ''}".strip()
-    return f"เปิดร้าน {dmy(d.get('open_date'))}".strip()
+    if d.get("open_date"):
+        return f"เปิดร้าน {dmy(d['open_date'])}"
+    parts = [f"ส่งสินค้าครั้งแรก {dmy(d['deliver_date'])}" if d.get("deliver_date") else "", f"PO {d['po']}" if d.get("po") else "",
+             f"พิกัด {ll_text(d['lat'], d['lng'])}" if d.get("lat") is not None and d.get("lng") is not None else ""]
+    return " · ".join(x for x in parts if x) or "ร้านเปิดใหม่"                # Big C's new-store mails give no opening day
 
 
 def _truck_key(truck_no) -> tuple:
@@ -463,7 +478,10 @@ def view(stores: list[dict], customers: list[dict], routes: list[dict], notices:
             "customer_id": c["id"] if c else None,
             "prices": (c.get("prices") or {}) if c else default[s["chain"]],
             "open_date": s.get("open_date"), "prev_open_date": s.get("prev_open_date"), "deliver_date": s.get("deliver_date"),
-            "days_open": (today - opened).days if opened else None, "place": s.get("place") or {}, "has_map": bool(s.get("map_path")),
+            "days_open": (today - opened).days if opened else None,
+            "days_deliver": (today - date.fromisoformat(s["deliver_date"])).days if s.get("deliver_date") else None,
+            "place": s.get("place") or {}, "has_map": bool(s.get("map_path")), "has_ll": (s.get("place") or {}).get("lat") is not None,
+            "ll_wait": (s.get("place") or {}).get("ll_from") == "cp_map" and not (s.get("place") or {}).get("ll_ok"),
             "source": s.get("source"), "assigned_at": s.get("assigned_at"), "assigned_by": s.get("assigned_by"),
             "cp_note": notice_line(later[0], short=True) if later else None, "flags": flags,
             "dup_on": [where(cust[i]) for i in dup_of.get(c["id"], []) if i in cust] if c else [],
@@ -472,7 +490,7 @@ def view(stores: list[dict], customers: list[dict], routes: list[dict], notices:
     def order(v):
         rank = {"waiting": 0, "on_sheet": 1, "dropped": 3, "dismissed": 4}[v["status"]]
         if v["status"] == "waiting":
-            return (0, 0, v["open_date"] or "9999", (0, 0, ""), 0, v["id"])
+            return (0, 0, v["open_date"] or v["deliver_date"] or "9999", (0, 0, ""), 0, v["id"])
         return (0 if v["flags"] else 1, rank, "", _truck_key(v["route"]["truck_no"]) if v["route"] else (2, 0, ""), v["seq"] or 0, v["id"])
     out.sort(key=order)
 
@@ -501,13 +519,7 @@ def view(stores: list[dict], customers: list[dict], routes: list[dict], notices:
     month_ago = (today - timedelta(days=30)).isoformat()
     reports = sorted([f for f in files if f.get("kind") == "report"], key=lambda f: (f.get("cp_date") or "", f.get("id") or 0), reverse=True)
 
-    def file_text(f):
-        parts = []
-        for n in (f.get("summary") or {}).get("notices") or []:
-            word = n.get("status") if n["kind"] == "close" and n.get("status") else _FILE_WORD.get(n["kind"], n["kind"])
-            parts.append(f"{word} {n['code']}" + (f" {n['name']}" if n["kind"] == "preopen" and n.get("name") else ""))
-        return " · ".join(parts) or "ไม่มีรายการ"
-
+    cp_reports = [f for f in reports if ((f.get("summary") or {}).get("chain") or "7-11") == "7-11"]
     return {
         "today": today.isoformat(),
         "chains": [{"key": k, "label": c["label"], "fixed": c["fixed"], "prices": default[k]} for k, c in CHAINS.items()],
@@ -516,8 +528,9 @@ def view(stores: list[dict], customers: list[dict], routes: list[dict], notices:
                     "chains": per_route.get(r["id"], {k: 0 for k in CHAINS})}
                    for r in sorted(routes, key=lambda r: _truck_key(r["truck_no"])) if r.get("active", True) and r.get("branch") != TEST_BRANCH],
         "files": [{"id": f["id"], "cp_date": f.get("cp_date"), "filename": f.get("filename"), "source": f.get("source"), "received_at": f.get("received_at"),
-                   "text": file_text(f)} for f in reports],
-        "last_cp_date": reports[0].get("cp_date") if reports else None,
+                   "text": _summary_text(f.get("summary")),
+                   "chain": (f.get("summary") or {}).get("chain") or "7-11"} for f in reports],
+        "last_cp_date": cp_reports[0].get("cp_date") if cp_reports else None,
         "counts": {"on_sheet": on_sheet, "waiting": sum(1 for v in out if v["status"] == "waiting"),
                    "attention": sum(1 for v in out if v["flags"]), "changes": len(changes),
                    "added_30d": sum(1 for v in out if v["status"] == "on_sheet" and (v.get("assigned_at") or "")[:10] >= month_ago)},
@@ -527,6 +540,123 @@ def view(stores: list[dict], customers: list[dict], routes: list[dict], notices:
 def _invert(iso: Optional[str]) -> int:
     """A sort key that puts the newest date first."""
     return -int((iso or "0000-00-00").replace("-", "")[:8] or 0)
+
+
+# ============================================================================================ Big C's new-store mails (pure)
+_THAI_MARK_GAP = re.compile(r" (?=[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e])")
+BIGC_NOT_NEW = "ไม่ใช่ใบสั่งซื้อร้านเปิดใหม่ของ Big C"
+
+
+def bigc_thai(text: str) -> str:
+    """Big C's PO report prints Thai in a font with no Unicode table, so the PDF's text layer gives each Thai letter back as a Latin
+    one a fixed step away (ก = û ... ฺ = Ĵ, ฿ = ĵ ... ๛ = ő, and a second set of tone marks ŕ-ř placed higher). Latin letters and
+    digits are as they are; a gap the PDF leaves before a vowel or tone mark is closed."""
+    out = []
+    for ch in text or "":
+        o = ord(ch)
+        if 0xFB <= o <= 0x134:
+            ch = chr(o + 0xD06)
+        elif 0x135 <= o <= 0x151:
+            ch = chr(o + 0xD0A)
+        elif 0x155 <= o <= 0x159:
+            ch = chr(0xE48 + o - 0x155)
+        elif o == 3:
+            ch = " "
+        out.append(ch)
+    return _THAI_MARK_GAP.sub("", "".join(out))
+
+
+def bigc_name(raw: Optional[str]) -> str:
+    """Big C's own name of a branch as the sheets write one: no "บิ๊กซี" (the sheet name starts with Big C already), มินิ / BCM = Mini."""
+    s = _spaces(str(raw or "").replace("\xa0", " "))
+    s = re.sub(r"^(?:บิ๊กซี|บิ๊ก\s*ซี|big\s*c)\s*", "", s, flags=re.I)
+    s = re.sub(r"^(?:มินิ|bcm|mini)(?![a-z])\s*", "Mini ", s, flags=re.I)
+    return _spaces(s)
+
+
+def _bigc_day(dd: str, mm: str, yy: str) -> Optional[str]:
+    year = 2000 + int(yy)
+    if int(yy) >= 60:                                   # a Buddhist year (69 = 2569)
+        year = 2500 + int(yy) - 543
+    try:
+        return date(year, int(mm), int(dd)).isoformat()
+    except ValueError:
+        return None
+
+
+def bigc_po_from_text(text: str) -> dict:
+    """The text layer of Big C's ใบสั่งซื้อ for a new store -> {code, name, po, po_date, deliver_date, address}. Its Comment says
+    NEWSTORE_<type> <name>; an ordinary PO (no NEWSTORE) is refused: only a new branch belongs in the pool."""
+    t = bigc_thai(text)
+    if not re.search(r"BIGC|bigc\.co\.th", t, re.I) or "NEWSTORE" not in t.upper():
+        raise ChainError(BIGC_NOT_NEW)
+    lines = [_spaces(x) for x in t.splitlines() if _spaces(x)]
+    at = next((i for i, x in enumerate(lines) if re.match(r"^\d{4,6}\s+[A-Z]{4,10}\b", x)), None)
+    if at is None:
+        raise ChainError("อ่านรหัสสาขาในใบสั่งซื้อของ Big C ไม่ได้")
+    m = re.match(r"^(\d{4,6})\s+[A-Z]{4,10}\b\s*(.*)$", lines[at])
+    code = m.group(1)
+    days = [_bigc_day(*d) for d in re.findall(r"\b(\d{2})/(\d{2})/(\d{2})\s+\d{2}:\d{2}\b", t)]
+    po = next((x for x in lines if re.fullmatch(r"\d{8}", x)), None)
+    address = lines[at + 1] if at + 1 < len(lines) and not re.fullmatch(r"[\d.,/ ]+", lines[at + 1]) else None
+    said = re.search(r"NEWSTORE[_ ]*([^\n]*)", t, re.I)
+    name = bigc_name(said.group(1)) if said and _spaces(said.group(1)) else ""
+    if not name:
+        inside = re.search(r"\(([^()]+)\)", m.group(2))
+        name = bigc_name(inside.group(1)) if inside else ""
+    return {"code": code, "name": name or None, "po": po, "po_date": days[0] if days else None,
+            "deliver_date": days[1] if len(days) > 1 else None, "address": address}
+
+
+def read_bigc_po(data: bytes) -> dict:
+    """Big C's PO as the PDF it is mailed as -> what bigc_po_from_text reads. A PDF that cannot be opened, or is another paper, is refused."""
+    try:
+        import pymupdf
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            text = "\n".join(page.get_text() for page in list(doc)[:3])
+    except Exception as exc:                            # a broken or locked PDF
+        raise ChainError("เปิดไฟล์ PDF ไม่ได้") from exc
+    return bigc_po_from_text(text)
+
+
+_LL_LINE = re.compile(r"(-?\d{1,3}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})")
+
+
+def read_bigc_mail(subject: Optional[str], text: Optional[str]) -> list[dict]:
+    """Big C's "นำส่ง PO New Store 31139_ICE" mail (also as a forward) -> [{code, name, lat, lng}]. Its second mail gives a table
+    รหัสสาขา / ชื่อสาขา / พิกัด in the text, one cell a line; a mail with no table still names the branch in its subject. Any other mail: []."""
+    m = re.search(r"New\s*Store\s*(\d{4,6})?", subject or "", re.I)
+    if not m:
+        return []
+    lines = [_spaces(re.sub(r"^[>\s|]+", "", x)) for x in str(text or "").replace("\xa0", " ").splitlines()]
+    lines = [x for x in lines if x]
+    out = []
+    for i, line in enumerate(lines):
+        one = re.fullmatch(r"(\d{4,6})\s+(.+?)\s+" + _LL_LINE.pattern, line)             # the whole row on one line
+        if one:
+            out.append({"code": one.group(1), "name": bigc_name(one.group(2)), "lat": float(one.group(3)), "lng": float(one.group(4))})
+        elif re.fullmatch(r"\d{4,6}", line) and i + 2 < len(lines) and _LL_LINE.fullmatch(lines[i + 2]):
+            ll = _LL_LINE.fullmatch(lines[i + 2])
+            out.append({"code": line, "name": bigc_name(lines[i + 1]), "lat": float(ll.group(1)), "lng": float(ll.group(2))})
+    if not out and m.group(1):
+        out.append({"code": m.group(1), "name": None, "lat": None, "lng": None})
+    return out
+
+
+# ============================================================================================ coordinates (pure)
+def ll_text(lat, lng) -> str:
+    """Coordinates the one way the page writes them: "14.575894, 100.792270"."""
+    try:
+        return f"{float(lat):.6f}, {float(lng):.6f}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def ll_from_answer(text: Optional[str]) -> Optional[tuple]:
+    """What was read off CP's map picture ("Latitude ที่ ... 14.575894 ... Longitude ที่ ... 100.792270") -> (lat, lng) in Thailand, or None."""
+    from app import gps_near
+    nums = re.findall(r"-?\d{1,3}\.\d+", str(text or ""))
+    return gps_near._pair(nums[0], nums[1]) if len(nums) >= 2 else None
 
 
 # ============================================================================================ the map CP sends with a new store (pure)
@@ -583,6 +713,7 @@ def read_map(data: bytes, filename: str = "") -> dict:
 # ============================================================================================ with the tables
 BANGKOK_OFFSET = timedelta(hours=7)
 MAX_FILE_BYTES, MAX_FILES = 8 * 1024 * 1024, 12
+MAX_MAIL_TEXT = 20000         # of a Big C mail's own text: the table is in the first screen
 SYSTEM = "ระบบ"
 
 
@@ -663,7 +794,8 @@ def _summary_text(summary: Optional[dict]) -> str:
     for n in (summary or {}).get("notices") or []:
         word = n.get("status") if n["kind"] == "close" and n.get("status") else _FILE_WORD.get(n["kind"], n["kind"])
         parts.append(f"{word} {n['code']}" + (f" {n['name']}" if n["kind"] == "preopen" and n.get("name") else ""))
-    return " · ".join(parts) or "ไม่มีรายการ"
+    chain = (summary or {}).get("chain") or "7-11"
+    return (f"{CHAINS[chain]['label']} " if chain != "7-11" and parts else "") + (" · ".join(parts) or "ไม่มีรายการ")
 
 
 def _attach_map(code: str) -> None:
@@ -676,38 +808,116 @@ def _attach_map(code: str) -> None:
         return
     m = maps[0]["summary"]
     place = {**(s[0].get("place") or {}), **{k: m[k] for k in ("type", "open24") if m.get(k) not in (None, "")}}
-    supabase.update("chain_stores", {"id": f"eq.{s[0]['id']}"}, {"place": place, "map_path": m.get("path") or s[0].get("map_path")})
+    path = m.get("path") or s[0].get("map_path")
+    supabase.update("chain_stores", {"id": f"eq.{s[0]['id']}"}, {"place": place, "map_path": path})
+    _locate({"id": s[0]["id"], "place": place, "map_path": path})
 
 
-def _apply(code: str, who: str) -> None:
-    """After a report: the 7-11 branch `code` as CP's notices now tell it. A Pre-Opening row for a branch no record has makes the
-    waiting store; any other notice alone makes nothing (it is shown as a notice about a branch we do not have)."""
+MAP_LL_PROMPT = ("This is a map picture from a store-opening notice. A line of text on it gives the store's coordinates, like "
+                 "'Latitude ... 14.575894 ... Longitude ... 100.792270'. Reply with only the two numbers as 'latitude, longitude' "
+                 "exactly as printed. If the picture shows no coordinates, reply 'none'.")
+
+
+def read_map_ll(image: bytes) -> Optional[tuple]:
+    """The latitude / longitude printed on CP's map picture, read by the AI reader the bills use (the numbers are nowhere else in
+    the file). -> (lat, lng), or None when the picture shows none. Raises when the reader cannot be asked (no key, no answer): that
+    is not "the picture has none", so it is asked again another time."""
+    import base64
+    from app.config import settings
+    from app.extraction import MODEL, get_client
+    if not settings.anthropic_api_key:
+        raise RuntimeError("no AI key")
+    r = get_client().with_options(timeout=30.0, max_retries=1).messages.create(model=MODEL, max_tokens=60, messages=[{"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.standard_b64encode(image).decode("ascii")}},
+        {"type": "text", "text": MAP_LL_PROMPT}]}])
+    return ll_from_answer("".join(getattr(b, "text", "") or "" for b in r.content))
+
+
+def _locate(s: dict) -> dict:
+    """A store with CP's map picture and no coordinates yet: the picture is read once. What is read is NOT confirmed (an AI read it:
+    the owner presses ยืนยัน beside the picture); a picture with no coordinates is not read again. -> the store's place."""
+    import logging
     from app import supabase
-    notices = supabase.select_all("chain_store_notices", {"select": "*", "chain": "eq.7-11", "branch_code": f"eq.{code}", "order": "id.asc"})
+    place = dict(s.get("place") or {})
+    if place.get("lat") is not None or place.get("ll_tried") or not s.get("map_path"):
+        return place
+    try:
+        got = read_map_ll(supabase.storage_download(s["map_path"], bucket=supabase.PRIVATE_BUCKET))
+    except Exception as exc:                            # the reader is down or has no key: the map still shows, and it is tried again
+        logging.getLogger(__name__).warning("chain stores: map picture of store %s not read: %r", s.get("id"), exc)
+        return place
+    place.update({"lat": got[0], "lng": got[1], "ll_from": "cp_map", "ll_ok": False} if got else {"ll_tried": True})
+    supabase.update("chain_stores", {"id": f"eq.{s['id']}"}, {"place": place})
+    return place
+
+
+def _apply(code: str, who: str, chain: str = "7-11") -> None:
+    """After a report or a mail: the branch `code` as its chain's notices now tell it. A new-store notice for a branch no record has
+    makes the waiting store; any other notice alone makes nothing (it is shown as a notice about a branch we do not have)."""
+    from app import supabase
+    notices = supabase.select_all("chain_store_notices", {"select": "*", "chain": f"eq.{chain}", "branch_code": f"eq.{code}", "order": "id.asc"})
     got = replay(notices)
-    s = supabase.select("chain_stores", {"select": "*", "chain": "eq.7-11", "branch_code": f"eq.{code}", "limit": "1"})
+    s = supabase.select("chain_stores", {"select": "*", "chain": f"eq.{chain}", "branch_code": f"eq.{code}", "limit": "1"})
     dates = {"open_date": got["open_date"], "prev_open_date": got["prev_open_date"], "deliver_date": got["deliver_date"]}
     if s:
-        values = {**dates, "place": {**(s[0].get("place") or {}), **got["place"]}}
+        told = {k: v for k, v in got["place"].items() if not (k in ("lat", "lng") and (s[0].get("place") or {}).get("ll_from") == "typed")}
+        values = {**dates, "place": {**(s[0].get("place") or {}), **told}}
         if s[0].get("source") == "cp" and not s[0].get("customer_id") and got["name"]:
             values["name"] = got["name"]
         if any(s[0].get(k) != v for k, v in values.items()):
             supabase.update("chain_stores", {"id": f"eq.{s[0]['id']}"}, values)
     elif any(n["kind"] == "preopen" for n in notices):
-        made = supabase.insert("chain_stores", [{"chain": "7-11", "branch_code": code, "name": got["name"] or code, "source": "cp", **dates,
+        made = supabase.insert("chain_stores", [{"chain": chain, "branch_code": code, "name": got["name"] or code, "source": "cp", **dates,
                                                  "place": got["place"], "created_by": who}])
         if made:
-            _event(made[0]["id"], "created", f"CP แจ้งร้านเปิดใหม่ เปิด {dmy(got['open_date']) or 'ยังไม่ระบุวัน'}", who)
-    _attach_map(code)
+            _event(made[0]["id"], "created", f"CP แจ้งร้านเปิดใหม่ เปิด {dmy(got['open_date']) or 'ยังไม่ระบุวัน'}" if chain == "7-11"
+                   else f"{CHAINS[chain]['label']} แจ้งร้านเปิดใหม่ ส่งสินค้าครั้งแรก {dmy(got['deliver_date']) or 'ยังไม่ระบุวัน'}", who)
+    if chain == "7-11":
+        _attach_map(code)
 
 
-def ingest(files: list[tuple], source: str, who: str, message_id: Optional[str] = None, subject: Optional[str] = None) -> dict:
-    """Read CP's files -- [(name, bytes)] from a mail or dropped on the page. Each is read once (sha256); anything that is not CP's report
-    or map is refused and not kept. -> {"files": [{name, result: read / seen / refused, text, problems}]} in the order given."""
+def _thai_day(stamp: Optional[str]) -> Optional[str]:
+    """The Thai day of a moment the Gmail script sent ("2026-08-20T02:29:18.000Z"), or None."""
+    try:
+        at = datetime.fromisoformat(str(stamp or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return at.astimezone(timezone(timedelta(hours=7))).date().isoformat()
+
+
+def _keep_bigc(base: dict, cp: Optional[str], rows: list[dict], who: str) -> Optional[str]:
+    """Big C's new-store notices of one file (its PO, or a mail's text): the file once, a notice per branch, each branch brought up
+    to date. -> what the file said, or None when this very file was read before."""
+    from app import supabase
+    summary = {"chain": "bigc", "notices": [{"kind": "preopen", "code": r["code"], "name": r.get("name")} for r in rows], "problems": []}
+    made = supabase.insert("chain_mail_files", [{**base, "kind": "report", "cp_date": cp, "summary": summary}], on_conflict="sha256", ignore_duplicates=True)
+    if not made:
+        return None
+    for r in rows:
+        n = {"chain": "bigc", "kind": "preopen", "code": r["code"], "name": r.get("name"),
+             "data": {k: r[k] for k in ("deliver_date", "po", "po_date", "address", "lat", "lng") if r.get(k) is not None}}
+        supabase.insert("chain_store_notices", [{"chain": "bigc", "branch_code": n["code"], "kind": "preopen", "name": n["name"], "data": n["data"],
+                                                 "cp_date": r.get("po_date") or cp, "key": notice_key(n), "file_id": made[0]["id"]}],
+                        on_conflict="key", ignore_duplicates=True)
+    for code in dict.fromkeys(r["code"] for r in rows):
+        _apply(code, who, "bigc")
+    return _summary_text(summary)
+
+
+def ingest(files: list[tuple], source: str, who: str, message_id: Optional[str] = None, subject: Optional[str] = None,
+           body: Optional[str] = None, mail_date: Optional[str] = None) -> dict:
+    """Read a chain's files -- [(name, bytes)] from a mail or dropped on the page -- and, for Big C's New Store mail, the mail's own
+    text. Each is read once (sha256); anything that is not CP's report or map or Big C's new-store PO is refused and not kept.
+    -> {"files": [{name, result: read / seen / refused, text, problems}]} in the order given (a mail's text last, when it said something)."""
     from app import supabase
     out = []
-    if not files:
+    told = read_bigc_mail(subject, body) if source == "mail" else []
+    if not files and not told:
         return {"files": out}
+    day = _thai_day(mail_date) or today().isoformat()
+    po_codes = set()
     sync(who if source == "upload" else SYSTEM)           # the stores of the sheets first: a notice about one of them is not a new store
     for name, data in files:
         name = (name or "file").split("/")[-1].split("\\")[-1][:200]
@@ -722,6 +932,12 @@ def ingest(files: list[tuple], source: str, who: str, message_id: Optional[str] 
             continue
         base = {"sha256": sha, "filename": name, "source": source, "message_id": message_id, "subject": (subject or "")[:300] or None, "by_name": who}
         try:
+            if data[:5] == b"%PDF-":
+                po = read_bigc_po(data)
+                text = _keep_bigc(base, day if source == "mail" else po.get("po_date"), [po], who)
+                po_codes.add(po["code"])
+                res.update(result="read" if text else "seen", text=text or "อ่านไฟล์นี้แล้ว")
+                continue
             sheets = workbook_rows(data)
             if "Pre-Opening" in sheets:
                 rep = read_report(sheets)
@@ -753,6 +969,14 @@ def ingest(files: list[tuple], source: str, who: str, message_id: Optional[str] 
                 res.update(result="read" if made else "seen", text=f"แผนที่สาขา {m['code']}")
         except ChainError as exc:
             res["text"] = str(exc)
+    # the mail's own text: the table of the second mail, or -- when no PO in this mail was read -- at least the branch its subject names
+    rows = [r for r in told if r.get("lat") is not None or r["code"] not in po_codes]
+    if rows:
+        text = (subject or "") + "\n" + (body or "")
+        base = {"sha256": hashlib.sha256(("bigc-mail\n" + text).encode("utf-8")).hexdigest(), "filename": ("อีเมล " + (subject or ""))[:200],
+                "source": source, "message_id": message_id, "subject": (subject or "")[:300] or None, "by_name": who}
+        said = _keep_bigc(base, day, rows, who)
+        out.append({"name": base["filename"], "result": "read" if said else "seen", "text": said or "อ่านอีเมลนี้แล้ว", "problems": []})
     return {"files": out}
 
 
@@ -908,8 +1132,9 @@ def history(store_id: int) -> dict:
              for e in supabase.select_all("chain_store_events", {"select": "*", "store_id": f"eq.{s['id']}", "order": "id.asc"})]
     if s["code"]:
         for n in supabase.select_all("chain_store_notices", {"select": "*", "chain": f"eq.{s['chain']}", "branch_code": f"eq.{s['code']}", "order": "id.asc"}):
-            lines.append({"at": n.get("cp_date") or (n.get("created_at") or "")[:10], "kind": n["kind"], "text": f"CP แจ้ง: {notice_line(n)}" if n["kind"] == "preopen"
-                          else notice_line(n), "who": "CP ALL", "seen_by": n.get("seen_by")})
+            said_by = "CP" if s["chain"] == "7-11" else CHAINS[s["chain"]]["label"]
+            lines.append({"at": n.get("cp_date") or (n.get("created_at") or "")[:10], "kind": n["kind"], "text": f"{said_by} แจ้ง: {notice_line(n)}" if n["kind"] == "preopen"
+                          else notice_line(n), "who": "CP ALL" if s["chain"] == "7-11" else said_by, "seen_by": n.get("seen_by")})
     lines.sort(key=lambda x: x["at"] or "", reverse=True)
     return {"store": s, "lines": lines, "routes": v["routes"]}
 
@@ -920,6 +1145,93 @@ def map_image(store_id: int) -> tuple[bytes, str]:
     if not s or not s[0].get("map_path"):
         raise ChainError("ร้านนี้ยังไม่มีแผนที่")
     return supabase.storage_download(s[0]["map_path"], bucket=supabase.PRIVATE_BUCKET), "image/png"
+
+
+# ------------------------------------------------------------------ where a branch is
+NEAR_DAYS = 30                # the trucks that pass closest: over this many stored days ...
+NEAR_RADIUS = 500             # ... "passes" = its route comes within this many metres
+
+
+def _store(store_id) -> dict:
+    from app import supabase
+    s = supabase.select("chain_stores", {"select": "*", "id": f"eq.{int(store_id)}", "limit": "1"})
+    if not s:
+        raise ChainError("ไม่พบร้านนี้")
+    return s[0]
+
+
+def _place_view(s: dict, place: dict) -> dict:
+    lat, lng = place.get("lat"), place.get("lng")
+    have = lat is not None and lng is not None
+    if have:
+        lat, lng = round(float(lat), 6), round(float(lng), 6)
+    src = (place.get("ll_from") or "mail") if have else None
+    return {"id": s["id"], "chain": s["chain"], "code": s.get("branch_code"), "name": s["name"],
+            "lat": lat if have else None, "lng": lng if have else None, "text": ll_text(lat, lng) if have else "",
+            "from": src, "confirmed": bool(have and (src != "cp_map" or place.get("ll_ok"))), "has_map": bool(s.get("map_path")),
+            "maps_url": f"https://www.google.com/maps/search/?api=1&query={lat:.6f},{lng:.6f}" if have else None,
+            # CP's own "address" is only the house-number cell (often just "โฉนดเลขที่"): the district says more
+            "address": " ".join(x for x in (place.get("tambon") and f"ต.{place['tambon']}", place.get("amphoe") and f"อ.{place['amphoe']}",
+                                            place.get("province") and f"จ.{place['province']}") if x) or place.get("address") or None}
+
+
+def place(store_id) -> dict:
+    """GET .../{id}/place: where the branch is, for the map popup -- {lat, lng, text "14.575894, 100.792270", from: mail / cp_map / typed,
+    confirmed, maps_url, has_map (CP's own picture can be opened)}. A store whose picture was never read is read now, once."""
+    s = _store(store_id)
+    return _place_view(s, _locate(s))
+
+
+def set_place(store_id, body: dict, who: str) -> dict:
+    """POST .../{id}/place, the owner's: {"confirm": true} -- the point read off CP's picture is right; or {"point": coordinates or a
+    Google Maps link} -- the point is here. Both are a line in the branch's history."""
+    from app import gps_near, supabase
+    s = _store(store_id)
+    place_now = dict(s.get("place") or {})
+    if (body or {}).get("point"):
+        text = str(body["point"]).strip()[:2000]
+        try:
+            p = gps_near.parse_point(text)
+            if not p and gps_near._is_url(text):
+                p = gps_near.parse_point(gps_near._follow(text))
+        except gps_near.NearError as exc:
+            raise ChainError(str(exc)) from exc
+        if not p:
+            raise ChainError("อ่านพิกัดไม่ได้ วางพิกัด เช่น 14.575894, 100.792270 หรือลิงก์ Google Maps ที่มีพิกัด")
+        place_now.update({"lat": p[0], "lng": p[1], "ll_from": "typed", "ll_ok": True})
+        note = f"ตั้งพิกัด {ll_text(*p)}"
+    elif (body or {}).get("confirm"):
+        if place_now.get("lat") is None:
+            raise ChainError("ร้านนี้ยังไม่มีพิกัด")
+        place_now["ll_ok"] = True
+        note = ("ยืนยันพิกัดที่อ่านจากรูปแผนที่ของ CP " if place_now.get("ll_from") == "cp_map" else "ยืนยันพิกัด ") + ll_text(place_now["lat"], place_now["lng"])
+    else:
+        raise ChainError("ไม่มีพิกัดให้บันทึก")
+    place_now.pop("ll_tried", None)
+    supabase.update("chain_stores", {"id": f"eq.{s['id']}"}, {"place": place_now})
+    _event(s["id"], "place", note, who)
+    return _place_view(s, place_now)
+
+
+def near(store_id) -> dict:
+    """GET .../{id}/near, the owner's: the trucks whose stored routes pass closest to the branch (app/gps_near.py: on how many of the
+    last 30 days, how close, about when, the detour by road), each with the รถสาย sheet that truck drives -- those first."""
+    from app import gps_near, supabase
+    p = place(store_id)
+    if p["lat"] is None:
+        raise ChainError("ร้านนี้ยังไม่มีพิกัด")
+    try:
+        out = gps_near.near(p["lat"], p["lng"], NEAR_DAYS, NEAR_RADIUS)
+    except gps_near.NearError as exc:
+        raise ChainError(str(exc)) from exc
+    first = lambda name: (name or "").split(" ")[0]      # noqa: E731
+    by_vehicle: dict = {}
+    for r in supabase.select_all("sale_routes", {"select": "id,branch,truck_no,name,driver_name,active,vehicle_id", "order": "id.asc"}):
+        if r.get("vehicle_id") and r.get("active", True) and r.get("branch") != TEST_BRANCH:
+            by_vehicle.setdefault(r["vehicle_id"], {"id": r["id"], "truck_no": r["truck_no"], "name": r.get("name"), "driver": first(r.get("driver_name"))})
+    trucks = [{**t, "route": by_vehicle.get(t.get("vehicle_id"))} for t in out.get("trucks") or []]
+    trucks.sort(key=lambda t: t["route"] is None)        # stable: gps_near's own order (days passed, then how close) within each half
+    return {**out, "trucks": trucks, "place": p}
 
 
 # ------------------------------------------------------------------ the mailbox: a key for the Gmail script
@@ -944,7 +1256,7 @@ def mail_status() -> dict:
 
 
 def mail_in(body: dict) -> dict:
-    """What the Gmail script posts: {key, message_id, subject, files: [{name, data (base64)}]}."""
+    """What the Gmail script posts: {key, message_id, subject, date, body (the text of a Big C New Store mail only), files: [{name, data (base64)}]}."""
     import base64
     from app import supabase
     key = str((body or {}).get("key") or "")
@@ -957,18 +1269,23 @@ def mail_in(body: dict) -> dict:
             files.append((str(f.get("name") or "file"), base64.b64decode(str(f.get("data") or ""), validate=False)))
         except (ValueError, TypeError, AttributeError):
             continue
-    return ingest(files, source="mail", who="อีเมล", message_id=str(body.get("message_id") or "")[:100] or None, subject=str(body.get("subject") or "") or None)
+    return ingest(files, source="mail", who="อีเมล", message_id=str(body.get("message_id") or "")[:100] or None, subject=str(body.get("subject") or "") or None,
+                  body=str(body.get("body") or "")[:MAX_MAIL_TEXT] or None, mail_date=str(body.get("date") or "") or None)
 
 
 def apps_script(base_url: str, key: str) -> str:
-    """The script the owner pastes into script.google.com of the Gmail that gets CP's mails (as forwards): every hour it posts the
-    attachments of each "Pre-Opening Data" mail it has not sent yet. It reads nothing else and changes nothing in the mailbox."""
+    """The script the owner pastes into script.google.com of the Gmail that gets the chains' mails (as forwards): every hour it posts
+    the Excel files of each CP "Pre-Opening Data" mail, and the PDF and the text of each Big C "PO New Store" mail, it has not sent
+    yet. The search is fixed here, in the script he can read: the server cannot ask it for any other mail. It changes nothing in the mailbox."""
     url = base_url.rstrip("/") + "/api/chain-mail/in"
-    return f"""// IceBox: ส่งไฟล์ "Pre-Opening Data" ของ CP ALL จาก Gmail นี้เข้า IceBox ทุกชั่วโมง
+    return f"""// IceBox: ส่งอีเมลร้านเปิดใหม่จาก Gmail นี้เข้า IceBox ทุกชั่วโมง
+//   CP ALL  หัวข้อ "Pre-Opening Data"  ส่งเฉพาะไฟล์ Excel ที่แนบ
+//   Big C   หัวข้อ "PO New Store"      ส่งไฟล์ PDF ใบสั่งซื้อ และข้อความในอีเมล (ชื่อสาขา พิกัด)
+// อีเมลอื่นไม่ถูกอ่านและไม่ถูกส่ง สคริปต์นี้ไม่แก้ไขหรือลบอะไรในกล่องจดหมาย
 // วิธีติดตั้ง: วางทั้งหมดนี้ใน script.google.com > โปรเจ็กต์ใหม่ > เลือกฟังก์ชัน install > กด Run > กดอนุญาต
 const ICEBOX_URL = '{url}';
 const ICEBOX_KEY = '{key}';
-const SEARCH = 'subject:"Pre-Opening Data" has:attachment newer_than:200d';
+const SEARCH = '{{subject:"Pre-Opening Data" subject:"PO New Store"}} newer_than:200d';
 
 function sendToIceBox() {{
   const props = PropertiesService.getUserProperties();
@@ -977,13 +1294,17 @@ function sendToIceBox() {{
     thread.getMessages().forEach(function (mail) {{
       const id = mail.getId();
       if (sent.has(id)) return;
+      const subject = mail.getSubject();
+      const bigc = /New\\s*Store/i.test(subject);
+      const wanted = bigc ? /\\.pdf$/i : /\\.(xls|xlsx)$/i;
       const files = mail.getAttachments({{ includeInlineImages: false }})
-        .filter(function (a) {{ return /\\.(xls|xlsx)$/i.test(a.getName()); }})
+        .filter(function (a) {{ return wanted.test(a.getName()); }})
         .map(function (a) {{ return {{ name: a.getName(), data: Utilities.base64Encode(a.getBytes()) }}; }});
-      if (!files.length) {{ sent.add(id); return; }}
+      if (!files.length && !bigc) {{ sent.add(id); return; }}
+      const payload = {{ key: ICEBOX_KEY, message_id: id, subject: subject, date: mail.getDate().toISOString(), files: files }};
+      if (bigc) payload.body = mail.getPlainBody().slice(0, 20000);
       const res = UrlFetchApp.fetch(ICEBOX_URL, {{
-        method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-        payload: JSON.stringify({{ key: ICEBOX_KEY, message_id: id, subject: mail.getSubject(), files: files }}),
+        method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(payload),
       }});
       if (res.getResponseCode() === 200) sent.add(id);
       else console.log('IceBox ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 200));

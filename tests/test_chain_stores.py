@@ -839,3 +839,261 @@ def test_a_cj_branch_takes_the_price_typed_for_it_the_other_chains_keep_their_ow
     assert db.t["sale_route_customers"][-1]["prices"] == {"pack": 125.0}
     cs.add_store("lotus", "4410", "go fresh หน้าพระลาน", who="ญิง", route_id=2, pack="90")
     assert db.t["sale_route_customers"][-1]["prices"] == {"pack": 100.0}
+
+
+# ============================================================================================ Big C's new-store mails
+def _bigc_glyphs(text: str) -> str:
+    """Thai as Big C's PO report prints it (its font has no Unicode table): each Thai letter comes out of the PDF as a Latin one."""
+    out = []
+    for ch in text:
+        o = ord(ch)
+        out.append(chr(o - 0xD06) if 0xE01 <= o <= 0xE3A else chr(o - 0xD0A) if 0xE3F <= o <= 0xE5B else "\x03" if ch == " " and out and ord(out[-1]) > 0xFA else ch)
+    return "".join(out)
+
+
+BIGC_PO_LINES = ["Page 1/ 1", "ใบสั่งซื้อ", "แผนก", "วันที่สั่งสินค้า", "วันที่ส่งสินค้า", "เลขที่ใบสั่งซื้อ", "57010 ICE", "18/08/26 15:29", "24/08/26 00:00",
+                 "โอน Bank : 60", "95 EDI BIGC", "47187021", "1", "ส่งสินค้าที่", "31139 FCMDSS บจก. บีซีเอ็ม แมเนจเม้นท์ (BCM FC BCP ดุสิตา, สระบุรี)",
+                 "88/11 ม.1 ต.หนองยาว อ.เมืองสระบุรี จ.สระบุรี 18000", "โทร", "เลขประจําตัวผู้เสียภาษี", "0105565019841", "ร้านค้า",
+                 "6900030 สระบุรีวารีเทพ บจก. 72/9  หมู่ที่ 8", "2000003779574", "20", "4.000", "80.000", "5.950", "119.000", "476.000",
+                 "Comment", "NEWSTORE_BCM  FC บางจาก ดุสิตา สระบุรี", "รวม", "476.000",
+                 "19/08/2026http://bgcgoldv5.bigc.co.th/eretail/reports/x"]
+BIGC_PO_TEXT = "\n".join(_bigc_glyphs(x) for x in BIGC_PO_LINES)
+BIGC_SUBJECT = "ส่งต่อ: นำส่ง PO New Store 31139_ICE"
+BIGC_BODY = ("จาก: SCL <x@bigc.co.th>\nชื่อเรื่อง: RE: นำส่ง PO New Store 31139_ICE\n\nเรียน คู่ค้า\n\n     ขอแจ้งพิกัด และแผนที่ร้านค้า ตามไฟล์แนบค่ะ\n\n"
+             "รหัสสาขา\n\nชื่อสาขา\n\nพิกัด\n\n31139\n\nบิ๊กซี มินิ FC บางจาก ดุสิตา, สระบุรี\n\n14.469933983407005, 100.90807107849494\n\n Best regards,\n")
+
+
+def bigc_pdf(lines=None) -> bytes:
+    """A PDF with a text layer, as Big C's PO has (plain letters only: the stand-in font cannot print the report's own glyphs)."""
+    import pymupdf
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for i, line in enumerate(lines or ["57010 ICE", "18/08/26 15:29", "24/08/26 00:00", "95 EDI BIGC", "47187021", "31139 FCMDSS BCM (BCM FC BCP DUSITA, SARABURI)",
+                                       "88/11 M.1 SARABURI 18000", "Comment", "NEWSTORE_BCM  FC DUSITA SARABURI", "bigc.co.th/eretail"]):
+        page.insert_text((40, 40 + 14 * i), line)
+    return doc.tobytes()
+
+
+def test_the_thai_of_big_cs_po_is_read_back_from_its_own_letters():
+    assert cs.bigc_thai("ĤĝĪĔĲĝį") == "สระบุรี" and cs.bigc_thai("ĔĂû.") == "บจก."
+    assert cs.bigc_thai("ĤľāĤĮēþ ĿĬđįŕ\x03") == "ส่งสินค้าที่ "              # the mark's own letters, and the gap the PDF leaves before a mark
+    assert cs.bigc_thai("PO 47187021 FCMDSS") == "PO 47187021 FCMDSS"
+
+
+def test_big_cs_new_store_po_gives_the_branch_its_name_the_delivery_day_and_the_address():
+    assert cs.bigc_po_from_text(BIGC_PO_TEXT) == {
+        "code": "31139", "name": "Mini FC บางจาก ดุสิตา สระบุรี", "po": "47187021", "po_date": "2026-08-18", "deliver_date": "2026-08-24",
+        "address": "88/11 ม.1 ต.หนองยาว อ.เมืองสระบุรี จ.สระบุรี 18000"}
+
+
+def test_an_ordinary_big_c_po_is_not_a_new_store():
+    with pytest.raises(cs.ChainError, match="ร้านเปิดใหม่"):
+        cs.bigc_po_from_text(BIGC_PO_TEXT.replace("NEWSTORE_", ""))
+    with pytest.raises(cs.ChainError):
+        cs.bigc_po_from_text("some other paper 12345 ABCDEF")
+
+
+def test_big_cs_names_are_written_the_way_the_sheets_write_them():
+    assert cs.bigc_name("บิ๊กซี มินิ FC บางจาก ดุสิตา, สระบุรี") == "Mini FC บางจาก ดุสิตา, สระบุรี"
+    assert cs.bigc_name("BCM  FC บางจาก ดุสิตา สระบุรี") == "Mini FC บางจาก ดุสิตา สระบุรี"
+    assert cs.sheet_name("bigc", "31139", "Mini FC บางจาก ดุสิตา, สระบุรี") == "Big C Mini FC บางจาก ดุสิตา, สระบุรี (รหัสสาขา 31139)"
+
+
+def test_big_cs_mail_with_the_place_gives_the_code_the_name_and_the_coordinates():
+    assert cs.read_bigc_mail(BIGC_SUBJECT, BIGC_BODY) == [{"code": "31139", "name": "Mini FC บางจาก ดุสิตา, สระบุรี", "lat": 14.469933983407005, "lng": 100.90807107849494}]
+    assert cs.read_bigc_mail(BIGC_SUBJECT, "Dear All\n นำส่ง PO 1 สาขา") == [{"code": "31139", "name": None, "lat": None, "lng": None}]
+    assert cs.read_bigc_mail("ส่งต่อ: แจ้งข้อมูลร้านจากระบบ Pre-Opening Data", BIGC_BODY) == []
+
+
+def test_two_notices_about_one_new_store_add_up():
+    got = cs.replay([notice(1, "preopen", "31139", "2026-08-18", name="Mini FC บางจาก ดุสิตา สระบุรี", deliver_date="2026-08-24", address="88/11 ม.1"),
+                     notice(2, "preopen", "31139", "2026-08-22", name="Mini FC บางจาก ดุสิตา, สระบุรี", lat=14.4699, lng=100.9080)])
+    assert got["name"] == "Mini FC บางจาก ดุสิตา, สระบุรี" and got["deliver_date"] == "2026-08-24"
+    assert got["place"] == {"address": "88/11 ม.1", "lat": 14.4699, "lng": 100.9080}
+
+
+def _bigc_mail(db, **more):
+    key = cs.new_mail_key("เจ้าของ")["key"] if not db.t.get("chain_mail_keys") else db.bigc_key
+    db.bigc_key = key
+    return cs.mail_in({"key": key, "message_id": "b1", "subject": BIGC_SUBJECT, "date": "2026-08-20T02:29:18Z", **more})
+
+
+def test_big_cs_po_mail_puts_the_new_branch_in_the_pool_and_the_second_mail_adds_the_place(db):
+    out = _bigc_mail(db, body="Dear All\n นำส่ง PO 1 สาขา", files=[{"name": "47187021.pdf", "data": base64.b64encode(bigc_pdf()).decode()}])
+    assert [(f["name"], f["result"], f["text"]) for f in out["files"]] == [("47187021.pdf", "read", "Big C เปิดใหม่ 31139 Mini FC DUSITA SARABURI")]
+    s = stores_of(db)["31139"]
+    assert (s["chain"], s["source"], s.get("customer_id"), s["deliver_date"], s["open_date"]) == ("bigc", "cp", None, "2026-08-24", None)
+    out = _bigc_mail(db, body=BIGC_BODY, files=[])
+    assert [(f["result"], f["text"]) for f in out["files"]] == [("read", "Big C เปิดใหม่ 31139 Mini FC บางจาก ดุสิตา, สระบุรี")]
+    s = stores_of(db)["31139"]
+    assert s["name"] == "Mini FC บางจาก ดุสิตา, สระบุรี" and s["deliver_date"] == "2026-08-24"
+    assert (s["place"]["lat"], s["place"]["lng"], s["place"]["po"]) == (14.469933983407005, 100.90807107849494, "47187021")
+    assert _bigc_mail(db, body=BIGC_BODY, files=[])["files"][0]["result"] == "seen"            # the same mail again
+    assert len([x for x in db.t["chain_stores"] if x["chain"] == "bigc"]) == 2                 # 21598 of the sheets and this one
+    v = cs.overview()
+    w = next(x for x in v["stores"] if x["code"] == "31139")
+    assert (w["status"], w["sheet_name"], w["prices"]) == ("waiting", "Big C Mini FC บางจาก ดุสิตา, สระบุรี (รหัสสาขา 31139)", {"pack": 119.0})
+    assert v["last_cp_date"] is None                                                            # that card is about CP's mails only
+
+
+def test_a_po_mail_alone_without_a_readable_po_still_names_the_branch_from_the_subject(db):
+    out = _bigc_mail(db, body="Dear All\n นำส่ง PO 1 สาขา", files=[])
+    assert out["files"][0]["result"] == "read" and stores_of(db)["31139"]["name"] == "31139"
+
+
+def test_big_cs_new_store_notice_for_a_branch_on_a_sheet_makes_no_second_store(db):
+    pdf = bigc_pdf(["18/08/26 15:29", "24/08/26 00:00", "95 EDI BIGC", "47187022", "21598 FCMDSS BCM (X)", "ADDR", "Comment", "NEWSTORE_BCM X"])
+    cs.ingest([("47187022.pdf", pdf)], source="upload", who="เจ้าของ")
+    assert [s["status"] for s in cs.overview()["stores"] if s["code"] == "21598"] == ["on_sheet"]
+
+
+def test_a_pdf_that_is_not_a_new_store_po_is_refused_and_nothing_is_kept(db):
+    out = cs.ingest([("x.pdf", bigc_pdf(["hello", "95 EDI BIGC", "47187021", "31139 FCMDSS X"]))], source="upload", who="เจ้าของ")
+    assert out["files"][0]["result"] == "refused" and not db.t.get("chain_mail_files") and "31139" not in stores_of(db)
+
+
+def test_the_new_big_c_branch_goes_onto_a_sheet_at_big_cs_price(db):
+    _bigc_mail(db, body=BIGC_BODY, files=[{"name": "47187021.pdf", "data": base64.b64encode(bigc_pdf()).decode()}])
+    cs.assign(stores_of(db)["31139"]["id"], route_id=2, who="ญิง")
+    row = db.t["sale_route_customers"][-1]
+    assert (row["name"], row["prices"], row["billing"]) == ("Big C Mini FC บางจาก ดุสิตา, สระบุรี (รหัสสาขา 31139)", {"pack": 119.0}, "invoice")
+
+
+def test_the_gmail_script_also_looks_for_big_cs_new_store_mails_and_sends_their_text():
+    js = cs.apps_script("https://icebox.example", "KEY")
+    assert "PO New Store" in js and "Pre-Opening Data" in js and "getPlainBody" in js and "pdf" in js
+
+
+# ============================================================================================ where a branch is: a real map, not CP's picture
+def _waiting_24501(db, monkeypatch, read=(14.575894, 100.79227)):
+    calls = []
+    monkeypatch.setattr(cs, "read_map_ll", lambda image: (calls.append(len(image)), read)[1])
+    cs.ingest([map_file(), report_file(pre=[PRE_24501])], source="mail", who="อีเมล")
+    return stores_of(db)["24501"]["id"], calls
+
+
+def test_coordinates_are_written_one_way_to_six_places():
+    assert cs.ll_text(14.469933983407005, 100.90807107849494) == "14.469934, 100.908071"
+    assert cs.ll_text(14.575894, 100.79227) == "14.575894, 100.792270"
+    assert cs.ll_text(None, 100.1) == ""
+
+
+def test_the_answer_about_cps_picture_is_read_as_a_point_in_thailand():
+    assert cs.ll_from_answer("14.575894, 100.792270") == (14.575894, 100.79227)
+    assert cs.ll_from_answer("Latitude 14.575894 Longitude 100.792270") == (14.575894, 100.79227)
+    assert cs.ll_from_answer("ไม่พบพิกัด") is None and cs.ll_from_answer("51.5, -0.12") is None
+
+
+def test_a_big_c_branch_has_the_coordinates_of_its_mail_and_a_google_maps_link(db):
+    _bigc_mail(db, body=BIGC_BODY, files=[])
+    p = cs.place(stores_of(db)["31139"]["id"])
+    assert (p["lat"], p["lng"], p["text"], p["from"], p["confirmed"]) == (14.469934, 100.908071, "14.469934, 100.908071", "mail", True)
+    assert p["maps_url"] == "https://www.google.com/maps/search/?api=1&query=14.469934,100.908071"
+    assert next(s for s in cs.overview()["stores"] if s["code"] == "31139")["has_ll"] is True
+
+
+def test_cps_picture_is_read_once_and_the_point_waits_for_the_owner(db, monkeypatch):
+    sid, calls = _waiting_24501(db, monkeypatch)
+    p = cs.place(sid)
+    assert (p["lat"], p["lng"], p["from"], p["confirmed"], p["has_map"]) == (14.575894, 100.79227, "cp_map", False, True)
+    cs.place(sid)
+    assert len(calls) == 1                                                        # read when the map came, never again
+    p = cs.set_place(sid, {"confirm": True}, "เจ้าของ")
+    assert p["confirmed"] is True and p["lat"] == 14.575894
+    assert [e["note"] for e in db.t["chain_store_events"] if e["kind"] == "place"] == ["ยืนยันพิกัดที่อ่านจากรูปแผนที่ของ CP 14.575894, 100.792270"]
+
+
+def test_a_picture_that_cannot_be_read_is_not_asked_about_again(db, monkeypatch):
+    sid, calls = _waiting_24501(db, monkeypatch, read=None)
+    assert cs.place(sid)["lat"] is None and cs.place(sid)["lat"] is None and len(calls) == 1
+    with pytest.raises(cs.ChainError, match="ยังไม่มีพิกัด"):
+        cs.set_place(sid, {"confirm": True}, "เจ้าของ")
+
+
+def test_a_map_that_came_before_the_reader_existed_is_read_when_the_popup_opens(db, monkeypatch):
+    monkeypatch.setattr(cs, "read_map_ll", lambda image: None)
+    cs.ingest([map_file(), report_file(pre=[PRE_24501])], source="mail", who="อีเมล")
+    s = next(x for x in db.t["chain_stores"] if x["branch_code"] == "24501")
+    s["place"] = {k: v for k, v in s["place"].items() if not k.startswith("ll_")}  # as the three stores read before this existed
+    monkeypatch.setattr(cs, "read_map_ll", lambda image: (14.575894, 100.79227))
+    assert cs.place(s["id"])["lat"] == 14.575894
+
+
+def test_the_owner_pastes_coordinates_or_a_google_maps_link(db, monkeypatch):
+    sid, _ = _waiting_24501(db, monkeypatch, read=None)
+    p = cs.set_place(sid, {"point": "https://www.google.com/maps/search/?api=1&query=14.5761,100.7925"}, "เจ้าของ")
+    assert (p["lat"], p["lng"], p["from"], p["confirmed"]) == (14.5761, 100.7925, "typed", True)
+    assert cs.set_place(sid, {"point": "100.7925 14.5761"}, "เจ้าของ")["lat"] == 14.5761           # longitude first is put right
+    with pytest.raises(cs.ChainError, match="พิกัด"):
+        cs.set_place(sid, {"point": "ตลาดเสาไห้"}, "เจ้าของ")
+    cs.ingest([report_file(day="07-11-2026", pre=[PRE_24501[:2] + ["27/11/2026"] + PRE_24501[3:]])], source="mail", who="อีเมล")
+    assert cs.place(sid)["lat"] == 14.5761                                         # a later report does not move the owner's point
+
+
+def test_the_trucks_that_pass_closest_are_named_by_their_sheets(db, monkeypatch):
+    from app import gps_near
+    sid, _ = _waiting_24501(db, monkeypatch)
+    db.t["sale_routes"][1]["vehicle_id"] = "v11"
+    asked = []
+
+    def near(lat, lng, window=30, radius=500, road=True):
+        asked.append((lat, lng, window, radius))
+        return {"point": {"lat": lat, "lng": lng}, "window": 30, "radius": 500, "since": "2026-11-22", "until": "2026-12-21", "gps_trucks": 20, "road": True,
+                "off_road_m": 12, "trucks": [{"vehicle_id": "v99", "truck": "7", "branch": "แก่งคอย", "pass_days": 25, "closest_m": 40},
+                                             {"vehicle_id": "v11", "truck": "11", "branch": "สระบุรี", "pass_days": 22, "closest_m": 60}]}
+    monkeypatch.setattr(gps_near, "near", near)
+    out = cs.near(sid)
+    assert asked == [(14.575894, 100.79227, 30, 500)]
+    assert [(t["truck"], t["route"] and t["route"]["id"]) for t in out["trucks"]] == [("11", 2), ("7", None)]      # a truck with a sheet first
+    assert out["trucks"][0]["route"] == {"id": 2, "truck_no": "11", "name": "เสาไห้", "driver": "นันทวัฒน์"}
+    monkeypatch.setattr(cs, "read_map_ll", lambda image: None)
+    with pytest.raises(cs.ChainError, match="ยังไม่มีพิกัด"):
+        cs.near(stores_of(db)["14661"]["id"])
+
+
+def test_the_place_is_for_everyone_on_the_page_and_the_trucks_and_the_pin_for_the_owner(web, db, monkeypatch):
+    from app import gps_near, users
+    sid, _ = _waiting_24501(db, monkeypatch)
+    monkeypatch.setattr(gps_near, "near", lambda *a, **k: {"trucks": [], "window": 30, "radius": 500})
+    from app import main
+    monkeypatch.setattr(main.users, "session_user", lambda t: {"id": 5, "name": "ญิง", "menus": ["sales_sheets"]} if t == "u_ying" else None)
+    r = web.get(f"/api/sales-routes/chain-stores/{sid}/place", headers=OWNER)
+    assert r.status_code == 200 and r.json()["text"] == "14.575894, 100.792270" and r.json()["owner"] is True
+    assert web.get(f"/api/sales-routes/chain-stores/{sid}/near", headers=OWNER).status_code == 200
+    assert web.post(f"/api/sales-routes/chain-stores/{sid}/place", json={"confirm": True}, headers=OWNER).json()["confirmed"] is True
+    assert web.post(f"/api/sales-routes/chain-stores/{sid}/place", json={"point": "x"}, headers=OWNER).status_code == 422
+    for path in (f"/{sid}/place", f"/{sid}/near"):
+        assert users.allowed(["sales_sheets"], "/api/sales-routes/chain-stores" + path)
+    assert web.get(f"/api/sales-routes/chain-stores/{sid}/near", headers={"x-app-token": "u_ying"}).status_code == 403
+    assert web.post(f"/api/sales-routes/chain-stores/{sid}/place", json={"confirm": True}, headers={"x-app-token": "u_ying"}).status_code == 403
+
+
+def test_a_big_c_branchs_history_says_what_big_c_told_us_in_big_cs_name(db):
+    _bigc_mail(db, body="x", files=[{"name": "47187021.pdf", "data": base64.b64encode(bigc_pdf()).decode()}])
+    _bigc_mail(db, body=BIGC_BODY, files=[])
+    lines = [(x["text"], x["who"]) for x in cs.history(stores_of(db)["31139"]["id"])["lines"] if x["kind"] == "preopen"]
+    assert lines == [("Big C แจ้ง: พิกัด 14.469934, 100.908071", "Big C"), ("Big C แจ้ง: ส่งสินค้าครั้งแรก 24/08/2026 · PO 47187021", "Big C")]
+
+
+def test_the_picture_goes_to_the_reader_as_a_picture_and_its_answer_comes_back_as_a_point(monkeypatch):
+    from types import SimpleNamespace
+    from app import extraction
+    from app.config import settings
+    sent = {}
+
+    class Client:
+        messages = SimpleNamespace(create=lambda **kw: (sent.update(kw), SimpleNamespace(content=[SimpleNamespace(type="text", text="14.575894, 100.792270")]))[1])
+
+        def with_options(self, **kw):
+            return self
+    monkeypatch.setattr(extraction, "get_client", lambda: Client())
+    object.__setattr__(settings, "anthropic_api_key", "k")
+    try:
+        assert cs.read_map_ll(b"\x89PNG...") == (14.575894, 100.79227)
+        blocks = sent["messages"][0]["content"]
+        assert blocks[0]["type"] == "image" and blocks[0]["source"]["media_type"] == "image/png" and blocks[0]["source"]["data"] == base64.b64encode(b"\x89PNG...").decode()
+        object.__setattr__(settings, "anthropic_api_key", "")
+        with pytest.raises(RuntimeError):
+            cs.read_map_ll(b"x")                                                   # "cannot ask" is not "the picture has none"
+    finally:
+        object.__setattr__(settings, "anthropic_api_key", "")

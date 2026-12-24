@@ -4111,7 +4111,7 @@ def api_chain_stores(x_app_token: str = Header(default=""), token: str = Query(d
     _check_token(x_app_token, token)
     supplied = x_app_token or token
     out = _chain_call(chain_stores.overview)
-    out["owner"] = _is_owner(supplied) or (supplied.startswith("u_") and users.is_owner_user(users.session_user(supplied)))
+    out["owner"] = _chain_owner(supplied)
     return out
 
 
@@ -4204,6 +4204,41 @@ def api_chain_store_map(store_id: int, x_app_token: str = Header(default=""), to
     _check_token(x_app_token, token)
     data, kind = _chain_call(chain_stores.map_image, store_id)
     return Response(content=data, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
+
+
+def _chain_owner(supplied: str) -> bool:
+    return _is_owner(supplied) or (supplied.startswith("u_") and users.is_owner_user(users.session_user(supplied)))
+
+
+@app.get("/api/sales-routes/chain-stores/{store_id}/place")
+def api_chain_store_place(store_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Where a branch is, as numbers (owner, 24 Dec 2026: "have a google maps link and latitude long should be formatted"): for the
+    map popup. `owner` says whether the page may ask for the trucks that pass closest and set the point."""
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    out = _chain_call(chain_stores.place, store_id)
+    out["owner"] = _chain_owner(x_app_token or token)
+    return out
+
+
+@app.post("/api/sales-routes/chain-stores/{store_id}/place")
+def api_chain_store_set_place(store_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The owner's: the point an AI read off CP's picture is right ({"confirm": true}), or the point is here ({"point": coordinates
+    or a Google Maps link}). Nothing an AI read is confirmed by anyone else."""
+    from app import chain_stores
+    _check_owner(x_app_token, token)
+    out = _chain_call(chain_stores.set_place, store_id, body, _who(x_app_token or token))
+    out["owner"] = True
+    return out
+
+
+@app.get("/api/sales-routes/chain-stores/{store_id}/near")
+def api_chain_store_near(store_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The trucks whose stored routes pass closest to the branch, with the รถสาย each drives. The owner's alone, as everything read
+    from the trucks' GPS is (/api/gps/near)."""
+    from app import chain_stores
+    _check_owner(x_app_token, token)
+    return _chain_call(chain_stores.near, store_id)
 
 
 @app.post("/api/chain-mail/in")
