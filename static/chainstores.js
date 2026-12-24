@@ -1,7 +1,8 @@
 "use strict";
-// ร้านสาขา · 7-11 เปิดใหม่ (app/chain_stores.py): two tabs of รถสาย · ใบขาย.
+// ร้านสาขา · สาขาเปิดใหม่ (app/chain_stores.py): two tabs of รถสาย · ใบขาย.
 //   ร้านสาขา      every 7-11 / Big C / Lotus's / CJ branch on the drivers' sheets, one row per รหัสสาขา (the row IS the sheet's row).
-//   7-11 เปิดใหม่  the branches CP ALL's "Pre-Opening Data" mails announce, waiting for a รถสาย; CP's notices about shops we deliver.
+//   สาขาเปิดใหม่  the branches CP ALL's "Pre-Opening Data" mails and Big C's "PO New Store" mails announce, waiting for a รถสาย;
+//                CP's notices about shops we deliver. (The tab was "7-11 เปิดใหม่" until Big C's mails joined it, 24 Dec 2026.)
 // The same pool is offered inside เพิ่มลูกค้า on a driver's sheet (csBranchForm), so a branch can be added from either side.
 
 const cs_ = { data: null, tab: "chains", chain: "all", q: "", sort: null, desc: false, gone: false, picks: {}, result: null };
@@ -22,7 +23,7 @@ function csTabs(active, waiting) {
   const tab = (key, label, hash, n) => el("button", { class: `tab${active === key ? " active" : ""}`, type: "button", onclick: () => goHash(hash) },
     label, n ? el("span", { class: "cs-cnt", text: n }) : null);
   return el("div", { class: "tabs cs-tabs" }, tab("days", "ใบขายวันนี้", "#sales-sheets"), tab("chains", "ร้านสาขา", "#sales-sheets/chains"),
-    tab("pool", "7-11 เปิดใหม่", "#sales-sheets/pool", waiting));
+    tab("pool", "สาขาเปิดใหม่", "#sales-sheets/pool", waiting));
 }
 
 // the tabs on the drivers' overview: the count of waiting branches comes a moment later (the page does not wait for it)
@@ -150,7 +151,7 @@ function csAttention(d) {
   if (wait.length) {
     items.push(el("div", { class: "cs-att" }, el("div", {}, el("b", { text: `รอจัดรถสาย ${wait.length} ร้าน` }),
       el("div", { class: "muted small", text: wait.slice(0, 8).map((s) => s.code).join(" · ") + (wait.length > 8 ? " …" : "") })),
-    el("button", { class: "btn small", type: "button", text: "ไปที่ 7-11 เปิดใหม่", onclick: () => goHash("#sales-sheets/pool") })));
+    el("button", { class: "btn small", type: "button", text: "ไปที่ สาขาเปิดใหม่", onclick: () => goHash("#sales-sheets/pool") })));
   }
   d.stores.filter((s) => s.status === "on_sheet" && s.flags.length).forEach((s) => {
     const where = `รถ ${s.route.truck_no} ลำดับ ${s.seq}`;
@@ -172,8 +173,15 @@ async function csDrop(s) {
   await csLoad();
 }
 
-// ------------------------------------------------------------------ 7-11 เปิดใหม่: the pool
+// ------------------------------------------------------------------ สาขาเปิดใหม่: the pool
+// days since the branch opened; Big C's mails give no opening day, so its first delivery day stands in
+const csDue = (s) => (s.days_open != null ? s.days_open : s.days_deliver);
+
 function csDays(s) {
+  if (s.days_open == null && s.days_deliver != null) {
+    return s.days_deliver >= 0 ? el("span", { class: "badge bad", text: s.days_deliver ? `เลยวันส่ง ${s.days_deliver} วัน` : "ส่งสินค้าวันนี้" })
+      : el("span", { class: "badge ok", text: `อีก ${-s.days_deliver} วันถึงวันส่ง` });
+  }
   if (s.days_open == null) return el("span", { class: "badge", text: "ยังไม่ระบุวันเปิด" });
   return s.days_open >= 0 ? el("span", { class: "badge bad", text: s.days_open ? `เปิดแล้ว ${s.days_open} วัน` : "เปิดวันนี้" })
     : el("span", { class: "badge ok", text: `อีก ${-s.days_open} วัน` });
@@ -181,7 +189,7 @@ function csDays(s) {
 
 function csPlace(s) {
   const p = s.place || {};
-  return [p.tambon && `ต.${p.tambon}`, p.amphoe && `อ.${p.amphoe}`, p.province && `จ.${p.province}`].filter(Boolean).join(" ")
+  return ([p.tambon && `ต.${p.tambon}`, p.amphoe && `อ.${p.amphoe}`, p.province && `จ.${p.province}`].filter(Boolean).join(" ") || p.address || "")
     + [p.type, p.open24 ? "เปิด 24 ชั่วโมง" : ""].filter(Boolean).map((x) => ` · ${x}`).join("");
 }
 
@@ -196,13 +204,13 @@ function csRouteSelect(d, value, first = "เลือกรถสาย") {
 
 function csPool(d) {
   const wait = d.stores.filter((s) => s.status === "waiting");
-  const opened = wait.filter((s) => s.days_open != null && s.days_open >= 0).length;
-  const reports = d.files.filter((f) => !/^แผนที่/.test(f.text || ""));
+  const opened = wait.filter((s) => csDue(s) != null && csDue(s) >= 0).length;
+  const reports = d.files.filter((f) => (f.chain || "7-11") === "7-11");
   const kinds = {};
   d.changes.forEach((c) => { const k = c.closed ? "ปิดถาวร" : "อื่น ๆ"; kinds[k] = (kinds[k] || 0) + 1; });
   const kpis = el("div", { class: "kpis" },
     csKpi("รอจัดรถสาย", [String(wait.length), el("small", { text: " ร้าน" })],
-      wait.length ? (opened ? `เปิดร้านแล้ว ${opened} ร้าน ยังไม่อยู่ในใบงานคนขับ` : "ยังไม่ถึงวันเปิดร้าน") : "ไม่มีร้านค้าง", wait.length ? (opened ? "bad" : "warn") : "ok"),
+      wait.length ? (opened ? `ถึงวันเปิดร้านหรือวันส่งสินค้าแล้ว ${opened} ร้าน ยังไม่อยู่ในใบงานคนขับ` : "ยังไม่ถึงวันเปิดร้าน") : "ไม่มีร้านค้าง", wait.length ? (opened ? "bad" : "warn") : "ok"),
     csKpi("เข้าใบงานแล้ว (30 วัน)", String(d.counts.added_30d), "ร้านที่เพิ่มเข้าใบงานจากรายการนี้", d.counts.added_30d ? "ok" : ""),
     csKpi("CP แจ้งเปลี่ยนแปลง", [String(d.changes.length), el("small", { text: " ร้าน" })],
       d.changes.length ? Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(" · ") : "ไม่มีรายการค้าง", d.changes.length ? "warn" : ""),
@@ -228,20 +236,22 @@ function csPool(d) {
       el("td", {}, el("div", { class: "cs-nm cs-link", text: s.name, title: "ดูประวัติร้าน", onclick: () => csHistory(s.id) }), el("div", { class: "muted small", text: csPlace(s) })),
       el("td", {}, el("div", { text: csDmy(s.open_date) || "-" }), csDays(s), s.prev_open_date ? el("div", { class: "muted small", text: `เลื่อนจาก ${csDmy(s.prev_open_date)}` }) : null),
       el("td", { text: csDmy(s.deliver_date) }),
-      el("td", {}, s.has_map ? el("button", { class: "cs-map", type: "button", text: "ดูแผนที่", onclick: () => csMap(s) }) : el("span", { class: "muted small", text: "-" })),
+      el("td", {}, s.has_map || s.has_ll || d.owner ? el("button", { class: "cs-map", type: "button", text: s.has_map || s.has_ll ? "ดูแผนที่" : "ใส่พิกัด", onclick: () => csMap(s) })
+        : el("span", { class: "muted small", text: "-" }),
+      s.ll_wait ? el("div", { class: "cs-warn small", text: "พิกัดรอยืนยัน" }) : null),
       el("td", {}, el("div", { class: "cs-act" }, sel, btn)));
   });
   const done = cs_.result;
   cs_.result = null;
   const waiting = el("div", { class: "card" },
     el("div", { class: "cs-cardhead" }, el("div", {}, el("h3", { text: "รอจัดรถสาย" }),
-      el("div", { class: "muted small", text: "ร้านจากอีเมล Pre-Opening Data ของ CP ALL · เลือกรถสายแล้วกดเพิ่ม ร้านจะเข้าใบงานคนขับทันที (วางบิล · ราคาแพ็คของเครือ)" })),
+      el("div", { class: "muted small", text: "ร้านจากอีเมล Pre-Opening Data ของ CP ALL และอีเมล PO New Store ของ Big C · เลือกรถสายแล้วกดเพิ่ม ร้านจะเข้าใบงานคนขับทันที (วางบิล · ราคาแพ็คของเครือ)" })),
     el("span", { class: "grow" }), el("button", { class: "btn", type: "button", text: "+ เพิ่มสาขาเอง", onclick: () => csAddDialog() })),
     done ? el("p", { class: "cs-done" }, done.text, " ", done.route ? el("a", { href: `#sales-sheets/${done.route}/customers`, text: "เปิดใบงาน" }) : null) : null,
     rows.length ? el("div", { class: "cs-scroll" }, el("table", { class: "cs-table cs-pooltable" }, el("thead", {}, el("tr", {},
       ...["เครือ", "รหัสสาขา", "ชื่อสาขา", "วันที่เปิดร้าน", "ส่งสินค้าเข้าร้าน", "แผนที่"].map((t) => el("th", { text: t })), el("th", { class: "cs-right", text: "รถสาย" }))),
     el("tbody", {}, ...rows))) : el("p", { class: "muted", text: "ไม่มีร้านที่รอจัดรถสาย" }),
-    el("p", { class: "muted small cs-note", text: "ถ้า CP แจ้งเลื่อนเปิด วันที่ในแถวจะเปลี่ยนเองและบอกวันเดิมไว้ · ร้านที่เราไม่ส่ง กดที่ชื่อร้านแล้วเลือก ไม่ส่งร้านนี้" }));
+    el("p", { class: "muted small cs-note", text: "ถ้า CP แจ้งเลื่อนเปิด วันที่ในแถวจะเปลี่ยนเองและบอกวันเดิมไว้ · Big C ไม่แจ้งวันเปิดร้าน แจ้งเฉพาะวันส่งสินค้าครั้งแรก · ร้านที่เราไม่ส่ง กดที่ชื่อร้านแล้วเลือก ไม่ส่งร้านนี้" }));
 
   // CP's notices about shops we deliver
   const changes = el("div", { class: "card" }, el("h3", { text: "CP แจ้งเปลี่ยนแปลงร้านที่ส่งอยู่" }),
@@ -260,17 +270,17 @@ function csPool(d) {
         } })))) : [el("p", { class: "muted small", text: "ไม่มีรายการที่ยังไม่ได้รับทราบ" })]));
 
   // the mails read, and reading them
-  const pick = el("input", { type: "file", accept: ".xls,.xlsx", multiple: true, hidden: true, onchange: () => { csUpload([...pick.files]); pick.value = ""; } });
+  const pick = el("input", { type: "file", accept: ".xls,.xlsx,.pdf", multiple: true, hidden: true, onchange: () => { csUpload([...pick.files]); pick.value = ""; } });
   const up = cs_.upload;
   cs_.upload = null;
-  const mail = el("div", { class: "card cs-drop" }, el("div", { class: "cs-cardhead" }, el("div", {}, el("h3", { text: "อีเมลจาก CP ที่อ่านแล้ว" }),
-    el("div", { class: "muted small", text: "ใหม่สุดอยู่บน · เรียงตามวันที่ CP ส่ง" })), el("span", { class: "grow" }),
-  el("button", { class: "btn small", type: "button", text: "+ วางไฟล์ Excel จาก CP", onclick: () => pick.click() }), pick),
+  const mail = el("div", { class: "card cs-drop" }, el("div", { class: "cs-cardhead" }, el("div", {}, el("h3", { text: "อีเมลร้านเปิดใหม่ที่อ่านแล้ว" }),
+    el("div", { class: "muted small", text: "CP ALL และ Big C · ใหม่สุดอยู่บน · เรียงตามวันที่ส่ง" })), el("span", { class: "grow" }),
+  el("button", { class: "btn small", type: "button", text: "+ วางไฟล์จากอีเมล", title: "ไฟล์ Excel ของ CP หรือ PDF ใบสั่งซื้อร้านเปิดใหม่ของ Big C", onclick: () => pick.click() }), pick),
   up ? el("div", { class: "cs-up" }, ...up.map((f) => el("div", { class: f.result === "refused" ? "cs-bad" : f.result === "read" ? "cs-ok" : "muted" },
     `${f.name}: ${f.result === "read" ? `อ่านแล้ว ${f.text}` : f.text}`, ...(f.problems || []).map((p) => el("div", { class: "cs-warn small", text: p })))))
     : null,
   ...(d.files.length ? d.files.slice(0, 40).map((f) => el("div", { class: "cs-log" }, el("span", { text: csDmy(f.cp_date) || csWhen(f.received_at), title: f.filename || "" }), el("span", { text: f.text })))
-    : [el("p", { class: "muted small", text: "ยังไม่มีไฟล์ · ลากไฟล์ Excel จากอีเมล CP มาวางที่นี่ได้" })]),
+    : [el("p", { class: "muted small", text: "ยังไม่มีไฟล์ · ลากไฟล์ Excel จากอีเมล CP หรือ PDF ใบสั่งซื้อของ Big C มาวางที่นี่ได้" })]),
   el("div", { class: "cs-mailrow" },
     el("span", { class: `small ${d.mail.last_used_at ? "muted" : "cs-warn"}`, text: d.mail.last_used_at
       ? `IceBox อ่านอีเมลเองทุกชั่วโมง · อีเมลเข้าล่าสุด ${csWhen(d.mail.last_used_at)}`
@@ -297,19 +307,159 @@ async function csUpload(files) {
   await csLoad();
 }
 
+// ------------------------------------------------------------------ where a branch is (owner, 24 Dec 2026: CP's picture in a popup was "bad design")
+// A real map with the branch's pin (the map of เส้นทางรถ: Google Maps when the server has a key, else OpenStreetMap), the coordinates
+// as numbers with a Google Maps link, and -- for the owner -- the trucks whose stored GPS routes pass closest, each with its รถสาย, so
+// the รถสาย to give a new branch to can be picked from here. CP's own picture stays one small link away. A point an AI read off that
+// picture is marked รอยืนยัน until the owner confirms it.
+const CS_LL_FROM = { mail: "จากอีเมลของ Big C", cp_map: "อ่านจากรูปแผนที่ของ CP", typed: "เจ้าของใส่เอง" };
+
+async function csMapEngine(box, owner) {
+  const kind = owner ? await gpPickEngine() : "leaflet";             // the Google key is handed to the owner only
+  if (kind === "google" && !gp.googleFailed) {
+    try { return gpGoogleEngine(await gpLoadGoogle(gp.googleKey), box); } catch (err) { box.replaceChildren(); box.removeAttribute("style"); }
+  }
+  return gpLeafletEngine(await gpLoadLeaflet(), box);
+}
+
 async function csMap(s) {
-  const dlg = el("dialog", { class: "ss-dialog cs-mapdlg" }, el("div", { class: "ss-dlg-head" }, el("h3", { text: `แผนที่ ${s.code} ${s.name}` }),
-    el("button", { class: "btn small", type: "button", text: "ปิด", onclick: () => { dlg.close(); dlg.remove(); if (url) URL.revokeObjectURL(url); } })),
-  el("p", { class: "muted", text: "กำลังโหลด…" }));
-  let url = null;
+  let map = null, url = null, closed = false;
+  const close = () => { closed = true; if (map) { try { map.destroy(); } catch (e) { /* half-made */ } } if (url) URL.revokeObjectURL(url); dlg.close(); dlg.remove(); };
+  const body = el("div", { class: "cs-mapbody" }, el("p", { class: "muted", text: "กำลังโหลด…" }));
+  const dlg = el("dialog", { class: "ss-dialog cs-mapdlg" }, el("div", { class: "ss-dlg-head" },
+    el("h3", {}, "ตำแหน่งร้าน ", csChip(s.chain), " ", s.code ? `${s.code} ` : "", s.name),
+    el("button", { class: "btn small", type: "button", text: "ปิด", onclick: () => close() })), body);
+  dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
   document.body.append(dlg);
   dlg.showModal();
-  try {
-    const res = await fetch(`/api/sales-routes/chain-stores/${s.id}/map`, { headers: { "X-App-Token": state.token } });
-    if (!res.ok) throw new Error("โหลดแผนที่ไม่ได้");
-    url = URL.createObjectURL(await res.blob());
-    dlg.lastChild.replaceWith(el("img", { class: "cs-mapimg", src: url, alt: "แผนที่สาขา" }));
-  } catch (err) { dlg.lastChild.textContent = err.message; }
+
+  const cpPicture = async (box) => {                                  // CP's own picture, asked for only when it is wanted
+    fill(box, el("p", { class: "muted small", text: "กำลังโหลดรูป…" }));
+    try {
+      if (!url) {
+        const res = await fetch(`/api/sales-routes/chain-stores/${s.id}/map`, { headers: { "X-App-Token": state.token } });
+        if (!res.ok) throw new Error("โหลดรูปแผนที่ไม่ได้");
+        url = URL.createObjectURL(await res.blob());
+      }
+      if (!closed) fill(box, el("img", { class: "cs-mapimg", src: url, alt: "รูปแผนที่จาก CP" }));
+    } catch (err) { fill(box, el("p", { class: "cs-bad small", text: err.message })); }
+  };
+
+  const paint = async (p) => {
+    if (closed) return;
+    if (map) { try { map.destroy(); } catch (e) { /* half-made */ } map = null; }
+    const has = p.lat != null;
+    const mapBox = el("div", { class: "cs-mapbox" });
+    const picBox = el("div", { class: "cs-picbox", hidden: true });
+    const nearBox = el("div", { class: "cs-near" });
+    const save = async (payload, btn) => {
+      if (btn) btn.disabled = true;
+      try {
+        const next = await csPost(`${s.id}/place`, payload);
+        if (cs_.data) { const row = cs_.data.stores.find((x) => x.id === s.id); if (row) { row.has_ll = next.lat != null; row.ll_wait = !next.confirmed; } }
+        await paint(next);
+      } catch (err) { alert(err.message); if (btn) btn.disabled = false; }
+    };
+    const pointIn = el("input", { type: "text", class: "cs-llin", autocomplete: "off", placeholder: "วางพิกัด เช่น 14.575894, 100.792270 หรือลิงก์ Google Maps",
+      "aria-label": "พิกัดหรือลิงก์ Google Maps" });
+    const pointForm = el("form", { class: "cs-llform", hidden: has, onsubmit: (e) => { e.preventDefault(); if (pointIn.value.trim()) save({ point: pointIn.value.trim() }, e.submitter); } },
+      pointIn, el("button", { class: "btn primary", type: "submit", text: "บันทึกพิกัด" }));
+    const copy = el("button", { class: "btn small", type: "button", text: "คัดลอก", onclick: async () => {
+      try { await navigator.clipboard.writeText(p.text); copy.textContent = "คัดลอกแล้ว"; } catch (e) { /* no clipboard: the text can be selected */ }
+    } });
+    const side = el("div", { class: "cs-mapside" },
+      el("div", { class: "cs-llcard" },
+        el("div", { class: "muted small", text: "พิกัด" }),
+        has ? el("div", { class: "cs-llrow" }, el("span", { class: "cs-ll", text: p.text }), copy) : el("div", { class: "cs-llnone", text: "ยังไม่มีพิกัดของร้านนี้" }),
+        has ? el("div", { class: "cs-llparts" }, el("span", {}, el("span", { class: "muted small", text: "ละติจูด " }), el("b", { text: p.lat.toFixed(6) })),
+          el("span", {}, el("span", { class: "muted small", text: "ลองจิจูด " }), el("b", { text: p.lng.toFixed(6) }))) : null,
+        has ? el("div", { class: "cs-llfrom small" }, el("span", { class: "muted", text: CS_LL_FROM[p.from] || "" }),
+          p.confirmed ? null : el("span", { class: "badge warn", text: "รอยืนยัน" })) : null,
+        has && !p.confirmed ? el("p", { class: "cs-warn small", text: p.owner
+          ? "พิกัดนี้ระบบอ่านจากตัวเลขในรูปของ CP · เทียบกับรูปแล้วกดยืนยัน หรือแก้ให้ถูก"
+          : "พิกัดนี้ระบบอ่านจากตัวเลขในรูปของ CP · รอเจ้าของยืนยัน" }) : null,
+        p.address ? el("div", { class: "muted small", text: p.address }) : null,
+        el("div", { class: "cs-llacts" },
+          has ? el("a", { class: "btn primary", href: p.maps_url, target: "_blank", rel: "noopener noreferrer", text: "เปิดใน Google Maps" }) : null,
+          has && p.owner && !p.confirmed ? el("button", { class: "btn", type: "button", text: "ยืนยันพิกัด", onclick: (e) => save({ confirm: true }, e.target) }) : null,
+          has && p.owner ? el("button", { class: "btn small", type: "button", text: "แก้พิกัด", onclick: () => { pointForm.hidden = !pointForm.hidden; if (!pointForm.hidden) pointIn.focus(); } }) : null,
+          p.has_map ? el("button", { class: "cs-map", type: "button", text: "รูปแผนที่จาก CP", onclick: () => {
+            picBox.hidden = !picBox.hidden;
+            if (!picBox.hidden) cpPicture(picBox);
+          } }) : null),
+        p.owner ? pointForm : null,
+        !has && !p.owner ? el("p", { class: "muted small", text: "เจ้าของใส่พิกัดของร้านนี้ได้จากหน้านี้" }) : null),
+      picBox, nearBox);
+    fill(body, has ? mapBox : (p.has_map ? el("div", { class: "cs-mapbox cs-nomap" }) : el("div", { class: "cs-mapbox cs-nomap" },
+      el("p", { class: "muted", text: "ยังไม่มีพิกัด จึงยังแสดงแผนที่ไม่ได้" }))), side);
+    if (!has) {
+      if (p.has_map) { picBox.hidden = true; cpPicture(body.firstChild); }   // no point yet: CP's picture is all there is to show
+      return;
+    }
+    const at = [p.lat, p.lng];
+    let layer = null;
+    try {
+      map = await csMapEngine(mapBox, p.owner);
+      if (closed) { map.destroy(); map = null; return; }
+      layer = map.group();
+      map.show(layer, true);
+      map.marker(layer, at, { node: el("span", { class: "gp-target" }), title: s.name, z: 900,
+        popup: el("div", { class: "gp-pop" }, el("strong", { text: `${s.code || ""} ${s.name}`.trim() }), el("div", { class: "muted", text: p.text })) });
+      map.view(at, 15);
+    } catch (err) {
+      fill(mapBox, el("p", { class: "cs-bad small", text: `โหลดแผนที่ไม่สำเร็จ (${err.message}) · ใช้ปุ่ม เปิดใน Google Maps แทนได้` }));
+      map = null;
+    }
+    if (!p.owner) return;
+
+    // the trucks that pass closest (the owner's: it is read from the trucks' GPS)
+    fill(nearBox, el("h4", { class: "cs-h4", text: "รถสายที่วิ่งผ่านใกล้ที่สุด" }), el("p", { class: "muted small", text: "กำลังเทียบกับเส้นทาง GPS ที่เก็บไว้… (ครั้งแรกอาจใช้เวลาราว 10 วินาที)" }));
+    let r;
+    try { r = await api(`/api/sales-routes/chain-stores/${s.id}/near`); } catch (err) {
+      if (!closed) fill(nearBox, el("h4", { class: "cs-h4", text: "รถสายที่วิ่งผ่านใกล้ที่สุด" }), el("p", { class: "cs-bad small", text: err.message }));
+      return;
+    }
+    if (closed) return;
+    const trucks = (r.trucks || []).filter((t) => t.pass_days > 0 || t.closest_m <= 2000).slice(0, 8);
+    const waiting = s.status === "waiting";
+    const row = (t) => {
+      const share = t.days_driven ? t.pass_days / t.days_driven : 0;
+      const road = t.road ? (t.road.on_route ? "อยู่บนเส้นทาง" : `อ้อม +${gpM(t.road.detour_m)} · ${t.road.detour_min} นาที`) : "";
+      const times = (t.times || []).map((x) => x.at).join(", ");
+      return el("div", { class: `cs-nrow${t.route ? "" : " far"}` },
+        el("div", { class: "cs-ntruck" }, el("strong", { text: t.route ? `รถ ${t.route.truck_no}` : gpTruckName(t) }),
+          el("div", { class: "muted small", text: t.route ? [t.route.name, t.route.driver].filter(Boolean).join(" · ") : "ไม่มีใบงานรถสาย" })),
+        el("div", { class: "cs-npass" },
+          t.pass_days ? el("span", { class: `badge ${share >= 0.6 ? "ok" : "warn"}`, text: `ผ่าน ${t.pass_days} จาก ${t.days_driven} วัน` }) : el("span", { class: "badge", text: "ไม่ผ่านในระยะ 500 ม." }),
+          el("div", { class: "small" }, el("b", { text: `ใกล้สุด ${gpM(t.closest_m)}` }), times ? el("span", { class: "muted", text: ` · ราว ${times}` }) : null),
+          road ? el("div", { class: "muted small", text: road }) : null),
+        waiting && t.route ? el("button", { class: "btn small", type: "button", text: "เลือกรถนี้", title: "เลือกรถสายนี้ในแถวของร้าน แล้วกด เพิ่มเข้าใบงาน",
+          onclick: () => { cs_.picks[s.id] = String(t.route.id); close(); csPaint(); } }) : el("span", {}));
+    };
+    fill(nearBox, el("h4", { class: "cs-h4", text: "รถสายที่วิ่งผ่านใกล้ที่สุด" }),
+      el("p", { class: "muted small", text: `จากเส้นทาง GPS ${csDmy(r.since)} ถึง ${csDmy(r.until)} · ผ่าน คือเข้าใกล้ร้านในระยะ ${gpM(r.radius)} · เวลาเป็นค่าประมาณ` }),
+      ...(trucks.length ? trucks.map(row) : [el("p", { class: "muted small", text: "ไม่มีรถคันไหนวิ่งเข้าใกล้ร้านนี้ในระยะ 2 กม." })]),
+      el("a", { class: "small", href: `#gps=near/${p.lat.toFixed(6)},${p.lng.toFixed(6)}/30/500`, text: "ดูละเอียดในหน้า ค้นหาจุด", onclick: () => close() }));
+    if (!map || !layer) return;
+    const pts = [at];
+    const ring = gpNearRing(p.lat, p.lng, r.radius || 500);
+    map.line(layer, ring, { color: gpCssVar("--gp-ring", "#e8590c"), opacity: 0.7, weight: 2 });
+    pts.push(...ring);
+    trucks.forEach((t) => {
+      const q = [gpNum(t.point && t.point[0]), gpNum(t.point && t.point[1])];
+      if (q[0] == null || q[1] == null) return;
+      pts.push(q);
+      map.line(layer, [q, at], { color: gpCssVar("--gp-ring", "#e8590c"), opacity: 0.35, weight: 1 });
+      map.marker(layer, q, { node: el("span", { class: `gp-npin${t.pass_days ? "" : " far"}`, text: String((t.route && t.route.truck_no) || t.truck || "?") }),
+        title: t.route ? `รถ ${t.route.truck_no} ${t.route.name || ""}` : gpTruckName(t), rise: true, z: t.pass_days ? 400 : 0,
+        popup: el("div", { class: "gp-pop" }, el("strong", { text: t.route ? `รถ ${t.route.truck_no} ${t.route.name || ""}` : gpTruckName(t) }),
+          el("div", { text: t.pass_days ? `ผ่าน ${t.pass_days} จาก ${t.days_driven} วันที่วิ่ง` : "ไม่ผ่านในรัศมี" }),
+          el("div", { class: "muted", text: `ใกล้สุด ${gpM(t.closest_m)}` })) });
+    });
+    if (pts.length > 1) map.fit(pts, 28, 16);
+  };
+
+  try { await paint(await api(`/api/sales-routes/chain-stores/${s.id}/place`)); } catch (err) { if (!closed) fill(body, el("p", { class: "cs-bad", text: err.message })); }
 }
 
 // ------------------------------------------------------------------ one branch: what it is, its history, what can be done
@@ -343,7 +493,7 @@ async function csHistory(storeId) {
       fact(s.status === "dropped" ? "รถสายเดิม" : "รถสาย", s.route ? `รถ ${s.route.truck_no} ${s.route.name || ""} · ลำดับ ${s.seq}${s.route.driver ? ` · ${s.route.driver}` : ""}` : ""),
       fact("แพ็ค", csPack(s) ? `${csPack(s)} บาท · วางบิล` : ""), fact("วันที่เปิดร้าน", [csDmy(s.open_date), s.prev_open_date ? ` (เลื่อนจาก ${csDmy(s.prev_open_date)})` : ""].join("")),
       fact("ส่งสินค้าเข้าร้าน", csDmy(s.deliver_date)), fact("ที่ตั้ง", [(s.place || {}).address, csPlace(s)].filter(Boolean).join(" ")),
-      s.has_map ? fact("แผนที่", el("button", { class: "cs-map", type: "button", text: "ดูแผนที่", onclick: () => csMap(s) })) : null),
+      s.has_map || s.has_ll || d.owner ? fact("แผนที่", el("button", { class: "cs-map", type: "button", text: s.has_map || s.has_ll ? "ดูแผนที่" : "ใส่พิกัด", onclick: () => { close(); csMap(s); } })) : null),
     el("h4", { class: "cs-h4", text: "ประวัติ" }),
     el("div", { class: "cs-hist" }, ...(h.lines.length ? h.lines.map((x) => el("div", { class: "cs-log" }, el("span", { text: csWhen(x.at) }),
       el("span", {}, x.text, x.who ? el("span", { class: "muted small", text: ` · ${x.who}` }) : null))) : [el("p", { class: "muted small", text: "ยังไม่มีประวัติ" })])),
@@ -496,15 +646,16 @@ function csMailDialog() {
         try { await navigator.clipboard.writeText(r.script); e.target.textContent = "คัดลอกแล้ว"; } catch (x) { area.select(); }
       } }),
       el("ol", { class: "cs-steps" },
-        el("li", {}, "เปิด ", el("a", { href: "https://script.google.com/home/projects/create", target: "_blank", rel: "noopener", text: "script.google.com" }), " ด้วย Gmail ที่ได้รับอีเมลจาก CP (รวมอีเมลที่ส่งต่อมา)"),
+        el("li", {}, "เปิด ", el("a", { href: "https://script.google.com/home/projects/create", target: "_blank", rel: "noopener", text: "script.google.com" }), " ด้วย Gmail ที่ได้รับอีเมลจาก CP และ Big C (รวมอีเมลที่ส่งต่อมา) · ถ้าเคยวางสคริปต์ไว้แล้ว เปิดโปรเจ็กต์เดิมได้เลย"),
         el("li", { text: "ลบโค้ดที่มีอยู่ทั้งหมด แล้ววางสคริปต์ที่คัดลอกไว้ กดบันทึก" }),
         el("li", { text: "เลือกฟังก์ชัน install ที่แถบด้านบน แล้วกด Run (เรียกใช้)" }),
         el("li", { text: "Google จะถามสิทธิ์ ให้กดอนุญาต (อ่าน Gmail และส่งไฟล์มาที่ IceBox)" }),
-        el("li", { text: "เสร็จแล้ว IceBox จะได้ไฟล์จากอีเมล Pre-Opening Data ทุกชั่วโมง รวมอีเมลเก่า 200 วัน" })));
+        el("li", { text: "เสร็จแล้ว IceBox จะได้อีเมล Pre-Opening Data ของ CP และ PO New Store ของ Big C ทุกชั่วโมง รวมอีเมลเก่า 200 วัน" })));
   };
-  const dlg = el("dialog", { class: "ss-dialog cs-maildlg" }, el("div", { class: "ss-dlg-head" }, el("h3", { text: "ให้ IceBox อ่านอีเมลจาก CP เอง" }),
+  const dlg = el("dialog", { class: "ss-dialog cs-maildlg" }, el("div", { class: "ss-dlg-head" }, el("h3", { text: "ให้ IceBox อ่านอีเมลร้านเปิดใหม่เอง" }),
     el("button", { class: "btn small", type: "button", text: "ปิด", onclick: () => { close(); csLoad(); } })),
-  el("p", { class: "small", text: "สคริปต์เล็ก ๆ ใน Gmail ของเจ้าของจะส่งไฟล์ Excel ของอีเมล Pre-Opening Data มาที่ IceBox ทุกชั่วโมง ไม่อ่านอีเมลอื่น ไม่แก้ ไม่ลบอะไรใน Gmail" }),
+  el("p", { class: "small", text: "สคริปต์เล็ก ๆ ใน Gmail ของเจ้าของจะส่งไฟล์ Excel ของอีเมล Pre-Opening Data (CP ALL) และไฟล์ PDF กับข้อความของอีเมล PO New Store (Big C) มาที่ IceBox ทุกชั่วโมง ไม่อ่านอีเมลอื่น ไม่แก้ ไม่ลบอะไรใน Gmail" }),
+  el("p", { class: "muted small", text: "สคริปต์ที่สร้างก่อน 24/12/2026 อ่านเฉพาะอีเมลของ CP · ถ้าต้องการให้อ่านของ Big C ด้วย ให้สร้างรหัสและสคริปต์ใหม่แล้ววางแทนของเดิม" }),
   el("p", { class: "muted small", text: d.mail.key_set ? `ตั้งค่าไว้แล้ว${d.mail.last_used_at ? ` · อีเมลเข้าล่าสุด ${csWhen(d.mail.last_used_at)}` : " · ยังไม่มีอีเมลเข้ามา"}` : "ยังไม่ได้ตั้งค่า" }),
   el("button", { class: "btn", type: "button", text: d.mail.key_set ? "สร้างรหัสและสคริปต์ใหม่" : "สร้างรหัสและสคริปต์", onclick: (e) => make(e.target) }), out);
   document.body.append(dlg);
