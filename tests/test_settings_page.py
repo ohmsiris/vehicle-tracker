@@ -23,7 +23,7 @@ def sections() -> list[dict]:
 
 def test_every_section_has_its_box_and_nothing_else_does():
     keys = [s["key"] for s in sections()]
-    assert keys == ["shops", "gps", "plan", "cp", "suppliers", "line-names", "line-media", "clean", "amr", "notify", "types", "places", "users"]
+    assert keys == ["shops", "gps", "plan", "cp", "speed", "suppliers", "line-names", "line-media", "clean", "amr", "notify", "types", "places", "users"]
     assert re.findall(r'id="stSec_([^"]+)"', HTML) and sorted(re.findall(r'id="stSec_([^"]+)"', HTML)) == sorted(keys)
     # the groups stay together in the list (a group's name is written once, above its first section)
     groups = [s["group"] for s in sections()]
@@ -38,7 +38,7 @@ def test_there_is_one_settings_menu_and_the_old_pages_are_gone():
     assert 'id="navHome"' in side_top and 'id="navSettings"' in side_top               # under หน้าแรก, not inside a group
     # the boxes the other pages' scripts draw into are inside the settings page now
     view = HTML[HTML.index('<section id="settingsView"'):HTML.index("</section>", HTML.index('<section id="settingsView"'))]
-    for box in ("stShops", "stSuppliers", "stGps", "plSetList", "gcSetBox", "stLine", "stLineMedia", "fcSetBox", "stAmrPull",
+    for box in ("stShops", "stSuppliers", "stGps", "plSetList", "gcSetBox", "gvSetBox", "stLine", "stLineMedia", "fcSetBox", "stAmrPull",
                 "mgrSetNotify", "mgrSetTypes", "mgrSetPlaces", "usBody"):
         assert HTML.count(f'id="{box}"') == 1 and f'id="{box}"' in view
     # ...and the pages they came from point there; the old addresses still open
@@ -55,7 +55,7 @@ def test_a_person_sees_only_the_sections_of_their_menus():
     for s in secs:
         by_menu.setdefault(s["menu"], []).append(s["key"])
     assert by_menu == {"app_settings": ["shops", "suppliers"], "maintenance_plan": ["plan"], "mgr_settings": ["notify", "types", "places"],
-                       None: ["gps", "cp", "line-names", "line-media", "clean", "amr", "users"]}          # None = the owner's alone
+                       None: ["gps", "cp", "speed", "line-names", "line-media", "clean", "amr", "users"]}          # None = the owner's alone
     for menu in (m for m in by_menu if m):
         me = users.me_for({"name": "x", "menus": [menu]})
         assert "#settings" in me["hashes"]                                               # the page opens for them (settings.js picks their sections)

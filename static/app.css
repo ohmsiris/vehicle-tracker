@@ -4680,3 +4680,95 @@ main:has(#salesSheetsView:not([hidden]) .cs-cols) { max-width: 1840px; }      /*
 .cs-maildlg { width: min(760px, 96vw); }
 .cs-script { width: 100%; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px; background: var(--surface-2); color: var(--text); margin-bottom: 8px; }
 .cs-steps { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
+
+/* ============ ความเร็ว · ติดเครื่อง (gpspeed.js, a tab of เส้นทางรถ; owner 24 Dec 2026) ============ */
+:root { --gv-bar: #3f4c66; --gv-line: #7b8291; }
+[data-theme="dark"] { --gv-bar: #a9b4cc; --gv-line: #9aa3b5; }
+.gv-bar .gv-seg { margin: 0; }
+.gv-bar .gv-seg .segbtn { padding: 5px 16px; }
+.gv-bar .gp-dates input[type=date] { width: auto; }
+.chip.gv-on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.gv-kpis { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.gv-kpis .kpi-value { white-space: nowrap; }
+.gv-unit { font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.gv-delta { font-size: 12.5px; color: var(--text-2); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.gv-delta.gv-bad, .gv-bad, .gv-bad b { color: var(--bad); }
+.gv-delta.gv-ok, .gv-ok { color: var(--ok); }
+.gv-warn, .gv-warn b { color: var(--warn); }
+main:has(#gpsView:not([hidden]) .gv-kpis) { max-width: 1840px; }      /* the table with both halves, and the findings beside it */
+@media (min-width: 2300px) { main:has(#gpsView:not([hidden]) .gv-kpis) { max-width: 2400px; } }
+.gv-cols { display: grid; grid-template-columns: minmax(0, 1fr) 426px; gap: 14px; align-items: start; }
+.gv-cols2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 14px; align-items: start; }      /* the two lists under the table */
+@media (max-width: 1500px) { .gv-cols { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 2300px) { .gv-cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }          /* side by side once each has room for a route on one line */
+.gv-card { margin-bottom: 14px; }
+.gv-card .gc-cardhead { align-items: baseline; }
+.gv-table, .gv-list { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.gv-table th, .gv-list th { font-size: 12px; color: var(--muted); font-weight: 600; text-align: left; padding: 4px 7px; border-bottom: 1px solid var(--line);
+  white-space: nowrap; vertical-align: bottom; line-height: 1.25; background: transparent; }
+.gv-table th.r, .gv-list th.r, .gv-table td.r, .gv-list td.r { text-align: right; }
+.gv-table th.gv-g { font-size: 13px; color: var(--text); font-weight: 700; border-bottom: 2px solid var(--text); padding-bottom: 5px; }
+.gv-table th.gv-g span { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+.gv-table th.gv-sort { cursor: pointer; user-select: none; }
+.gv-table th.gv-sort:hover, .gv-table th.gv-sort.on { color: var(--accent); }
+.gv-table th.gv-wide { padding-left: 14px; }
+.gv-table td { padding: 5px 7px; white-space: nowrap; border-bottom: 1px solid var(--line); height: 47px; }
+.gv-table tbody tr:last-child td, .gv-list tbody tr:last-child td { border-bottom: 0; }
+.gv-table td.gv-gap, .gv-table th.gv-gap { width: 18px; padding: 0; border-bottom-color: transparent; }
+.gv-row { cursor: pointer; }
+.gv-row:hover td:not(.gv-gap), .gv-row:focus-visible td:not(.gv-gap) { background: var(--surface-2); }
+.gv-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.gv-nm { min-width: 200px; }
+.gv-who { font-size: 12px; color: var(--muted); line-height: 1.3; font-weight: 400; }
+.gv-br { display: inline-block; font-size: 11px; font-weight: 700; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 5px; margin-right: 6px;
+  color: var(--text-2); line-height: 17px; vertical-align: 1px; }
+.gv-br.kk { border-color: var(--accent); color: var(--accent); }
+.gv-src { display: inline-block; font-size: 11px; font-weight: 600; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px;
+  padding: 0 6px; margin-left: 8px; line-height: 17px; }
+.gv-table td.gv-num { text-align: right; width: 48px; padding-right: 4px; font-size: 15px; }
+.gv-num.bad b { color: var(--bad); }
+.gv-num.warn b { color: var(--warn); }
+.gv-num.zero b { color: var(--muted); font-weight: 500; }
+.gv-prev { font-size: 11.5px; color: var(--muted); line-height: 1.2; font-weight: 400; }
+.gv-table td.gv-bc { width: 92px; padding-left: 2px; }
+.gv-hb { height: 10px; position: relative; }
+.gv-hb i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; }
+.gv-hb i.over { background: var(--bad); }
+.gv-hb i.idle { background: var(--gv-bar); }
+.gv-pill { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.gv-pill.ok { background: var(--ok-soft); color: var(--ok); }
+.gv-pill.warn { background: var(--warn-soft); color: var(--warn); }
+.gv-pill.bad { background: var(--bad-soft); color: var(--bad); }
+.gv-pill.wide { background: var(--surface-2); color: var(--text-2); border: 1px dashed var(--line); cursor: help; }
+.gv-note-flag { border-left: 3px solid var(--warn); margin-top: 6px; }
+.gv-table td.gv-sp { width: 100px; padding-top: 2px; padding-bottom: 0; }
+.gv-spark { display: block; }
+.gv-base { stroke: var(--line); }
+.gv-line { fill: none; stroke: var(--gv-line); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.gv-dot { fill: var(--muted); stroke: var(--surface); stroke-width: 1.5; }
+.gv-dot.bad { fill: var(--bad); }
+.gv-dot.ok { fill: var(--ok); }
+.gv-note { font-size: 12.5px; color: var(--text-2); background: var(--surface-2); border-radius: 8px; padding: 7px 10px; margin: 10px 0 0; }
+.gv-w { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.gv-w:last-child { border-bottom: 0; padding-bottom: 2px; }
+.gv-wt { font-weight: 600; color: var(--text); text-decoration: none; }
+.gv-wt:hover { color: var(--accent); text-decoration: underline; }
+.gv-ws { grid-column: 1 / 3; font-size: 12.5px; color: var(--text-2); }
+.gv-chart { display: block; width: 100%; max-width: 520px; height: auto; font-family: inherit; }
+.gv-ax { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.gv-lv { fill: var(--text); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gv-lv.bad { fill: var(--bad); }
+.gv-lv.ok { fill: var(--ok); }
+.gv-axis { stroke: var(--line-strong); }
+.gv-gridl { stroke: var(--line); }
+.gv-barbad { fill: var(--bad); }
+.gv-barm { fill: var(--gv-bar); }
+.gv-barm.partial { stroke: var(--gv-bar); stroke-width: 1; }
+.gv-hatchbg { fill: var(--surface); }
+.gv-hatch { stroke: var(--gv-bar); stroke-width: 3; }
+.gv-ct { font-size: 13px; font-weight: 600; margin: 6px 0 0; }
+.gv-ct span { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+.gv-list td { padding: 6px 7px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.gv-nw { white-space: nowrap; }
+.gv-lk { color: var(--accent); font-weight: 600; font-size: 12.5px; white-space: nowrap; text-decoration: none; }
+.gv-lk:hover { text-decoration: underline; }

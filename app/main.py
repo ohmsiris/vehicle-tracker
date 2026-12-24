@@ -2658,6 +2658,48 @@ def api_gps_cp_settings(body: dict = Body(...), x_app_token: str = Header(defaul
         raise HTTPException(422, str(exc))
 
 
+@app.get("/api/gps/speed")
+def api_gps_speed(start: str = "", end: str = "", branch: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ความเร็ว · ติดเครื่อง (owner 24 Dec 2026): the trips over the speed line and the idling, a truck a row, with the year's months
+    and the lists (app/gps_speed.py). Default: the last 30 stored days. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from datetime import date as _date
+    from app import gps_speed
+    try:
+        s = _date.fromisoformat(start) if start else None
+        e = _date.fromisoformat(end) if end else None
+    except ValueError:
+        raise HTTPException(422, "วันที่ไม่ถูกต้อง")
+    try:
+        return gps_speed.report(s, e, branch=branch.strip())
+    except gps_speed.SpeedError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/gps/speed/settings")
+def api_gps_speed_settings_view(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ตั้งค่า > ความเร็ว · ติดเครื่อง: the speed lines, the idling levels, the fuel estimate. The owner's alone."""
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import gps_speed
+    return gps_speed.settings_view()
+
+
+@app.put("/api/gps/speed/settings")
+def api_gps_speed_settings(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    _check_owner(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "Supabase is not configured on the server")
+    from app import gps_speed
+    try:
+        return gps_speed.save_settings(body, _who(x_app_token or token))
+    except gps_speed.SpeedError as exc:
+        raise HTTPException(422, str(exc))
+
+
 def _pins_call(fn):
     """ตำแหน่งร้าน (app/shop_pins.py): owner only, its Thai errors as 422."""
     if not supabase.configured():
