@@ -40,3 +40,8 @@ def test_sheet_lines_are_one_per_shop_and_month_and_the_special_lines_exist():
         assert k in keys
     assert not set(mc.REFS) & mc.PAID_LATER
     assert all(m >= "2026-11" for m, _, _ in mc.REFS)     # the months before stay as they were booked
+
+
+def test_a_shop_paid_from_her_own_account_never_carries_vat():
+    assert mc.SHOPS["วิบูลย์เจริญ"][2] is False            # owner, 24 Dec 2026: "never vat" -> the whole sheet amount is cost
+    assert mc.SHOPS["วิศวภัณฑ์"][2] is False

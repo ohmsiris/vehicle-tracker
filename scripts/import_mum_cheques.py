@@ -35,7 +35,7 @@ SHOPS = {
     "ปัญจบวร": (r"ปัญจบวร", "6100", True),
     "สุขอนันต์": (r"สุขอนันต์", "5510", True),
     "วิศวภัณฑ์": (r"วิศวภัณฑ์|วิศวะภัณฑ์", "5510", False),
-    "วิบูลย์เจริญ": (r"วิบูลย์เจริญ", "5510", True),
+    "วิบูลย์เจริญ": (r"วิบูลย์เจริญ", "5510", False),      # paid from คุณรัชนิดา's own account, never with VAT (owner, 24 Dec 2026)
     "สระบุรีอะไหล่": (r"สระบุรีอะไหล่", "6100", False),
     "ดร ไดนาโม": (r"ไดนาโม แอร์|ดร\.? ?ไดนาโม", "6100", False),
 }
@@ -74,7 +74,8 @@ REFS = {
 }
 # 2026-10 lines whose October bills in the app were paid by the November cheques (ticked there), not by this sheet: nothing taken off
 PAID_LATER = {("2026-10", S, "โชคพัฒนา"), ("2026-10", S, "สุขอนันต์"), ("2026-10", S, "วิศวภัณฑ์")}
-# paid from คุณรัชนิดา's own account without VAT (owner, 21 Dec 2026)
+# a line of a VAT shop paid without VAT; its description says so. วิบูลย์เจริญ was the first (owner, 21 Dec 2026) and is now never VAT
+# in SHOPS (24 Dec 2026), so this only keeps that line's wording
 NO_VAT = {("2026-11", S, "วิบูลย์เจริญ")}
 INSTALMENT = 431108
 BANK_LOAN = 1050000          # owner, 9 Nov 2026: the bank takes 1,050,000 a month; ends Mar 2027
