@@ -25,6 +25,8 @@ const ST_SECTIONS = [
     load: () => openPlanSettings(), acts: () => [el("a", { class: "btn small", href: "#plan", text: "ดูแผนซ่อมบำรุง" })] },
   { key: "cp", group: "รถ", label: "คิว CP แก่งคอย", title: "ตารางคิว CP แก่งคอย", sub: "รถคันไหนถึงกี่โมง ใช้ตัดสินว่าเที่ยวไหนช้า", load: () => gcOpenQueueSettings(),
     acts: () => [el("a", { class: "btn small", href: "#gps=cp", text: "ดูรอบเข้า CP" })] },
+  { key: "speed", group: "รถ", label: "ความเร็ว · ติดเครื่อง", title: "เกณฑ์ความเร็วและการจอดติดเครื่อง", sub: "ความเร็วเท่าไรนับว่าเร็วเกิน จอดติดเครื่องเท่าไรขึ้นสีแดง", load: () => gvOpenSettings(),
+    acts: () => [el("a", { class: "btn small", href: "#gps=speed", text: "ดูความเร็ว · ติดเครื่อง" })] },
   { key: "suppliers", group: "ซื้อของ", label: "ร้านค้า / ผู้ขาย", sub: "ที่ซื้ออะไหล่และของใช้ให้โรงงาน", menu: "app_settings", job: "shops", eager: true,
     load: () => stLoadShops(), acts: () => [stAddShopBtn("supplier")] },
   { key: "line-names", group: "LINE", label: "ชื่อในกลุ่มหัวหน้ากะ", title: "ชื่อใน LINE กลุ่มหัวหน้ากะ", sub: "ใช้ดูว่าแต่ละวันทำกะไหน", eager: true, load: () => loadLinePeople() },

@@ -517,6 +517,7 @@ function gpWire() {
   $("gpTabNear").addEventListener("click", () => goHash(gp.near.lat != null ? gpNearLink(gp.near.lat, gp.near.lng) : "#gps=near"));
   $("gpTabCp").addEventListener("click", () => goHash(gc.start ? gcLink(gc.start, gc.end) : "#gps=cp"));
   $("gpTabShops").addEventListener("click", () => goHash(gsLink(gs.route, gs.day)));
+  $("gpTabSpeed").addEventListener("click", () => goHash(gv.start ? gvLink(gv.start, gv.end) : "#gps=speed"));
   // leaving the page (any other address) stops the 30-second refresh; coming back to the browser tab refreshes at once
   window.addEventListener("hashchange", () => { if (!/^#gps(=|$)/.test(location.hash)) gpStopTimer(); });
   document.addEventListener("visibilitychange", () => {
@@ -525,7 +526,7 @@ function gpWire() {
 }
 
 function gpPaintTabs() {
-  for (const [id, tab] of [["gpTabLive", "live"], ["gpTabDay", "day"], ["gpTabNear", "near"], ["gpTabCp", "cp"], ["gpTabShops", "shops"]]) {
+  for (const [id, tab] of [["gpTabLive", "live"], ["gpTabDay", "day"], ["gpTabNear", "near"], ["gpTabCp", "cp"], ["gpTabShops", "shops"], ["gpTabSpeed", "speed"]]) {
     $(id).classList.toggle("active", gp.tab === tab);
     $(id).setAttribute("aria-selected", String(gp.tab === tab));
   }
@@ -533,7 +534,7 @@ function gpPaintTabs() {
 
 // #gps -> ตอนนี้; #gps=<vehicle_id>/<YYYY-MM-DD> -> that truck's day (today when the date is missing);
 // #gps=near[/<lat>,<lng>[/<days>/<radius m>]] -> ค้นหาจุด; #gps=cp[/<start>/<end>] -> รอบเข้า CP (gpcp.js);
-// #gps=shops[/<route_id>[/<day>]] -> ตำแหน่งร้าน (gpshops.js)
+// #gps=shops[/<route_id>[/<day>]] -> ตำแหน่งร้าน (gpshops.js); #gps=speed[/<start>/<end>[/<branch>]] -> ความเร็ว · ติดเครื่อง (gpspeed.js)
 async function openGps(arg) {
   if (typeof isStaff === "function" && isStaff()) return;          // owner only (route() has already sent staff home)
   gpWire();
@@ -553,6 +554,13 @@ async function openGps(arg) {
     gpPaintTabs();
     showErr("gpError", "");
     return gcOpen(m[2] || "");
+  }
+  if (m && m[1] === "speed") {                                      // ความเร็ว · ติดเครื่อง (gpspeed.js): no map
+    gp.tab = "speed";
+    gpStopTimer();
+    gpPaintTabs();
+    showErr("gpError", "");
+    return gvOpen(m[2] || "");
   }
   $("gpMapBox").hidden = false;
   if (m && m[1] === "near") {
