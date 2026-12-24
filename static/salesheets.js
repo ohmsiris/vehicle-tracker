@@ -24,6 +24,11 @@ async function openSalesSheets(sub = "") {
   showErr("ssError", "");
   const [rid, part] = sub.split("/");
   document.querySelector("#salesSheetsView .page-head").hidden = !!rid;     // inside a driver: no big title
+  if (rid === "chains" || rid === "pool") {                                  // ร้านสาขา · 7-11 เปิดใหม่ (chainstores.js)
+    ss_.routeId = null;
+    document.querySelector("#salesSheetsView .page-head").hidden = false;
+    return csOpen(rid);
+  }
   if (!rid) { ss_.routeId = null; return ssOverview(); }
   const sameRoute = ss_.routeId === Number(rid);
   ss_.routeId = Number(rid);
@@ -64,7 +69,7 @@ async function ssOverview() {
   const all = el("div", { class: "ss-custbar" },
     el("span", { class: "small muted", text: "ใบงานเปล่า ทุกสาย:" }),
     el("button", { class: "btn", type: "button", text: "Excel", onclick: () => ssPrintAll("") }));
-  fill($("ssBody"), link, all, el("div", { class: "ss-grid" }, ...blocks));
+  fill($("ssBody"), csOverviewTabs(), link, all, el("div", { class: "ss-grid" }, ...blocks));
 }
 
 // ------------------------------------------------------------------ one driver
@@ -582,9 +587,21 @@ async function ssEditCustomer(c) {
     close(); await ssLoadDay();
   };
   const saveBtn = el("button", { class: "btn primary", type: "button", text: c ? "บันทึก" : "เพิ่มลูกค้า", onclick: (e) => save(e.target) });
-  const dlg = el("dialog", { class: "ss-dialog ss-form-dialog" },
-    el("div", { class: "ss-dlg-head" }, el("h3", { text: c ? `${c.seq}. ${c.name}` : `เพิ่มลูกค้า · รถ ${d.route.truck_no}` }),
-      el("button", { class: "btn small", type: "button", text: "ปิด", onclick: close })),
+  // a new customer is a ลูกค้าทั่วไป (this form) or a ร้านสาขา: a 7-11 / Big C / Lotus's / CJ branch, clicked from the branches
+  // waiting for a รถสาย or typed by its รหัสสาขา (chainstores.js)
+  const chainBox = el("div", { hidden: true });
+  const mode = async (chain) => {
+    segGen.classList.toggle("active", !chain); segChain.classList.toggle("active", chain);
+    general.hidden = chain; chainBox.hidden = !chain;
+    if (chain && !chainBox.firstChild) {
+      fill(chainBox, el("p", { class: "muted", text: "กำลังโหลด…" }));
+      try { fill(chainBox, await csSheetForm(d.route, d.customers, async () => { close(); await ssLoadDay(); })); }
+      catch (err) { fill(chainBox, el("p", { class: "error small", text: `โหลดไม่สำเร็จ: ${err.message}` })); }
+    }
+  };
+  const segGen = el("button", { class: "segbtn active", type: "button", text: "ลูกค้าทั่วไป", onclick: () => mode(false) });
+  const segChain = el("button", { class: "segbtn", type: "button", text: "ร้านสาขา", onclick: () => mode(true) });
+  const general = el("div", {},
     el("section", { class: "ss-sec" }, el("h4", { text: "ร้าน" }),
       el("div", { class: "ss-grid2" }, f("ชื่อร้าน *", name, true), f("ลำดับในสาย", seq),
         el("div", { class: "ss-f" }, el("span", { class: "small muted", text: "การจ่าย" }),
@@ -606,6 +623,11 @@ async function ssEditCustomer(c) {
     el("div", { class: "ss-dlg-foot" },
       c ? el("button", { class: "btn", type: "button", text: "เลิกส่งร้านนี้", onclick: drop }) : null,
       el("span", { class: "grow" }), saveBtn));
+  const dlg = el("dialog", { class: "ss-dialog ss-form-dialog" },
+    el("div", { class: "ss-dlg-head" }, el("h3", { text: c ? `${c.seq}. ${c.name}` : `เพิ่มลูกค้า · รถ ${d.route.truck_no}` }),
+      el("button", { class: "btn small", type: "button", text: "ปิด", onclick: close })),
+    c ? null : el("div", { class: "seg cs-seg" }, segGen, segChain),
+    general, chainBox);
   document.body.append(dlg);
   dlg.showModal();
   if (!c) name.focus();

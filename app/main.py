@@ -4045,6 +4045,152 @@ def api_sales_routes(branch: str = "สระบุรี", x_app_token: str = H
     return {"routes": _route_call(route_sales.routes_overview, branch), "today": route_sales.today().isoformat()}
 
 
+# ---- ร้านสาขา: every 7-11 / Big C / Lotus's / CJ branch on the sheets, and the 7-11s CP ALL says are about to open (app/chain_stores.py).
+# Under /api/sales-routes so whoever has the ใบขายรถสาย menu (the bookkeeper) uses it; declared before the {route_id} paths.
+MAX_CHAIN_MAIL_BYTES = 25 * 1024 * 1024
+
+
+def _chain_call(fn, *args, **kwargs):
+    from app import chain_stores
+    if not supabase.configured():
+        raise HTTPException(503, "ระบบยังไม่พร้อม")
+    try:
+        return fn(*args, **kwargs)
+    except chain_stores.ChainError as exc:
+        raise HTTPException(422, str(exc))
+    except supabase.SupabaseError:
+        logger.exception("chain stores call failed")
+        raise HTTPException(502, "ระบบขัดข้อง ลองใหม่อีกครั้ง")
+
+
+@app.get("/api/sales-routes/chain-stores")
+def api_chain_stores(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    supplied = x_app_token or token
+    out = _chain_call(chain_stores.overview)
+    out["owner"] = _is_owner(supplied) or (supplied.startswith("u_") and users.is_owner_user(users.session_user(supplied)))
+    return out
+
+
+@app.post("/api/sales-routes/chain-stores/upload")
+def api_chain_stores_upload(files: list[UploadFile] = File(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """CP's Excel files dropped on the page (the mail did not reach IceBox, or the first load): read exactly as a mail's are."""
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    if len(files) > chain_stores.MAX_FILES:
+        raise HTTPException(413, f"ส่งได้ครั้งละไม่เกิน {chain_stores.MAX_FILES} ไฟล์")
+    got = []
+    for f in files:
+        data = f.file.read(chain_stores.MAX_FILE_BYTES + 1)
+        got.append((f.filename or "upload", None if len(data) > chain_stores.MAX_FILE_BYTES else data))
+    return _chain_call(chain_stores.ingest, got, source="upload", who=_who(x_app_token or token))
+
+
+@app.get("/api/sales-routes/chain-stores/check")
+def api_chain_stores_check(chain: str, code: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    return _chain_call(chain_stores.check_code, chain, code)
+
+
+@app.post("/api/sales-routes/chain-stores/assign")
+def api_chain_stores_assign(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """เพิ่มเข้าใบงาน: a waiting branch onto a รถสาย's sheet."""
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    try:
+        store_id, route_id = int(body.get("store_id")), int(body.get("route_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "เลือกรถสาย")
+    return _chain_call(chain_stores.assign, store_id, route_id, _who(x_app_token or token), seq=body.get("seq"), name=body.get("name"), pack=body.get("pack"))
+
+
+@app.post("/api/sales-routes/chain-stores/add")
+def api_chain_stores_add(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """A branch typed by the office: onto a sheet (route_id) or into the pool (none)."""
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    return _chain_call(chain_stores.add_store, str(body.get("chain") or ""), str(body.get("code") or ""), str(body.get("name") or ""),
+                       _who(x_app_token or token), route_id=body.get("route_id") or None, seq=body.get("seq"),
+                       open_date=body.get("open_date") or None, sheet=body.get("sheet_name") or None, pack=body.get("pack"))
+
+
+@app.post("/api/sales-routes/chain-stores/drop")
+def api_chain_stores_drop(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    return _chain_call(chain_stores.drop, int(body.get("store_id") or 0), _who(x_app_token or token))
+
+
+@app.post("/api/sales-routes/chain-stores/ack")
+def api_chain_stores_ack(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    ids = [int(i) for i in (body.get("notice_ids") or []) if str(i).isdigit()][:200]
+    return _chain_call(chain_stores.ack, ids, _who(x_app_token or token))
+
+
+@app.post("/api/sales-routes/chain-stores/dismiss")
+def api_chain_stores_dismiss(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    return _chain_call(chain_stores.dismiss, int(body.get("store_id") or 0), bool(body.get("on", True)), _who(x_app_token or token), note=body.get("note"))
+
+
+@app.post("/api/sales-routes/chain-stores/mail-key")
+def api_chain_stores_mail_key(request: Request, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The owner's: a new key for the Gmail script (the old one stops), and the script with the key in it. Shown once."""
+    from app import chain_stores
+    _check_owner(x_app_token, token)
+    host = request.headers.get("x-forwarded-host") or request.url.netloc
+    scheme = "http" if host.split(":")[0] in ("localhost", "127.0.0.1", "testserver") else "https"
+    key = _chain_call(chain_stores.new_mail_key, _who(x_app_token or token))["key"]
+    return {"key": key, "script": chain_stores.apps_script(f"{scheme}://{host}", key)}
+
+
+@app.get("/api/sales-routes/chain-stores/{store_id}/history")
+def api_chain_store_history(store_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    return _chain_call(chain_stores.history, store_id)
+
+
+@app.get("/api/sales-routes/chain-stores/{store_id}/map")
+def api_chain_store_map(store_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
+    from app import chain_stores
+    _check_token(x_app_token, token)
+    data, kind = _chain_call(chain_stores.map_image, store_id)
+    return Response(content=data, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/chain-mail/in")
+async def api_chain_mail_in(request: Request) -> dict:
+    """The owner's Gmail script posts CP's attachments here. No sign-in: the key in the body is the pass (made on the page, only
+    its hash kept). The answer says nothing about our stores."""
+    from app import chain_stores
+    if int(request.headers.get("content-length") or 0) > MAX_CHAIN_MAIL_BYTES:
+        raise HTTPException(413, "too large")
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_CHAIN_MAIL_BYTES:
+            raise HTTPException(413, "too large")
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise HTTPException(400, "bad json")
+    if not isinstance(body, dict) or not supabase.configured():
+        raise HTTPException(400 if supabase.configured() else 503, "bad request")
+    try:
+        out = await run_in_threadpool(chain_stores.mail_in, body)
+    except chain_stores.BadKey:
+        raise HTTPException(403, "bad key")
+    except supabase.SupabaseError:
+        raise HTTPException(502, "try again")
+    return {"ok": True, "read": sum(1 for f in out["files"] if f["result"] == "read")}
+
+
 @app.post("/api/sales-routes/{route_id}/pin")
 def api_sales_route_pin(route_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import route_sales
