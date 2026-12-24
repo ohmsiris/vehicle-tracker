@@ -171,6 +171,11 @@ TABLES: dict[str, str] = {
     "oa_log": "id.asc",
     "shop_checkin_drivers": "user_id.asc",                 # ตำแหน่งร้าน: drivers' LINE accounts -> route (schema_v124, owner 18 Dec 2026)
     "shop_checkins": "id.asc",                             # ตำแหน่งร้าน: the drivers' shop check-ins, placed on the GPS (schema_v124)
+    "chain_stores": "id.asc",                              # ร้านสาขา: 7-11 / Big C / Lotus's / CJ branches + the 7-11 เปิดใหม่ pool (schema_v140, owner 24 Dec 2026)
+    "chain_store_events": "id.asc",
+    "chain_mail_files": "id.asc",
+    "chain_store_notices": "id.asc",
+    "chain_mail_keys": "id.asc",
 }
 # the tables whose rows point at a file in Storage (storage_path, byte_size): bill photos and purchase-bill photos
 FILE_TABLES = ("event_attachments", "purchase_attachments")
