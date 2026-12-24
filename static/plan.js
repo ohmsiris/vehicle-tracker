@@ -763,6 +763,7 @@ const PL_SHOP = [               // [tick id, the plan item it follows, the words
   ["brake_clutch_fluid", "brake_clutch_fluid", "น้ำมันเบรก / คลัตช์", "job"],
   ["brake_fluid", "brake_fluid", "น้ำมันเบรก", "job"],
   ["clutch_fluid", "clutch_fluid", "น้ำมันคลัตช์", "job"],
+  ["air_dryer", "air_dryer", "แอร์ดรายเยอร์", "job"],
   ["power_steering", "power_steering", "น้ำมันพาวเวอร์", "job"],
   ["coolant", "coolant", "น้ำยาหล่อเย็น", "job"],
   ["injector_washers", "injector_washers", "เปลี่ยนแหวนรองหัวฉีด", "job"],
