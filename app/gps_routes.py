@@ -786,7 +786,9 @@ def day(vehicle_id: str, d: Optional[date] = None) -> dict:
         track, stops = t[0], t[3]
     usual = _usual(vehicle_id, d) if ready else []
     days = _days(vehicle_id, d) if ready else []
-    return {**day_view(v, d, trips, track, usual, days, source, ready, stops), "gps": "universe" if uni else "cartrack"}
+    # "engine": do the stops know the ignition? Cartrack's always do; a Universe day only when its points came with it (from 24 Dec 2026)
+    return {**day_view(v, d, trips, track, usual, days, source, ready, stops), "gps": "universe" if uni else "cartrack",
+            "engine": universe.knows_engine(stops) if uni else True}
 
 
 def live() -> dict:

@@ -145,7 +145,7 @@ def test_a_truck_that_never_left_has_no_trips_and_jitter_in_the_yard_is_not_one(
     rows = [row("00:05"), row("06:00"), row("06:01", jitter), row("06:02"), row("12:00"), row("23:50")]
     d = u.build_day("v", DAY, rows, GEOS)
     assert d["trips"] == [] and d["n"] == 6
-    assert u.build_day("v", DAY, [], GEOS) == {"trips": [], "track": ("", 0, 0), "stops": [], "n": 0, "km": None}
+    assert u.build_day("v", DAY, [], GEOS) == {"trips": [], "track": ("", 0, 0), "stops": [], "n": 0, "km": None, "engine": False}
     assert u.build_day("v", DAY, [row("06:00")], GEOS)["trips"] == []
 
 
@@ -458,6 +458,7 @@ def test_the_day_of_a_universe_truck_is_built_from_its_points_and_cartrack_is_no
     monkeypatch.setattr(g, "_fetch_one", never)
     out = g.day(vid, DAY)
     assert (out["gps"], out["source"], out["truck"]) == ("universe", "universe", "30") and db.inserts == []     # today is never stored
+    assert out["engine"] is False                                                                               # these points came without the ignition
     assert out["summary"]["km"] == 30.0 and out["summary"]["stops"] == 2 and out["summary"]["long_stops"] == 1 and out["track"]
 
 
@@ -553,7 +554,8 @@ def test_a_working_history_is_asked_a_week_back_the_first_time_and_from_where_it
     twos = [a for a in asked if a[1] == 2]
     assert twos[0] == (4665, 2, "22 10:49", "22 12:49") and twos[1][2] == "15 12:49" and twos[-1][3] == "22 10:49" and len(twos) == 1 + 28   # the last 2 h first, then 7 days in 6-h calls
     assert len([a for a in asked if a[1] == 3]) == 1                                                     # the PTO history is only looked at once
-    assert all(t == "universe_points" and c == "vehicle_id,gps_ts" and ign for t, _, c, ign in db.inserts)
+    assert all(t == "universe_points" and c == "vehicle_id,gps_ts" and not ign for t, _, c, ign in db.inserts)   # merged: a point already there gains the history's fields
+    assert all("odometer_km" not in p and "engine_on" in p for _, rows, _, _ in db.inserts for p in rows)        # ... and keeps its own total
     points = [p for _, rows, _, _ in db.inserts for p in rows]
     assert [p["gps_ts"][:16] for p in points] == ["2026-12-21T06:47", "2026-12-21T06:48", "2026-12-22T12:46", "2026-12-22T12:47"]   # the 06:48 one: the last before it moved off
     assert points[0]["vehicle_id"] == "v30" and updates[-1][2]["history_to"] == "2026-12-22T12:47:37+07:00" and updates[-1][2]["history_info"]["kept"] == 4
@@ -661,3 +663,71 @@ def test_a_day_from_history_alone_has_its_trips_km_and_its_nights_km(monkeypatch
     monkeypatch.setattr(u, "_point_before", lambda vid, day: None)                                     # no total before the day: the day's own count
     assert u.roll_day("v30", DAY, GEOS)["km"] == 30
     assert db.inserts[-1][0] == "km_readings" and db.inserts[-1][1][0]["km"] == 30 and db.inserts[-1][1][0]["start_date"] == "2026-12-22"
+
+
+# ------------------------------------------------------------------ the ignition, the speed and the fuel (24 Dec 2026)
+def erow(hm, ll=PLANT, day_km=0.0, on=False, speed=0.0):
+    """A stored point from Universe's history as it comes since 24 Dec 2026."""
+    return {**hrow(hm, ll, day_km), "engine_on": on, "speed_kmh": speed}
+
+
+def test_a_history_report_says_whether_the_engine_runs_how_fast_and_the_fuel():
+    late = NOW + timedelta(hours=6)
+    row24 = {**hist(0, odo=6.4), "gpsStatus": "realtime", "acc": "ON", "speed": 43.0, "fuel": 99.57}        # Universe's own example, 24 Dec 2026
+    smp, = u.history_samples([row24], late)
+    assert (smp["engine_on"], smp["speed_kmh"], smp["fuel"], smp["day_km"], smp["odometer_km"]) == (True, 43.0, 99.57, 6.4, None)
+    assert [u._on_off(x) for x in ("ON", "off", " On ", True, False, None, "", "1", 0)] == [True, False, True, True, False, None, None, None, None]
+    assert u._speed(-1) is None and u._speed(999) is None and u._speed("60") == 60.0 and u._speed(None) is None
+    plain = u.sample_of(SNAP, NOW)                                                                         # the snapshot has none of them
+    assert (plain["engine_on"], plain["speed_kmh"], plain["fuel"]) == (None, None, None)
+    box = u.match_devices(DEVICES, VEHICLES)[0]
+    row = u._history_row(box, smp, "x")
+    assert (row["engine_on"], row["speed_kmh"], row["fuel"], row["day_km"]) == (True, 43.0, 99.57, 6.4) and "odometer_km" not in row
+    assert u._point_row(box, plain, "x")["engine_on"] is None and u._point_row(box, plain, "x")["odometer_km"] > 12000
+    assert set(u._point_row(box, plain, "x")) == set(row) | {"odometer_km"}
+    note = u.history_note([row24, {**hist(60_000, odo=6.5), "acc": "OFF", "speed": 0, "fuel": 99.5}], [], late)
+    assert note["t2"]["acc"] == {"ON": 1, "OFF": 1} and note["t2"]["speed_max"] == 43.0 and note["t2"]["fuel"] == [99.5, 99.57]
+
+
+def test_the_report_where_the_engine_was_switched_is_always_kept():
+    a = {**smp("06:00"), "engine_on": True}
+    off = {**smp("06:01"), "engine_on": False}
+    assert u.decide(a, a, {**smp("06:01"), "engine_on": True}) == []                                   # standing, engine as before: thinned
+    assert u.decide(a, a, off) == [off]                                                                # switched off: kept, to the minute
+    assert u.decide(a, a, {**smp("06:01"), "engine_on": None}) == []                                   # a report that does not say is not a change
+    assert u.decide({**a, "engine_on": None}, a, off) == []
+    keep, _, _ = u.thin([a, {**smp("06:01"), "engine_on": True}, {**smp("06:02"), "engine_on": False}, {**smp("06:03"), "engine_on": False}, {**smp("06:04"), "engine_on": True}])
+    assert [k["at"].strftime("%H:%M") for k in keep] == ["06:00", "06:02", "06:04"]
+
+
+def a_day_with_the_engine():
+    """Out at 05:40; ten minutes at a shop with the engine left running for the first four; a red light on the way (engine on,
+    standing a minute); 65 minutes far away, engine off; back at 08:40."""
+    return [erow("00:01"), erow("05:39"), erow("05:39:30", on=True),
+            erow("05:40", ROAD, 1.0, True, 62.0), erow("05:41", (14.62, 100.88), 2.0, True, 48.0),
+            erow("05:42", SHOP, 4.0, True, 0.0), erow("05:46", SHOP, 4.0, False, 0.0), erow("05:51", SHOP, 4.0, False, 0.0), erow("05:51:30", SHOP, 4.0, True, 0.0),
+            erow("05:52", ROAD, 5.0, True, 55.0), erow("05:53", (14.67, 100.83), 7.0, True, 0.0), erow("05:54", (14.6701, 100.83), 7.0, True, 0.0),
+            erow("05:55", (14.69, 100.81), 9.0, True, 71.4),
+            erow("05:56", FAR, 10.0, True, 0.0), erow("05:57", FAR, 10.0, False, 0.0), erow("06:59", FAR, 10.0, False, 0.0), erow("07:00", FAR, 10.0, True, 0.0),
+            erow("07:01", ROAD, 18.0, True, 80.0), erow("08:40", PLANT, 30.0, True, 0.0), erow("08:41", PLANT, 30.0, False, 0.0), erow("23:50", PLANT, 30.0, False, 0.0)]
+
+
+def test_a_day_with_the_ignition_knows_the_engine_at_each_stop_the_top_speed_and_the_idling():
+    d = u.build_day("0b7f3c2e-aaaa-bbbb-cccc-000000000030", DAY, a_day_with_the_engine(), GEOS)
+    assert d["engine"] is True and d["km"] == 30.0
+    stops = [(s["start_ts"][11:16], s["end_ts"][11:16], s["engine_on_min"]) for s in d["stops"]]
+    assert stops == [("00:01", "05:40", 0), ("05:42", "05:52", 4), ("05:56", "07:01", 2)]            # 05:42-05:46 running, and the last half minute; a minute each end
+    trips = [(t["start_ts"][11:16], t["km"], t["max_speed"], t["idle_s"]) for t in d["trips"]]
+    assert trips == [("05:40", 4.0, 62, 0), ("05:52", 6.0, 71, 120), ("07:01", 20.0, 80, 0)]          # the red light: two minutes standing, engine on
+    view = g.day_view({"id": "v30", "vehicle_number": "30"}, DAY, d["trips"], d["track"][0], [], [], "universe", True, d["stops"])
+    assert [(s["minutes"], s["engine_on_min"]) for s in view["stops"]] == [(10, 4), (65, 2)]
+    assert u.knows_engine(d["stops"]) is True
+    plain = u.build_day("v", DAY, a_day(), GEOS)                                                       # the collector's own points: nothing known
+    assert plain["engine"] is False and all(s["engine_on_min"] is None for s in plain["stops"]) and u.knows_engine(plain["stops"]) is False
+    assert all(t["max_speed"] is None and t["idle_s"] is None for t in plain["trips"]) and u.knows_engine([]) is None and u.knows_engine(None) is None
+
+
+def test_a_point_without_an_ignition_takes_the_last_one_known_but_not_an_old_one():
+    pts = u.clean_points([erow("06:00", on=True), row("06:05"), row("06:20"), erow("06:21", on=False), row("06:22")])
+    assert [e["ignition"] for e in u.events_of(pts)] == [True, True, False, False, False]              # 06:20 is twenty minutes on: not assumed
+    assert u.events_of(pts)[0]["speed"] == 0.0 and u.has_engine(pts) and not u.has_engine(u.clean_points([row("06:00")]))
