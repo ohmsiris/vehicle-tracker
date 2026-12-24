@@ -405,6 +405,28 @@ def test_the_days_of_the_last_two_weeks_that_are_missing_are_made_oldest_first(m
     assert u.roll(DAY) == []
 
 
+def test_a_stored_day_without_the_ignition_is_made_again_once_its_points_have_it(monkeypatch):
+    blind, knows = [{"name": "ร้าน ก", "engine_on_min": None}], [{"name": "ร้าน ก", "engine_on_min": 4}]
+    db = Db(cartrack_tracks=[{"vehicle_id": "v30", "day": f"2026-12-{n:02d}", "stops": blind} for n in range(8, 20)]
+            + [{"vehicle_id": "v30", "day": "2026-12-20", "stops": knows}, {"vehicle_id": "v30", "day": "2026-12-21", "stops": []}])
+    asked = []
+
+    def select(table, params=None):                    # the 18th and 19th have points with the ignition now; the days before have none
+        if table == "universe_points":
+            asked.append((params["gps_ts"][0], params["engine_on"], params["limit"]))
+            return [{"gps_ts": "x"}] if params["gps_ts"][0] >= "gte.2026-12-17T17:00:00Z" else []
+        return db.select(table, params)
+    monkeypatch.setattr(supabase, "select", select)
+    monkeypatch.setattr(supabase, "select_all", db.select_all)
+    monkeypatch.setattr(u, "owned", lambda fresh=False: {"v30"})
+    monkeypatch.setattr(g, "has_v114", lambda: True)
+    monkeypatch.setattr(u, "geofences", lambda strict=False: GEOS)
+    made = []
+    monkeypatch.setattr(u, "roll_day", lambda vid, day, geos: made.append(day.isoformat()) or {"day": day.isoformat()})
+    assert u.roll(DAY) == [{"day": "2026-12-18"}, {"day": "2026-12-19"}] and made == ["2026-12-18", "2026-12-19"]
+    assert len(asked) == 12 and asked[0] == ("gte.2026-12-07T17:00:00Z", "not.is.null", "1")     # the 20th (knows) and 21st (no stop) are not asked about
+
+
 def test_a_truck_cartrack_still_reports_keeps_its_cartrack_days(monkeypatch):
     db = Db(universe_devices=[{"vehicle_id": "v30"}, {"vehicle_id": "v5"}, {"vehicle_id": "v38"}],
             cartrack_odometer=[{"vehicle_id": "v5", "day": "2026-12-21", "cartrack_ts": "2026-12-21T15:00:00+00:00"},      # reporting: Cartrack's

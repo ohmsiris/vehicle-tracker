@@ -989,23 +989,33 @@ def roll_day(vehicle_id: str, day: date, geos: Optional[list] = None) -> Optiona
             "km": km["km"] if km else None}
 
 
+def _engine_came_later(vehicle_id: str, day: date) -> bool:
+    """Has a point of that day the ignition now? Asked only for a stored day whose stops do not say it."""
+    from app import supabase
+    lo, hi = _day_window(day)
+    return bool(supabase.select("universe_points", {"select": "gps_ts", "vehicle_id": f"eq.{vehicle_id}", "gps_ts": [f"gte.{lo}", f"lt.{hi}"],
+                                                    "engine_on": "not.is.null", "limit": "1"}))
+
+
 def roll(today: Optional[date] = None) -> list[dict]:
-    """Every owned truck's finished days of the last CATCHUP_DAYS that are not stored yet (yesterday, most nights)."""
+    """Every owned truck's finished days of the last CATCHUP_DAYS that are not stored yet (yesterday, most nights) -- and a stored
+    day whose stops do not say the ignition although its points now do (Universe's history came after the day was made): made again."""
     from app import supabase
     today = today or cartrack.thai_now().date()
     ids = sorted(owned(fresh=True))
     if not ids or not gr.has_v114():
         return []
     since = today - timedelta(days=CATCHUP_DAYS)
-    have = {(r["vehicle_id"], str(r["day"])[:10]) for r in supabase.select_all(
-        "cartrack_tracks", {"select": "vehicle_id,day", "vehicle_id": f"in.({','.join(ids)})", "day": f"gte.{since.isoformat()}",
+    have = {(r["vehicle_id"], str(r["day"])[:10]): knows_engine(r.get("stops")) for r in supabase.select_all(
+        "cartrack_tracks", {"select": "vehicle_id,day,stops", "vehicle_id": f"in.({','.join(ids)})", "day": f"gte.{since.isoformat()}",
                             "order": "vehicle_id.asc,day.asc"})}
     geos = geofences(strict=True)
     out = []
     for vid in ids:
         for back in range(CATCHUP_DAYS, 0, -1):
             day = today - timedelta(days=back)
-            if (vid, day.isoformat()) not in have:
+            key = (vid, day.isoformat())
+            if key not in have or (have[key] is False and _engine_came_later(vid, day)):
                 got = roll_day(vid, day, geos)
                 if got:
                     out.append(got)
