@@ -36,6 +36,11 @@ only one: a window that answers empty changes nothing, and what was asked and wh
 (universe_devices.history_info, schema_v136) so it can be checked without Universe. typeId 3 (the PTO history: speed, door, fuel)
 is only counted there; its driver fields are never read.
 
+From 24 Dec 2026 the history rows also say acc ("ON" / "OFF": the ignition), speed (km/h) and fuel. They are kept with the point
+(universe_points.engine_on / speed_kmh / fuel, schema_v139) and a report where the ignition changed is always kept, so a day made
+from history knows how long the engine ran at each stop, each trip's top speed and its idling. The snapshot still has none of
+them: the live map goes on saying "จอด".
+
 A truck Cartrack still reports (a fresh cartrack_odometer night) keeps its Cartrack days: its Universe points are collected, and
 not turned into days, so nothing is counted twice. Only a box whose plate is a truck here is ever asked. Universe sends no driver
 details with these calls, and none are kept. The rules are pure functions, unit-tested (tests/test_universe.py).
@@ -74,7 +79,8 @@ LIVE_SECONDS = 15             # the live map's rows are kept this long (as gps_r
 # the day
 ROLL_AT = (0, 10)             # yesterday is turned into a day after 00:10 Thai time
 ROLL_RETRY = 600              # a failed run is tried again this much later
-CATCHUP_DAYS = 7              # a day missed (the server was off at midnight) is made up to this many days later
+CATCHUP_DAYS = 14             # a day missed (the server was off at midnight, or its points came later from Universe's history: as
+                              # HISTORY_BACK_DAYS) is made up to this many days later
 GEO_DAYS = 14                 # the owner's Fleetweb geofences are learned from Cartrack's trips of this many days
 GEO_SECONDS = 24 * 3600
 KM_NOTE = "Universe อัตโนมัติ"  # the km_readings rows this module writes (and replaces on a re-run); see service_plan.GPS_NIGHTLY_NOTES
@@ -83,8 +89,9 @@ MAX_KM_PER_DAY = cartrack.MAX_KM_PER_DAY
 # Universe's own history (typeId 2): asked for what the collector did not see itself
 HISTORY_CHUNK_S = 6 * 3600    # one call asks this much
 HISTORY_PROBE_S = 2 * 3600    # the last two hours are asked first: empty while the box is reporting = history is not working, stop
-HISTORY_BACK_DAYS = 7         # the first time, and after a long silence: this far back
+HISTORY_BACK_DAYS = 14        # the first time, and after a long silence: this far back
 HISTORY_OVERLAP_S = 300       # a run starts this much before where the last one got to
+HISTORY_EVERY_S = 1800        # ... and one runs this often through the day: today's view has the ignition to within half an hour
 
 
 class UniverseError(Exception):
@@ -212,16 +219,31 @@ def parse_time(value) -> Optional[datetime]:
         return None
 
 
+def _on_off(value) -> Optional[bool]:
+    """Universe's acc: "ON" / "OFF" -> True / False; anything else is unknown."""
+    if isinstance(value, bool):
+        return value
+    word = str(value or "").strip().upper()
+    return True if word == "ON" else False if word == "OFF" else None
+
+
+def _speed(value) -> Optional[float]:
+    n = gr._num(value)
+    return float(n) if n is not None and 0 <= n <= 250 else None
+
+
 def sample_of(data: dict, now: datetime) -> Optional[dict]:
     """Pure. A snapshot's "data" -> {at, lat, lng, odometer_km (the box's total), day_km (None: only the history has it), address,
-    gps_status}; None without a time or a position, or with a time from the future."""
+    gps_status, engine_on / speed_kmh / fuel (the history's acc, speed and fuel; None where Universe sends none)}; None without a
+    time or a position, or with a time from the future."""
     at = parse_time(data.get("gpsTime"))
     lat, lng = data.get("lat"), data.get("lon")
     if not at or not gr._valid(lat, lng) or (at - now).total_seconds() > MAX_AHEAD_S:
         return None
     odo = gr._num(data.get("odometer"))
     return {"at": at, "lat": float(lat), "lng": float(lng), "odometer_km": odo if odo is not None and odo >= 0 else None,
-            "day_km": None, "address": _text(data.get("address")), "gps_status": _text(data.get("gpsStatus"))}
+            "day_km": None, "address": _text(data.get("address")), "gps_status": _text(data.get("gpsStatus")),
+            "engine_on": _on_off(data.get("acc")), "speed_kmh": _speed(data.get("speed")), "fuel": gr._num(data.get("fuel"))}
 
 
 def _moved(a: dict, b: dict) -> bool:
@@ -233,7 +255,8 @@ def _moved(a: dict, b: dict) -> bool:
 def decide(last: Optional[dict], prev: Optional[dict], s: dict) -> list[dict]:
     """Pure. Which reports to keep now. last = the last one kept, prev = the last one read (kept or not), s = the one just read.
     Nothing when the box has not reported since; s when the truck moved (and prev before it, when prev was not kept: the last
-    minute it stood there), s every HEARTBEAT_S while it stands, and s when the box's status changed."""
+    minute it stood there), s every HEARTBEAT_S while it stands, and s when the box's status or the ignition changed (so the
+    minute an engine was switched on or off is never thinned away)."""
     if (prev and s["at"] <= prev["at"]) or (last and s["at"] <= last["at"]):
         return []
     if last is None:
@@ -241,6 +264,8 @@ def decide(last: Optional[dict], prev: Optional[dict], s: dict) -> list[dict]:
     if _moved(last, s):
         return ([prev] if prev and prev["at"] > last["at"] else []) + [s]
     if (s["at"] - last["at"]).total_seconds() >= HEARTBEAT_S or s.get("gps_status") != last.get("gps_status"):
+        return [s]
+    if s.get("engine_on") is not None and last.get("engine_on") is not None and s["engine_on"] != last["engine_on"]:
         return [s]
     return []
 
@@ -302,9 +327,12 @@ def history_note(rows2: list[dict], rows3: list[dict], now: datetime) -> dict:
     out: dict = {}
     smp = history_samples(rows2, now)
     gaps = sorted((b["at"] - a["at"]).total_seconds() for a, b in zip(smp, smp[1:]))
+    f2 = [x["fuel"] for x in smp if x["fuel"] is not None]
     out["t2"] = {"rows": len(rows2), "read": len(smp), "keys": sorted({str(k) for r in rows2[:50] for k in r}),
                  "first": gr.th_iso(smp[0]["at"]) if smp else None, "last": gr.th_iso(smp[-1]["at"]) if smp else None,
-                 "gap_s": gaps[len(gaps) // 2] if gaps else None, "sample": _no_driver(rows2[0]) if rows2 else None}
+                 "gap_s": gaps[len(gaps) // 2] if gaps else None, "sample": _no_driver(rows2[0]) if rows2 else None,
+                 "acc": _count(r.get("acc") for r in rows2), "speed_max": max((x["speed_kmh"] for x in smp if x["speed_kmh"] is not None), default=None),
+                 "fuel": [min(f2), max(f2)] if f2 else None}
     times = sorted(t for t in (parse_time(r.get("timeStamp")) for r in rows3) if t)
     speeds = [v for v in (gr._num(r.get("speed")) for r in rows3) if v is not None]
     fuel = [v for v in (gr._num(r.get("fuel")) for r in rows3) if v is not None]
@@ -334,7 +362,7 @@ def _at(p: dict) -> Optional[datetime]:
 
 
 def clean_points(rows: list[dict]) -> list[dict]:
-    """universe_points rows (or samples) -> [{at, lat, lng, odometer_km, day_km, place}], oldest first, one per time."""
+    """universe_points rows (or samples) -> [{at, lat, lng, odometer_km, day_km, place, engine_on, speed_kmh}], oldest first, one per time."""
     out, seen = [], set()
     for r in rows:
         at = _at(r)
@@ -342,25 +370,41 @@ def clean_points(rows: list[dict]) -> list[dict]:
             continue
         seen.add(at)
         out.append({"at": at, "lat": float(r["lat"]), "lng": float(r["lng"]), "odometer_km": gr._num(r.get("odometer_km")),
-                    "day_km": gr._num(r.get("day_km")), "place": place_of(r.get("address"))})
+                    "day_km": gr._num(r.get("day_km")), "place": place_of(r.get("address")),
+                    "engine_on": r.get("engine_on") if isinstance(r.get("engine_on"), bool) else None, "speed_kmh": gr._num(r.get("speed_kmh"))})
     out.sort(key=lambda p: p["at"])
     return out
 
 
+IGNITION_HOLD_S = 900          # a point with no ignition of its own takes the last one known, if that is no older than this
+
+
+def has_engine(pts: list[dict]) -> bool:
+    """Pure. Does the day say anything about the ignition (any point from Universe's history since 24 Dec 2026)?"""
+    return any(p.get("engine_on") is not None for p in pts)
+
+
 def events_of(pts: list[dict]) -> list[dict]:
-    """Pure. Points -> events shaped like Cartrack's, for gps_routes.event_stops and track_of. Universe sends no speed: a point's
-    speed is the slower of the stretch before it and the stretch after it, so the report a truck arrives with and the last report
-    before it leaves both count as standing -- a stop runs from the first report at the spot to the first report away from it,
-    as with Cartrack's own speeds. Ignition is unknown and sent as off (engine_on_min is cleared afterwards)."""
+    """Pure. Points -> events shaped like Cartrack's, for gps_routes.event_stops and track_of. A point from Universe's history
+    has the box's own speed and ignition. A point the collector read itself has neither: its speed is the slower of the stretch
+    before it and the stretch after it, so the report a truck arrives with and the last report before it leaves both count as
+    standing -- a stop runs from the first report at the spot to the first report away from it, as with Cartrack's own speeds --
+    and its ignition is the last one known within IGNITION_HOLD_S (the two kinds of report alternate through a day), else off."""
     def kmh(a, b):
         dt = (b["at"] - a["at"]).total_seconds()
         return gr.haversine((a["lat"], a["lng"]), (b["lat"], b["lng"])) / dt * 3.6 if dt > 0 else None
 
-    out = []
+    out, known = [], None
     for i, p in enumerate(pts):
-        around = [v for v in (kmh(pts[i - 1], p) if i else None, kmh(p, pts[i + 1]) if i + 1 < len(pts) else None) if v is not None]
-        out.append({"event_ts": p["at"].isoformat(), "latitude": p["lat"], "longitude": p["lng"], "speed": min(around) if around else None,
-                    "ignition": False, "position_description": p.get("place")})
+        if p.get("engine_on") is not None:
+            known = p
+        on = known["engine_on"] if known and (p["at"] - known["at"]).total_seconds() <= IGNITION_HOLD_S else False
+        speed = p.get("speed_kmh")
+        if speed is None:
+            around = [v for v in (kmh(pts[i - 1], p) if i else None, kmh(p, pts[i + 1]) if i + 1 < len(pts) else None) if v is not None]
+            speed = min(around) if around else None
+        out.append({"event_ts": p["at"].isoformat(), "latitude": p["lat"], "longitude": p["lng"], "speed": speed,
+                    "ignition": bool(on), "position_description": p.get("place")})
     return out
 
 
@@ -442,12 +486,26 @@ def _odo_km(a: dict, b: dict) -> Optional[float]:
     return km if 0 <= km <= gr.MAX_TRIP_KM else None
 
 
+def _top_speed(leg: list[dict]) -> Optional[int]:
+    speeds = [p["speed_kmh"] for p in leg if p.get("speed_kmh") is not None]
+    return int(round(max(speeds))) if speeds else None
+
+
+def _idle_s(leg: list[dict]) -> Optional[int]:
+    """Seconds of a trip the engine ran while the truck stood (a red light, a gate): from each such report to the next one."""
+    if not has_engine(leg):
+        return None
+    return int(sum((b["at"] - a["at"]).total_seconds() for a, b in zip(leg, leg[1:])
+                   if a.get("engine_on") and a.get("speed_kmh") is not None and a["speed_kmh"] <= gr.STILL_KMH))
+
+
 def trips_of(pts: list[dict], stops: list[dict], vehicle_id: str, day: date, geos: list[dict]) -> list[dict]:
     """Pure. The driving between the stops, as cartrack_trips rows: from the day's first point (or the end of a stop) to the start
     of the next stop, the last one to where the truck came to rest. A stop ends at the first report away from it, so the trip
     after it is timed from that report -- but its km is counted from the last report at the stop, or the first few hundred metres
     of every trip would be nobody's. km is the odometer's (the points' "km", see day_scale), or the way along the points without it. A stretch that did
-    not move the truck (GPS jitter in the yard) is not a trip. No idle time, no top speed: Universe does not say."""
+    not move the truck (GPS jitter in the yard) is not a trip. The top speed and the idling (engine on, standing) are from the
+    history's own speed and ignition; None for a trip none of whose points has them."""
     if len(pts) < 2:
         return []
     evs = events_of(pts)
@@ -479,7 +537,7 @@ def trips_of(pts: list[dict], stops: list[dict], vehicle_id: str, day: date, geo
                "start_lat": a["lat"], "start_lng": a["lng"], "end_lat": b["lat"], "end_lng": b["lng"],
                "start_place": a.get("place"), "end_place": b.get("place"),
                "start_geofence": gr._geofence_near(a["lat"], a["lng"], geos), "end_geofence": gr._geofence_near(b["lat"], b["lng"], geos),
-               "idle_s": None, "max_speed": None}
+               "idle_s": _idle_s(leg), "max_speed": _top_speed(leg)}
         if gr.is_moving(row):
             out.append(row)
     return out
@@ -487,14 +545,18 @@ def trips_of(pts: list[dict], stops: list[dict], vehicle_id: str, day: date, geo
 
 def build_day(vehicle_id: str, day: date, rows: list[dict], geos: list[dict]) -> dict:
     """Pure. One truck's points of a Thai day -> {"trips": cartrack_trips rows, "track": (encoded, points read, points kept),
-    "stops": as cartrack_tracks.stops, "n": points, "km": the day's km when Universe's history says it (day_km_of)}. geos = the
-    known geofences as trip-shaped rows (geofences())."""
+    "stops": as cartrack_tracks.stops, "n": points, "km": the day's km when Universe's history says it (day_km_of), "engine": does
+    the day know the ignition (then a stop's engine_on_min is real; else it is None)}. geos = the known geofences as trip-shaped
+    rows (geofences())."""
     pts = day_scale(clean_points(rows))
     evs = events_of(pts)
     stops = gr.event_stops(evs, geos) or []
-    for s in stops:
-        s["engine_on_min"] = None                      # unknown, not zero: Universe sends no ignition
-    return {"trips": trips_of(pts, stops, vehicle_id, day, geos), "track": gr.track_of(evs), "stops": stops, "n": len(pts), "km": day_km_of(pts)}
+    engine = has_engine(pts)
+    if not engine:
+        for s in stops:
+            s["engine_on_min"] = None                  # unknown, not zero: a day with no ignition in it
+    return {"trips": trips_of(pts, stops, vehicle_id, day, geos), "track": gr.track_of(evs), "stops": stops, "n": len(pts), "km": day_km_of(pts),
+            "engine": engine}
 
 
 def km_row(vehicle_id: str, day: date, before: Optional[dict], last: Optional[dict]) -> Optional[dict]:
@@ -586,7 +648,7 @@ def _day_window(day: date) -> tuple[str, str]:
 def load_points(vehicle_id: str, day: date) -> list[dict]:
     from app import supabase
     lo, hi = _day_window(day)
-    return supabase.select_all("universe_points", {"select": "gps_ts,lat,lng,odometer_km,day_km,address", "vehicle_id": f"eq.{vehicle_id}",
+    return supabase.select_all("universe_points", {"select": "gps_ts,lat,lng,odometer_km,day_km,address,engine_on,speed_kmh", "vehicle_id": f"eq.{vehicle_id}",
                                                    "gps_ts": [f"gte.{lo}", f"lt.{hi}"], "order": "gps_ts.asc"})   # the key twice: both must hold
 
 
@@ -694,7 +756,16 @@ def devices() -> list[dict]:
 
 def _point_row(d: dict, s: dict, read_at: str) -> dict:
     return {"vehicle_id": d["vehicle"]["id"], "device_id": d["device_id"], "gps_ts": gr.th_iso(s["at"]), "lat": s["lat"], "lng": s["lng"],
-            "odometer_km": s["odometer_km"], "day_km": s.get("day_km"), "address": s["address"], "gps_status": s["gps_status"], "read_at": read_at}
+            "odometer_km": s["odometer_km"], "day_km": s.get("day_km"), "address": s["address"], "gps_status": s["gps_status"], "read_at": read_at,
+            "engine_on": s.get("engine_on"), "speed_kmh": s.get("speed_kmh"), "fuel": s.get("fuel")}
+
+
+def _history_row(d: dict, s: dict, read_at: str) -> dict:
+    """A report from Universe's history as a row to MERGE into universe_points: without odometer_km, so a point the collector
+    read itself at that very second keeps its total and only gains the day's count, the ignition, the speed and the fuel."""
+    row = _point_row(d, s, read_at)
+    row.pop("odometer_km")
+    return row
 
 
 def _device_row(d: dict, s: Optional[dict], speed: Optional[float], read_at: str) -> dict:
@@ -782,8 +853,8 @@ def _loop() -> None:
                     poll()
                 finally:
                     _round_lock.release()
-                if not _state.get("history_started"):          # once a start: what Universe kept of the time this server was off
-                    _state["history_started"] = True
+                if time.monotonic() >= _state.get("history_next", 0.0):    # at the start (what Universe kept of the time this server
+                    _state["history_next"] = time.monotonic() + HISTORY_EVERY_S   # was off), then every HISTORY_EVERY_S
                     threading.Thread(target=_history_run, name="universe-history", daemon=True).start()
         except UniverseRefused as exc:
             _state.update(auth_until=time.monotonic() + AUTH_BACKOFF, error=str(exc))
@@ -804,7 +875,8 @@ def _ms(t: datetime) -> int:
 
 def backfill_box(d: dict, stored: dict, now: datetime) -> dict:
     """One box: asks Universe's history from where the last run got to (HISTORY_BACK_DAYS at most) to now, adds what the keep
-    rules keep to universe_points (a point already there is left as it is), and notes the answer on the box's row. The last
+    rules keep to universe_points (a point already there gains what the history knows of it), and notes the answer on the box's
+    row. The last
     HISTORY_PROBE_S are asked first: nothing there while the box is reporting means history is not working for it, and nothing
     more is asked.
     Returns {"rows", "kept", "to", "error"}. A refusal (401) is raised after the note is written: the caller stops the run."""
@@ -838,7 +910,7 @@ def backfill_box(d: dict, stored: dict, now: datetime) -> dict:
             keep, last, prev = thin(smp, last, prev)
             rows += len(got)
             if keep:
-                supabase.insert("universe_points", [_point_row(d, k, read_at) for k in keep], on_conflict="vehicle_id,gps_ts", ignore_duplicates=True)
+                supabase.insert("universe_points", [_history_row(d, k, read_at) for k in keep], on_conflict="vehicle_id,gps_ts")
                 kept += len(keep)
             if smp and (newest is None or smp[-1]["at"] > newest):
                 newest = smp[-1]["at"]
@@ -1007,6 +1079,11 @@ def live(vehicles: list[dict], now: datetime) -> list[dict]:
     except Exception:
         logger.exception("universe: the live rows failed")
         return []
+
+
+def knows_engine(stops: Optional[list]) -> Optional[bool]:
+    """Pure. Do a day's stored stops carry the ignition (engine_on_min a number, not None)? None for a day with no stop to say."""
+    return any(s.get("engine_on_min") is not None for s in stops) if stops else None
 
 
 def day_parts(vehicle_id: str, day: date, today: date, ready: bool) -> tuple[list[dict], str, Optional[list], str]:

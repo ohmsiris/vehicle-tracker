@@ -769,7 +769,8 @@ function gpRenderDay(d) {
   fill($("gpNotes"),
     d.ready === false ? el("p", { class: "gp-note warn", text: "ยังไม่ได้เปิดที่เก็บประวัติเส้นทาง (ตารางในฐานข้อมูลยังไม่มี) — ดูได้เฉพาะที่ถาม Cartrack ตอนนี้" }) : null,
     (d.source === "cartrack" || d.source === "universe") && d.day === gpToday() ? el("p", { class: "gp-note", text: "ข้อมูลวันนี้ถึงตอนนี้ (ยังไม่จบวัน)" }) : null,
-    d.gps === "universe" ? el("p", { class: "gp-note muted", text: "คันนี้ใช้กล่อง GPS Universe — ระบบเก็บตำแหน่งเองทุก 1 นาที ไม่มีข้อมูลติดเครื่อง / ดับเครื่อง" }) : null,
+    // Universe's history carries the ignition from 24 Dec 2026: only a day whose stops came without it says so
+    d.gps === "universe" ? el("p", { class: "gp-note muted", text: "คันนี้ใช้กล่อง GPS Universe — ระบบเก็บตำแหน่งเอง" + (d.engine === false ? " วันนี้ไม่มีข้อมูลติดเครื่อง / ดับเครื่อง" : "") }) : null,
     !judged ? el("p", { class: "gp-note muted", text: "ยังมีประวัติไม่พอบอกเส้นทางปกติ (ต้อง 7 วันขึ้นไป)" }) : null);
   gpDayMap(d);
   const bits = [

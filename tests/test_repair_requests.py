@@ -37,7 +37,7 @@ def test_open_to_awaiting_bill_with_explicit_date():
     ({"fixed_by": ""}, "ชื่อ"),
     ({"fixed_by": "   "}, "ชื่อ"),
     ({"fixed_by": "x", "fixed_date": "10/10/2026"}, "วันที่ซ่อมไม่ถูกต้อง"),
-    ({"fixed_by": "x", "fixed_date": "2026-12-25"}, "อนาคต"),
+    ({"fixed_by": "x", "fixed_date": "2099-12-25"}, "อนาคต"),
     ({"fixed_by": "x", "fixed_date": "2026-10-09"}, "ก่อนวันที่แจ้ง"),
 ])
 def test_fixing_validates(kwargs, fragment):
@@ -273,7 +273,7 @@ def test_the_shop_name_is_folded_to_the_canonical_one():
     ({"shop": ""}, "อู่"),
     ({"shop": "  "}, "อู่"),
     ({"shop": "ชมรมย์การช่าง", "sent_date": "2026-10-09"}, "ก่อนวันที่แจ้ง"),
-    ({"shop": "ชมรมย์การช่าง", "sent_date": "2026-12-25"}, "อนาคต"),
+    ({"shop": "ชมรมย์การช่าง", "sent_date": "2099-12-25"}, "อนาคต"),
     ({"shop": "ชมรมย์การช่าง", "sent_date": "2569-10-15"}, "พ.ศ."),
     ({"shop": "ชมรมย์การช่าง", "sent_date": "2026-10-15", "expected_return": "2026-10-14"}, "ก่อนวันที่ส่ง"),
     ({"shop": "ชมรมย์การช่าง", "expected_return": "2027-06-01"}, "ไกลเกินไป"),
@@ -311,7 +311,7 @@ def test_returned_validates():
         act(at_shop, "returned", fixed_date="2026-10-11")
     assert "ก่อนวันที่ส่งซ่อม" in str(exc.value)
     with pytest.raises(rr.InvalidRequest):
-        act(at_shop, "returned", fixed_date="2026-12-25")
+        act(at_shop, "returned", fixed_date="2099-12-25")
     for status in ("open", "awaiting_bill", "completed", "cancelled"):
         with pytest.raises(rr.InvalidRequest):
             act(req(status, sent_date="2026-10-12"), "returned")
