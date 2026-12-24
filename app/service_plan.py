@@ -106,6 +106,7 @@ ITEMS = {
     "brake_clutch_fluid": ("น้ำมันเบรก / คลัตช์", "ช่วงล่าง / ส่งกำลัง"),     # the small trucks: one job
     "brake_fluid": ("น้ำมันเบรก", "ช่วงล่าง / ส่งกำลัง"),                     # the big trucks: two jobs of their own (owner, 11 Dec 2026)
     "clutch_fluid": ("น้ำมันคลัตช์", "ช่วงล่าง / ส่งกำลัง"),
+    "air_dryer": ("แอร์ดรายเยอร์", "ช่วงล่าง / ส่งกำลัง"),                   # the air-brake trucks: the dryer of the brake air (owner, 24 Dec 2026)
     "power_steering": ("น้ำมันพาวเวอร์", "ช่วงล่าง / ส่งกำลัง"),
     "wheel_grease": ("อัดจารบีทุกจุด", "ช่วงล่าง / ส่งกำลัง"),
     "wheel_hub_grease": ("เปลี่ยนจารบีล้อ", "ช่วงล่าง / ส่งกำลัง"),       # big trucks: the hubs opened and the bearings' grease changed (owner, 24 Nov 2026)
@@ -123,7 +124,7 @@ LABEL_FOR = {(SMALL, "wheel_grease"): "ตรวจเช็คลูกปื�
 # The category each item gets when it is recorded as a repair (the names of the categories table).
 ITEM_CATEGORY = {key: "ไส้กรองและของเหลว" for key in ITEMS}
 ITEM_CATEGORY.update(valve_adjust="เครื่องยนต์", injector_washers="เครื่องยนต์", intake_manifold="เครื่องยนต์",
-                     chassis_check="ช่วงล่าง")
+                     chassis_check="ช่วงล่าง", air_dryer="เบรก")
 
 # rule set -> key -> km. The dealership's rules as the owner settled them (see Maintenance_Plan.xlsx):
 # small = D-Max / Revo, big = NLR / NMR / NPR, 6- and 10-wheelers. A missing key means no such service for that rule set.
@@ -157,6 +158,7 @@ DEFAULT_KM = {
         "brake_fluid": 40_000,             # brake and clutch are two jobs on the 6- and 10-wheelers (owner, 11 Dec 2026: "เบรก คลัทช์ as different objects")
         "clutch_fluid": 40_000,
         "brake_clutch_fluid": 40_000,      # ... but one on the NLR: the same bottle, one line on the dealer's bills (owner, 11 Dec 2026)
+        "air_dryer": 100_000,              # only the full-air brake trucks (#5 แก่งคอย, see ONLY_FOR) (owner, 24 Dec 2026: "every 100,000km แอร์ดรายเยอร์")
         "power_steering": 40_000,
         "wheel_grease": 20_000,            # with every oil change
         "wheel_hub_grease": 60_000,        # every third oil change (owner, 24 Nov 2026) -- on top of the greasing of every point
@@ -190,7 +192,8 @@ def _is_nlr(vehicle: Optional[dict]) -> bool:
 ONLY_FOR = {(SMALL, "valve_adjust"): ("Isuzu 2.5 เท่านั้น", _isuzu_25),
             (BIG, "brake_fluid"): ("รถ 6 / 10 ล้อ (NLR ใช้รายการรวม · รถเบรกลมล้วน FVM ไม่มี)", lambda v: not _is_nlr(v) and _has_brake_fluid(v)),
             (BIG, "clutch_fluid"): ("รถ 6 / 10 ล้อ (NLR ใช้รายการรวม)", lambda v: not _is_nlr(v)),
-            (BIG, "brake_clutch_fluid"): ("NLR เท่านั้น", _is_nlr)}
+            (BIG, "brake_clutch_fluid"): ("NLR เท่านั้น", _is_nlr),
+            (BIG, "air_dryer"): ("รถเบรกลมล้วน (FVM) เท่านั้น", lambda v: not _has_brake_fluid(v))}
 
 # The groups: how many months one base step of km is worth. months_per_step None -> worked out from km_per_day.
 DEFAULT_GROUPS = [
@@ -325,6 +328,10 @@ _COOLANT_CHANGE = re.compile(r"^\s*(?:ค่า)?\s*(?:เปลี่ยน\s*�
 # "เปลี่ยนซีลล้อ", "ลูกปืนล้อ" (a part), "ซีลลูกปืนล้อ", the dealer's "เปลี่ยนซีลลูกปืน และ/หรือ จาระบีลูกปืนล้อหน้า". A line that only CHECKS the bearings ("ตรวจเช็คลูกปืนล้อ" with no
 # seal, grease or replacement in it) does not count.
 _SMALL_ONLY = [("wheel_grease", re.compile(r"(?:ซีล|ลูกปืน)\s*(?:ลูกปืน\s*)?ล้อ"))]
+# The air dryer of an air-brake truck, however it is written: the owner's "แอร์ดรายเยอร์", the dealer's part "ชุดซ่อมแอร์ดรายเออร์ (ชุดใหญ่)" and its
+# labour line "เปลี่ยน หรือ ถอด-ติดตั้งกรองดักความชื้น" (Isuzu, #5, 22 Dec 2026). Never on a small truck (no brake air there), and the air word comes
+# first: "ดรายเออร์แอร์" is the air conditioner's drier, a different part.
+_NOT_SMALL = [("air_dryer", re.compile(r"แอร์\s*ดราย\s*(?:เออ|เยอ|เอ้อ)|ดราย\s*(?:เออ|เยอ)ร์?\s*ลม|กรองดักความชื้น|air\s*dr[yi]er", re.I))]
 _CHECK_ONLY = re.compile(r"^\s*(?:ตรวจ|เช็ค|เช็ก)")
 _REAL_WORK = re.compile(r"เปลี่ยน|ซีล|จา(?:ร|ระ)บี")
 # A big truck's WHEEL grease ("เปลี่ยนจารบีล้อ", "จาระบีลูกปืนล้อ", "ล้างจารบีล้อ") is its own item, every 60,000; "อัดจารบี(ล้อ)" -- pumped in at
@@ -355,6 +362,10 @@ def classify_line(description: Optional[str], rule_set: Optional[str] = None) ->
     for key, pattern in _ANYWHERE:
         if pattern.search(text):
             return key
+    if rule_set != SMALL:
+        for key, pattern in _NOT_SMALL:
+            if pattern.search(text):
+                return key
     if rule_set == SMALL and not (_CHECK_ONLY.match(text) and not _REAL_WORK.search(text)):
         for key, pattern in _SMALL_ONLY:
             if pattern.search(text):

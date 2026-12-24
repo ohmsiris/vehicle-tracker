@@ -1059,3 +1059,44 @@ def test_the_trucks_with_a_job_waiting_for_its_bill(monkeypatch):
     assert (asked["table"], asked["status"]) == ("repair_requests", "eq.awaiting_bill") and "vehicle_id" not in asked
     sp._awaiting_bill(VID)
     assert asked["vehicle_id"] == f"eq.{VID}"
+
+
+# ------------------------------------------------ the air dryer of the full-air brake truck (owner, 24 Dec 2026)
+def test_the_air_dryer_is_every_100000_km_on_the_full_air_brake_truck_only():
+    g = {"code": "B6", "rule_set": sp.BIG, "step_km": 20_000, "months_per_step": 6}
+    plan = lambda v: {i["key"]: i for i in sp.effective_plan(g, [], v)}
+    fvm = plan({"make": "ISUZU", "model": "FVM 300"})                                      # #5 แก่งคอย, the 10-wheeler
+    assert fvm["air_dryer"]["interval_km"] == 100_000 and fvm["air_dryer"]["label"] == "แอร์ดรายเยอร์"
+    assert [k for k in fvm if k.endswith("_fluid") or k == "air_dryer"] == ["clutch_fluid", "air_dryer"]      # where its brake fluid would be
+    assert "air_dryer" in plan({"make": "HINO", "model": "FM เบรกลม"})
+    for other in ({"make": "HINO", "model": "Mega 500"}, {"make": "ISUZU", "model": "NLR"}, {"make": "Hino", "model": None}, None):
+        assert "air_dryer" not in plan(other)
+    assert "air_dryer" not in sp.DEFAULT_KM[sp.SMALL]
+    assert "air_dryer" not in {i["key"] for i in sp.effective_plan(S2, [], {"make": "ISUZU", "model": "D-Max 2.5"})}
+    assert next(i for i in sp.rule_set_items(sp.BIG) if i["key"] == "air_dryer")["only_for"] == "รถเบรกลมล้วน (FVM) เท่านั้น"
+
+
+@pytest.mark.parametrize("text, hit", [
+    ("แอร์ดรายเยอร์", True),                                           # the owner's word = the item's own name
+    ("ชุดซ่อมแอร์ดรายเออร์ (ชุดใหญ่)(ตรีเพชร)(ใหม่)-ZC", True),          # the Isuzu dealer's part line (#5, 22 Dec 2026)
+    ("เปลี่ยน หรือ ถอด-ติดตั้งกรองดักความชื้น", True),                  # ... and its labour line
+    ("ไส้กรองแอร์ดรายเออร์", True), ("เปลี่ยนดรายเออร์ลม", True), ("Air Dryer cartridge", True),
+    ("ดรายเออร์แอร์", False),                                          # the air conditioner's drier: another part
+    ("สายน้ำมันตูดไดร์", False), ("ไดร์สตาร์ท", False), ("กรองดักน้ำ", False), ("กรองแอร์", False),
+])
+def test_air_dryer_lines_on_a_bill(text, hit):
+    assert ("air_dryer" in sp.classify_items(text, sp.BIG)) is hit
+    assert "air_dryer" not in sp.classify_items(text, sp.SMALL)          # a small truck has no brake air
+
+
+def test_the_air_dryer_on_the_dealers_bill_counts_from_that_bill():
+    vid = "t5"
+    events = [{"id": "e1", "vehicle_id": vid, "event_date": "2026-12-22", "mileage": 520_135, "source": "bill", "bill_line_items": [
+        {"description": "เปลี่ยน หรือ ถอด-ติดตั้งกรองดักความชื้น"}, {"description": "ชุดซ่อมแอร์ดรายเออร์ (ชุดใหญ่)(ตรีเพชร)(ใหม่)-ZC"},
+        {"description": "ลูกสูบดรายเออร์(อีซูซุ)(ใหม่)-ZC"}]}]
+    hits, _tops = sp.bill_reads(events, {vid: sp.BIG})
+    assert [(h["item_key"], h["done_date"], h["odometer_km"]) for h in hits] == [("air_dryer", "2026-12-22", 520_135)]     # once, not per line
+    g = sp.merge_groups(None)["B6"]
+    p = sp.vehicle_plan({"id": vid, "make": "ISUZU", "model": "FVM 300"}, group=g, records=hits, readings=[], overrides=[], today=date(2026, 12, 24))
+    item = next(i for i in p["items"] if i["key"] == "air_dryer")
+    assert item["state"] == "ok" and item["last_date"] == "2026-12-22" and item["due_km"] == 620_135
