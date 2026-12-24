@@ -92,7 +92,7 @@ function gvPaintBar() {
     onclick: () => { gv.compare = !gv.compare; gvPaintBar(); if (gv.data) gvRender(); } });
   const s = d && d.settings;
   fill($("gpBar"), el("div", { class: "gp-barrow gv-bar" }, seg, ...chips,
-    el("span", { class: "gp-dates" }, from, el("span", { class: "muted", text: "-" }), to), cmp, el("span", { class: "grow" }),
+    el("span", { class: "gp-dates" }, from, el("span", { class: "muted small gv-to", text: "ถึง" }), to), cmp, el("span", { class: "grow" }),
     el("span", { class: "muted small", text: [d && d.data_to ? `ข้อมูลถึง ${gpDMY(d.data_to)}` : null,
       s ? `เกณฑ์ รถเล็ก ${s.line_small} · รถใหญ่ ${s.line_big} กม./ชม.` : null].filter(Boolean).join(" · ") }),
     el("a", { class: "btn small", href: "#settings/speed", text: "ตั้งค่าเกณฑ์" })));
