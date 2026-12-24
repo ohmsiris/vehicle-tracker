@@ -79,7 +79,8 @@ LIVE_SECONDS = 15             # the live map's rows are kept this long (as gps_r
 # the day
 ROLL_AT = (0, 10)             # yesterday is turned into a day after 00:10 Thai time
 ROLL_RETRY = 600              # a failed run is tried again this much later
-CATCHUP_DAYS = 7              # a day missed (the server was off at midnight) is made up to this many days later
+CATCHUP_DAYS = 14             # a day missed (the server was off at midnight, or its points came later from Universe's history: as
+                              # HISTORY_BACK_DAYS) is made up to this many days later
 GEO_DAYS = 14                 # the owner's Fleetweb geofences are learned from Cartrack's trips of this many days
 GEO_SECONDS = 24 * 3600
 KM_NOTE = "Universe อัตโนมัติ"  # the km_readings rows this module writes (and replaces on a re-run); see service_plan.GPS_NIGHTLY_NOTES
@@ -88,7 +89,7 @@ MAX_KM_PER_DAY = cartrack.MAX_KM_PER_DAY
 # Universe's own history (typeId 2): asked for what the collector did not see itself
 HISTORY_CHUNK_S = 6 * 3600    # one call asks this much
 HISTORY_PROBE_S = 2 * 3600    # the last two hours are asked first: empty while the box is reporting = history is not working, stop
-HISTORY_BACK_DAYS = 7         # the first time, and after a long silence: this far back
+HISTORY_BACK_DAYS = 14        # the first time, and after a long silence: this far back
 HISTORY_OVERLAP_S = 300       # a run starts this much before where the last one got to
 HISTORY_EVERY_S = 1800        # ... and one runs this often through the day: today's view has the ignition to within half an hour
 

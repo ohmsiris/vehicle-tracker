@@ -390,7 +390,7 @@ def test_cartracks_own_day_written_again_leaves_the_universe_trips(monkeypatch):
     assert u.TRIP_PREFIX == g.UNIVERSE_TRIP == "u"
 
 
-def test_the_days_of_the_last_week_that_are_missing_are_made_oldest_first(monkeypatch):
+def test_the_days_of_the_last_two_weeks_that_are_missing_are_made_oldest_first(monkeypatch):
     db = Db(cartrack_tracks=[{"vehicle_id": "v30", "day": "2026-12-21"}, {"vehicle_id": "v30", "day": "2026-12-19"}])
     for name in ("select", "select_all", "insert", "delete"):
         monkeypatch.setattr(supabase, name, getattr(db, name))
@@ -400,7 +400,7 @@ def test_the_days_of_the_last_week_that_are_missing_are_made_oldest_first(monkey
     made = []
     monkeypatch.setattr(u, "roll_day", lambda vid, day, geos: made.append(day.isoformat()) or ({"day": day.isoformat()} if day.day == 20 else None))
     assert u.roll(DAY) == [{"day": "2026-12-20"}]
-    assert made == ["2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-20"]       # not the 19th and 21st (stored), never today
+    assert made == [f"2026-12-{n:02d}" for n in (8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20)]   # not the 19th and 21st (stored), never today
     monkeypatch.setattr(u, "owned", lambda fresh=False: set())
     assert u.roll(DAY) == []
 
@@ -542,17 +542,17 @@ def test_an_empty_history_asks_two_calls_a_box_and_changes_nothing(history):
     assert asked == [(4665, 2, "22 10:49", "22 12:49"), (4665, 3, "22 10:49", "22 12:49")] and db.inserts == []    # the box reports, its history is empty: stop
     (table, match, values), = updates
     assert (table, match) == ("universe_devices", {"device_id": "eq.4665"}) and values["history_to"] is None and values["history_at"] == NOW.isoformat()
-    assert values["history_info"]["t2"]["rows"] == 0 and values["history_info"]["rows"] == 0 and values["history_info"]["asked_from"] == "2026-12-15T12:49:00+07:00"
+    assert values["history_info"]["t2"]["rows"] == 0 and values["history_info"]["rows"] == 0 and values["history_info"]["asked_from"] == "2026-12-08T12:49:00+07:00"
 
 
-def test_a_working_history_is_asked_a_week_back_the_first_time_and_from_where_it_got_to_after(history):
+def test_a_working_history_is_asked_two_weeks_back_the_first_time_and_from_where_it_got_to_after(history):
     db, updates, asked, answers = history
     box = u.match_devices(DEVICES, VEHICLES)[0]
     answers[(4665, 2)] = [hist(-3600_000 * 30, lat=14.40), hist(-3600_000 * 30 + 60_000, lat=14.40), hist(-60_000), hist(0, lat=14.55, odo=12101.0)]
     got = u.backfill_box(box, {"device_id": 4665, "gps_ts": NOW.isoformat()}, NOW)
     assert got["rows"] == 4 and got["kept"] == 4 and got["to"] == "2026-12-22T12:47:37+07:00" and got["error"] is None
     twos = [a for a in asked if a[1] == 2]
-    assert twos[0] == (4665, 2, "22 10:49", "22 12:49") and twos[1][2] == "15 12:49" and twos[-1][3] == "22 10:49" and len(twos) == 1 + 28   # the last 2 h first, then 7 days in 6-h calls
+    assert twos[0] == (4665, 2, "22 10:49", "22 12:49") and twos[1][2] == "08 12:49" and twos[-1][3] == "22 10:49" and len(twos) == 1 + 56   # the last 2 h first, then 14 days in 6-h calls
     assert len([a for a in asked if a[1] == 3]) == 1                                                     # the PTO history is only looked at once
     assert all(t == "universe_points" and c == "vehicle_id,gps_ts" and not ign for t, _, c, ign in db.inserts)   # merged: a point already there gains the history's fields
     assert all("odometer_km" not in p and "engine_on" in p for _, rows, _, _ in db.inserts for p in rows)        # ... and keeps its own total
@@ -570,7 +570,7 @@ def test_a_silent_box_is_still_asked_for_its_older_days_and_a_failed_call_keeps_
     box = u.match_devices(DEVICES, VEHICLES)[0]
     answers[(4665, 2)] = [hist(-3600_000 * 30, lat=14.40)]
     got = u.backfill_box(box, {"device_id": 4665, "gps_ts": "2026-12-21T06:47:37+07:00"}, NOW)           # its last report is a day old
-    assert got["kept"] == 1 and got["to"] == "2026-12-21T06:47:37+07:00" and len([a for a in asked if a[1] == 2]) == 29
+    assert got["kept"] == 1 and got["to"] == "2026-12-21T06:47:37+07:00" and len([a for a in asked if a[1] == 2]) == 57
     answers[(4665, 3)] = u.UniverseError("Universe ตอบ 500")                                              # the PTO call alone failing costs nothing
     got = u.backfill_box(box, {"device_id": 4665, "gps_ts": NOW.isoformat()}, NOW)
     assert got["error"] is None and updates[-1][2]["history_info"]["t3_error"] == "Universe ตอบ 500"
