@@ -264,6 +264,8 @@ async function saveManual() {
       return;
     }
     const saved = await res.json();
+    const rest = evLateFiles(p, state.pickRefs);            // any number of photos: the ones after the first dozen follow a few at a time
+    showLatePhotos(saved.event_id, rest.length ? await sendLatePhotos(saved.event_id, rest, (d, all) => { btn.textContent = `กำลังอัปโหลดรูป ${d}/${all}…`; }) : null);
     const veh = selectedVehicle($("vehicleSelect"));
     $("doneText").textContent = `${veh ? vehicleLabel(veh) : ""} · ${beDate(p.event.event_date)} · ${p.line_items.length} รายการ · ${p.event.performed_by} (รหัส ${saved.event_id.slice(0, 8)})`;
     const closed = p.fixes_request_ids.length;

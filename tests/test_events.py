@@ -389,3 +389,42 @@ def test_overlong_summary_is_refused_before_anything_is_written(fake):
     with pytest.raises(events.InvalidEvent):
         events.save_event(p, [])
     assert fake.rpcs == [] and fake.uploads == []
+
+
+# ------------------------------------------- any number of photos on one bill (owner, 25 Dec 2026: 20+ photos were refused as "too many files")
+def test_endpoint_takes_any_number_of_files(monkeypatch):
+    main, client = _client(monkeypatch)
+    seen = {}
+    monkeypatch.setattr(main.events, "save_event", lambda data, raws, allow_duplicates=False: seen.update(n=len(raws)) or {"event_id": "e", "attachments": []})
+    files = [(f"p{i}.jpg", jpeg(size=(60 + i, 40))) for i in range(30)]
+    assert _post(client, payload(), files=files).status_code == 200
+    assert seen["n"] == 30
+
+
+def test_endpoint_adds_any_number_of_photos_to_a_saved_bill(monkeypatch):
+    main, client = _client(monkeypatch)
+    seen = {}
+    monkeypatch.setattr(main.events, "add_files", lambda eid, raws, kind="reference_photo", skip_same=False: seen.update(n=len(raws), kind=kind, skip=skip_same) or [])
+    files = [("files", (f"p{i}.jpg", jpeg(size=(60 + i, 40)), "image/jpeg")) for i in range(25)]
+    r = client.post("/api/events/e1/files?token=secret", data={"skip_same": "true"}, files=files)
+    assert r.status_code == 200 and seen == {"n": 25, "kind": "reference_photo", "skip": True}
+    client.post("/api/events/e1/files?token=secret", files=files[:1])
+    assert seen["skip"] is False                         # the truck page's "+ เพิ่มรูป" still names a photo the bill already has
+
+
+def test_add_files_passes_over_a_photo_the_bill_already_has(fake, monkeypatch):
+    import hashlib
+    eid = str(uuid.uuid4())
+    old, new = jpeg("white"), jpeg("red")
+    rows = []
+    monkeypatch.setattr(events.supabase, "select", lambda table, params=None: [{"id": eid}] if table == "maintenance_events"
+                        else [{"sha256": hashlib.sha256(old).hexdigest(), "sort_order": 3}])
+    monkeypatch.setattr(events.supabase, "insert", lambda table, r: rows.extend(r), raising=False)
+
+    with pytest.raises(events.InvalidEvent) as exc:      # as before: refused by name
+        events.add_files(eid, [("old.jpg", old), ("new.jpg", new)])
+    assert "old.jpg" in str(exc.value) and fake.uploads == [] and rows == []
+
+    out = events.add_files(eid, [("old.jpg", old), ("new.jpg", new), ("new2.jpg", new)], skip_same=True)
+    assert len(out) == 1 and len(fake.uploads) == 1 and [r["sort_order"] for r in rows] == [4]
+    assert events.add_files(eid, [("old.jpg", old)], skip_same=True) == [] and len(fake.uploads) == 1

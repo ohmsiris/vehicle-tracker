@@ -162,7 +162,7 @@ function evFilesCard(d, files) {
   const add = el("button", { class: "btn small", type: "button", text: "+ เพิ่มรูป", onclick: () => pick.click() });
   pick.onchange = async () => {
     if (!pick.files.length) return;
-    // any number of photos (owner, 11 Nov 2026): sent 10 at a time, which is what the server takes in one go
+    // any number of photos (owner, 11 Nov 2026): sent 10 at a time, so no upload is huge (the server takes any number)
     const all = [...pick.files];
     add.disabled = true;
     let sent = 0;
