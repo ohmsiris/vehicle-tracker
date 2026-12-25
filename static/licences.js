@@ -166,7 +166,9 @@ function lcDoc(r) {
     el("h3", { class: "lc-p-title", text: driver ? `ใบขับขี่ · ${r.nickname || r.person || ""}` : r.title }),
     el("div", { class: "muted", text: where }),
     el("div", { class: `lc-p-big ${tone}`, text: r.state === "never" ? "ไม่มีวันหมดอายุ" : left }),
-    r.expires_on ? el("div", { class: "muted", text: `${lcKind(r).pay ? "ครบกำหนด" : "หมดอายุ"} ${lcDate(r.expires_on)}` }) : null,
+    // a paper judged by its age (หนังสือรับรอง: green under 3 months, yellow to 6, then red; owner 25 Dec 2026) shows both days
+    r.expires_on ? el("div", { class: "muted", text: r.yellow_on ? `ครบ 3 เดือน ${lcDate(r.yellow_on)} · ครบ 6 เดือน ${lcDate(r.expires_on)}`
+      : `${lcKind(r).pay ? "ครบกำหนด" : "หมดอายุ"} ${lcDate(r.expires_on)}` }) : null,
     kv.length ? el("div", { class: "lc-kv" }, ...kv.flatMap(([k, v]) => [el("span", { text: k }), el("b", { text: v })])) : null,
     lcPreview(r),
     el("div", { class: "lc-p-acts" }, input,
