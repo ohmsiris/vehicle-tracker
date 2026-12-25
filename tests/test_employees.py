@@ -59,6 +59,20 @@ def test_the_start_date_cannot_be_after_the_leaving_date():
         em.clean_employee({"start_date": "2026-05-01"}, existing=existing, others=[], today=TODAY)
 
 
+def test_the_leaving_date_is_corrected_in_the_edit_and_the_status_is_left_alone():
+    # owner, 25 Dec 2026: เวย์'s last day was written 25/12/2569 and there was nowhere to change it
+    gone = {"id": "1", "code": "SB-FR040", "status": "resigned", "start_date": "2025-01-01", "end_date": "2026-10-25"}
+    assert em.clean_employee({"end_date": "2027-10-25"}, existing=gone, others=[], today=TODAY) == {"end_date": "2027-10-25"}   # a year ahead
+    here = {"id": "1", "code": "SB-FR040", "status": "active", "start_date": "2025-01-01", "end_date": None}
+    assert em.clean_employee({"end_date": "2027-12-25"}, existing=here, others=[], today=TODAY) == {"end_date": "2027-12-25"}   # still working
+    assert em.clean_employee({"end_date": ""}, existing={**here, "end_date": "2027-12-25"}, others=[], today=TODAY) == {"end_date": None}
+    assert "end_date" not in em.clean_employee({"position": "ช่าง"}, existing=gone, others=[], today=TODAY)                      # not sent: not touched
+    assert "end_date" not in em.clean_employee(make(end_date="2027-01-01"), others=OTHERS, today=TODAY)                          # never on an add
+    for bad, frag in (("2024-12-31", "วันเริ่มงาน"), ("2570-12-25", "ค.ศ."), ("2030-01-01", "อนาคต"), ("xx", "ไม่ถูกต้อง")):
+        with pytest.raises(em.InvalidEmployee, match=frag):
+            em.clean_employee({"end_date": bad}, existing=here, others=[], today=TODAY)
+
+
 def test_resigning_takes_a_date_and_a_reason():
     e = {"status": "active", "start_date": "2025-01-01"}
     assert em.clean_resign({"end_date": "2026-10-20", "reason": " ย้ายบ้าน "}, existing=e, today=TODAY) == {"status": "resigned", "end_date": "2026-10-20", "end_reason": "ย้ายบ้าน"}

@@ -99,7 +99,7 @@ function fmRenderSlip() {
   const blank = el("input", { type: "number", min: "1", max: String(FM_MAX_BLANK), value: String(fm_.blank), class: "fm-num", "aria-label": "จำนวนแผ่นใบเปล่า",
     onchange: (e) => { fm_.blank = Math.min(FM_MAX_BLANK, Math.max(1, parseInt(e.currentTarget.value, 10) || 1)); e.currentTarget.value = String(fm_.blank); } });
   fill(box, head, month,
-    el("p", { class: "small", text: `${s.period_text || ""} · ${n ? `เลือก ${n} คน (${Math.ceil(n / 2)} แผ่น)` : `${s.count} คน · ${s.sheets} แผ่น`}` }),
+    el("p", { class: "small", text: `${s.period_text || ""} · ${n ? `เลือก ${n} คน (${Math.ceil(n / 2)} แผ่น)` : `${s.count} คน · ${s.sheets} แผ่น${s.groups_text ? ` (${s.groups_text})` : ""}`}` }),
     el("div", { class: "fm-acts" },
       el("button", { class: "btn primary", type: "button", text: n ? `พิมพ์เฉพาะที่เลือก (${n} คน)` : "พิมพ์ใบลงเวลา", disabled: !people.length,
         title: "เปิดหน้าพิมพ์ — ตั้งเครื่องพิมพ์ ขนาด 100% / ไม่ย่อ แล้วตัดตามเส้นประ", onclick: (e) => fmSlipFile(q(only), true, e.currentTarget) }),
@@ -109,7 +109,7 @@ function fmRenderSlip() {
       el("span", { class: "fm-blank" }, el("span", { class: "small", text: "ใบเปล่า (คนใหม่)" }), blank, el("span", { class: "small", text: "แผ่น" }),
         el("button", { class: "btn small", type: "button", text: "พิมพ์ใบเปล่า", title: "ไม่มีชื่อ เขียนรอบเดือนไว้แล้ว — ให้คนใหม่เขียนรหัสและชื่อเอง",
           onclick: (e) => fmSlipFile(q(`&blank=${fm_.blank}`), true, e.currentTarget) }))),
-    people.length ? fmPeople(people) : el("p", { class: "muted small", text: "ไม่มีพนักงานผลิต สระบุรี ในงวดนี้ — พิมพ์ใบเปล่าแทน" }));
+    people.length ? fmPeople(people) : el("p", { class: "muted small", text: "ไม่มีพนักงานผลิต / เด็กรถ สระบุรี ในงวดนี้ — พิมพ์ใบเปล่าแทน" }));
 }
 
 // who gets a slip (the slips' roll call): tick a few to print only theirs (a lost or spoilt slip)
@@ -119,6 +119,7 @@ function fmPeople(people) {
     el("input", { type: "checkbox", checked: fm_.picked.has(p.employee_id),
       onchange: (e) => { if (e.currentTarget.checked) fm_.picked.add(p.employee_id); else fm_.picked.delete(p.employee_id); fmRenderSlip(); } }),
     el("span", { class: "fm-code", text: p.code }), el("span", { text: p.name }),
+    p.position ? el("span", { class: "badge", text: p.position }) : null,
     p.leaving_text ? el("span", { class: "badge warn", text: p.leaving_text }) : null,
     p.start_text ? el("span", { class: "badge", text: p.start_text }) : null));
   return el("details", { class: "fm-pick", open: fm_.pickOpen || n > 0, ontoggle: (e) => { fm_.pickOpen = e.currentTarget.open; } },
