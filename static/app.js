@@ -71,11 +71,11 @@ function initTheme() {
 
 let lastBillView = "capture";   // where "บันทึกบิล" in the menu returns to, so a half-reviewed bill isn't abandoned by a peek at the board
 
-const VIEW_NAMES = ["home", "customers", "iceOrders", "cashFuel", "fohClean", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "board", "dash", "capture", "busy", "review", "done", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "sunfood", "oa", "purchases", "purchaseNew", "stock", "sheet", "stockKey", "stockCount"];
+const VIEW_NAMES = ["home", "customers", "iceOrders", "cashFuel", "fohClean", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "board", "dash", "capture", "busy", "review", "done", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machine", "mgr", "mgrCal", "mgrRecurring", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "sunfood", "oa", "purchases", "purchaseNew", "stock", "sheet", "stockKey", "stockCount"];
 // which sidebar entry lights up for each view
 const NAV_OF = {
   home: "navHome", customers: "navCustomers", iceOrders: "navIceOrders", cashFuel: "navCashFuel", fohClean: "navFohClean", oa: "navOa", licences: "navLicences", payables: "navPayables", employees: "navEmployees", employee: "navEmployees", loans: "navLoans", loan: "navLoans", attendance: "navAttendance", payroll: "navPayroll", advances: "navAdvances", forms: "navForms", documents: "navDocs", document: "navDocs", board: "navBoard", dash: "navDash", capture: "navBills", busy: "navBills", review: "navBills", done: "navBills",
-  roster: "navRoster", truck: "navRoster", event: "navLog", log: "navLog", where: "navWhere", gps: "navGps", plan: "navPlan", tyreStock: "navTyreStock", odometers: "navOdometers", accounts: "navAccounts", inboxCheck: "navAccountsIn", electricity: "navElectricity", routes: "navRoutes", salesSheets: "navSalesSheets", driverDays: "navDriverDays", taxInvoices: "navTaxInvoices", sunfood: "navSunfood", mgr: "navMgr", mgrCal: "navMgrCal", mgrRecurring: "navMgrRecurring", settings: "navSettings", machinery: "navMachIndex", machine: "navMachIndex", machineParts: "navMachParts", machinePlan: "navMachPlan", machineLog: "navMachLog", purchases: "navPurchases", purchaseNew: "navPurchases", stock: "navStock", sheet: "navStock", stockKey: "navStock", stockCount: "navStock",
+  roster: "navRoster", truck: "navRoster", event: "navLog", log: "navLog", where: "navWhere", gps: "navGps", plan: "navPlan", tyreStock: "navTyreStock", odometers: "navOdometers", accounts: "navAccounts", inboxCheck: "navAccountsIn", electricity: "navElectricity", routes: "navRoutes", salesSheets: "navSalesSheets", driverDays: "navDriverDays", taxInvoices: "navTaxInvoices", sunfood: "navSunfood", mgr: "navMgr", mgrCal: "navMgrCal", mgrRecurring: "navMgrRecurring", settings: "navSettings", machinery: "navMachIndex", machine: "navMachIndex", purchases: "navPurchases", purchaseNew: "navPurchases", stock: "navStock", sheet: "navStock", stockKey: "navStock", stockCount: "navStock",
 };
 
 const HR_VIEWS = ["employees", "employee", "loans", "loan", "attendance", "documents", "document"];
@@ -1110,10 +1110,7 @@ async function init() {
   $("navDocs").addEventListener("click", () => goHash("#documents"));
   $("navMgrCal").addEventListener("click", () => goHash("#mgr-calendar"));
   $("navMgrRecurring").addEventListener("click", () => goHash("#mgr-recurring"));
-  $("navMachIndex").addEventListener("click", () => goHash("#machinery"));
-  $("navMachParts").addEventListener("click", () => goHash("#machine-parts"));
-  $("navMachPlan").addEventListener("click", () => goHash("#machine-plan"));
-  $("navMachLog").addEventListener("click", () => goHash("#machine-log"));
+  $("navMachIndex").addEventListener("click", () => goHash(mcHomeHash()));          // the first of the page's tabs this person may open
   $("navPurchases").addEventListener("click", () => goHash("#purchases"));
   $("navStock").addEventListener("click", () => goHash("#stock"));
   initSidebar();

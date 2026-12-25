@@ -289,6 +289,37 @@ def build_chart(statuses: list[dict], jobs: list[dict], rate_per_day: float, ste
     return {"columns": columns, "rows": rows, "step_months": step_months}
 
 
+def most_due(statuses: list[dict]) -> Optional[dict]:
+    """The job with a due date that has the fewest days left (the most overdue one first): what places a machine in the เครื่องจักร
+    list. None when no job of the machine has a date yet. A never-overhauled compressor has no date, so it does not decide the place."""
+    dated = [j for j in statuses if j.get("days_left") is not None]
+    return min(dated, key=lambda j: (j["days_left"], j["name"])) if dated else None
+
+
+def attention(machines: list[dict]) -> dict:
+    """The page's counts (owner, 25 Dec 2026): machines by their most-due job -- late (overdue), soon (within SOON_DAYS), ok, none (no
+    dated job at all) -- plus how many jobs are late / soon / without a record, the longest overdue, and the never-overhauled machines."""
+    out = {"machines": 0, "late": 0, "soon": 0, "ok": 0, "none": 0, "late_jobs": 0, "soon_jobs": 0, "none_jobs": 0, "never": 0, "longest": 0}
+    for m in machines:
+        plan = m.get("plan")
+        if not plan:
+            continue
+        out["machines"] += 1
+        due = plan.get("due")
+        out["none" if due is None else "late" if due["days_left"] < 0 else "soon" if due["days_left"] <= SOON_DAYS else "ok"] += 1
+        for j in plan["jobs"]:
+            if j["state"] == "late":
+                out["late_jobs"] += 1
+                out["longest"] = max(out["longest"], -j["days_left"])
+            elif j["state"] == "soon":
+                out["soon_jobs"] += 1
+            elif j["state"] == "none":
+                out["none_jobs"] += 1
+            elif j["state"] == "never":
+                out["never"] += 1
+    return out
+
+
 def plan_for_machine(machine: dict, program: dict, events: list[dict], readings: list[dict], today: date, *, with_chart: bool = False) -> dict:
     rate = machine_rate(machine, readings)
     now = hours_now(readings, rate["per_day"], today)
@@ -300,7 +331,7 @@ def plan_for_machine(machine: dict, program: dict, events: list[dict], readings:
                                        "none": sum(1 for j in statuses if j["state"] == "none"), "ok": sum(1 for j in statuses if j["state"] == "ok")},
            "next": next((j for j in ordered if j["state"] in ("never", "late", "soon")), None), "rate": rate, "hours_now": now,
            "program": {"code": program["code"], "label": program["label"], "step_months": program["step_months"]},
-           "visit": oil_visit(statuses, jobs, rate["per_day"]), "on_demand": on_demand_for(machine, events)}
+           "visit": oil_visit(statuses, jobs, rate["per_day"]), "on_demand": on_demand_for(machine, events), "due": most_due(statuses)}
     if with_chart:
         out["chart"] = build_chart(statuses, jobs, rate["per_day"], program["step_months"], today)
     return out
@@ -420,7 +451,11 @@ def overview(today: Optional[date] = None) -> dict:
         rows.append({**m, "plan": plan})
     return {"ready": True, "machines": rows, "jobs": [{"key": j["key"], "name": j["name"]} for j in JOBS] + [{"key": j["key"], "name": j["name"], "on_demand": True} for j in ON_DEMAND]
             + [{"key": k, "name": n, "retired": True} for k, n in RETIRED.items()],
-            "today": today.isoformat()}
+            "today": today.isoformat(), "soon_days": SOON_DAYS}
+
+
+def attention_now(today: Optional[date] = None) -> dict:
+    return attention(overview(today)["machines"])
 
 
 def machine_plan(machine_id: str, today: Optional[date] = None) -> dict:

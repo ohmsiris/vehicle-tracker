@@ -282,3 +282,29 @@ def test_freezer_vacuum_is_a_when_needed_job_on_tube_machines_only():
 def test_a_when_needed_job_can_be_ticked():
     c = mp.clean_jobs_done({"done_date": "2026-11-20", "job_keys": ["freezer_vac"]}, [], today=date(2026, 11, 24))
     assert c["job_keys"] == ["freezer_vac"]
+
+
+# ------------------------------------------------- the เครื่องจักร list: which machine comes first (owner, 25 Dec 2026)
+def test_a_machine_is_placed_by_its_most_overdue_dated_job():
+    # oil done 17/06 (its next round is still ahead), the condenser washed in June last year (its 12 months have passed)
+    p = plan(events=[ev("oil", "2026-06-17"), ev("condenser", "2025-06-01")])
+    assert p["due"]["key"] == "condenser" and p["due"]["days_left"] < 0
+    by_key = {j["key"]: j for j in p["jobs"]}
+    assert all(j["days_left"] >= p["due"]["days_left"] for j in p["jobs"] if j["days_left"] is not None)
+    assert by_key["oil"]["days_left"] > 0
+    # nothing recorded at all: no date to place it by -- the never-overhauled tag alone does not put it on top
+    bare = plan(machine={**M, "never_overhauled": True})
+    assert bare["due"] is None and any(j["state"] == "never" for j in bare["jobs"])
+    assert mp.most_due([]) is None
+
+
+def test_the_page_counts_machines_by_their_most_due_job():
+    late = plan(events=[ev("oil", "2026-06-17"), ev("condenser", "2025-06-01")])
+    fine = plan(events=[ev("oil", "2026-10-01")])
+    bare = plan(machine={**M, "never_overhauled": True})
+    soon = plan(events=[ev("oil", "2026-06-17")], today=date(2026, 11, 20))          # the June oil change falls due within 30 days of 20 Nov
+    assert soon["due"]["key"] == "oil" and 0 <= soon["due"]["days_left"] <= mp.SOON_DAYS
+    a = mp.attention([{"plan": late}, {"plan": fine}, {"plan": bare}, {"plan": soon}, {"name": "no plan drawn"}])
+    assert (a["machines"], a["late"], a["soon"], a["ok"], a["none"]) == (4, 1, 1, 1, 1)
+    assert a["late_jobs"] == 1 and a["longest"] == -late["due"]["days_left"] and a["soon_jobs"] == 1 and a["never"] == 1
+    assert a["none_jobs"] == sum(1 for p in (late, fine, bare, soon) for j in p["jobs"] if j["state"] == "none")

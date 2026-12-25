@@ -138,6 +138,7 @@ function startToday() {
   td.started = true;
   loadToday();
   loadSalesAttention();
+  if (typeof loadMachineAttention === "function") loadMachineAttention();      // the number beside เครื่องจักร (machplan.js)
   setInterval(loadSalesAttention, 5 * 60 * 1000);
   setInterval(() => loadToday(), 5 * 60 * 1000);
   setInterval(checkTimed, 30 * 1000);

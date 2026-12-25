@@ -50,8 +50,8 @@ FORMS = [
      "what": "ทำทีละฉบับในหน้าใบเตือน แล้วดาวน์โหลด Excel ไปพิมพ์ให้เซ็น"},
     {"key": "stock_sheet", "title": "ใบเบิกอะไหล่ประจำสัปดาห์", "kind": "page", "menu": "stock", "api": "/api/stock", "hash": "#stock-sheet",
      "what": "เลือกรายการแล้วพิมพ์เป็น Excel"},
-    {"key": "pm_plan", "title": "แผน PM เครื่องจักร", "kind": "page", "menu": "machine_plan", "api": "/api/machine-files", "hash": "#machine-plan",
-     "what": "Excel รายการ PM ของปี จากหน้าแผนซ่อมบำรุงเครื่องจักร"},
+    {"key": "pm_plan", "title": "แผน PM เครื่องจักร", "kind": "page", "menu": "machinery", "api": "/api/machine-files", "hash": "#machinery",
+     "what": "Excel รายการ PM ของปี แยกสาขา จากหน้าเครื่องจักร"},
     {"key": "ice_orders", "title": "ยอดสั่งน้ำแข็ง", "kind": "page", "menu": "orders", "api": "/api/ice-orders", "hash": "#ice-orders",
      "what": "ยอดสั่งของแต่ละวัน พิมพ์จากหน้ายอดสั่งน้ำแข็ง"},
 ]

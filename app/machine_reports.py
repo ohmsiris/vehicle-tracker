@@ -1,5 +1,5 @@
 """
-Printable machine-maintenance files for officials and outside parties (the buttons on แผนซ่อมบำรุงเครื่องจักร):
+Printable machine-maintenance files for officials and outside parties (the buttons at the top of the เครื่องจักร page):
 
 * yearly_report(year) -- รายงานซ่อมบำรุงเครื่องจักรประจำปี: a landscape "สรุปสถานะ" page (each job's last date and state per machine),
   one portrait sheet per kind of job with a month-by-month table (two jobs per A4 page), and the list of every report of the year.
@@ -7,6 +7,9 @@ Printable machine-maintenance files for officials and outside parties (the butto
 
 The owner's print rules: black and white, plain, font Angsana New, fits A4 (more pages are fine), the sign-off line is
 "ผู้ตรวจสอบ ...... วันที่ ......" only, and ฟรีซเซอร์ always written in full. Both return the .xlsx file as bytes.
+
+One file per BRANCH (owner, 25 Dec 2026: "report should be split by branch"): `branch` keeps that branch's machines and reports and
+names it under the title; without it the file covers every machine under the bare company name.
 """
 import io
 from datetime import date
@@ -19,7 +22,13 @@ from openpyxl.worksheet.pagebreak import Break
 
 from app import machine_plan, supabase
 
-COMPANY = "บริษัท สระบุรีวารีเทพ จำกัด (สาขาเมืองสระบุรี)"
+COMPANY = "บริษัท สระบุรีวารีเทพ จำกัด"
+BRANCH_TITLE = {"สระบุรี": "สาขาเมืองสระบุรี", "แก่งคอย": "สาขาแก่งคอย"}          # how the branch is written under the title
+BRANCH_CODE = {"สระบุรี": "SRB", "แก่งคอย": "KK"}                                # for the download's file name
+
+
+def company_line(branch: Optional[str] = None) -> str:
+    return f"{COMPANY} ({BRANCH_TITLE.get(branch) or 'สาขา' + branch})" if branch else COMPANY
 MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
 STATE_TEXT = {"late": "เลยกำหนด", "never": "ไม่เคยทำ", "soon": "ใกล้ถึงกำหนด", "ok": "ปกติ", "none": "ไม่มีบันทึก"}
 CHECKER = "ผู้ตรวจสอบ ......................................................  วันที่ ............................"
@@ -66,7 +75,7 @@ def _cell(ws, r: int, c: int, v=None, *, bold: bool = False, left: bool = False)
     return x
 
 
-def _setup(ws, title: str, be_year: int, orientation: str = "landscape", one_page: bool = False) -> None:
+def _setup(ws, title: str, be_year: int, orientation: str = "landscape", one_page: bool = False, branch: Optional[str] = None) -> None:
     ws.page_setup.orientation = orientation
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
@@ -76,7 +85,7 @@ def _setup(ws, title: str, be_year: int, orientation: str = "landscape", one_pag
     ws.page_margins.left = ws.page_margins.right = 0.5
     ws.page_margins.top = ws.page_margins.bottom = 0.6
     ws.cell(row=1, column=1, value=f"{title} พ.ศ. {be_year}").font = _font(bold=True, size=22)
-    ws.cell(row=2, column=1, value=COMPANY).font = _font()
+    ws.cell(row=2, column=1, value=company_line(branch)).font = _font()
 
 
 def _checker(ws, r: int) -> None:
@@ -102,8 +111,9 @@ def every_text(job: dict) -> str:
     return f"{text} ({ALONG[job['key']]})" if job["key"] in ALONG else text
 
 
-def _machines(overview: dict) -> list[dict]:
-    return sorted(overview["machines"], key=lambda m: (m.get("kind") == "บ่อซอง", m["name"]))
+def _machines(overview: dict, branch: Optional[str] = None) -> list[dict]:
+    """The machines of the file, tube machines first; `branch` keeps that branch's only."""
+    return sorted((m for m in overview["machines"] if not branch or (m.get("branch") or "") == branch), key=lambda m: (m.get("kind") == "บ่อซอง", m["name"]))
 
 
 def _jobs_of(m: dict) -> list[dict]:
@@ -117,9 +127,9 @@ def _to_bytes(wb: Workbook) -> bytes:
 
 
 # ------------------------------------------------------------------ แผน PM (one page)
-def pm_list(year: int, *, overview: Optional[dict] = None) -> bytes:
+def pm_list(year: int, *, overview: Optional[dict] = None, branch: Optional[str] = None) -> bytes:
     overview = overview or machine_plan.overview()
-    order = _machines(overview)
+    order = _machines(overview, branch)
     job: dict = {}
     for m in order:
         for j in _jobs_of(m):
@@ -127,7 +137,7 @@ def pm_list(year: int, *, overview: Optional[dict] = None) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "แผน PM"
-    _setup(ws, "แผนการบำรุงรักษาเชิงป้องกัน (PM) เครื่องจักรผลิตน้ำแข็ง", year + 543, one_page=True)
+    _setup(ws, "แผนการบำรุงรักษาเชิงป้องกัน (PM) เครื่องจักรผลิตน้ำแข็ง", year + 543, one_page=True, branch=branch)
     ncol = 4 + len(order)
     r = 4
     for c, h in enumerate(["ลำดับ", "งาน", "รายละเอียดงาน", "ความถี่", *[short_name(m) for m in order]], start=1):
@@ -166,23 +176,27 @@ def pm_list(year: int, *, overview: Optional[dict] = None) -> bytes:
 
 
 # ------------------------------------------------------------------ รายงานประจำปี
-def yearly_report(year: int, *, today: Optional[date] = None, overview: Optional[dict] = None, events: Optional[list[dict]] = None) -> bytes:
+def yearly_report(year: int, *, today: Optional[date] = None, overview: Optional[dict] = None, events: Optional[list[dict]] = None,
+                  branch: Optional[str] = None) -> bytes:
     today = today or date.today()
     be_year = year + 543
     overview = overview or machine_plan.overview(today)
-    order = _machines(overview)
+    order = _machines(overview, branch)
     names = {j["key"]: j["name"] for j in overview["jobs"]}
     if events is None:
-        events = [e for e in supabase.select_all("machine_events", {"select": "id,machine_id,job_key,event_date,performed_by,vendor,summary,reason,notes",
+        events = [e for e in supabase.select_all("machine_events", {"select": "id,machine_id,branch,area,job_key,event_date,performed_by,vendor,summary,reason,notes",
                                                                     "event_date": f"gte.{year}-01-01", "order": "event_date.asc,id.asc"})
                   if str(e["event_date"]) < f"{year + 1}-01-01"]
+    if branch:                                    # the branch's own: its machines' reports, and the ones written against the branch (no machine)
+        mine = {m["id"] for m in order}
+        events = [e for e in events if e.get("machine_id") in mine or (not e.get("machine_id") and (e.get("branch") or "") == branch)]
     has_job = lambda m, k: any(x["key"] == k for x in _jobs_of(m))        # noqa: E731
     wb = Workbook()
 
     # 1. today's state of every job on every machine
     ws = wb.active
     ws.title = "สรุปสถานะ"
-    _setup(ws, "สรุปสถานะการบำรุงรักษาเครื่องจักร", be_year)
+    _setup(ws, "สรุปสถานะการบำรุงรักษาเครื่องจักร", be_year, branch=branch)
     ws.cell(row=3, column=1, value=f"ข้อมูล ณ วันที่ {be(today)}").font = _font()
     keys = [j["key"] for j in overview["jobs"] if any(has_job(m, j["key"]) for m in order)]
     r = 5
@@ -209,7 +223,7 @@ def yearly_report(year: int, *, today: Optional[date] = None, overview: Optional
     # 2. month by month, one sheet per kind of job, two jobs per A4 page
     for title, tab, gkeys in MONTH_SHEETS:
         ws = wb.create_sheet(tab)
-        _setup(ws, title, be_year, "portrait")
+        _setup(ws, title, be_year, "portrait", branch=branch)
         r, blocks = 3, 0
         for k in gkeys:
             ms = [m for m in order if has_job(m, k) or any(e["machine_id"] == m["id"] and e.get("job_key") == k for e in events)]
@@ -244,7 +258,7 @@ def yearly_report(year: int, *, today: Optional[date] = None, overview: Optional
 
     # 3. every report of the year
     ws = wb.create_sheet("รายการทั้งหมด")
-    _setup(ws, "รายการซ่อมบำรุงเครื่องจักรทั้งปี", be_year, "portrait")
+    _setup(ws, "รายการซ่อมบำรุงเครื่องจักรทั้งปี", be_year, "portrait", branch=branch)
     short = {m["id"]: short_name(m) for m in order}
     r = 4
     for c, h in enumerate(["วันที่", "เครื่อง", "งาน", "รายละเอียด", "ผู้ทำ"], start=1):
@@ -252,7 +266,7 @@ def yearly_report(year: int, *, today: Optional[date] = None, overview: Optional
     for e in events:
         r += 1
         detail = " · ".join(x for x in (e.get("reason"), e.get("notes")) if x and x != e.get("summary"))
-        for c, v in enumerate([be(e["event_date"]), short.get(e["machine_id"], "?"), names.get(e.get("job_key")) or e.get("summary") or "ซ่อม",
+        for c, v in enumerate([be(e["event_date"]), short.get(e["machine_id"]) or e.get("area") or "?", names.get(e.get("job_key")) or e.get("summary") or "ซ่อม",
                                detail or None, e.get("performed_by") or e.get("vendor") or None], start=1):
             _cell(ws, r, c, v, left=c in (3, 4, 5))
         ws.row_dimensions[r].height = 22

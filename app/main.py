@@ -1893,13 +1893,20 @@ def api_edit_machine_event(event_id: str, body: dict = Body(...), x_app_token: s
 def api_machinery_overview(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """The front page: every machine with its overdue / coming-up jobs, plus the job catalogue (intervals and levels)."""
     _check_token(x_app_token, token)
-    return _machinery_call(machine_plan.overview)
+    return _machinery_call(machine_plan.overview, repair_requests.today_bangkok())
+
+
+@app.get("/api/machinery/attention")
+def api_machinery_attention(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The number beside the เครื่องจักร menu: how many machines have a job overdue or due within 30 days."""
+    _check_token(x_app_token, token)
+    return _machinery_call(machine_plan.attention_now, repair_requests.today_bangkok())
 
 
 @app.get("/api/machines/{machine_id}/plan")
 def api_machine_plan(machine_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)
-    return _machinery_call(machine_plan.machine_plan, machine_id)
+    return _machinery_call(machine_plan.machine_plan, machine_id, repair_requests.today_bangkok())
 
 
 @app.post("/api/machines/{machine_id}/readings")
@@ -3162,28 +3169,37 @@ def _report_year(year: str) -> int:
     return y
 
 
+def _branch_tag(branch) -> str:
+    """-SRB / -KK after a machine file's name (the header must stay plain ASCII; the page names the download in Thai itself)."""
+    return f"-{machine_reports.BRANCH_CODE[branch]}" if branch in machine_reports.BRANCH_CODE else ""
+
+
 @app.get("/api/machine-files/report.xlsx")
-def api_machine_report(year: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")):
-    """รายงานซ่อมบำรุงเครื่องจักรประจำปี (for officials): status page, month-by-month sheets, every report of the year."""
+def api_machine_report(year: str = "", branch: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")):
+    """รายงานซ่อมบำรุงเครื่องจักรประจำปี (for officials): status page, month-by-month sheets, every report of the year. ?branch= one
+    branch's machines only (owner, 25 Dec 2026: one file per branch)."""
     _check_token(x_app_token, token)
     y = _report_year(year)
+    b = branch.strip() or None
     try:
-        body = machine_reports.yearly_report(y, today=repair_requests.today_bangkok())
+        body = machine_reports.yearly_report(y, today=repair_requests.today_bangkok(), branch=b)
     except supabase.SupabaseError as err:
         raise HTTPException(status_code=502, detail=f"ฐานข้อมูลตอบกลับผิดพลาด: {err}")
-    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="machine-report-{y + 543}.xlsx"'})
+    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="machine-report-{y + 543}{_branch_tag(b)}.xlsx"'})
 
 
 @app.get("/api/machine-files/pm-list.xlsx")
-def api_machine_pm_list(year: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")):
-    """แผน PM: one A4 page of the plan (what, how often, which machine) to show outside parties; no done / not-done marks."""
+def api_machine_pm_list(year: str = "", branch: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")):
+    """แผน PM: one A4 page of the plan (what, how often, which machine) to show outside parties; no done / not-done marks. ?branch= one
+    branch's machines only."""
     _check_token(x_app_token, token)
     y = _report_year(year)
+    b = branch.strip() or None
     try:
-        body = machine_reports.pm_list(y)
+        body = machine_reports.pm_list(y, branch=b)
     except supabase.SupabaseError as err:
         raise HTTPException(status_code=502, detail=f"ฐานข้อมูลตอบกลับผิดพลาด: {err}")
-    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="pm-plan-{y + 543}.xlsx"'})
+    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="pm-plan-{y + 543}{_branch_tag(b)}.xlsx"'})
 
 
 @app.get("/api/log.csv")

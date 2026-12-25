@@ -535,7 +535,7 @@ the truck page. The import fills it from the nickname column of "หน้าโ
   Rows can be tied to a machine or left as a plant area (โรงซอง 1, ระบบน้ำ, ลานโหลด ...).
 - **A machine's page** (`#machine=<id>`): its details (view / edit like the truck page), its own parts, its
   latest reports. "+ เพิ่มเครื่อง" opens `#machine=new`.
-- **บันทึกซ่อมบำรุง** (`#machine-log`): maintenance reports -- date, machine or area, equipment, kind (ซ่อม /
+- **ประวัติซ่อมบำรุง** (`#machine-log`, a tab of เครื่องจักร): maintenance reports -- date, machine or area, equipment, kind (ซ่อม /
   เปลี่ยนอะไหล่ / ตรวจเช็ค / ทำความสะอาด / หล่อลื่น / อื่นๆ), what was done, why, who did it, cost, and for a
   replaced part its brand / model / serial / vendor. Filter by machine, kind, date, search.
 - **Import** from the Google Sheet "Saraburi Maintenence Sheet" (download as .xlsx):
@@ -850,8 +850,12 @@ The name opens the item's own page: price in each shop, price per brand (only wh
 Coolant: "เปลี่ยนน้ำหล่อเย็นเครื่องยนต์" and "เปลี่ยนถ่ายน้ำหม้อน้ำ/เติมน้ำยา" (the dealer's labour lines) now count as the coolant change (`service_plan._COOLANT_CHANGE`); the
 drain plug, the radiator itself and a plain top-up still do not.
 
-## ภาพรวมเครื่องจักร / แผนซ่อมบำรุงเครื่องจักร: the machine maintenance programme (`app/machine_plan.py`, `static/machplan.js`, `schema_v33.sql`, `schema_v34.sql`)
-The machinery menu: **ภาพรวมเครื่องจักร** (`#machinery`: a card per machine -- overdue / coming up / without a record, the most urgent job, the hour meter -- and a machine x job table of today's state), **อะไหล่และสเปค** (`#machine-parts`), **แผนซ่อมบำรุงเครื่องจักร** (`#machine-plan`, the programs) and **บันทึกซ่อมบำรุง**. A card opens the machine's page: its program, a truck-style chart (today + 8 rounds of `step_months`), "+ บันทึกว่าทำแล้ว" (tick several jobs done on one day), each job's details, the hour-meter readings, its parts (a shared grinder carries "ใช้ร่วมกับ เครื่อง 2") and latest reports.
+## เครื่องจักร: the machine maintenance programme (`app/machine_plan.py`, `static/machplan.js`, `schema_v33.sql`, `schema_v34.sql`)
+The machinery menu is ONE page, **เครื่องจักร** (owner, 25 Dec 2026: "it isnt clear which machines are close to due"), with tabs that keep their old addresses and their own menu ticks: **ถึงกำหนด** (`#machinery`), **อะไหล่และสเปค** (`#machine-parts`), **ประวัติซ่อมบำรุง** (`#machine-log`). The programs moved to **ตั้งค่า > รอบงานเครื่องจักร** (`#settings/machines`; the old `#machine-plan` redirects there), like the trucks' ระยะซ่อมบำรุง. บิลซื้อของ and สต๊อก are untouched.
+- **ถึงกำหนด**: a strip of counts (ทั้งหมด / เลยกำหนด / ใกล้ถึง / ปกติ / ไม่มีบันทึก) that filters on click, then one row a machine, most urgent first. A machine is placed by its most-due DATED job (`machine_plan.most_due`, sent as `plan.due`); "ไม่เคยโอเวอร์ฮอล" is a tag and does not place it. The row: a coloured edge and one status line under the name, the compressor oil round as a bar of running hours (mark at the round, darker past it), every other dated job as a tag (click = "บันทึกว่าทำแล้ว" with that job ticked), jobs without a record as one grey tag. The old machine x job table is behind "ตารางรวมทุกงาน".
+- **The menu's number** = machines overdue or due soon, red once one is overdue (`GET /api/machinery/attention`, `machine_plan.attention`), loaded with the home bar.
+- **The two files are one a branch** (`?branch=` on `/api/machine-files/report.xlsx` and `/pm-list.xlsx`; the header names the branch, the file name ends `_SRB` / `_KK`): the buttons follow the branch picked, and on ทั้งหมด they download one file per branch.
+A machine's name opens its page: its program, a truck-style chart (today + 8 rounds of `step_months`), "+ บันทึกว่าทำแล้ว" (tick several jobs done on one day), each job's details, the hour-meter readings, its parts (a shared grinder carries "ใช้ร่วมกับ เครื่อง 2") and latest reports.
 - **Programs** work like the truck groups: a program = which jobs, each job's months and/or running hours (whichever comes first) and level (ทำเอง / ควรทำ / ผู้รับเหมา / ไม่ต้องทำ). Built in: T = Tube (หลอด machines: compressor, cooling, freezer, screw/grinder jobs) and B = Block (brine-pond machines: no freezer or screw jobs). The owner edits them, adds his own (copied from one), and picks each machine's program (staged + confirmed) on `#machine-plan`. Saved changes: `machine_programs` (a row laid over the defaults); `machines.program_code` (null = by kind).
 - **A job done = a maintenance report with a `job_key`** (`machine_events.job_key`, optional `hours_at`); the plan counts from the latest one. An overhaul also restarts the oil, 12,000 h check and ล้างฝาสูบ clocks. "+ บันทึกว่าทำแล้ว" makes one report per ticked job; the cost goes on the first.
 - **Jobs and defaults** are in `machine_plan.JOBS`; entries marked `guess` show "ประมาณ". Screw and grinder motors start and stop all day, so their jobs count months, not hours.
@@ -859,8 +863,8 @@ The machinery menu: **ภาพรวมเครื่องจักร** (`#m
 - **Shared equipment**: `machine_parts.shared_machine_ids`. "Soon" = due within 30 days (`SOON_DAYS`). Tests: `tests/test_machine_plan.py`.
 
 ### Machine mechanics, and the two ways to record work on a machine (`app/machine_mechanics.py`, `schema_v35.sql`)
-- **ช่างเครื่องจักร** (`machine_mechanics`, edited on `#machine-plan`): in-house and outside mechanics with phone and branch -- a SEPARATE list from the truck mechanics / shops. It is the "ผู้ทำ" pick-list on every machine job form.
-- **บันทึกบำรุงรักษา (ติ๊ก)** on a machine's page = planned jobs (PM): tick the jobs done, a date and who; cost / meter / notes are optional. **บันทึกบิลซ่อม (เสียจริง)** = a real repair with a bill: opens `#purchase-new` already set to "ซ่อมเครื่องจักร" for that machine (`bu.presetMachine`). The old free-form report is still under บันทึกซ่อมบำรุง.
+- **ช่างเครื่องจักร** (`machine_mechanics`, edited on `#settings/machines`): in-house and outside mechanics with phone and branch -- a SEPARATE list from the truck mechanics / shops. It is the "ผู้ทำ" pick-list on every machine job form.
+- **บันทึกว่าทำแล้ว** on a machine's row or page = planned jobs (PM): tick the jobs done, a date and who; cost / meter / notes are optional. **บันทึกบิลซ่อม (เสียจริง)** = a real repair with a bill: opens `#purchase-new` already set to "ซ่อมเครื่องจักร" for that machine (`bu.presetMachine`). The old free-form report is still under the ประวัติซ่อมบำรุง tab.
 - A repair bill is linked to its machine report (`machine_events.purchase_bill_id`); the model's reference parts bill (purpose `reference`, e.g. "อุปกรณ์ MYCOM 8WBHE" by ช่างยุทธ, 25 lines) shows on every machine of that model under ราคาและอะไหล่.
 
 ## ยาง on the truck page (`app/tyres.py`, `static/tyres.js`, `schema_v36.sql`)

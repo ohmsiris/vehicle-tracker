@@ -757,11 +757,6 @@ a.rlink:hover, a.rlink:focus-visible { border-color: var(--accent); box-shadow: 
 /* ------------------------------------------------------------ machinery */
 .mchead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 22px 0 8px; }
 .mchead h3 { margin: 0; }
-.mcgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.mcgrid .mc-branch { grid-column: 1 / -1; font-weight: 600; color: var(--muted, #6b7280); margin-top: 4px; }
-a.mccard { display: grid; gap: 4px; text-decoration: none; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow-sm); transition: box-shadow .15s, border-color .15s; }
-a.mccard:hover, a.mccard:focus-visible { border-color: var(--accent); box-shadow: var(--shadow-md); outline: none; }
-.mc-name { font-size: 18px; font-weight: 700; }
 .mc-counts { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
 .mpbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 220px) minmax(150px, 220px); gap: 10px; padding: 14px 16px; }
 .mpbar input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 12px 14px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
@@ -1909,8 +1904,6 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .histok { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 6px; border-radius: 50%; background: var(--ok-soft); color: var(--ok); font-size: 11px; font-weight: 700; line-height: 1; vertical-align: middle; cursor: help; }
 
 /* ------------------------------------------------- machine maintenance plan (machplan.js) */
-.mc-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 2px; }
-.mc-next { margin-top: 4px; }
 .planlist { display: grid; gap: 8px; margin-bottom: 16px; }
 .planrow { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 14px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 14px; }
 .planrow.late, .planrow.never { border-left: 4px solid var(--bad); }
@@ -4798,3 +4791,98 @@ main:has(#gpsView:not([hidden]) .gv-kpis) { max-width: 1840px; }      /* the tab
 .gv-nw { white-space: nowrap; }
 .gv-lk { color: var(--accent); font-weight: 600; font-size: 12.5px; white-space: nowrap; text-decoration: none; }
 .gv-lk:hover { text-decoration: underline; }
+
+/* ============ เครื่องจักร: one page with tabs (owner, 25 Dec 2026) ============
+   The head (branch, meters, the two files), the tabs, and ถึงกำหนด: a strip of counts that filter, then one row a machine --
+   name and where it stands, the compressor oil round as a bar of hours, the other jobs as tags, "บันทึกว่าทำแล้ว". */
+main:has(#machineryView:not([hidden])) { max-width: 1840px; }
+@media (min-width: 2300px) { main:has(#machineryView:not([hidden])) { max-width: 2400px; } }
+:root { --mcx-warn-fill: #e2a21c; --mcx-over: #9d1f2b; --mcx-track: #eceae3; --mcx-hatch: #f8f7f3; }
+[data-theme="dark"] { --mcx-warn-fill: #d59a1f; --mcx-over: #7d1622; --mcx-track: #2a3040; --mcx-hatch: #202532; }
+.mcx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.mcx-head .page-title { margin: 0 4px 0 0; }
+.mcx-head .seg { margin: 0; }
+.mcx-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mcx-year { width: auto; margin: 0; padding: 5px 8px; font-size: 13.5px; }
+.mcx-meter { font-size: 13px; color: var(--muted); padding: 4px 10px; border-radius: 8px; white-space: nowrap; }
+.mcx-meter.old { color: var(--warn); background: var(--warn-soft); }
+.mcx-tabs { display: flex; align-items: flex-end; gap: 26px; border-bottom: 1px solid var(--line-strong); margin: 12px 0 14px; overflow-x: auto; }
+.mcx-tab { padding: 8px 2px; color: var(--text-2); font-size: 15px; text-decoration: none; white-space: nowrap; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.mcx-tab:hover { color: var(--text); }
+.mcx-tab.on { color: var(--accent); font-weight: 650; border-bottom-color: var(--accent); }
+.mcx-set { padding: 8px 2px; font-size: 13.5px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.mcx-set:hover { color: var(--accent); text-decoration: underline; }
+.mcx-note { margin: 0; }
+#mcPaneParts .mchead, #mcPaneLog .logfilters { margin-top: 0; }
+
+.mcx-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.mcx-f { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 14.5px; color: var(--text-2); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 11px; padding: 7px 15px; cursor: pointer; }
+.mcx-f:hover { border-color: var(--accent); }
+.mcx-f:focus-visible { outline: none; box-shadow: var(--ring); }
+.mcx-f b { font-size: 21px; font-weight: 700; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; }
+.mcx-f em { font-style: normal; font-size: 12.5px; color: var(--muted); margin-left: 4px; }
+.mcx-f i { width: 11px; height: 11px; border-radius: 50%; background: var(--line-strong); }
+.mcx-f.late i { background: var(--bad); }  .mcx-f.late b { color: var(--bad); }
+.mcx-f.soon i { background: var(--mcx-warn-fill); }  .mcx-f.soon b { color: var(--warn); }
+.mcx-f.ok i { background: var(--ok); }  .mcx-f.ok b { color: var(--ok); }
+.mcx-f.on { background: var(--text); border-color: var(--text); color: var(--surface); }
+.mcx-f.on b, .mcx-f.on em { color: var(--surface); }
+
+.mcx-card { padding: 0; overflow: hidden; }
+.mcx-cardhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 12px 18px 10px; border-bottom: 1px solid var(--line); }
+.mcx-cardhead h3 { margin: 0; }
+.mcx-cardhead .btn { align-self: center; }
+.mcx-m, .mcx-scale { display: grid; grid-template-columns: minmax(210px, 1.15fr) minmax(300px, 2fr) minmax(240px, 2.3fr) auto; gap: 24px; align-items: center; }
+.mcx-m { padding: 10px 18px 10px 14px; border-top: 1px solid var(--line); border-left: 6px solid var(--line-strong); }
+.mcx-m:first-child, .mcx-scale + .mcx-m { border-top: 0; }
+.mcx-m.bad { border-left-color: var(--bad); }  .mcx-m.warn { border-left-color: var(--mcx-warn-fill); }  .mcx-m.ok { border-left-color: var(--ok); }
+.mcx-scale { grid-template-columns: minmax(210px, 1.15fr) minmax(300px, 2fr) minmax(240px, 2.3fr) 118px; padding: 6px 18px 6px 20px; font-size: 11.5px; color: var(--muted);
+  background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.mcx-scale > div { position: relative; height: 16px; }
+.mcx-scale > div span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.mcx-scale > div span:first-child { transform: none; }
+.mcx-scale > div span.end { transform: translateX(-100%); }
+.mcx-scale > div span.full { color: var(--text); font-weight: 650; }
+.mcx-n { min-width: 0; display: grid; gap: 1px; }
+.mcx-n a { font-size: 17px; font-weight: 650; line-height: 1.25; color: var(--text); text-decoration: none; }
+.mcx-n a:hover { color: var(--accent); text-decoration: underline; }
+.mcx-n span { color: var(--muted); font-size: 12.5px; }
+.mcx-n u { text-decoration: none; font-weight: 650; font-size: 13.5px; }
+.mcx-m .bad, .mcx-gt .bad { color: var(--bad); }  .mcx-m .warn { color: var(--warn); }  .mcx-m .ok { color: var(--ok); }  .mcx-m .mu { color: var(--muted); }
+.mcx-g { min-width: 0; }
+.mcx-gt { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; color: var(--text-2); }
+.mcx-gt b { font-size: 16px; font-weight: 700; white-space: nowrap; }
+.mcx-bar { position: relative; height: 20px; border-radius: 10px; background: var(--mcx-track); margin: 5px 0 4px; overflow: hidden; }
+.mcx-bar i { position: absolute; left: 0; top: 0; bottom: 0; }
+.mcx-bar.ok i { background: var(--ok); }  .mcx-bar.warn i { background: var(--mcx-warn-fill); }  .mcx-bar.bad i { background: var(--bad); }
+.mcx-bar i.ov { background: var(--mcx-over); }
+.mcx-bar em { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
+.mcx-bar s { position: absolute; right: 0; top: 0; bottom: 0; width: 16px; background: repeating-linear-gradient(115deg, var(--mcx-over) 0 4px, var(--surface) 4px 7px); }
+.mcx-bar.none { background: repeating-linear-gradient(115deg, var(--mcx-track) 0 7px, var(--mcx-hatch) 7px 14px); }
+.mcx-gb { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); }
+.mcx-gb b { font-weight: 650; white-space: nowrap; }
+.mcx-c { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.mcx-chip { font: inherit; font-size: 13px; border-radius: 20px; padding: 4px 12px; white-space: nowrap; border: 1px solid transparent; cursor: pointer; background: var(--empty); color: var(--muted); }
+.mcx-chip:hover { border-color: currentColor; }
+.mcx-chip:focus-visible { outline: none; box-shadow: var(--ring); }
+.mcx-chip b { font-weight: 700; color: inherit; }
+.mcx-chip i { font-style: normal; opacity: .72; margin-left: 6px; font-size: 12px; }
+.mcx-m .mcx-chip.bad { background: var(--bad-soft); color: var(--bad); }
+.mcx-m .mcx-chip.warn { background: var(--warn-soft); color: var(--warn); }
+.mcx-m .mcx-chip.ok { background: var(--ok-soft); color: var(--ok); }
+.mcx-m .mcx-chip.never { background: var(--surface); border-color: var(--bad); color: var(--bad); }
+.mcx-m > .btn { white-space: nowrap; }
+#mcRows > .empty { padding: 18px; margin: 0; }
+#mcMatrix { margin-top: 16px; }
+@media (max-width: 1250px) {
+  .mcx-scale { display: none; }
+  .mcx-m { grid-template-columns: minmax(200px, 1fr) minmax(260px, 1.4fr) auto; gap: 10px 20px; }
+  .mcx-m .mcx-c { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 760px) {
+  .mcx-m { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .mcx-m .mcx-c { grid-row: auto; }
+  .mcx-m > .btn { justify-self: start; }
+  .mcx-tools { width: 100%; }
+}

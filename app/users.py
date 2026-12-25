@@ -96,13 +96,17 @@ MENUS = {
     "maintenance_plan": {"label": "แผนซ่อมบำรุงรถ (รวมตั้งค่าระยะ)", "group": "รถ", "pos": 9, "nav": ["navPlan"], "hash": "#plan", "also": ["#plan-settings", "#settings"],
                          "api": ["/api/plan/", "/api/vehicles"]},
     "app_settings": {"label": "ร้านซ่อม / อู่ · ร้านค้า / ผู้ขาย", "group": "ตั้งค่า", "pos": 1, "nav": ["navSettings"], "hash": "#settings", "api": ["/api/settings/shops"]},
-    "machinery": {"label": "ภาพรวมเครื่องจักร", "group": "เครื่องจักร", "pos": 1, "nav": ["navMachIndex"], "hash": "#machinery", "also": ["#machine="],
-                  "api": ["/api/machinery", "/api/machines", "/api/machine-mechanics", "/api/machine-parts", "/api/machine-events", "/api/machine-readings"]},
-    "machine_parts": {"label": "อะไหล่และสเปค", "group": "เครื่องจักร", "pos": 2, "nav": ["navMachParts"], "hash": "#machine-parts",
+    # เครื่องจักร is ONE sidebar button and one page with tabs (owner, 25 Dec 2026): ถึงกำหนด (machinery), อะไหล่และสเปค (machine_parts) and
+    # ประวัติซ่อมบำรุง (machine_log) -- each tab keeps its own address and its own tick, so nobody's access changed. The button (navMachIndex)
+    # is shown to whoever has any of the three (static/users.js). The programs' settings (machine_plan) are a section of the ตั้งค่า page.
+    "machinery": {"label": "เครื่องจักร: ถึงกำหนด (รวมรายงาน)", "group": "เครื่องจักร", "pos": 1, "nav": ["navMachIndex"], "hash": "#machinery", "also": ["#machine="],
+                  "api": ["/api/machinery", "/api/machines", "/api/machine-mechanics", "/api/machine-parts", "/api/machine-events", "/api/machine-readings",
+                          "/api/machine-files"]},
+    "machine_parts": {"label": "เครื่องจักร: อะไหล่และสเปค", "group": "เครื่องจักร", "pos": 2, "nav": [], "hash": "#machine-parts",
                       "api": ["/api/machinery/options", "/api/machines", "/api/machine-mechanics", "/api/machine-parts"]},
-    "machine_plan": {"label": "แผนซ่อมบำรุงเครื่องจักร", "group": "เครื่องจักร", "pos": 3, "nav": ["navMachPlan"], "hash": "#machine-plan",
+    "machine_plan": {"label": "รอบงานเครื่องจักร (ในหน้าตั้งค่า)", "group": "เครื่องจักร", "pos": 3, "nav": [], "hash": "#settings/machines", "also": ["#settings", "#machine-plan"],
                      "api": ["/api/machine-program", "/api/machine-mechanics", "/api/machine-files"]},
-    "machine_log": {"label": "บันทึกซ่อมบำรุงเครื่องจักร", "group": "เครื่องจักร", "pos": 4, "nav": ["navMachLog"], "hash": "#machine-log",
+    "machine_log": {"label": "เครื่องจักร: ประวัติซ่อมบำรุง", "group": "เครื่องจักร", "pos": 4, "nav": [], "hash": "#machine-log",
                     "api": ["/api/machinery/options", "/api/machines", "/api/machine-mechanics", "/api/machine-events"]},
     # บิลซื้อของ also holds the bill lines waiting to be matched (รอจับคู่); เทียบราคา is gone as a menu (owner, 3 Dec 2026: prices live in
     # each stock item) -- an old saved tick "prices" is simply dropped (no staff had it on 3 Dec 2026; it must not quietly become the full
