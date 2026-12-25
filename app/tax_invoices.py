@@ -203,6 +203,17 @@ def months() -> list[str]:
     return sorted(seen)
 
 
+def monthly_ids(rows: list[dict]) -> list[int]:
+    """The ใบวางบิล among these rows that the app can print: a monthly customer's bill (her monthly_<code>.xlsx) made from deliveries. One
+    typed by hand or brought in from the old sheet has no deliveries and no file. The list gives these a print box (owner, 25 Dec 2026)."""
+    ids = [r["id"] for r in rows if r.get("kind") == "invoice" and r.get("customer_code") and template(r["customer_code"], "monthly")]
+    found = set()
+    for i in range(0, len(ids), 100):
+        found |= {d["invoice_id"] for d in supabase.select_all("tax_invoice_deliveries", {
+            "select": "invoice_id", "invoice_id": f"in.({','.join(str(int(x)) for x in ids[i:i + 100])})", "order": "id.asc"})}
+    return [i for i in ids if i in found]
+
+
 def view(month: str, to: Optional[str] = None) -> dict:
     """A month (or months `month`..`to`) of invoices: the rows, the summary by customer and its checks, the customers and their prices."""
     for m in (month, to or month):
@@ -222,7 +233,7 @@ def view(month: str, to: Optional[str] = None) -> dict:
     summary["other_months"] = [{"doc_no": n, "months": sorted(set(ms))} for n, ms in sorted(elsewhere.items())]
     last = max(rows, key=lambda r: r.get("created_at") or "", default=None)
     return {"month": month, "to": to or month, "months": months(), "rows": rows, "summary": summary,
-            "customers": list(customers.values()), "prices": prices,
+            "customers": list(customers.values()), "prices": prices, "monthly_ids": monthly_ids(rows),
             "templates": {c: {"bill": bool(template(c)), "monthly": bool(template(c, "monthly"))} for c in customers},
             "last": last and {"doc_no": last["doc_no"], "next": next_number(last["doc_no"]), "doc_date": last.get("doc_date")}}
 

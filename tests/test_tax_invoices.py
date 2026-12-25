@@ -284,3 +284,30 @@ def test_a_typed_credit_note_has_no_file(db):
         ti.cn_file(50)
     with pytest.raises(ti.TaxInvoiceError, match="ไม่พบ"):
         ti.cn_file(2)                                       # a bill, not a ใบลดหนี้
+
+
+# ---- the list's print box on a monthly ใบวางบิล (owner, 25 Dec 2026: หนองโดน's December bill had no box to tick) ----
+
+def test_the_view_names_the_monthly_bills_that_can_be_printed(monkeypatch):
+    rows = [{"id": 7024, "kind": "invoice", "doc_no": "SRI-2569-0612035", "doc_date": "2026-12-31", "month": "2026-12", "customer_code": "06",
+             "kg": 4790, "price": 0.53, "amount": 2538.7, "vat": 177.71, "total": 2716.41, "created_at": "2026-12-25"},
+            {"id": 359, "kind": "invoice", "doc_no": "SRI-2569-0610034", "doc_date": None, "month": "2026-12", "customer_code": "06",   # typed, no deliveries
+             "kg": 58440, "price": 0.53, "amount": 30973.2, "vat": 2168.12, "total": 33141.32, "created_at": "2026-11-16"},
+            {"id": 12, "kind": "invoice", "doc_no": "SRI-2569-12001", "doc_date": "2026-12-01", "month": "2026-12", "customer_code": "P",
+             "kg": 7000, "price": 0.51, "amount": 3570, "vat": 249.9, "total": 3819.9, "created_at": "2026-12-01"}]
+    asked = []
+
+    def select_all(table, params, page=1000):
+        asked.append((table, params.get("invoice_id")))
+        if table == "tax_invoice_deliveries":
+            return [{"invoice_id": 7024}, {"invoice_id": 7024}]
+        return []
+    monkeypatch.setattr(ti, "_customers", lambda: {"06": {"code": "06", "name": "CPF หนองโดน", "billing": "monthly"}, "P": {"code": "P", "name": "CP ซิลเลอร์"}})
+    monkeypatch.setattr(ti, "_prices", lambda: [])
+    monkeypatch.setattr(ti, "_rows", lambda month, to=None: rows)
+    monkeypatch.setattr(ti, "months", lambda: ["2026-12"])
+    monkeypatch.setattr(ti.supabase, "select_all", select_all)
+    v = ti.view("2026-12")
+    assert v["monthly_ids"] == [7024]                                                    # the one made from deliveries; not the typed one
+    assert ("tax_invoice_deliveries", "in.(7024,359)") in asked                         # only the monthly customers' bills are looked up
+    assert v["templates"]["06"] == {"bill": False, "monthly": True}
