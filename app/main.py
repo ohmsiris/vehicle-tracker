@@ -2,7 +2,7 @@
 IceBox (vehicle maintenance, bills, factory purchasing) -- backend.
 
 POST /api/extract
-    multipart: `files` (1..MAX_FILES_PER_BATCH bill photos/PDFs), optional
+    multipart: `files` (the bill photos/PDFs of one bill, any number), optional
     `plate` (the vehicle the user picked, for a mismatch check).
     Reads every file with Claude IN PARALLEL and returns one draft event +
     line items + warnings. Writes NOTHING anywhere -- the review page edits
@@ -282,15 +282,8 @@ def extract(
         raise HTTPException(503, "ANTHROPIC_API_KEY is not configured on the server")
     if not files:
         raise HTTPException(400, "no files uploaded")
-    if len(files) > settings.max_files_per_batch:
-        raise HTTPException(413, f"too many files (max {settings.max_files_per_batch} per batch)")
-
-    raws: list[tuple[str, bytes]] = []
-    for f in files:
-        data = f.file.read(settings.max_file_bytes + 1)
-        if len(data) > settings.max_file_bytes:
-            raise HTTPException(413, f"{f.filename} is larger than {settings.max_file_bytes // (1024 * 1024)} MB")
-        raws.append((f.filename or "upload", data))
+    # no cap on how many pages one bill has (owner, 25 Dec 2026: photos are never limited); they are read MAX_PARALLEL_EXTRACTIONS at a time
+    raws = _read_uploads(files)
 
     roster = load_roster()
     roster_text = roster_prompt_text(roster)
@@ -365,15 +358,9 @@ def save_event(
         raise HTTPException(400, "payload is not valid JSON")
     if data.get("source") == "bill":
         data.setdefault("extraction_model", EXTRACTION_MODEL)
-    if len(files) > settings.max_files_per_batch * 2:
-        raise HTTPException(413, "too many files")
-
-    raws: list[tuple[str, bytes]] = []
-    for f in files:
-        raw = f.file.read(settings.max_file_bytes + 1)
-        if len(raw) > settings.max_file_bytes:
-            raise HTTPException(413, f"{f.filename} is larger than {settings.max_file_bytes // (1024 * 1024)} MB")
-        raws.append((f.filename or "upload", raw))
+    # any number of files (owner, 25 Dec 2026: 20+ photos on one bill were refused as "too many files"). The page sends the bill's own
+    # files here and the other photos after the first dozen a few at a time to /api/events/{id}/files, so no call grows without end.
+    raws = _read_uploads(files)
 
     try:
         saved = events.save_event(data, raws, allow_duplicates=allow_duplicates)
@@ -2033,8 +2020,9 @@ def _buy_call(fn, *args, **kwargs):
         raise HTTPException(502, "ทำรายการไม่สำเร็จ ลองอีกครั้ง")
 
 
-def _read_uploads(files: list[UploadFile], limit: int) -> list[tuple[str, bytes]]:
-    if len(files) > limit:
+def _read_uploads(files: list[UploadFile], limit: int | None = None) -> list[tuple[str, bytes]]:
+    """The uploaded files as (name, bytes). limit = the most files one call may carry; None = any number (each file is still size-capped)."""
+    if limit is not None and len(files) > limit:
         raise HTTPException(413, f"too many files (max {limit})")
     out = []
     for f in files:
@@ -3045,11 +3033,11 @@ def api_delete_event(event_id: str, x_app_token: str = Header(default=""), token
     return {"ok": True}
 
 
-def _file_call(fn, *args):
+def _file_call(fn, *args, **kwargs):
     if not supabase.configured():
         raise HTTPException(503, "Supabase is not configured on the server")
     try:
-        result = fn(*args)
+        result = fn(*args, **kwargs)
         logsource.invalidate()
         return result
     except events.InvalidEvent as exc:
@@ -3063,10 +3051,12 @@ def _file_call(fn, *args):
 
 @app.post("/api/events/{event_id}/files")
 def api_event_add_files(event_id: str, files: list[UploadFile] = File(...), kind: str = Form(default="reference_photo"),
+                        skip_same: bool = Form(default=False),
                         x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
-    """Adds photos / PDFs to a saved bill (kept with it; nothing is read from them)."""
+    """Adds photos / PDFs to a saved bill (kept with it; nothing is read from them). Any number of files. skip_same: a file the bill
+    already has is passed over instead of refusing the lot (the pages send a big drop a few files at a time, and may send one again)."""
     _check_token(x_app_token, token)
-    return {"files": _file_call(events.add_files, event_id, _read_uploads(files, 10), kind)}
+    return {"files": _file_call(events.add_files, event_id, _read_uploads(files), kind, skip_same=skip_same)}
 
 
 @app.delete("/api/events/{event_id}/files/{attachment_id}")

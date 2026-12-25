@@ -398,8 +398,9 @@ def _event_id(event_id: str) -> str:
     return eid
 
 
-def add_files(event_id: str, files: list[tuple[str, bytes]], kind: str = "reference_photo") -> list[dict]:
-    """Adds photos / PDFs to a bill that is already saved -- kept with it, nothing is read from them. Returns the new files."""
+def add_files(event_id: str, files: list[tuple[str, bytes]], kind: str = "reference_photo", *, skip_same: bool = False) -> list[dict]:
+    """Adds photos / PDFs to a bill that is already saved -- kept with it, nothing is read from them. Returns the new files.
+    A file the bill already has is refused by name; with skip_same it is passed over and the rest are added (a big drop sent in parts)."""
     eid = _event_id(event_id)
     if kind not in FILE_KINDS:
         raise InvalidEvent("ชนิดไฟล์ไม่ถูกต้อง")
@@ -416,11 +417,15 @@ def add_files(event_id: str, files: list[tuple[str, bytes]], kind: str = "refere
             raise InvalidEvent(f"{name}: {exc}")
         sha = hashlib.sha256(data).hexdigest()
         if sha in known:
+            if skip_same:
+                continue
             raise InvalidEvent(f"{name}: ไฟล์นี้อยู่ในบิลนี้แล้ว")
         known.add(sha)
         att_id = str(uuid.uuid4())
         prepared.append({"id": att_id, "event_id": eid, "type": kind, "storage_path": f"{eid}/{att_id}.{EXTENSIONS[media_type]}", "mime_type": media_type,
                          "byte_size": len(data), "sha256": sha, "sort_order": order + len(prepared), "_data": data})
+    if not prepared:                                      # skip_same: every file was already on the bill
+        return []
     uploaded: list[str] = []
     try:
         for p in prepared:

@@ -793,9 +793,12 @@ async function confirmSave() {
       return;
     }
     const saved = await res.json();
+    const rest = evLateFiles(p);                            // the other photos after the first dozen: onto the saved bill, a few at a time
+    const late = rest.length ? await sendLatePhotos(saved.event_id, rest, (d, all) => { btn.textContent = `กำลังอัปโหลดรูป ${d}/${all}…`; }) : null;
+    showLatePhotos(saved.event_id, late);
     const veh = selectedVehicle($("evVehicle"));
     $("doneText").textContent =
-      `${veh ? vehicleLabel(veh) : ""} · ${beDate(p.event.event_date)} · ${p.line_items.length} รายการ · ${state.billFiles.length + state.refFiles.length} ไฟล์ (รหัส ${saved.event_id.slice(0, 8)})`;
+      `${veh ? vehicleLabel(veh) : ""} · ${beDate(p.event.event_date)} · ${p.line_items.length} รายการ · ${state.billFiles.length + state.refFiles.length - (late ? late.files.length : 0)} ไฟล์ (รหัส ${saved.event_id.slice(0, 8)})`;
     const closed = p.fixes_request_ids.length;
     const tyresNote = await saveTyrePick(veh, p, saved.event_id);
     $("doneClosed").hidden = closed === 0 && !tyresNote;
@@ -898,12 +901,85 @@ async function saveTyrePick(veh, p, eventId) {
   }
 }
 
+// Any number of photos on one bill (owner, 25 Dec 2026: 20+ photos dropped on a bill were refused as "too many files"). The bill's own
+// files always go with the bill, in the one call that saves it; so do the other photos up to EV_FIRST files in all. The other photos
+// after that follow onto the saved bill EV_CHUNK at a time (sendLatePhotos), so a big drop is never one huge upload.
+const EV_FIRST = 12, EV_CHUNK = 8;
+const evFirstCount = (payload, files) => Math.max(payload.attachments.filter((a) => a.type === "bill").length, Math.min(files.length, EV_FIRST));
+const evLateFiles = (payload, files = [...state.billFiles, ...state.refFiles]) => files.slice(evFirstCount(payload, files));
+
 function postEvent(payload, allowDuplicates, files = [...state.billFiles, ...state.refFiles]) {
+  const n = evFirstCount(payload, files);
   const fd = new FormData();
-  fd.append("payload", JSON.stringify(payload));
+  fd.append("payload", JSON.stringify({ ...payload, attachments: payload.attachments.slice(0, n) }));
   fd.append("allow_duplicates", allowDuplicates ? "true" : "false");
-  files.forEach((f) => fd.append("files", f.blob, f.name));
+  files.slice(0, n).forEach((f) => fd.append("files", f.blob, f.name));
   return fetch("/api/events", { method: "POST", body: fd, headers: { "X-App-Token": state.token } });
+}
+
+// one call of other photos onto a saved bill; a photo the bill already has is passed over by the server (skip_same)
+async function evSendPhotos(eventId, files) {
+  const fd = new FormData();
+  files.forEach((f) => fd.append("files", f.blob, f.name));
+  fd.append("kind", "reference_photo");
+  fd.append("skip_same", "true");
+  let res;
+  try { res = await fetch(`/api/events/${eventId}/files`, { method: "POST", body: fd, headers: { "X-App-Token": state.token } }); }
+  catch (_) { throw new Error("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"); }
+  if (res.ok) return;
+  let detail = "";
+  try { detail = (await res.json()).detail || ""; } catch (_) { /* not json */ }
+  const err = new Error(detail || `HTTP ${res.status}`);
+  err.status = res.status;
+  throw err;
+}
+
+// The rest of a bill's other photos, EV_CHUNK at a time. A call that fails for the connection or the server is tried 3 times; one the
+// server refuses (a file it cannot open) is sent again photo by photo, so only the bad photo stays out. Returns what could not be
+// added: {files, why} -- the bill itself is saved already.
+async function sendLatePhotos(eventId, files, onProgress = () => {}) {
+  const failed = [];
+  let why = "", done = 0;
+  const refused = (err) => err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+  const send = async (part) => {
+    for (let tries = 1; ; tries++) {
+      try { await evSendPhotos(eventId, part); return; }
+      catch (err) {
+        if (refused(err) || tries >= 3) throw err;
+        await new Promise((r) => setTimeout(r, 1500 * tries));
+      }
+    }
+  };
+  for (let i = 0; i < files.length; i += EV_CHUNK) {
+    const part = files.slice(i, i + EV_CHUNK);
+    onProgress(done, files.length);
+    try { await send(part); }
+    catch (err) {
+      if (refused(err) && part.length > 1) {
+        for (const f of part) {
+          try { await send([f]); } catch (e) { failed.push(f); why = e.message; }
+        }
+      } else { failed.push(...part); why = err.message; }
+    }
+    done += part.length;
+  }
+  onProgress(done, files.length);
+  return { files: failed, why };
+}
+
+// the saved screen: other photos that did not make it onto the bill, with a button to send them again (the bill is saved either way)
+function showLatePhotos(eventId, late) {
+  const box = $("doneLate");
+  if (!late || !late.files.length) { box.hidden = true; box.replaceChildren(); return; }
+  const btn = el("button", { class: "btn small", type: "button", text: "อัปโหลดรูปที่เหลืออีกครั้ง" });
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const again = await sendLatePhotos(eventId, late.files, (d, all) => { btn.textContent = `กำลังอัปโหลดรูป ${d}/${all}…`; });
+    showLatePhotos(eventId, again);
+    if (!again.files.length) { box.hidden = false; fill(box, el("span", { class: "small", text: `แนบรูปที่เหลือครบแล้ว ${late.files.length} รูป` })); }
+  });
+  box.hidden = false;
+  fill(box, el("span", { class: "error small", text: `บิลบันทึกแล้ว แต่รูปอื่นๆ ${late.files.length} รูปยังไม่ได้แนบ${late.why ? ` (${late.why})` : ""} ` }), btn);
 }
 
 function resetAfterSave() {
