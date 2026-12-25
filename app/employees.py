@@ -20,6 +20,7 @@ from app.config import settings
 
 BRANCHES = fleet.BRANCHES
 STATUSES = ("active", "resigned")
+END_AHEAD_DAYS = 800                               # how far ahead a leaving date may be typed in แก้ไข (a last day agreed a year or two ahead)
 DRIVER_POSITION = "พนักงานขับรถ"                  # a position that starts with this is a driver: it gets a row in `drivers` (who drives which truck)
 POSITION_PRESETS = ["ผลิต", "พนักงานขับรถสาย", "พนักงานขับรถหน้าโรง", "เด็กรถ", "ช่าง", "แพ็ค", "หัวหน้างาน", "ผู้ช่วยหัวหน้างาน", "เสมียนออฟฟิศ", "ล้างกระสอบ", "นับกระสอบ", "อีเวนต์"]
 # ---- the กะ a role works, by branch (owner, 18 Dec 2026: "กะ / เวลาทำงาน should be a selection ... it should choose for me"): the form offers
@@ -218,7 +219,7 @@ def shift_name_of(row: dict) -> Optional[str]:
 
 def clean_employee(data: dict, *, existing: Optional[dict] = None, others: list[dict], today: Optional[date] = None) -> dict:
     """The fields to write for an add (existing=None) or an edit (only the keys sent). `others` = every other employee (code must be unique).
-    The status is not editable here -- ลาออก / กลับเข้าทำงาน have their own steps."""
+    The status is not editable here -- ลาออก / กลับเข้าทำงาน have their own steps; the leaving date is (an edit only, never on an add)."""
     today = today or today_th()
     creating = existing is None
     values: dict = {}
@@ -277,6 +278,10 @@ def clean_employee(data: dict, *, existing: Optional[dict] = None, others: list[
         values["notes"] = _clean(data.get("notes"), 500) or None
     if creating or "start_date" in data:
         values["start_date"] = _date(data.get("start_date"), "วันเริ่มงาน", today=today)
+    if not creating and "end_date" in data:             # วันที่ลาออก can be corrected in แก้ไข (owner, 25 Dec 2026: "there's no where for me to
+        # edit that"). Only the date: the status keeps its own steps (ลาออก / กลับเข้าทำงาน). On someone still working it is the last day
+        # already agreed (a year ahead is fine): the lists drop him once it has passed, and pay is untouched until ลาออก is pressed.
+        values["end_date"] = _date(data.get("end_date"), "วันที่ลาออก", today=today, allow_future_days=END_AHEAD_DAYS)
     if "probation_end" in data:                         # the last day of the trial period (usually 3 months after the start); empty = not on probation
         values["probation_end"] = _date(data.get("probation_end"), "วันครบทดลองงาน", today=today, allow_future_days=800)
     if "pay_group" in data:

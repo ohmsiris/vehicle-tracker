@@ -1,5 +1,6 @@
 """
-ใบลงเวลา: the paper time slips of ผลิต สระบุรี, read at month end and checked by the bookkeeper (owner, 7 Dec 2026).
+ใบลงเวลา: the paper time slips of ผลิต สระบุรี, read at month end and checked by the bookkeeper (owner, 7 Dec 2026). เด็กรถ of สระบุรี
+get the same slip from the pay month of January 2027 (owner, 25 Dec 2026): POSITIONS.
 
 The paper (ใบลงเวลา_ผลิต_สระบุรี): A4 with two slips side by side, which the workers CUT apart before filling them in. Each slip: รหัสพนักงาน
 and ชื่อ (printed), รอบวันที่ 26 เดือน __ ถึงวันที่ 25 เดือน __ พ.ศ. __, 31 rows (26..31 then 1..25) of วันที่ | กลางวัน เข้า ออก |
@@ -46,6 +47,10 @@ BRANCH = "สระบุรี"
 FORM = "prod"
 POSITION = "ผลิต"                                  # the slip is printed for the active ผลิต staff of สระบุรี (the roll call's base)
 FIRST_MONTH = "2026-12"                            # slips were handed out 07/12/2026 (owner): no sheets for earlier pay months
+# Who gets a slip, in the order they are printed, and the first pay month each position is on the list. เด็กรถ: owner, 25 Dec 2026
+# ("เด็กรถ too") -- from the round that opens on 26/12/2026, never December 2026: its slips were printed for ผลิต only, and the roll call
+# would call every helper's slip missing.
+POSITIONS = {POSITION: FIRST_MONTH, "เด็กรถ": "2027-01"}
 HANDED_OUT = date(2026, 12, 7)                     # rows dated before this are the pilot's, written from memory: information only
 READ_STALE_SECONDS = 30 * 60                       # a read with no page done for this long died with the server: shown as an error
 # Any number of files and pages (owner, 25 Dec 2026: photos are never limited). The page sends a big drop UPLOAD_PART files at a time:
@@ -307,24 +312,28 @@ def code_key(code) -> tuple:
 
 
 def on_list(e: dict, start: date, end: date) -> bool:
-    """On this pay month's slips: active ผลิต of สระบุรี (paid by us), not gone before the 26th that opens it, not starting after its
-    25th. The same list the forms page prints the slips for."""
+    """On this pay month's slips: active ผลิต of สระบุรี -- and เด็กรถ from the month POSITIONS says -- (paid by us), not gone before the
+    26th that opens it, not starting after its 25th. The same list the forms page prints the slips for."""
     from app import advances
-    if (e.get("position") or "").strip() != POSITION or (e.get("pay_group") or "company") == "hq":
+    since = POSITIONS.get((e.get("position") or "").strip())
+    if not since or month_of(end) < since or (e.get("pay_group") or "company") == "hq":
         return False
     return advances.listed(e, start, end)
 
 
 def roster(employees: list[dict], month: str) -> list[dict]:
-    """[{employee_id, code, name, leaving, start}] of a pay month, by code: who should hand in a slip (and who gets one printed)."""
+    """[{employee_id, code, name, position, leaving, start}] of a pay month: who should hand in a slip (and who gets one printed). ผลิต
+    first, then เด็กรถ (POSITIONS' order: the slips are handed out a group at a time), each by code."""
     from app import advances
     start, end = period_bounds(month)
+    order = list(POSITIONS)
     out = []
     for e in employees:
         if on_list(e, start, end):
             out.append({"employee_id": e["id"], "code": e.get("code") or "", "name": _emp.with_foreign_name(e.get("full_name"), e.get("nickname")),
+                        "position": (e.get("position") or "").strip(),
                         "leaving": advances.leaving(e, start, end), "start": _d(e.get("start_date"))})
-    out.sort(key=lambda p: code_key(p["code"]))
+    out.sort(key=lambda p: (order.index(p["position"]), code_key(p["code"])))
     return out
 
 
@@ -818,7 +827,7 @@ LOCATE_SCHEMA = {
     "required": ["page", "slips"],
 }
 
-PAPER = """The paper: a Thai ice factory's time slip (ใบลงเวลา – พนักงานฝ่ายผลิต), a tall strip about 105 x 297 mm, cut from an A4 sheet that
+PAPER = """The paper: a Thai ice factory's time slip (ใบลงเวลา – พนักงานฝ่ายผลิต, or ใบลงเวลา – เด็กรถ: the same slip), a tall strip about 105 x 297 mm, cut from an A4 sheet that
 held two. Top: รหัสพนักงาน (staff code, printed, e.g. FR024 or SB-FR024; on a blank slip it is handwritten) and ชื่อ – สกุล (printed name),
 then "รอบวันที่ 26 เดือน ___ ถึงวันที่ 25 เดือน ___ พ.ศ. ___". A table of 31 rows, the วันที่ column printed 26, 27 ... 31, 1, 2 ... 25.
 Columns: วันที่ | กลางวัน เข้า, ออก | กลางคืน เข้า, ออก | OT (ชม.) | หมายเหตุ. (Older prints head the two pairs กะที่ 1 / กะที่ 2 (ต่อกะ)

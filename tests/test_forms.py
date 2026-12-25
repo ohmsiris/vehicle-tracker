@@ -148,8 +148,24 @@ def test_printed_for_exactly_the_roll_calls_list(people_db):
     assert by["SB-FR031"]["leaving_text"] == "ลาออก 10/12/2026" and by["SB-FR112"]["start_text"] == "เริ่ม 01/12/2026"
     assert by["SB-FR024"]["leaving_text"] is None and by["SB-FR024"]["start_text"] is None
     assert view["count"] == 4 and view["sheets"] == 2 and view["period_text"] == "รอบ 26 พฤศจิกายน ถึง 25 ธันวาคม พ.ศ. 2569"
-    assert set(view["people"][0]) == {"employee_id", "code", "name", "leaving_text", "start_text"}       # names only: no pay
+    assert set(view["people"][0]) == {"employee_id", "code", "name", "position", "leaving_text", "start_text"}   # names only: no pay
+    assert view["groups_text"] is None and all(p["position"] is None for p in view["people"])            # ผลิต only: nothing to say
     assert "SB-FR200" in [p["code"] for p in forms.timeslip_people("2027-01", TODAY)["people"]]          # starts on the 28th: next month
+
+
+def test_truck_helpers_are_printed_after_the_production_staff_with_their_own_heading(monkeypatch):
+    # owner, 25 Dec 2026: "เด็กรถ too", from the round of 26/12/2026
+    monkeypatch.setattr(ts, "_employees", lambda: EMPLOYEES + [emp("SB-FR021", "เอ้", position="เด็กรถ"), emp("SB-FR067", "ลี", position="เด็กรถ")])
+    assert "เด็กรถ" not in [p["position"] for p in forms.timeslip_people(MONTH, TODAY)["people"]]
+    view = forms.timeslip_people("2027-01", TODAY)
+    assert [p["code"] for p in view["people"]] == ["SB-FR024", "SB-FR025", "SB-FR112", "SB-FR200", "SB-FR021", "SB-FR067"]
+    assert [p["position"] for p in view["people"]] == [None] * 4 + ["เด็กรถ"] * 2 and view["groups_text"] == "ผลิต 4 คน · เด็กรถ 2 คน"
+    page, _name = forms.timeslip_form("2027-01", TODAY)
+    assert page.count("<span>ใบลงเวลา – พนักงานฝ่ายผลิต</span><small>ผลิต</small>") == 4
+    assert page.count("<span>ใบลงเวลา – เด็กรถ</span><small>เด็กรถ</small>") == 2
+    assert page.index("SB-FR200") < page.index("SB-FR021") < page.index("SB-FR067")
+    blank, _name = forms.timeslip_form("2027-01", TODAY, blank=1)
+    assert blank.count("พนักงานฝ่ายผลิต</span>") == 2 and "เด็กรถ</span>" not in blank
 
 
 def test_the_print_uses_the_roll_call_loader(monkeypatch):

@@ -369,6 +369,20 @@ def test_usage_of_a_call_and_the_sum():
 
 
 # --------------------------------------------------------------------------------------------- the roll call and what the timetable gets
+def test_truck_helpers_get_a_slip_from_the_round_of_26_december_after_the_production_staff():
+    # owner, 25 Dec 2026: "เด็กรถ too" -- never December 2026, whose slips were printed for ผลิต only
+    emps = EMPLOYEES + [emp("SB-FR021", "เอ้", position="เด็กรถ"), emp("SB-FR067", "ลี", position="เด็กรถ"),
+                        emp("SB-FR022", "จ่ายจาก HQ", position="เด็กรถ", pay_group="hq"), emp("SB-FR011", "สมพร", position="แพ็ค"),
+                        emp("SB-KK021", "เด็กรถแก่งคอย", position="เด็กรถ", branch="แก่งคอย")]
+    assert [p["code"] for p in ts.roster(emps, MONTH)] == ["SB-FR024", "SB-FR025", "SB-FR026", "SB-FR031"]
+    people = ts.roster(emps, "2027-01")
+    assert [(p["code"], p["position"]) for p in people] == [("SB-FR024", "ผลิต"), ("SB-FR025", "ผลิต"), ("SB-FR026", "ผลิต"),
+                                                            ("SB-FR021", "เด็กรถ"), ("SB-FR067", "เด็กรถ")]
+    assert ts.roll_call_of(people, [])["expected"] == 5
+    read = {"code_printed": "", "code_written": "", "name_printed": "ลี"}                   # a helper's slip with no code: a name suggestion
+    assert ts.identify(read, emps, "2027-01")["employee_id"] == "id-SB-FR067" and ts.identify(read, emps, MONTH)["employee_id"] is None
+
+
 def test_roll_call_counts_the_printed_list_only():
     people = ts.roster(EMPLOYEES, MONTH)
     assert [p["code"] for p in people] == ["SB-FR024", "SB-FR025", "SB-FR026", "SB-FR031"]  # ผลิต of สระบุรี only; FR030 gone before the month

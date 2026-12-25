@@ -253,8 +253,8 @@ function renderEmployee() {
     card("การทำงาน", kvAll("สถานะ", off ? "ลาออกแล้ว" : "ทำงานอยู่"),
       kvAll("กะ / เวลาทำงาน", empShiftText(e)),
       kvAll("วันเริ่มงาน", e.start_date ? beDate(e.start_date) : ""),
-      kvAll("อายุงาน", tenure(e.start_date, e.end_date) + (off ? "" : e.start_date ? " (ถึงวันนี้)" : "")),
-      off ? kvAll("วันที่ลาออก", e.end_date ? beDate(e.end_date) : "") : null, off ? kvAll("เหตุผล", e.end_reason) : null, kvAll("หมายเหตุ", e.notes)),
+      kvAll("อายุงาน", tenure(e.start_date, off ? e.end_date : null) + (off ? "" : e.start_date ? " (ถึงวันนี้)" : "")),
+      off || e.end_date ? kvAll("วันที่ลาออก", e.end_date ? beDate(e.end_date) : "") : null, off ? kvAll("เหตุผล", e.end_reason) : null, kvAll("หมายเหตุ", e.notes)),
     roleHistoryCard(e),
     el("section", { class: "card tkcard" }, el("h3", { text: "ค่าจ้าง / ทดลองงาน" }), el("div", { id: "empRatesBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))),
     el("section", { class: "card tkcard" }, el("h3", { text: "เงินกู้ / หักเงินเดือน" }), el("div", { id: "empLoansBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))),
@@ -538,6 +538,10 @@ async function openEmpDialog(e) {
   $("emdStart").value = e && e.start_date ? e.start_date : "";
   $("emdStart").max = todayISO();
   $("emdStartCap").textContent = dateCaption($("emdStart").value);
+  $("emdEndRow").hidden = isNew;                             // the leaving date: corrected here on someone already on the list (owner, 25 Dec 2026)
+  $("emdEnd").value = e && e.end_date ? e.end_date : "";
+  $("emdEnd").dataset.was = $("emdEnd").value;
+  $("emdEndCap").textContent = dateCaption($("emdEnd").value);
   $("emdPhone").value = e ? e.phone : "";
   $("emdNotes").value = e ? e.notes : "";
   $("emdProb").value = e && e.probation_end ? e.probation_end : "";
@@ -567,6 +571,7 @@ async function saveEmployee() {
     start_date: $("emdStart").value || null, phone: $("emdPhone").value, notes: $("emdNotes").value, probation_end: $("emdProb").value || "", pay_group: $("emdPay").value,
     spare: $("emdSpare").checked,
   };
+  if (id && $("emdEnd").value !== $("emdEnd").dataset.was) body.end_date = $("emdEnd").value || null;   // sent only when it was changed
   const shift = empShiftValue();
   if (shift) Object.assign(body, { shift_name: shift.name, shift_start: shift.start, shift_end: shift.end });
   $("emdSave").disabled = true;
@@ -645,7 +650,7 @@ async function deleteRoleChange(r) {
 
 // ------------------------------------------------------------------ leaving / back / mistake
 function openResignDialog() {
-  $("emrDate").value = todayISO();
+  $("emrDate").value = (emp.current && emp.current.end_date) || todayISO();   // a last day already written in แก้ไข is offered first
   $("emrDate").max = "";
   $("emrDateCap").textContent = dateCaption($("emrDate").value);
   $("emrReason").value = "";
@@ -738,6 +743,7 @@ function initEmployees() {
   });
   bindDateField($("emdStart"), $("emdStartCap"));
   bindDateField($("emdProb"), $("emdProbCap"));
+  bindDateField($("emdEnd"), $("emdEndCap"));
   $("emdProb3").addEventListener("click", () => {
     if (!$("emdStart").value) { showErr("emdError", "ใส่วันเริ่มงานก่อน"); return; }
     showErr("emdError", "");
