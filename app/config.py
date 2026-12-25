@@ -33,7 +33,6 @@ class Settings:
     # lives only in this server's environment, never in the browser or git.
     supabase_url: str
     supabase_service_key: str
-    max_files_per_batch: int
     max_file_bytes: int
     # Optional second lock for the พนักงาน section (salaries, loans, warnings): when set, those pages and
     # endpoints also need this PIN. Empty = the app token alone opens them.
@@ -66,7 +65,6 @@ def load_settings() -> Settings:
         roster_csv_path=_env("ROSTER_CSV_PATH", str(PROJECT_ROOT / "data" / "vehicle_roster.csv")),
         supabase_url=_env("SUPABASE_URL").rstrip("/"),
         supabase_service_key=_env("SUPABASE_SERVICE_KEY"),
-        max_files_per_batch=int(_env("MAX_FILES_PER_BATCH", "12")),
         max_file_bytes=int(_env("MAX_FILE_BYTES", str(20 * 1024 * 1024))),
         hr_pin=_env("HR_PIN"),
         inbox_ai_enabled=_env("INBOX_AI_ENABLED", "1").lower() not in ("0", "false", "off", "no"),

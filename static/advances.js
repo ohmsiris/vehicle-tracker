@@ -19,7 +19,7 @@ const ADV_FORMS = [["drv", "พนักงานขับรถ"], ["fac", "ช
 const ADV_FLAT = 3000;                 // the drivers' tick = the flat 3,000 (owner, 7 Dec 2026)
 const ADV_MAX = 50000;                 // the server refuses more than this (and anything that is not whole baht)
 const ADV_POLL_MS = 4000;
-const ADV_MAX_FILES = 10;              // per upload, as the server takes them (app/advances.py MAX_FILES)
+const ADV_PART = 10;                   // a drop of any size goes up this many files at a time (app/advances.py UPLOAD_PART; app.js sendScanParts)
 
 const advN = (v) => Number(v || 0).toLocaleString("en-US");
 const advDmy = (iso) => (/^\d{4}-\d\d-\d\d/.test(iso || "") ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
@@ -186,7 +186,6 @@ async function advPrint(s, filled, btn) {
 // asks again every few seconds until the read is done (a person may leave the page meanwhile: it carries on)
 function advUpload(s, files) {
   if (!files.length || adv_.uploading) return;
-  if (files.length > ADV_MAX_FILES) { showErr("advError", `อัปโหลดได้ไม่เกิน ${ADV_MAX_FILES} ไฟล์ต่อครั้ง`); return; }
   // HEIC is not decoded on the server (no decoder): a phone's own upload hands over a JPEG anyway; a file with no known type goes up
   // and the server opens it if it can (app/advances.py _pages_of)
   const heic = files.find((f) => /heic|heif/i.test(f.type) || /\.(heic|heif)$/i.test(f.name));
@@ -195,31 +194,25 @@ function advUpload(s, files) {
   if (bad) { showErr("advError", `ไฟล์ ${bad.name} ไม่ใช่รูปหรือ PDF`); return; }
   showErr("advError", "");
   advFlushAll();
-  const fd = new FormData();
-  files.forEach((f) => fd.append("files", f, f.name));
   const say = (msg) => { adv_.uploading = { sheet: s.id, msg }; const n = $("advUpMsg"); if (n) n.textContent = msg; };
   say(`กำลังส่ง ${files.length} ไฟล์…`);
   document.querySelectorAll("#advBody .adv-up button").forEach((b) => { b.disabled = true; });
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", `/api/advances/${s.id}/scan`);
-  xhr.upload.onprogress = (e) => { if (e.lengthComputable) say(`กำลังส่งไฟล์ ${Math.round((e.loaded / e.total) * 100)}%`); };
   const done = (err, body) => {
     adv_.uploading = null;
     if (err) showErr("advError", `อัปโหลดไม่สำเร็จ: ${err}`);
-    else s.read = { ...(s.read || {}), ...((body && body.read) || { state: "reading" }), unmatched: [] };
+    if (!err || body) s.read = { ...(s.read || {}), ...((body && body.read) || { state: "reading" }), unmatched: [] };
     if (advShown() && adv_.data && adv_.data.forms[s.form] === s) advRender();
   };
-  xhr.onload = () => {
-    let j = {};
-    try { j = JSON.parse(xhr.responseText || "{}"); } catch (e) { /* not json */ }
-    if (xhr.status >= 200 && xhr.status < 300) done(null, j);
-    else done(j.detail || `HTTP ${xhr.status}`);
-  };
-  xhr.onerror = () => done("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — ลองอีกครั้ง");
-  try {
-    Object.entries(advHeaders()).forEach(([k, v]) => xhr.setRequestHeader(k, v));
-    xhr.send(fd);
-  } catch (e) { done(typeof NOT_ENGLISH_KEYS === "string" && !isPlainAscii(state.token) ? NOT_ENGLISH_KEYS : e.message); }
+  // any number of files: ADV_PART at a time, read once the last part is in (app.js sendScanParts)
+  sendScanParts({ url: (hold) => `/api/advances/${s.id}/scan${hold ? "?hold=1" : ""}`, files, headers: advHeaders, part: ADV_PART,
+    onProgress: (pct) => say(`กำลังส่งไฟล์ ${pct}%`) }).then(async (r) => {
+    if (r.ok) { done(null, r.body); return; }
+    if (!r.sent) { done(r.error); return; }
+    // it stopped part-way: the files that got there are read now (อ่านใหม่ reads what is stored), the rest is sent again after
+    let started = null;
+    try { started = await api(`/api/advances/${s.id}/reread`, { method: "POST" }); } catch (e) { /* said below: stored, not read yet */ }
+    done(r.error + scanPartNote(r, !!started), started);
+  });
 }
 
 function advDropOn(card, s) {

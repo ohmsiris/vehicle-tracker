@@ -912,14 +912,14 @@ def api_attendance_slip_sheet(sheet_id: int, x_app_token: str = Header(default="
 
 
 @app.post("/api/attendance/slips/{sheet_id}/scan")
-def api_attendance_slip_scan(sheet_id: int, files: list[UploadFile] = File(...), replace: int = Query(default=0),
+def api_attendance_slip_scan(sheet_id: int, files: list[UploadFile] = File(...), replace: int = Query(default=0), hold: int = Query(default=0),
                              x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     """Photos or a scanned PDF of the slips: stored full size, read twice by Claude in the background (poll the sheet). replace = the
-    slip a "ถ่ายใหม่" photo is for."""
+    slip a "ถ่ายใหม่" photo is for. Any number of files; hold=1 = a part of a big drop that is not its last: stored, read with the last."""
     from app import timeslip
     _check_token(x_app_token, token)
-    uploads = _read_uploads(files, timeslip.MAX_FILES)
-    return _hr_call(x_hr_pin, _ts_call, timeslip.add_scan, sheet_id, uploads, _who(x_app_token or token), replace or None)
+    uploads = _read_uploads(files)
+    return _hr_call(x_hr_pin, _ts_call, timeslip.add_scan, sheet_id, uploads, _who(x_app_token or token), replace or None, True, bool(hold))
 
 
 @app.post("/api/attendance/slips/{sheet_id}/reread")
@@ -1409,7 +1409,7 @@ def api_accounts_files_upload(files: list[UploadFile] = File(...), feed: str = F
     """แนบไฟล์ to a checklist row (feed) of a period: PDFs, photos, Excel. Kept; nothing is read from them here."""
     from app import acc_files
     _check_token(x_app_token, token)
-    raws = _read_uploads(files, acc_files.MAX_FILES)
+    raws = _read_uploads(files)                           # any number: the page sends a big drop a few files at a time
     try:
         return {"files": _acc_call(acc_files.upload, feed, period, branch, raws)}
     except acc_files.BadFile as exc:
@@ -2066,11 +2066,11 @@ def api_purchase_options(x_app_token: str = Header(default=""), token: str = Que
 
 @app.post("/api/purchases/extract")
 def api_purchase_extract(files: list[UploadFile] = File(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
-    """The photos / PDF pages of ONE purchase bill -> a draft for the review page (nothing is saved)."""
+    """The photos / PDF pages of ONE purchase bill, any number of them -> a draft for the review page (nothing is saved)."""
     _check_token(x_app_token, token)
     if not settings.anthropic_api_key:
         raise HTTPException(503, "ANTHROPIC_API_KEY is not configured on the server")
-    raws = _read_uploads(files, settings.max_files_per_batch)
+    raws = _read_uploads(files)
     if not raws:
         raise HTTPException(400, "no files uploaded")
     prepared = []
@@ -2098,7 +2098,7 @@ def api_purchase_save(payload: str = Form(...), files: list[UploadFile] = File(d
             raise ValueError
     except ValueError:
         raise HTTPException(400, "payload is not valid JSON")
-    raws = _read_uploads(files, settings.max_files_per_batch)
+    raws = _read_uploads(files)                           # any number of pages (owner, 25 Dec 2026: photos are never limited)
     try:
         out = _buy_call(purchasing.save_bill, data, raws, allow_duplicates=allow_duplicates, extraction_model=EXTRACTION_MODEL)
         stock_suggest.suggest_soon()                          # รอจับคู่'s suggestions are ready by the time the page is opened
@@ -3497,11 +3497,13 @@ def api_advance_form(sheet_id: int, filled: int = 0, x_app_token: str = Header(d
 
 
 @app.post("/api/advances/{sheet_id}/scan")
-def api_advance_scan(sheet_id: int, files: list[UploadFile] = File(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
-    """The scan of the filled-in paper (photos or PDF): stored, then read twice by Claude in the background (poll GET until it is done)."""
+def api_advance_scan(sheet_id: int, files: list[UploadFile] = File(...), hold: int = Query(default=0),
+                     x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The scan of the filled-in paper (photos or PDF): stored, then read twice by Claude in the background (poll GET until it is done).
+    Any number of files; hold=1 = a part of a big drop that is not its last: stored, read with the last."""
     from app import advances
     _check_token(x_app_token, token)
-    return _adv_call(advances.add_scan, sheet_id, _read_uploads(files, advances.MAX_FILES), _who(x_app_token or token))
+    return _adv_call(advances.add_scan, sheet_id, _read_uploads(files), _who(x_app_token or token), hold=bool(hold))
 
 
 @app.post("/api/advances/{sheet_id}/reread")

@@ -635,6 +635,38 @@ def test_a_retake_photo_holding_a_neighbour_slip_replaces_only_its_own_slip(db, 
     assert db.t["timeslip_slips"][1]["summary"].get("replaces") is None
 
 
+def test_a_big_drop_comes_in_parts_and_is_read_once_when_the_last_part_is_in(db, monkeypatch):
+    """Owner, 25 Dec 2026: photos are never limited (there was a cap of 10 files and 30 pages an upload)."""
+    sid = ts.month_view(MONTH, TODAY)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [raw])
+    sheet = db.t["timeslip_sheets"][0]
+    part = [(f"p{i}.jpg", b"p%d" % i) for i in range(10)]
+    assert ts.add_scan(sid, part, "เมย์", start_thread=False, hold=True) == {"held": 10}
+    assert sheet["read"] is None and all(s.get("held") for s in sheet["scans"]) and ts.scan_image(sid, 10) == b"p9"
+    with pytest.raises(ts.TimeslipError, match="ส่งครั้งเดียว"):
+        ts.add_scan(sid, [("x.jpg", b"x")], "เมย์", replace=1, start_thread=False, hold=True)
+    # the same part again (its answer was lost): each file keeps its place
+    assert ts.add_scan(sid, part, "เมย์", start_thread=False, hold=True) == {"held": 10} and len(sheet["scans"]) == 10
+    more = [(f"q{i}.jpg", b"q%d" % i) for i in range(25)]                                  # 35 files, 35 pages in all: no cap
+    assert ts.add_scan(sid, more, "เมย์", start_thread=False) == {"read": {"state": "reading"}, "pages": 35}
+    assert len(sheet["scans"]) == 35 and not any("held" in s for s in sheet["scans"])
+    assert sheet["read"]["state"] == "reading" and sheet["read"]["todo"] == list(range(1, 36))
+    with pytest.raises(ts.TimeslipError, match="กำลังอ่าน"):
+        ts.add_scan(sid, [("z.jpg", b"z")], "เมย์", start_thread=False, hold=True)
+
+
+def test_a_stored_part_read_by_read_again_is_not_read_twice_by_the_next_upload(db, monkeypatch):
+    sid = ts.month_view(MONTH, TODAY)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [raw])
+    ts.add_scan(sid, [("a.jpg", b"a"), ("b.jpg", b"b")], "เมย์", start_thread=False, hold=True)
+    assert ts.reread(sid, "เมย์", start_thread=False) == {"read": {"state": "reading"}, "pages": 2}
+    monkeypatch.setattr(ts, "read_image", reads({b"a": [(rd(GOOD), rd(GOOD))], b"b": [(rd(GOOD), rd(GOOD))]}))
+    ts.run_read(sid, [1, 2])
+    assert ts.sheet_view(sid)["read"]["retry"] == []
+    assert ts.add_scan(sid, [("c.jpg", b"c")], "เมย์", start_thread=False) == {"read": {"state": "reading"}, "pages": 1}
+    assert not any("held" in s for s in db.t["timeslip_sheets"][0]["scans"])
+
+
 def test_two_good_slips_that_differ_are_a_clash_she_settles(db, monkeypatch):
     sid = ts.month_view(MONTH, TODAY)["id"]
     monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [raw])

@@ -18,7 +18,7 @@ const ATS_REMARKS = [["none", "— ไม่มี —"], ["leave_sick", "ลา
   ["left_early", "กลับก่อน"], ["truck", "ขึ้นรถ"], ["other", "อื่นๆ"]];   // timeslip.REMARK_CLASSES: what a remark in any language means
 const ATS_FIRST = "2026-12";                     // the slips start with this pay month (timeslip.FIRST_MONTH)
 const ATS_POLL_MS = 4000;
-const ATS_MAX_FILES = 10;                        // per upload, as the server takes them (timeslip.MAX_FILES)
+const ATS_PART = 10;                             // a drop of any size goes up this many files at a time (timeslip.UPLOAD_PART; app.js sendScanParts)
 const ATS_BANDS = { day_night: ["กลางวัน", "กลางคืน"], shift12: ["กะที่ 1", "กะที่ 2 (ต่อกะ)"] };
 const ATS_PICKS = { add: [["approve", "เพิ่ม เต็มวัน"], ["half", "เพิ่ม ครึ่งวัน"], ["unpaid", "ไม่เพิ่ม (ไม่จ่าย)"]],
   short_remark: [["half", "ครึ่งวัน"], ["unpaid", "ไม่จ่าย"], ["approve", "อนุมัติ"]] };      // attendance.SLIP_PICKS
@@ -216,7 +216,7 @@ function atsClerk(sh) {
   wrap.append(el("div", { class: "ats-row" },
     el("button", { class: "btn small primary", type: "button", disabled: atsReading() || !!ats_.uploading, onclick: () => file.click(),
       text: "+ อัปโหลดรูป / สแกนใบลงเวลา" }), file,
-    el("span", { class: "muted small", id: "atsUpMsg", text: ats_.uploading || `รูปถ่ายหรือ PDF ได้ครั้งละ ${ATS_MAX_FILES} ไฟล์ — ตัดแยกใบแล้วถ่ายได้หลายใบในรูปเดียว` })));
+    el("span", { class: "muted small", id: "atsUpMsg", text: ats_.uploading || "รูปถ่ายหรือ PDF กี่ไฟล์ก็ได้ — ตัดแยกใบแล้วถ่ายได้หลายใบในรูปเดียว" })));
   wrap.append(atsReadBox(sh));
   wrap.append(atsRoll(sh));
   const c = sh.counts || {};
@@ -422,34 +422,30 @@ async function atsCheckAll() {
 function atsUpload(files, replace) {
   const sh = ats_.sheet;
   if (!sh || !files.length || ats_.uploading) return;
-  if (files.length > ATS_MAX_FILES) { showErr("atError", `อัปโหลดได้ไม่เกิน ${ATS_MAX_FILES} ไฟล์ต่อครั้ง`); return; }
   const heic = files.find((f) => /heic|heif/i.test(f.type) || /\.(heic|heif)$/i.test(f.name));
   if (heic) { showErr("atError", `ไฟล์ ${heic.name} เป็น HEIC — ระบบเปิดไม่ได้ ส่งเป็น JPG แทน`); return; }
   showErr("atError", "");
-  const fd = new FormData();
-  files.forEach((f) => fd.append("files", f, f.name));
   const say = (msg) => { ats_.uploading = msg; const n = $("atsUpMsg"); if (n) n.textContent = msg; };
   say(`กำลังส่ง ${files.length} ไฟล์…`);
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", `/api/attendance/slips/${sh.id}/scan${replace ? `?replace=${replace}` : ""}`);
-  xhr.upload.onprogress = (e) => { if (e.lengthComputable) say(`กำลังส่งไฟล์ ${Math.round((e.loaded / e.total) * 100)}%`); };
-  const done = (err) => {
+  const done = (err, reading) => {
     ats_.uploading = "";
-    if (err) { showErr("atError", `อัปโหลดไม่สำเร็จ: ${err}`); atsDraw(); return; }
+    if (err) showErr("atError", `อัปโหลดไม่สำเร็จ: ${err}`);
+    if (err && !reading) { atsDraw(); return; }
     sh.read = { ...(sh.read || {}), state: "reading", error: null, retry: [] };
     if (atsShown() && ats_.sheet === sh) { atsDraw(); atsMaybePoll(); }
   };
-  xhr.onload = () => {
-    let j = {};
-    try { j = JSON.parse(xhr.responseText || "{}"); } catch (e) { /* not json */ }
-    if (xhr.status === 423) { ats_.uploading = ""; showHrLock(); return; }
-    done(xhr.status >= 200 && xhr.status < 300 ? null : j.detail || `HTTP ${xhr.status}`);
-  };
-  xhr.onerror = () => done("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — ลองอีกครั้ง");
-  try {
-    Object.entries(atsHeaders()).forEach(([k, v]) => xhr.setRequestHeader(k, v));
-    xhr.send(fd);
-  } catch (e) { done(e.message); }
+  // any number of files: ATS_PART at a time, read once the last part is in (app.js sendScanParts). A "ถ่ายใหม่" photo of one slip
+  // (replace) goes in one call, as it always did.
+  sendScanParts({ url: (hold) => `/api/attendance/slips/${sh.id}/scan${replace ? `?replace=${replace}` : hold ? "?hold=1" : ""}`, files, headers: atsHeaders,
+    part: replace ? files.length : ATS_PART, onProgress: (pct) => say(`กำลังส่งไฟล์ ${pct}%`) }).then(async (r) => {
+    if (r.status === 423) { ats_.uploading = ""; showHrLock(); return; }
+    if (r.ok) { done(null, true); return; }
+    if (!r.sent) { done(r.error, false); return; }
+    // it stopped part-way: the files that got there are read now (อ่านใหม่ reads what is stored), the rest is sent again after
+    let started = false;
+    try { await api(`/api/attendance/slips/${sh.id}/reread`, jsonOpts("POST", {})); started = true; } catch (e) { /* said below: stored, not read yet */ }
+    done(r.error + scanPartNote(r, started), started);
+  });
   atsDraw();
 }
 

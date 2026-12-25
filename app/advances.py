@@ -445,7 +445,9 @@ def read_state(read: Optional[dict], now: Optional[float] = None) -> Optional[di
     state, error = read.get("state") or "idle", read.get("error")
     if state == "reading":
         began = _ts(read.get("at"))
-        if began and (now or time.time()) - began.timestamp() > READ_STALE_SECONDS:
+        # a long read (a big drop, all read at once) is given the time of as many reads of MAX_PAGES pages as it is
+        allowed = READ_STALE_SECONDS * max(1, -(-int(read.get("todo") or 0) // MAX_PAGES))
+        if began and (now or time.time()) - began.timestamp() > allowed:
             state, error = "error", "การอ่านค้าง — กด “อ่านใหม่”"
     return {"state": state, "error": error, "at": read.get("at"), "unmatched": read.get("unmatched") or []}
 
@@ -1151,8 +1153,11 @@ def form_file(sheet_id: int, filled: bool, today: date) -> tuple[bytes, str]:
 
 
 # --------------------------------------------------------------------------------------------- the scan
-MAX_FILES = 10
-MAX_PAGES = 30                                   # pages of one upload, across its files: each page is read twice
+# Any number of files and pages (owner, 25 Dec 2026: photos are never limited). The page sends a big drop UPLOAD_PART files at a time:
+# every part but the last is only stored (hold) and the last one starts ONE read of them all, so no upload is huge and no part waits
+# for the read of the one before.
+UPLOAD_PART = 10
+MAX_PAGES = 30                                   # pages of one อ่านใหม่ (each page is read twice); also what READ_STALE_SECONDS allows for
 
 
 def _pages_of(name: str, raw: bytes) -> list[bytes]:
@@ -1174,14 +1179,15 @@ def _pages_of(name: str, raw: bytes) -> list[bytes]:
     return [data]
 
 
-def _lock_read(sheet: dict, who: str) -> dict:
+def _lock_read(sheet: dict, who: str, todo: int = 0) -> dict:
     """Marks the sheet "reading" in ONE conditional write -- only if nothing changed the sheet since it was loaded here (its updated_at) --
     so two uploads, or an upload and อ่านใหม่, pressed at the same moment cannot both start a read. Done before any file is stored. The
-    read written is returned: its "at" is the token of this read (run_read writes nothing once a newer read has begun)."""
+    read written is returned: its "at" is the token of this read (run_read writes nothing once a newer read has begun). todo = how
+    many pages this read has (read_state: how long it may take before it is taken for dead)."""
     now = _now()
     prev = sheet.get("read") or {}
     read = {"state": "reading", "error": None, "at": now, "first_at": prev.get("first_at") or now, "pages": prev.get("pages") or [],
-            "unmatched": prev.get("unmatched") or [], "by": who}
+            "unmatched": prev.get("unmatched") or [], "by": who, "todo": int(todo)}
     match = {"id": f"eq.{int(sheet['id'])}", "updated_at": f"eq.{sheet['updated_at']}" if sheet.get("updated_at") else "is.null"}
     if not _sb().update("advance_sheets", match, {"read": read, "updated_at": now}):
         _readable(_sheet(sheet["id"]))                 # confirmed, or a read started, meanwhile: said as such
@@ -1201,18 +1207,38 @@ def _readable(sheet: dict) -> None:
         raise AdvanceError("กำลังอ่านสแกนชุดก่อนอยู่ — รอให้เสร็จก่อน")
 
 
+def _hold(sheet: dict, scans: list[dict], new: list) -> dict:
+    """One part of a big drop that is not the last (add_scan hold): its pages stored and its files put on the sheet marked "held" --
+    no read starts, the sheet is not marked reading. Written only if nothing changed the sheet since it was loaded (as _lock_read)."""
+    sb = _sb()
+    for old, name, h, pages in new:
+        path = f"advances/{int(sheet['id'])}/{h[:24]}"
+        for i, data in enumerate(pages, start=1):
+            sb.storage_upload(f"{path}/{i}.jpg", data, "image/jpeg", upsert=True, bucket=sb.PRIVATE_BUCKET)
+        entry = {"path": path, "name": (name or "scan")[:120], "sha256": h, "pages": len(pages), "held": True}
+        if old is None:
+            scans.append(entry)
+        else:
+            scans[old] = entry
+    match = {"id": f"eq.{int(sheet['id'])}", "updated_at": f"eq.{sheet['updated_at']}" if sheet.get("updated_at") else "is.null"}
+    if not sb.update("advance_sheets", match, {"scans": scans, "updated_at": _now()}):
+        _readable(_sheet(sheet["id"]))
+        raise AdvanceError("ใบนี้เพิ่งเปลี่ยน — ลองอีกครั้ง")
+    return {"held": sum(len(x[3]) for x in new)}
+
+
 @_guard
-def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, start_thread: bool = True) -> dict:
-    """POST /api/advances/{id}/scan: the scan's files stored (private bucket), their pages read in the background. Refused: a confirmed
-    sheet, a read still running, more than MAX_PAGES pages, a file already on the sheet (by its sha256) that a read got through -- the
-    same file whose read failed on every page is taken again, in its own place (same page numbers)."""
+def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, start_thread: bool = True, hold: bool = False) -> dict:
+    """POST /api/advances/{id}/scan: the scan's files stored (private bucket), their pages read in the background. Any number of files
+    and pages. Refused: a confirmed sheet, a read still running, a file already on the sheet (by its sha256) that a read got through --
+    the same file whose read failed on every page is taken again, in its own place (same page numbers).
+    hold = a part of a big drop that is not its last: stored only (_hold). The next upload without hold reads its own files AND every
+    held page no read got through, in one read."""
     sb = _sb()
     sheet = _sheet(sheet_id)
     _readable(sheet)
     if not files:
         raise AdvanceError("ยังไม่ได้เลือกไฟล์")
-    if len(files) > MAX_FILES:
-        raise AdvanceError(f"ได้ไม่เกิน {MAX_FILES} ไฟล์ต่อครั้ง")
     scans = list(sheet.get("scans") or [])
     spans = file_pages(scans)
     done = read_ok(sheet.get("read"))
@@ -1231,10 +1257,13 @@ def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, start_thre
         if old is not None and len(pages) != len(spans[old]):
             raise AdvanceError(f"{name}: จำนวนหน้าไม่เท่าเดิม — กด “อ่านใหม่” แทน")
         new.append((old, name, h, pages))
-    total = sum(len(x[3]) for x in new)
-    if total > MAX_PAGES:
-        raise AdvanceError(f"ไฟล์ที่ส่งมีทั้งหมด {total} หน้า — ส่งได้ไม่เกิน {MAX_PAGES} หน้าต่อครั้ง แบ่งส่งหลายครั้ง")
-    read = _lock_read(sheet, who)
+    if hold:
+        return _hold(sheet, scans, new)
+    # the parts of this drop stored before (held): their pages no read got through join this read, and they are held no more
+    again = {i for i, _n, _h, _p in new if i is not None}
+    waiting = [n for i, sc in enumerate(scans) if sc.get("held") and i not in again for n in spans[i] if n not in done]
+    scans = [{k: v for k, v in sc.items() if k != "held"} for sc in scans]
+    read = _lock_read(sheet, who, sum(len(x[3]) for x in new) + len(waiting))
     touched = []
     try:
         for old, name, h, pages in new:
@@ -1256,7 +1285,7 @@ def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, start_thre
             logger.exception("advances: putting back the read of sheet %s", sheet_id)
         raise
     spans = file_pages(scans)
-    ns = sorted(n for i in touched for n in spans[i])
+    ns = sorted({n for i in touched for n in spans[i]} | set(waiting))      # a file taken again keeps its place: the numbers hold
     _start_read(sheet_id, ns, read["at"], start_thread)
     return {"read": {"state": "reading"}, "pages": len(ns)}
 
@@ -1267,10 +1296,10 @@ def reread(sheet_id: int, who: str, start_thread: bool = True) -> dict:
     read again. The files are already stored; nothing is uploaded."""
     sheet = _sheet(sheet_id)
     _readable(sheet)
-    ns = retry_pages(sheet)[:MAX_PAGES]                # the same cap as an upload; any further pages: the next อ่านใหม่
+    ns = retry_pages(sheet)[:MAX_PAGES]                # MAX_PAGES at a time; any further pages: the next อ่านใหม่
     if not ns:
         raise AdvanceError("ไม่มีหน้าที่ต้องอ่านใหม่")
-    read = _lock_read(sheet, who)
+    read = _lock_read(sheet, who, len(ns))
     _start_read(sheet_id, ns, read["at"], start_thread)
     return {"read": {"state": "reading"}, "pages": len(ns)}
 

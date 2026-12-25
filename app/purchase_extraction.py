@@ -8,6 +8,7 @@ purchase bill is about how many of what at which price, not which truck.
 """
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from app.extraction import FALLBACK, MODEL, _client_lazy, _content_block
@@ -15,6 +16,10 @@ from app.extraction import FALLBACK, MODEL, _client_lazy, _content_block
 logger = logging.getLogger("vehicle_tracker.purchase_extraction")
 
 MAX_PARSE_ATTEMPTS = 2
+# A bill of any number of pages (owner, 25 Dec 2026: photos are never limited). Up to PAGES_PER_READ pages are read in one call, as
+# always; a longer bill is read PAGES_PER_READ pages at a time, side by side, and the parts are joined into one bill (join_parts).
+PAGES_PER_READ = 12
+PARALLEL_READS = 3
 HEADER_FIELDS = ["vendor_name", "bill_no", "date", "vat_mode", "subtotal", "vat_amount", "discount", "total"]
 LINE_FIELDS = ["description", "quantity", "unit", "unit_price", "line_total"]
 
@@ -102,10 +107,9 @@ def _validate(bill: dict) -> None:
         raise ValueError("line_items is not a list")
 
 
-def read_bill(files: list[tuple[bytes, str]]) -> tuple[dict, dict]:
-    """files = [(bytes, media type)] of ONE bill -> (extraction, usage). Raises after MAX_PARSE_ATTEMPTS."""
+def _read_once(files: list[tuple[bytes, str]], ask: str) -> tuple[dict, dict]:
     content = [_content_block(data, mime) for data, mime in files]
-    content.append({"type": "text", "text": "Read this purchase bill and extract the data."})
+    content.append({"type": "text", "text": ask})
     last: Optional[Exception] = None
     for attempt in range(1, MAX_PARSE_ATTEMPTS + 1):
         try:
@@ -126,3 +130,39 @@ def read_bill(files: list[tuple[bytes, str]]) -> tuple[dict, dict]:
             last = exc
             logger.warning("purchase extraction attempt %d/%d failed: %r", attempt, MAX_PARSE_ATTEMPTS, exc)
     raise RuntimeError(f"purchase extraction failed after {MAX_PARSE_ATTEMPTS} attempts: {last!r}")
+
+
+def join_parts(parts: list[dict]) -> dict:
+    """The reads of one long bill, PAGES_PER_READ pages each and in page order -> one bill. The lines of every part, in order. What
+    is printed at the top (the seller, the bill number, the dates) is the first part's that has it; what is printed at the bottom
+    (the sums, the VAT) is the last part's that has it. A header field any part was unsure of stays marked."""
+    def first(key):
+        return next((p[key] for p in parts if p.get(key) not in (None, "")), None)
+
+    def last(key):
+        return next((p[key] for p in reversed(parts) if p.get(key) is not None), None)
+    with_vat = [p["vat_mode"] for p in parts if p.get("vat_mode") in ("included", "excluded")]
+    out = {k: first(k) for k in ("vendor_name", "vendor_tax_id", "vendor_phone", "bill_no", "date", "due_date")}
+    out.update({k: last(k) for k in ("subtotal", "discount", "vat_amount", "total")})
+    out["vat_mode"] = with_vat[-1] if with_vat else "none"
+    out["line_items"] = [ln for p in parts for ln in p.get("line_items") or []]
+    out["low_confidence_fields"] = [f for f in HEADER_FIELDS if any(f in (p.get("low_confidence_fields") or []) for p in parts)]
+    return out
+
+
+def read_bill(files: list[tuple[bytes, str]]) -> tuple[dict, dict]:
+    """files = [(bytes, media type)] of ONE bill, any number of pages -> (extraction, usage). Raises after MAX_PARSE_ATTEMPTS."""
+    ask = "Read this purchase bill and extract the data."
+    if len(files) <= PAGES_PER_READ:
+        return _read_once(files, ask)
+    groups = [files[i:i + PAGES_PER_READ] for i in range(0, len(files), PAGES_PER_READ)]
+
+    def one(k: int) -> tuple[dict, dict]:
+        a = k * PAGES_PER_READ + 1
+        return _read_once(groups[k], f"{ask} These are pages {a} to {a + len(groups[k]) - 1} of {len(files)} of ONE long bill; the other pages "
+                                     "are read separately. Extract only what is printed on these pages: every line on them, in order, and "
+                                     "null for a header field or a sum that is not printed on them (do not work a sum out yourself).")
+    with ThreadPoolExecutor(max_workers=PARALLEL_READS) as pool:
+        got = list(pool.map(one, range(len(groups))))
+    usage = {k: sum(u.get(k) or 0 for _b, u in got) for k in ("input_tokens", "output_tokens")}
+    return join_parts([b for b, _u in got]), usage
