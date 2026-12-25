@@ -2308,6 +2308,7 @@ dialog.ibx-dialog { width: min(1100px, 96vw); max-width: 96vw; max-height: 92vh;
 .ibx-signals { margin: 2px 0; }
 .ibx-conflict { border: 1px solid var(--warn-line); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 8px 12px; margin: 10px 0 6px; }
 .ibx-conflict legend { padding: 0 4px; }
+.ibx-conflict-help { margin: 0 0 6px; }
 .ibx-radio { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 14px; cursor: pointer; }
 .ibx-flags { background: var(--flag-bg); border: 1px solid var(--flag-line); border-radius: var(--radius-sm); padding: 6px 12px 6px 28px; margin: 8px 0; }
 .ibx-batch { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; margin: 10px 0; }

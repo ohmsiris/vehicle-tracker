@@ -163,6 +163,8 @@ def test_stale_sheet_names_make_a_conflict_the_owner_answers():
     p = rc.read(ic.sniff_file("8.ใบสรุปจ่ายเช็คประจำเดือน03-69-สระบุรี+แก่งคอย.xlsx", data), refs=REFS)
     assert p["month"] is None and p["conflicts"][0]["key"] == "month" and p["conflicts"][0]["default"] == "2026-11"
     assert {o["value"] for o in p["conflicts"][0]["options"]} == {"2026-11", "2025-09", "2026-03"}
+    # the question says what the choice means: the cheque RUN month, costs stay in the month they were incurred, a re-drop replaces
+    assert "รอบเช็ค" in p["conflicts"][0]["help"] and "ไม่นับซ้ำ" in p["conflicts"][0]["help"]
     assert p["batches"][0]["key"] == "cheque-2026-11-สระบุรี"          # the preview is still shown with the likely month
     p = rc.read(ic.sniff_file("x.xlsx", data, choices={"month": "2026-11"}), refs=REFS)
     assert p["month"] == "2026-11" and not p["conflicts"]

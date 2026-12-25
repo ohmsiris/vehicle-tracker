@@ -52,6 +52,11 @@ ROLE_OF_KIND = {"funding": "funding", "pays_bill": "pays_bill", "transfer": "tra
 
 
 # ------------------------------------------------------------------ sniff
+# the line under the "which month" question (owner, 25 Dec 2026: "i dont even know what that selection is for ... there's no note")
+MONTH_HELP = ("เลือกว่าไฟล์นี้เป็นรอบเช็คของเดือนไหน (เดือนที่จ่ายเช็ค) · ค่าใช้จ่ายแต่ละรายการยังลงในเดือนที่เกิดจริง "
+              "ส่วนมากคือเดือนก่อนรอบเช็ค · ส่งไฟล์รอบเดิมซ้ำจะแทนที่ของเดิม ไม่นับซ้ำ")
+
+
 def _is_pdf_copy(f: Dropped) -> bool:
     """HQ's PDF print of the same sheet (sent with the .xls): its text layer has the column heads and cheque rows, not the title."""
     t = f.text or ""
@@ -254,7 +259,7 @@ def read(f: Dropped, refs: Optional[tuple] = None) -> dict:
         provisional = f.choices["month"]
     if not provisional:
         p.update(note="ไม่รู้เดือนของรอบเช็ค", signals=base,
-                 conflicts=[{"key": "month", "message": "ไม่พบเดือนของรอบเช็คในไฟล์ — โปรดเลือก", "options": [], "default": None}])
+                 conflicts=[{"key": "month", "message": "ไม่พบเดือนของรอบเช็คในไฟล์ — โปรดเลือก", "options": [], "default": None, "help": MONTH_HELP}])
         return p
 
     def build_all(month):
@@ -269,6 +274,7 @@ def read(f: Dropped, refs: Optional[tuple] = None) -> dict:
     pea = sorted({shift_month(m["period"], 1) for b in batches for m in b["matched"] if m.get("pea") and m.get("period")})
     signals = base + [{"what": "month", "source": "ใบแจ้ง PEA ที่จ่าย +1", "value": v, "weight": W_PEA / len(pea)} for v in pea]
     month, conflicts = month_conflict(signals, f.choices)
+    conflicts = [{**c, "help": MONTH_HELP} for c in conflicts]
     use = month or (conflicts[0]["default"] if conflicts else provisional)
     if use != provisional:
         batches, flags = build_all(use)

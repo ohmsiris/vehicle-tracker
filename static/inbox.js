@@ -454,6 +454,7 @@ async function ibxPreview(id) {
       })) : null;
     return el("fieldset", { class: "ibx-conflict", "data-key": c.key },
       el("legend", { class: "warn-text", text: c.message || `ข้อมูลในไฟล์ไม่ตรงกัน — ${ibxConflictWord(c.key)}` }),
+      c.help ? el("p", { class: "small ibx-conflict-help", text: c.help }) : null,   // what the choice means (the reader says it)
       ...opts.map((o) => {
         const r = el("input", { type: "radio", name, value: o.value });
         r.checked = String(o.value) === String(chosen);
