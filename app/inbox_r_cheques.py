@@ -27,7 +27,8 @@ EVERY ROW HAS A ROLE (the rule that stops double counting: one source books a co
     tax          the accountant's row: fee + withholding tax + VAT remitted
     wages        a salary paid by cheque (7100 / 7110 / 7120)
     cost         salt, chemicals, bags, repairs ... (the cost itself)
-    unknown      7900, the rules did not know it -- check
+    unknown      7900, the rules did not know it -- check. The preview has a category pick list on such a row (owner, 25 Dec 2026):
+                 the pick is remembered (acc_cheque_rules) by the row's words and its payee, so the next run sorts it by itself
 The total the sheet PRINTS ('รวม') is compared with what the rows add up to: HQ's SUM range sometimes misses a row (Apr 2026 Saraburi).
 """
 from __future__ import annotations
@@ -52,6 +53,11 @@ ROLE_OF_KIND = {"funding": "funding", "pays_bill": "pays_bill", "transfer": "tra
 
 
 # ------------------------------------------------------------------ sniff
+# the line under the "which month" question (owner, 25 Dec 2026: "i dont even know what that selection is for ... there's no note")
+MONTH_HELP = ("เลือกว่าไฟล์นี้เป็นรอบเช็คของเดือนไหน (เดือนที่จ่ายเช็ค) · ค่าใช้จ่ายแต่ละรายการยังลงในเดือนที่เกิดจริง "
+              "ส่วนมากคือเดือนก่อนรอบเช็ค · ส่งไฟล์รอบเดิมซ้ำจะแทนที่ของเดิม ไม่นับซ้ำ")
+
+
 def _is_pdf_copy(f: Dropped) -> bool:
     """HQ's PDF print of the same sheet (sent with the .xls): its text layer has the column heads and cheque rows, not the title."""
     t = f.text or ""
@@ -191,7 +197,10 @@ def _batch(sheet: dict, month: str, refs: tuple) -> tuple[dict, list[str]]:
         main = next((ln["account"] for ln in e["lines"] if ln["debit"]), None)
         out_rows.append({"date": e["entry_date"], "text": e["description"], "party": e["party"], "amount": entry_amount(e),
                          "role": _role(e), "account": main, "flag": "; ".join(by_no[no]) if no in by_no and no not in used else None,
-                         "source_id": e["source_id"]})
+                         "source_id": e["source_id"],
+                         # the owner may pick this row's category on the preview (a row the rules do not know, or one sorted by an
+                         # earlier pick): inbox.set_category remembers it (acc_cheques.save_rule) and reads the file again
+                         **({"pick": {"learned": bool(e["pick"].get("learned"))}} if e.get("pick") else {})})
         used.add(no)
     rows_total = round(sum(r["amount"] for r in rows), 2)
     file_total = sheet["file_total"]
@@ -254,7 +263,7 @@ def read(f: Dropped, refs: Optional[tuple] = None) -> dict:
         provisional = f.choices["month"]
     if not provisional:
         p.update(note="ไม่รู้เดือนของรอบเช็ค", signals=base,
-                 conflicts=[{"key": "month", "message": "ไม่พบเดือนของรอบเช็คในไฟล์ — โปรดเลือก", "options": [], "default": None}])
+                 conflicts=[{"key": "month", "message": "ไม่พบเดือนของรอบเช็คในไฟล์ — โปรดเลือก", "options": [], "default": None, "help": MONTH_HELP}])
         return p
 
     def build_all(month):
@@ -269,6 +278,7 @@ def read(f: Dropped, refs: Optional[tuple] = None) -> dict:
     pea = sorted({shift_month(m["period"], 1) for b in batches for m in b["matched"] if m.get("pea") and m.get("period")})
     signals = base + [{"what": "month", "source": "ใบแจ้ง PEA ที่จ่าย +1", "value": v, "weight": W_PEA / len(pea)} for v in pea]
     month, conflicts = month_conflict(signals, f.choices)
+    conflicts = [{**c, "help": MONTH_HELP} for c in conflicts]
     use = month or (conflicts[0]["default"] if conflicts else provisional)
     if use != provisional:
         batches, flags = build_all(use)

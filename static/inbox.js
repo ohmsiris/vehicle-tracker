@@ -454,6 +454,7 @@ async function ibxPreview(id) {
       })) : null;
     return el("fieldset", { class: "ibx-conflict", "data-key": c.key },
       el("legend", { class: "warn-text", text: c.message || `ข้อมูลในไฟล์ไม่ตรงกัน — ${ibxConflictWord(c.key)}` }),
+      c.help ? el("p", { class: "small ibx-conflict-help", text: c.help }) : null,   // what the choice means (the reader says it)
       ...opts.map((o) => {
         const r = el("input", { type: "radio", name, value: o.value });
         r.checked = String(o.value) === String(chosen);
@@ -506,7 +507,8 @@ async function ibxPreview(id) {
     sup ? el("p", { class: "small warn-text", text: `ไฟล์นี้ถูกแทนที่ด้วย ${sup.by || "ไฟล์ที่ส่งทีหลัง"} — รายการของไฟล์นั้นอยู่ในบัญชีแทน ไฟล์นี้เก็บไว้เฉย ๆ` })
       : f.error ? el("p", { class: "small warn-text", text: f.error }) : null,
     ...conflicts, chooseBtn, flags, swaps, ai,
-    ...(p.batches || []).map((b) => ibxBatch(b, roles, (f.batches || []).find((x) => x.key === b.key), f.status === "booked")),
+    ...(p.batches || []).map((b) => ibxBatch(b, roles, (f.batches || []).find((x) => x.key === b.key), f.status === "booked",
+      (f.pick_accounts || []).length && !ibxSuperseded(f) ? { fileId: f.id, accounts: f.pick_accounts } : null)),
     !(p.batches || []).length && !conflicts.length ? el("p", { class: "muted small", text: p.store_only ? "ไฟล์นี้เก็บไว้กับเดือน ไม่ลงบัญชี" : "ไม่มีรายการที่จะลงบัญชี" }) : null,
     err, el("div", { class: "dialog-actions" }, el("span", { class: "grow" }), el("button", { class: "btn", type: "button", text: "ปิด", onclick: () => dlg.close() }), bookBtn));
 }
@@ -517,7 +519,27 @@ function ibxRoleBadge(role, roles) {
     (roles[r] || r).replace(/\s*\(.*\)\s*$/, ""), IBX_NONCOST.has(r) ? el("em", { text: "ไม่ใช่ค่าใช้จ่าย" }) : null);
 }
 
-function ibxBatch(b, roles, view, fileBooked = false) {
+// เลือกหมวด: a cheque-run row the rules did not know (or one sorted by an earlier pick) -- the owner picks its category here; the
+// server remembers it for the next runs and reads the file again (app/inbox.py set_category; owner, 25 Dec 2026)
+function ibxPick(r, roles, pick) {
+  const known = r.account && r.account !== "7900";
+  const sel = el("select", { class: `ibx-pick${known ? "" : " unknown"}`, "aria-label": "เลือกหมวด", title: "เลือกหมวดของแถวนี้ — ระบบจะจำไว้ใช้กับรอบถัดไป" },
+    el("option", { value: "7900", text: known ? "ไม่จำหมวดนี้ (อื่นๆ)" : "ยังไม่รู้หมวด — เลือกหมวด" }),
+    ...pick.accounts.filter((a) => a[0] !== "7900").map((a) => el("option", { value: a[0], text: `${a[0]} ${a[1]}` })));
+  sel.value = known ? r.account : "7900";
+  sel.addEventListener("change", async () => {
+    sel.disabled = true;
+    let ok = false;
+    const ran = await ibxRun(pick.fileId, async () => {
+      try { const res = await api(`/api/accounts/inbox/${pick.fileId}/category`, jsonOpts("POST", { source_id: r.source_id, account: sel.value })) || {}; ok = true; ibx.msgs = ibxRebookFailed(res); ibxPaintMsgs(); }
+      catch (e) { ibxSay(e.message); }
+    });
+    if (ran && ok) { await ibxPreview(pick.fileId); loadAccounts(); } else { sel.disabled = false; sel.value = known ? r.account : "7900"; }
+  });
+  return sel;
+}
+
+function ibxBatch(b, roles, view, fileBooked = false, pick = null) {
   const rows = b.rows || [];
   const key = b.key;
   const all = ibx.open.has(key);
@@ -537,12 +559,13 @@ function ibxBatch(b, roles, view, fileBooked = false) {
       el("span", { text: r.date ? beDate(r.date) : "" }),
       el("span", { class: "ibx-text" }, r.text || "", r.party ? el("span", { class: "muted", text: ` · ${r.party}` }) : null,
         r.dest && r.dest_kind && r.dest_kind !== "book" ? el("div", { class: "small muted", text: `→ ${r.dest}` }) : null,
-        r.flag ? el("div", { class: "small warn-text", text: r.flag }) : null),
-      ibxRoleBadge(r.role, roles),
+        r.flag ? el("div", { class: "small warn-text", text: r.flag }) : null,
+        r.pick && r.pick.learned ? el("div", { class: "small muted", text: "หมวดนี้มาจากที่เลือกไว้ครั้งก่อน — เปลี่ยนได้ที่ช่องหมวด" }) : null),
+      r.pick && pick ? ibxPick(r, roles, pick) : ibxRoleBadge(r.role, roles),
       el("span", { class: "muted", text: r.account || "" }),
       el("strong", { text: ibxMoney(r.amount) }))));
   const more = rows.length > IBX_ROW_CAP ? el("button", { class: "linkbtn small", type: "button", text: all ? "แสดงน้อยลง" : `แสดงทั้งหมด (${rows.length} แถว)`,
-    onclick: () => { all ? ibx.open.delete(key) : ibx.open.add(key); const fresh = ibxBatch(b, roles, view, fileBooked); box.replaceWith(fresh); } }) : null;
+    onclick: () => { all ? ibx.open.delete(key) : ibx.open.add(key); const fresh = ibxBatch(b, roles, view, fileBooked, pick); box.replaceWith(fresh); } }) : null;
   const box = el("div", { class: "ibx-batch" },
     el("div", { class: "ibx-batch-head" }, el("strong", { text: b.title || b.key }),
       view && view.booked ? el("span", { class: "badge ok", text: "ลงบัญชีแล้ว" })

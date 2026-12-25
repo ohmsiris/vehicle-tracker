@@ -577,6 +577,12 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
     pend = pending_of({"preview": preview})
     out = {**row_view(row, _running_ids()), "preview": base_preview({"preview": preview}),
            "pending_preview": pend["preview"] if pend else None, "roles": ic.ROLES}
+    if any(r.get("pick") for b in out["preview"].get("batches") or [] for r in b.get("rows") or []):
+        try:                                           # the category pick list of a cheque run's "not known" rows (25 Dec 2026)
+            from app import acc_cheques
+            out["pick_accounts"] = acc_cheques.pick_accounts()
+        except Exception:                              # noqa: BLE001 -- the list is an extra: the preview still opens without it
+            logger.exception("inbox: pick accounts")
     if out["preview"].get("acc_docs_batch"):          # ตรวจเอกสารก่อนลงบัญชี: the pick lists of its line editor (28 Nov 2026)
         ai = _optional("inbox_ai")
         if ai is not None:
@@ -785,6 +791,30 @@ def choose(file_id: str, choices: dict) -> dict:
         else:
             merged = clean_choices(row.get("preview") or {}, row.get("choices") or {}, choices)
         return _reprocess(row, merged, {row["id"]})[0]
+
+
+def set_category(file_id: str, source_id: str, account: str, who: str = "") -> dict:
+    """The owner picks the category of a cheque-run row the rules did not know (owner, 25 Dec 2026: "both" -- a rule for today's two
+    rows and a pick list that remembers). The pick is remembered for every later run (acc_cheques.save_rule: by the row's words and
+    its payee; อื่นๆ 7900 forgets it), then the file is read again, so the row comes out sorted -- a booked file is booked again, as
+    after any re-read. Only a row the reader marked "pick" can be changed: the keyword rules are never overridden from here."""
+    from app import acc_cheques, supabase
+    with _busy(file_id):
+        row = _get(file_id)
+        _refuse_running(row)
+        pend = pending_of(row)
+        preview = (pend or {}).get("preview") or base_preview(row)
+        entry = next((e for b in preview.get("batches") or [] for e in b.get("entries") or []
+                      if e.get("source_id") == source_id and isinstance(e.get("pick"), dict)), None)
+        if entry is None:
+            raise InboxError("แถวนี้เลือกหมวดไม่ได้ — กดอ่านใหม่แล้วลองอีกครั้ง")
+        try:
+            acc_cheques.save_rule(entry["pick"].get("text"), entry["pick"].get("payee"), account, who)
+        except ValueError as exc:
+            raise InboxError(str(exc))
+        except supabase.SupabaseError:
+            raise InboxError("ยังจำหมวดไม่ได้ — ต้องรันไฟล์ schema_v142.sql ใน Supabase ก่อน")
+        return _reprocess(row, (pend.get("choices") if pend else None) or row.get("choices") or {}, {row["id"]})[0]
 
 
 def reread(file_id: str) -> dict:

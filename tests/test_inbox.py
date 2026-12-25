@@ -886,3 +886,42 @@ def test_the_accounting_files_bucket_is_backed_up():
     import pathlib
     src = (pathlib.Path(__file__).resolve().parent.parent / "scripts" / "backup.py").read_text(encoding="utf-8")
     assert '(supabase.ACCOUNTING_BUCKET, "files_accounting")' in src
+
+
+# ------------------------------------------------------------------ เลือกหมวด: the owner picks a cheque-run row's category (25 Dec 2026)
+def test_picking_a_category_remembers_it_and_reads_the_file_again(db, readers, monkeypatch):
+    from app import acc_cheques
+    saved, log = [], []
+
+    def preview(f):
+        acct = saved[-1][2] if saved else "7900"
+        e = {"source_id": "cheque-2026-12-สระบุรี:r4", "kind": "cost" if saved else "unknown", "lines": [],
+             "pick": {"text": "ของแปลก", "payee": "ร้านแปลก จำกัด", "learned": bool(saved)}}
+        fixed = {"source_id": "cheque-2026-12-สระบุรี:r5", "kind": "cost", "lines": []}                  # a keyword rule sorted this one
+        b = batch("cheque-2026-12-สระบุรี", month="2026-12")
+        b["rows"] = [{"date": "2026-11-25", "text": "ของแปลก", "amount": 100.0, "role": "cost" if saved else "unknown", "account": acct,
+                      "flag": None, "source_id": e["source_id"], "pick": {"learned": bool(saved)}}]
+        b["entries"] = [e, fixed]
+        return {"month": "2026-12", "batches": [b]}
+    readers.append(fake_reader("cheques", 0.9, preview, log=log))
+    monkeypatch.setattr(acc_cheques, "save_rule", lambda what, payee, account, who="": saved.append((what, payee, account, who)))
+    monkeypatch.setattr(acc_cheques, "pick_accounts", lambda: [["5510", "อะไหล่และวัสดุโรงงาน"], ["7200", "ค่าโทรศัพท์และอินเทอร์เน็ต"]])
+    fid = inbox.upload([("เช็ค.xls", b"x1")])[0]["id"]
+    assert inbox.get(fid)["pick_accounts"] == [["5510", "อะไหล่และวัสดุโรงงาน"], ["7200", "ค่าโทรศัพท์และอินเทอร์เน็ต"]]
+    with pytest.raises(inbox.InboxError, match="เลือกหมวดไม่ได้"):                       # only a row the reader marked can be changed
+        inbox.set_category(fid, "cheque-2026-12-สระบุรี:r5", "7200", "ohm")
+    assert saved == [] and log == []
+    v = inbox.set_category(fid, "cheque-2026-12-สระบุรี:r4", "7200", "ohm")
+    assert saved == [("ของแปลก", "ร้านแปลก จำกัด", "7200", "ohm")]
+    assert v["status"] == "read" and log == []                                          # read again, nothing booked by the pick itself
+    assert db.rows[fid]["preview"]["batches"][0]["rows"][0]["account"] == "7200"
+    inbox.book(fid)
+    inbox.set_category(fid, "cheque-2026-12-สระบุรี:r4", "5510", "ohm")                 # a booked file is booked again with the new pick
+    assert log[-1][0] == "book" and db.rows[fid]["status"] == "booked"
+    assert db.rows[fid]["preview"]["batches"][0]["rows"][0]["account"] == "5510"
+
+    def refuse(*a, **k):
+        raise ValueError("เลือกหมวดไม่ถูกต้อง")
+    monkeypatch.setattr(acc_cheques, "save_rule", refuse)
+    with pytest.raises(inbox.InboxError, match="เลือกหมวดไม่ถูกต้อง"):
+        inbox.set_category(fid, "cheque-2026-12-สระบุรี:r4", "1100", "ohm")

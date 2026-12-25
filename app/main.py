@@ -1669,6 +1669,15 @@ def api_inbox_hr_person(file_id: str, item_id: str, body: dict = Body(...), x_ap
     return _inbox_hr(file_id, x_app_token or token, x_hr_pin, inbox_hr.set_person, file_id, item_id, body.get("employee_code"))
 
 
+@app.post("/api/accounts/inbox/{file_id}/category")
+def api_inbox_category(file_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """เลือกหมวด ({"source_id": "cheque-2026-12-สระบุรี:r4", "account": "7200"}): the category of a cheque-run row the rules did not
+    know -- remembered for the next runs, and the file is read again with it (owner, 25 Dec 2026)."""
+    from app import inbox
+    _check_token(x_app_token, token)
+    return _inbox_call(inbox.set_category, file_id, str(body.get("source_id") or ""), str(body.get("account") or ""), _who(x_app_token or token))
+
+
 @app.post("/api/accounts/inbox/{file_id}/choose")
 def api_inbox_choose(file_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """The owner's answer to a conflict ({"choices": {"month": "2026-11"}}): read again with it."""

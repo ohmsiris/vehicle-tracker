@@ -57,6 +57,7 @@ TABLES: dict[str, str] = {
     "acc_feed_marks": "feed.asc",
     "acc_docs": "batch.asc",
     "acc_files": "uploaded_at.asc",
+    "acc_cheque_rules": "text_key.asc",                    # เช็คจาก HQ: the category the owner picked for a row the rules did not know (schema_v142, owner 25 Dec 2026)
     "hr_suggestions": "created_at.asc",
     "sales_lines": "id.asc",
     "driver_sales_monthly": "id.asc",
