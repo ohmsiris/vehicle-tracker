@@ -136,7 +136,8 @@ def test_the_paper_has_a_tab_a_sheet_in_his_columns():
     assert [c.value for c in wb["รถสายสระบุรี"][3]] == ["รวม ขอนบกกลาง", "รวม", "1", "095-935-4443", "1ฒถ 8966", "กรุงเทพมหานคร"]
     front = wb["รถหน้าโรงสระบุรี"]
     assert [c.value for c in front[3]] == [None, "9", "รถเล็ก", "1ฒถ 8975", "กรุงเทพมหานคร", None]
-    assert [c.value for c in front[4]] == ["ประดิษฐ์ วงศ์อนันต์", "16", "รถเล็ก", "1ฒถ 2091", "กรุงเทพมหานคร", None]
+    assert [c.value for c in front[4]] == [None, "16", "รถเล็ก", "1ฒถ 2091", "กรุงเทพมหานคร", None]       # shared trucks: no name, even รถ 16's
+    assert not any(row[0].value for row in front.iter_rows(min_row=3)) and front["A2"].value == "ชื่อจริง พขร"
     assert [c.value for c in front[5]] == [None, "41", "รถใหญ่", "บต 4622", "นนทบุรี", "สต๊อคน้ำแข็ง"]
     assert "หน้าโรง" not in [c.value for row in front.iter_rows(min_row=3) for c in row]
     # every cell sits in the middle of its row; on the people sheet the nickname and the position start at the left like the name

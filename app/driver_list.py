@@ -10,8 +10,10 @@ the truth, so a new driver, a truck that changed hands or a new phone number is 
 * รถสายสระบุรี: a row an active รถสาย truck, by truck number: its main driver (name, nickname, phone), plate and province. A truck whose
   main driver is not a พนักงานขับรถ (the mechanic's รถ 54) is not listed (owner, 22 Dec 2026: "54 dont add not needed"); a truck with no
   main driver yet is, with the name empty.
-* รถหน้าโรงสระบุรี: every other active truck of สระบุรี, by number: its main driver's name if it has one, else nothing (owner, 25 Dec
-  2026: "cancel the word หน้าโรง" -- the sheet's title already says so), รถเล็ก / รถใหญ่, plate, province, and หมายเหตุ at the end: the
+* รถหน้าโรงสระบุรี: every other active truck of สระบุรี, by number. The name box is always empty, to write in by hand: these trucks
+  are shared, so no "หน้าโรง" (owner, 25 Dec 2026: "cancel the word หน้าโรง" -- the sheet's title already says so) and no main driver
+  either, even where ทะเบียนรถ has one (รถ 16; he asked for โรจน์ to go and the name left standing alone was wrong: "WHYYYY"). ทะเบียนรถ
+  itself is not changed. Then รถเล็ก / รถใหญ่, plate, province, and หมายเหตุ at the end: the
   truck's own nickname (สต๊อคน้ำแข็ง, หัวขาว), never the driver's ("move ชื่อเล่น change to remarks and note it at the back instead ...
   remove โรจน์ not needed"). The parked ones (retired but still in the yard: a retired truck that has a nickname -- จอดใส่กระสอบ,
   จอดเป็นอะไหล่) come last, as on his paper; a retired truck with no nickname is gone and is not listed.
@@ -212,7 +214,7 @@ def to_xlsx(day: date, people: list[dict], route: list[dict], front: list[dict],
     wb.remove(wb.active)
     _tab(wb, PEOPLE_TAB, day, [[i, p["name"], p["nickname"], p["position"], p["phone"]] for i, p in enumerate(people, start=1)], blank=BLANK_LINES)
     _tab(wb, ROUTE_TAB, day, [[t["name"], t["nickname"], t["truck"], t["phone"], t["plate"], t["province"]] for t in route])
-    _tab(wb, FRONT_TAB, day, [[t["name"], t["truck"], t["kind"], t["plate"], t["province"], t["remark"]] for t in front])
+    _tab(wb, FRONT_TAB, day, [["", t["truck"], t["kind"], t["plate"], t["province"], t["remark"]] for t in front])   # shared trucks: no name
     if kk:
         _tab(wb, KK_TAB, day, [[t["name"], t["nickname"], t["truck"], t["kind"], t["phone"], t["plate"], t["province"]] for t in kk])
     out = BytesIO()
