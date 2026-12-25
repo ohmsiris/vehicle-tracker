@@ -13,7 +13,6 @@ from typing import Optional
 
 from app import supabase
 
-MAX_FILES = 20
 TYPES = {  # extension -> media type
     "pdf": "application/pdf", "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp", "heic": "image/heic",
     "xls": "application/vnd.ms-excel", "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv": "text/csv",
@@ -34,8 +33,6 @@ def clean_upload(feed: str, period: str, branch: str, files: list[tuple[str, byt
         raise BadFile("สาขาไม่ถูกต้อง")
     if not files:
         raise BadFile("เลือกไฟล์อย่างน้อยหนึ่งไฟล์")
-    if len(files) > MAX_FILES:
-        raise BadFile(f"ครั้งละไม่เกิน {MAX_FILES} ไฟล์")
     out = []
     for name, data in files:
         ext = (name.rsplit(".", 1)[-1] if "." in name else "").lower()

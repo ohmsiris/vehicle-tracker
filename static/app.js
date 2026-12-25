@@ -967,6 +967,54 @@ async function sendLatePhotos(eventId, files, onProgress = () => {}) {
   return { files: failed, why };
 }
 
+// ---- scans read in the background (ใบเบิก: advances.js, ใบลงเวลา: attendance_slips.js): any number of files (owner, 25 Dec 2026:
+// photos are never limited). A drop goes up `part` files at a time; every part but the last is only stored (url(true): ?hold=1) and
+// the last one starts ONE read of them all, so no upload is huge. A stored part that fails for the connection or the server is tried
+// 3 times; the last part is sent once, as before (it may have started the read). -> {ok, status, body, error, sent (files that got
+// there), total}
+function scanPartXhr(url, files, headers, onFraction) {
+  return new Promise((resolve) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f, f.name));
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onFraction(e.loaded / e.total); };
+    xhr.onload = () => {
+      let j = {};
+      try { j = JSON.parse(xhr.responseText || "{}"); } catch (e) { /* not json */ }
+      resolve({ status: xhr.status, body: j });
+    };
+    xhr.onerror = () => resolve({ status: 0, body: { detail: "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — ลองอีกครั้ง" } });
+    try {
+      Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+      xhr.send(fd);
+    } catch (e) { resolve({ status: -1, body: { detail: !isPlainAscii(state.token) ? NOT_ENGLISH_KEYS : e.message } }); }
+  });
+}
+
+async function sendScanParts({ url, files, headers, part = 10, onProgress = () => {} }) {
+  const size = (list) => list.reduce((n, f) => n + (f.size || 1), 0);
+  const all = size(files);
+  let before = 0, sent = 0;
+  for (let i = 0; i < files.length; i += part) {
+    const chunk = files.slice(i, i + part), last = i + part >= files.length;
+    let r;
+    for (let tries = 1; ; tries++) {
+      r = await scanPartXhr(url(!last), chunk, headers(), (frac) => onProgress(Math.min(100, Math.round(((before + frac * size(chunk)) / all) * 100))));
+      if (last || tries >= 3 || !(r.status === 0 || r.status >= 500)) break;
+      await new Promise((go) => setTimeout(go, 1500 * tries));
+    }
+    if (!(r.status >= 200 && r.status < 300)) return { ok: false, status: r.status, body: r.body, error: r.body.detail || `HTTP ${r.status}`, sent, total: files.length };
+    before += size(chunk);
+    sent += chunk.length;
+    if (last) return { ok: true, status: r.status, body: r.body, sent, total: files.length };
+  }
+  return { ok: false, status: 0, body: {}, error: "ยังไม่ได้เลือกไฟล์", sent: 0, total: 0 };
+}
+
+// what to say when a drop stopped part-way: the files that got there are stored; `reading` = their read could be started
+const scanPartNote = (r, reading) => (r.sent ? ` — ส่งแล้ว ${r.sent} จาก ${r.total} ไฟล์ ${reading ? "และกำลังอ่านอยู่ ส่งไฟล์ที่เหลือหลังอ่านเสร็จ" : "แต่ยังไม่ได้อ่าน ส่งไฟล์ที่เหลืออีกครั้ง ระบบจะอ่านทั้งหมด"}` : "");
+
 // the saved screen: other photos that did not make it onto the bill, with a button to send them again (the bill is saved either way)
 function showLatePhotos(eventId, late) {
   const box = $("doneLate");

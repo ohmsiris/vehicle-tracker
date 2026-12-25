@@ -731,13 +731,73 @@ def test_two_uploads_at_the_same_moment_start_one_read(db, monkeypatch):
     assert db.files == {} and fac_sheet(db)["scans"] == [] and fac_sheet(db)["read"] is None     # nothing stored, nothing marked
 
 
-def test_an_upload_of_too_many_pages_is_refused_whole(db, monkeypatch):
+def test_an_upload_of_any_number_of_files_and_pages_is_taken_and_a_long_read_is_given_its_time(db, monkeypatch):
+    """Owner, 25 Dec 2026: photos are never limited (there was a cap of 10 files and 30 pages an upload)."""
     fac = adv.month_view(MONTH, TODAY, owner=False)["forms"]["fac"]
-    monkeypatch.setattr(adv, "_pages_of", lambda name, raw: [b"p"] * 20)
-    with pytest.raises(adv.AdvanceError, match="ทั้งหมด 40 หน้า — ส่งได้ไม่เกิน 30 หน้าต่อครั้ง"):
-        adv.add_scan(fac["id"], [("a.pdf", b"a"), ("b.pdf", b"b")], "เมย์", start_thread=False)
-    assert db.files == {} and fac_sheet(db)["read"] is None
-    assert adv.add_scan(fac["id"], [("a.pdf", b"a")], "เมย์", start_thread=False)["pages"] == 20
+    monkeypatch.setattr(adv, "_pages_of", lambda name, raw: [raw + b"1", raw + b"2"])
+    files = [(f"p{i}.pdf", b"f%d" % i) for i in range(35)]
+    assert adv.add_scan(fac["id"], files, "เมย์", start_thread=False) == {"read": {"state": "reading"}, "pages": 70}
+    read = fac_sheet(db)["read"]
+    assert read["todo"] == 70 and len(fac_sheet(db)["scans"]) == 35
+    began = adv._ts(read["at"]).timestamp()
+    # 70 pages = 3 reads of MAX_PAGES: not taken for dead before 3 x READ_STALE_SECONDS (a read of up to 30 pages: after one, as before)
+    assert adv.read_state(read, began + 2.9 * adv.READ_STALE_SECONDS)["state"] == "reading"
+    assert adv.read_state(read, began + 3.1 * adv.READ_STALE_SECONDS)["state"] == "error"
+    assert adv.read_state({**read, "todo": 30}, began + 1.1 * adv.READ_STALE_SECONDS)["state"] == "error"
+    assert adv.read_state({k: v for k, v in read.items() if k != "todo"}, began + 1.1 * adv.READ_STALE_SECONDS)["state"] == "error"
+
+
+def test_a_big_drop_comes_in_parts_and_is_read_once_when_the_last_part_is_in(db, monkeypatch):
+    fac = adv.month_view(MONTH, TODAY, owner=False)["forms"]["fac"]
+    monkeypatch.setattr(adv, "_pages_of", lambda name, raw: [raw])
+    assert adv.add_scan(fac["id"], [("a.jpg", b"a"), ("b.jpg", b"b")], "เมย์", start_thread=False, hold=True) == {"held": 2}
+    sheet = fac_sheet(db)
+    assert sheet["read"] is None and [s.get("held") for s in sheet["scans"]] == [True, True]       # stored, nothing is reading
+    assert adv.scan_image(fac["id"], 2) == b"b"
+    assert adv.add_scan(fac["id"], [("c.jpg", b"c")], "เมย์", start_thread=False, hold=True) == {"held": 1}
+    # the last part: its own page and the three stored before, in ONE read
+    assert adv.add_scan(fac["id"], [("d.jpg", b"d")], "เมย์", start_thread=False) == {"read": {"state": "reading"}, "pages": 4}
+    sheet = fac_sheet(db)
+    assert [s["name"] for s in sheet["scans"]] == ["a.jpg", "b.jpg", "c.jpg", "d.jpg"] and not any("held" in s for s in sheet["scans"])
+    assert sheet["read"]["state"] == "reading" and sheet["read"]["todo"] == 4
+    with pytest.raises(adv.AdvanceError, match="กำลังอ่าน"):                                      # no part is taken while a read runs
+        adv.add_scan(fac["id"], [("e.jpg", b"e")], "เมย์", start_thread=False, hold=True)
+
+
+def test_a_stored_part_read_by_read_again_is_not_read_twice_by_the_next_upload(db, monkeypatch):
+    """The drop stopped part-way: the page presses อ่านใหม่ for what is stored; the rest comes later as an upload of its own."""
+    fac = adv.month_view(MONTH, TODAY, owner=False)["forms"]["fac"]
+    monkeypatch.setattr(adv, "_pages_of", lambda name, raw: [raw])
+    adv.add_scan(fac["id"], [("a.jpg", b"a"), ("b.jpg", b"b")], "เมย์", start_thread=False, hold=True)
+    assert adv.reread(fac["id"], "เมย์", start_thread=False) == {"read": {"state": "reading"}, "pages": 2}
+    monkeypatch.setattr(adv, "read_twice", lambda data, mime: (_ for _ in ()).throw(RuntimeError("พัง")) if data == b"b" else {"rows": [], "second": []})
+    adv.run_read(fac["id"], [1, 2], TODAY)
+    assert adv.sheet_view(fac["id"], TODAY, owner=False)["read"]["retry"] == [2]
+    # the rest of the drop: its own page, and of the stored part only the page no read got through
+    assert adv.add_scan(fac["id"], [("c.jpg", b"c")], "เมย์", start_thread=False) == {"read": {"state": "reading"}, "pages": 2}
+    assert fac_sheet(db)["read"]["todo"] == 2 and not any("held" in s for s in fac_sheet(db)["scans"])
+    with pytest.raises(adv.AdvanceError, match="กำลังอ่าน"):
+        adv.add_scan(fac["id"], [("a.jpg", b"a")], "เมย์", start_thread=False)
+
+
+def test_a_stored_part_is_refused_when_the_sheet_changed_meanwhile_and_a_file_sent_again_keeps_its_place(db, monkeypatch):
+    fac = adv.month_view(MONTH, TODAY, owner=False)["forms"]["fac"]
+    monkeypatch.setattr(adv, "_pages_of", lambda name, raw: [raw])
+    adv.add_scan(fac["id"], [("a.jpg", b"a"), ("b.jpg", b"b")], "เมย์", start_thread=False, hold=True)
+    # the same part sent again (its answer was lost): each file in its own place, not beside itself
+    adv.add_scan(fac["id"], [("a2.jpg", b"a"), ("b2.jpg", b"b")], "เมย์", start_thread=False, hold=True)
+    assert [s["name"] for s in fac_sheet(db)["scans"]] == ["a2.jpg", "b2.jpg"]
+    stale = {**fac_sheet(db), "updated_at": "2026-12-07T00:00:00+00:00"}      # loaded before something else changed the sheet
+    real = adv._sheet
+    calls = []
+    monkeypatch.setattr(adv, "_sheet", lambda sid: calls.append(sid) or (dict(stale) if len(calls) == 1 else real(sid)))
+    with pytest.raises(adv.AdvanceError, match="ใบนี้เพิ่งเปลี่ยน"):
+        adv.add_scan(fac["id"], [("c.jpg", b"c")], "เมย์", start_thread=False, hold=True)
+    assert [s["name"] for s in fac_sheet(db)["scans"]] == ["a2.jpg", "b2.jpg"]
+    # a file of the stored part sent again with the last part: read once, in its place
+    monkeypatch.setattr(adv, "_sheet", real)
+    assert adv.add_scan(fac["id"], [("b3.jpg", b"b"), ("d.jpg", b"d")], "เมย์", start_thread=False)["pages"] == 3
+    assert [s["name"] for s in fac_sheet(db)["scans"]] == ["a2.jpg", "b3.jpg", "d.jpg"]
 
 
 def test_her_hand_edit_stays_hers_through_every_later_read(db, monkeypatch):

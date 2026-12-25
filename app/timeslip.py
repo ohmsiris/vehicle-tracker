@@ -48,8 +48,10 @@ POSITION = "ผลิต"                                  # the slip is printed
 FIRST_MONTH = "2026-12"                            # slips were handed out 07/12/2026 (owner): no sheets for earlier pay months
 HANDED_OUT = date(2026, 12, 7)                     # rows dated before this are the pilot's, written from memory: information only
 READ_STALE_SECONDS = 30 * 60                       # a read with no page done for this long died with the server: shown as an error
-MAX_FILES = 10
-MAX_PAGES = 30                                     # pages of one upload, across its files
+# Any number of files and pages (owner, 25 Dec 2026: photos are never limited). The page sends a big drop UPLOAD_PART files at a time:
+# every part but the last is only stored (hold), the last one starts ONE read of them all (as app/advances.py).
+UPLOAD_PART = 10
+MAX_PAGES = 30                                     # pages of one อ่านใหม่
 STORE_SIDE = 3600                                  # the page kept in the bucket: full size, up to this long edge (300 dpi A4 = 3508)
 MAX_SIDE = 2576                                    # the most the model takes on the long edge (Opus 4.7+, claude-api docs) ...
 MAX_PIXELS = 3_700_000                             # ... and in all (3.75 MP): anything bigger is shrunk by the API anyway
@@ -1285,17 +1287,20 @@ def _not_read_yet(scans: list[dict], done: set, files: list[tuple[str, str]]) ->
 
 
 @_guard
-def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, replace: Optional[int] = None, start_thread: bool = True) -> dict:
-    """POST /api/attendance/slips/{id}/scan: photos / PDFs stored full size (private bucket), read in the background. replace = the
-    slip a "ถ่ายใหม่" photo is for: the new read takes its place. Refused: a read still running, more than MAX_FILES files or
-    MAX_PAGES pages, a file already on the sheet (sha256) that a read got through. A late upload puts a checked sheet back to draft."""
+def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, replace: Optional[int] = None, start_thread: bool = True,
+             hold: bool = False) -> dict:
+    """POST /api/attendance/slips/{id}/scan: photos / PDFs stored full size (private bucket), read in the background. Any number of
+    files and pages. replace = the slip a "ถ่ายใหม่" photo is for: the new read takes its place. Refused: a read still running, a file
+    already on the sheet (sha256) that a read got through. A late upload puts a checked sheet back to draft.
+    hold = a part of a big drop that is not its last: stored and put on the sheet marked "held", no read starts and the sheet's status
+    stays. The next upload without hold reads its own files AND every held page no read got through, in one read."""
     sb = _sb()
     sheet = _sheet(sheet_id)
     _readable(sheet)
     if not files:
         raise TimeslipError("ยังไม่ได้เลือกไฟล์")
-    if len(files) > MAX_FILES:
-        raise TimeslipError(f"ได้ไม่เกิน {MAX_FILES} ไฟล์ต่อครั้ง")
+    if hold and replace is not None:
+        raise TimeslipError("รูปถ่ายใหม่ของใบเดียว ส่งครั้งเดียว")
     if replace is not None:
         old = _slip(replace)
         if old["sheet_id"] != int(sheet_id):
@@ -1317,9 +1322,6 @@ def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, replace: O
         if old is not None and len(pages) != len(spans[old]):
             raise TimeslipError(f"{name}: จำนวนหน้าไม่เท่าเดิม — กด “อ่านใหม่” แทน")
         new.append((old, name, h, pages))
-    total = sum(len(x[3]) for x in new)
-    if total > MAX_PAGES:
-        raise TimeslipError(f"ไฟล์ที่ส่งมีทั้งหมด {total} หน้า — ส่งได้ไม่เกิน {MAX_PAGES} หน้าต่อครั้ง แบ่งส่งหลายครั้ง")
     touched = []
     for old, name, h, pages in new:                    # the full-size pages are stored before the lock: a slow upload holds nothing
         path = f"timeslip/{int(sheet_id)}/{h[:24]}"
@@ -1333,9 +1335,15 @@ def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, replace: O
     for _, name, h, pages in new:
         if h in at and int(scans[at[h]].get("pages") or 1) != len(pages):
             raise TimeslipError(f"{name}: จำนวนหน้าไม่เท่าเดิม — กด “อ่านใหม่” แทน")
+    # the parts of this drop stored before (held): their pages no read got through join this read, and they are held no more
+    done = read_ok(sheet.get("read"))
+    again = {at[h] for _, _n, h, _p in new if h in at}
+    waiting = [] if hold else [n for i, sc in enumerate(scans) if sc.get("held") and i not in again for n in file_pages(scans)[i] if n not in done]
+    if not hold:
+        scans = [{k: v for k, v in sc.items() if k != "held"} for sc in scans]
     for old, name, h, pages in new:
         entry = {"path": f"timeslip/{int(sheet_id)}/{h[:24]}", "name": (name or "scan")[:120], "sha256": h, "pages": len(pages), "by": who,
-                 "at": _now(), **({"replace": int(replace)} if replace is not None else {})}
+                 "at": _now(), **({"replace": int(replace)} if replace is not None else {}), **({"held": True} if hold else {})}
         i = at.get(h)
         if i is None:
             scans.append(entry)
@@ -1343,8 +1351,14 @@ def add_scan(sheet_id: int, files: list[tuple[str, bytes]], who: str, replace: O
         else:
             scans[i] = entry
             touched.append(i)
+    if hold:                                            # stored only: written if nothing changed the sheet meanwhile (as _lock_read)
+        match = {"id": f"eq.{int(sheet_id)}", "updated_at": f"eq.{sheet['updated_at']}" if sheet.get("updated_at") else "is.null"}
+        if not sb.update("timeslip_sheets", match, {"scans": scans, "updated_at": _now()}):
+            _readable(_sheet(sheet_id))
+            raise TimeslipError("ชุดนี้เพิ่งเปลี่ยน — ลองอีกครั้ง")
+        return {"held": sum(len(x[3]) for x in new)}
     spans = file_pages(scans)
-    ns = sorted(n for i in touched for n in spans[i])
+    ns = sorted({n for i in touched for n in spans[i]} | set(waiting))
     read = _lock_read(sheet, who, ns)
     try:
         sb.update("timeslip_sheets", {"id": f"eq.{int(sheet_id)}"}, {"scans": scans, "status": "draft", "updated_at": read["at"]})
