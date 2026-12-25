@@ -343,6 +343,8 @@ def test_load_refs_reads_open_ai_bills_and_who_pays_them(monkeypatch):
     def fake(table, params, page=1000):
         if table in ("elec_bills", "purchase_bills"):
             return []
+        if table == "acc_cheque_rules":                    # the owner's category choices ride in the same dict (25 Dec 2026)
+            return [{"text_key": "ของแปลก", "payee_key": "ร้านแปลกจำกัด", "account": "7300"}]
         assert table == "acc_entries"
         if params.get("source_id") == "like.bill:*":
             return [{"id": "e1", "branch": "แก่งคอย", "source_id": "bill:2026-10:แก่งคอย:ab12cd34:1", "party": "ชลประทาน",
@@ -356,6 +358,8 @@ def test_load_refs_reads_open_ai_bills_and_who_pays_them(monkeypatch):
     ai = ac.ai_bills_of(purchases)
     assert len(ai) == 1 and ai[0]["total"] == 5320.5 and ai[0]["month"] == "2026-10"
     assert ai[0]["paid_by"] == ["cheque-2026-11-แก่งคอย"]
+    assert purchases[ac.RULE_KEY] == {"text": {"ของแปลก": "7300"}, "payee": {"ร้านแปลกจำกัด": "7300"}}
+    assert ac.purchase_refs(_row("x", note="#~RULES"), purchases) == []                              # never read as a purchase bill
 
 
 def test_the_drop_box_cheque_reader_turns_the_row_into_pays_bill():
@@ -373,3 +377,65 @@ def test_a_month_the_owner_picks_is_used_when_the_file_names_none():
     import inspect
     src = inspect.getsource(rc.read)
     assert 'f.choices.get("month")' in src
+
+
+# ------------------------------------------------------------------ the owner picks a row's category (25 Dec 2026)
+def test_the_two_rows_of_the_dec_2026_run_have_their_rules():
+    """Owner, 25 Dec 2026: "RO timer is fixing an electrical box at KK · Cloud is for the company program"."""
+    timer = ac.classify(_row("ไทม์เมอร์ เครื่องRO", "บริษัท นิวทรัพย์ กรุ๊ป จำกัด", 8289.15))
+    assert timer == {"kind": "cost", "account": "5500", "vat": 542.28}                # a company: its 7% VAT split off
+    assert ac.classify(_row("ค่าเช่าระบบคลาวน์ปี2569-2570", "พิชัย  แสนชัยสกุลกิจ", 38000.0)) == {"kind": "cost", "account": "7200", "vat": 0.0}
+
+
+def test_a_row_the_rules_do_not_know_is_sorted_by_the_owners_earlier_pick():
+    learned = {"text": {ac.rule_key("ค่าบริการพิเศษ ปี 2569"): "7300"}, "payee": {ac.payee_key("ร้านแปลก จำกัด"): "5510"}}
+    assert ac.classify(_row("ค่าบริการพิเศษ ปี 2569")) == {"kind": "unknown", "account": "7900", "vat": 0.0}
+    # by its words: next year's row with other digits and spacing is the same row
+    assert ac.classify(_row("ค่าบริการพิเศษปี2570", "เงินสด"), learned) == {"kind": "cost", "account": "7300", "vat": 0.0, "learned": True}
+    # by its payee, when the words are new
+    assert ac.classify(_row("ของอีกอย่าง", "ร้านแปลก จำกัด"), learned)["account"] == "5510"
+    # a company payee: the 7% VAT is split off exactly as a keyword rule does
+    assert ac.classify(_row("ของอีกอย่าง", "บริษัท ร้านแปลก จำกัด", 1070.0), {"text": {"ของอีกอย่าง": "5510"}})["vat"] == 70.0
+    # the keyword rules always come first: a pick never moves salt out of 5300
+    assert ac.classify(_row("เกลือเม็ด", "ร้านแปลก จำกัด"), learned) == {"kind": "cost", "account": "5300", "vat": 0.0}
+    # เงินสด / a withdrawal is not a shop: never remembered as a payee
+    assert ac.payee_key("เงินสด") == "" and ac.payee_key("คุณรัชนิดาถอนจากเล่ม-โรบินสัน") == "" and ac.payee_key("HQ") == ""
+
+
+def test_build_marks_the_rows_the_owner_may_pick_and_the_reader_shows_them():
+    rows = [_row("เกลือ", no=1), _row("ของแปลก", "ร้านแปลก จำกัด", 500.0, no=2), _row("ของจำได้", "เงินสด", 700.0, no=3)]
+    out = ac.build(rows, branch="สระบุรี", file_month=date(2026, 12, 1), batch="t", purchases={ac.RULE_KEY: {"text": {"ของจำได้": "7300"}}})
+    salt, odd, known = out["entries"]
+    assert "pick" not in salt                                                          # a keyword rule sorted it: no pick list
+    assert odd["pick"] == {"text": "ของแปลก", "payee": "ร้านแปลก จำกัด", "learned": False} and odd["kind"] == "unknown"
+    assert known["pick"]["learned"] is True and known["kind"] == "cost"
+    assert {ln["account"] for ln in known["lines"] if ln["debit"]} == {"7300"}
+    assert len(out["flags"]) == 1 and "แถว 2" in out["flags"][0]                        # only the row still not known is flagged
+    sheet = {"name": "s", "branch": "สระบุรี", "rows": rows, "file_total": None, "junk": []}
+    b, _ = rc._batch(sheet, "2026-12", ({}, {ac.RULE_KEY: {"text": {"ของจำได้": "7300"}}}))
+    assert [r.get("pick") for r in b["rows"]] == [None, {"learned": False}, {"learned": True}]
+    assert [r["role"] for r in b["rows"]] == ["cost", "unknown", "cost"] and b["rows"][2]["account"] == "7300"
+
+
+def test_save_rule_remembers_replaces_and_forgets(monkeypatch):
+    calls = []
+    monkeypatch.setattr(supabase, "select", lambda table, params=None: [
+        {"code": "5510", "name_th": "อะไหล่และวัสดุโรงงาน", "kind": "cogs", "active": True},
+        {"code": "7200", "name_th": "ค่าโทรศัพท์และอินเทอร์เน็ต", "kind": "expense", "active": True},
+        {"code": "7300", "name_th": "วัสดุสำนักงาน", "kind": "expense", "active": False},
+        {"code": "1100", "name_th": "เงินสดย่อย", "kind": "asset", "active": True}])
+    monkeypatch.setattr(supabase, "insert", lambda table, rows, **kw: calls.append(("insert", table, rows, kw)) or rows)
+    monkeypatch.setattr(supabase, "delete", lambda table, match: calls.append(("delete", table, match)))
+    assert ac.pick_accounts() == [["5510", "อะไหล่และวัสดุโรงงาน"], ["7200", "ค่าโทรศัพท์และอินเทอร์เน็ต"]]     # active cost categories only
+    for bad in ("1100", "7300", "9999", ""):                                           # not a cost, not active, not an account
+        with pytest.raises(ValueError):
+            ac.save_rule("ของแปลก 12/69", "ร้านแปลก จำกัด", bad)
+    with pytest.raises(ValueError):
+        ac.save_rule("12/69", "ร้านแปลก จำกัด", "5510")                                # nothing left to remember it by
+    assert calls == []
+    ac.save_rule("ของแปลก 12/69", "เงินสด", "5510", "ohm")
+    _, table, rows, kw = calls[-1]
+    assert table == "acc_cheque_rules" and kw == {"on_conflict": "text_key"}           # one row a rule_key: a new pick replaces the old
+    assert rows[0]["text_key"] == "ของแปลก" and rows[0]["payee_key"] is None and rows[0]["account"] == "5510" and rows[0]["updated_by"] == "ohm"
+    ac.save_rule("ของแปลก 12/69", "ร้านแปลก จำกัด", "7900")                            # อื่นๆ: forget it
+    assert calls[-1] == ("delete", "acc_cheque_rules", {"text_key": "eq.ของแปลก"})

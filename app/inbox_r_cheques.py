@@ -27,7 +27,8 @@ EVERY ROW HAS A ROLE (the rule that stops double counting: one source books a co
     tax          the accountant's row: fee + withholding tax + VAT remitted
     wages        a salary paid by cheque (7100 / 7110 / 7120)
     cost         salt, chemicals, bags, repairs ... (the cost itself)
-    unknown      7900, the rules did not know it -- check
+    unknown      7900, the rules did not know it -- check. The preview has a category pick list on such a row (owner, 25 Dec 2026):
+                 the pick is remembered (acc_cheque_rules) by the row's words and its payee, so the next run sorts it by itself
 The total the sheet PRINTS ('รวม') is compared with what the rows add up to: HQ's SUM range sometimes misses a row (Apr 2026 Saraburi).
 """
 from __future__ import annotations
@@ -196,7 +197,10 @@ def _batch(sheet: dict, month: str, refs: tuple) -> tuple[dict, list[str]]:
         main = next((ln["account"] for ln in e["lines"] if ln["debit"]), None)
         out_rows.append({"date": e["entry_date"], "text": e["description"], "party": e["party"], "amount": entry_amount(e),
                          "role": _role(e), "account": main, "flag": "; ".join(by_no[no]) if no in by_no and no not in used else None,
-                         "source_id": e["source_id"]})
+                         "source_id": e["source_id"],
+                         # the owner may pick this row's category on the preview (a row the rules do not know, or one sorted by an
+                         # earlier pick): inbox.set_category remembers it (acc_cheques.save_rule) and reads the file again
+                         **({"pick": {"learned": bool(e["pick"].get("learned"))}} if e.get("pick") else {})})
         used.add(no)
     rows_total = round(sum(r["amount"] for r in rows), 2)
     file_total = sheet["file_total"]

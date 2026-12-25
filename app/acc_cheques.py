@@ -16,7 +16,9 @@ from her book (the cash for petty cash, mid-month advances, cash wages) -- sorte
 * a cost row that pays a bill the drop box read with AI ('bill:<month>:<branch>:<hash>:<n>', Cr 2100, not yet paid by another run)
   pays that bill (Dr 2100) when the cheque's note names its number, or its amount is within 1 baht and the payee looks like the
   bill's party -- the entry says "อ้างอิง bill:..." so the checks (app/acc_checks) see the bill paid (review 26 Nov 2026);
-* anything the rules do not know goes to 7900 flagged.
+* anything the rules do not know goes to 7900 flagged -- unless the owner picked its category before (หมวดที่เลือกไว้, acc_cheque_rules,
+  owner 25 Dec 2026): the drop box's preview has a pick list on such a row, and the choice is remembered by the row's words (digits
+  and dates dropped) and by the payee's name, so the next run sorts it by itself. The keyword rules above always come first.
 Accrual date: a row with its own day (12/9/69) uses it; a row that names its month ("08/69") is booked on the 25th of that month;
 other supplier bills are last month's bills (the run on the 20th pays them), so the 25th of the month before the run.
 parse_sheet / classify / accrual_date / build / printed_total / sheet_branch are pure and unit-tested. Entry points: import_file(path) for the
@@ -46,11 +48,12 @@ RULES = [  # (pattern on the lower-cased description, account) -- first match wi
     (r"ต่อภาษี|พรบ|ลักษณะตัวรถ|ขนส่ง", "6300"),
     (r"ปฏิทิน|ของแจกลูกค้า|ของขวัญลูกค้า|ของชำร่วย", "6500"),      # marketing / customer gifts (owner, 26 Nov 2026: the 1,500 calendars)
     (r"ค่าสอบบัญชี", "7600"),
-    (r"gps", "7200"),
+    (r"gps|คลาวน์|คลาวด์|cloud|ค่าเช่าระบบ", "7200"),   # + the company program's yearly cloud fee (owner, 25 Dec 2026: "Cloud is for the company program")
     (r"ซ้อมดับเพลิง|เปิดหน้าบัญชี", "7500"),
     (r"น้ำมันคอม|valve|วาล์ว|วาร์ว|ไส้กรอง|กรองน้ำมัน|กระเปาะ|สายพาน|\bpm\b|มอเตอร์|มอร์เตอร์|ผ้าเบรค|ค่าแรง|ค่าช่าง|มาดูเครื่อง|"
      r"คอมม์|คอมเพรสเซอร์|ห้องเย็น|โอเวอร์ฮอล|มู่เล่|แดนฟอ|อะไหล่|รอก|เครน|ยางยอย|หม้อแปล|ตรวจระบบ|siphon|strainer|ซ่อม|"
-     r"คอยเย็น|พัดลม|สวิทซ์|ล้างคอนเดนเซอร์|ตะ?กรัน|ตะกัน|c200|แก้ไขเครื่อง|สลิง", "5500"),
+     r"คอยเย็น|พัดลม|สวิทซ์|ล้างคอนเดนเซอร์|ตะ?กรัน|ตะกัน|c200|แก้ไขเครื่อง|สลิง|"
+     r"ไทม์เมอร์|ทามเมอร์|timer", "5500"),             # owner, 25 Dec 2026: "RO timer is fixing an electrical box at KK"
     (r"ถัง\s*\d+\s*ลิตร|ม่าน|ประกับ|พาเลท", "5510"),
 ]
 NO_VAT = {"7100", "7110", "7120", "5050", "6300"}          # wages, government, family ice, vehicle tax: no tax invoice
@@ -126,8 +129,31 @@ def accrual_date(row: dict, file_month: date) -> tuple[date, bool]:
     return (file_month.replace(day=1) - timedelta(days=1)).replace(day=25), True
 
 
-def classify(row: dict) -> dict:
-    """{kind: funding / accounting / cost / unknown, account, vat}."""
+RULE_KEY = "~RULES"      # purchases-dict key of the owner's own category choices (load_refs); never a bill number (no shop writes '~')
+GENERIC_PAYEE = re.compile(r"เงินสด|ถอน|แคชเชียร์|^hq$")      # not a shop's name: never remembered as "this payee is that category"
+
+
+def rule_key(text) -> str:
+    """What a row's words are remembered by: lower-cased, with digits, spaces and punctuation dropped, so "ค่าเช่าระบบคลาวน์ปี2569-2570"
+    and next year's "ค่าเช่าระบบคลาวน์ ปี 2570-2571" are the same row."""
+    return re.sub(r"[\d\s!-/:-@\[-`{-~]+", "", str(text or "").lower())
+
+
+def payee_key(payee) -> str:
+    k = rule_key(payee)
+    return k if len(k) >= 6 and not GENERIC_PAYEE.search(k) else ""
+
+
+def learned_account(row: dict, learned: Optional[dict]) -> Optional[str]:
+    """The category the owner picked before for a row like this: by its words first, then by its payee."""
+    if not learned:
+        return None
+    return (learned.get("text") or {}).get(rule_key(row.get("what"))) or (learned.get("payee") or {}).get(payee_key(row.get("payee")) or None)
+
+
+def classify(row: dict, learned: Optional[dict] = None) -> dict:
+    """{kind: funding / accounting / cost / unknown, account, vat}. learned = the owner's own choices ({"text": {rule_key: account},
+    "payee": {payee_key: account}}): asked only for a row the keyword rules do not know ("learned": True on the answer)."""
     what = row["what"]
     if FUNDING.search(what):
         return {"kind": "funding", "account": "1100", "vat": 0.0}
@@ -143,6 +169,10 @@ def classify(row: dict) -> dict:
         if re.search(pat, what.lower()):
             vat = round(row["amount"] * 7 / 107, 2) if acc not in NO_VAT and VAT_PAYEE.search(f"{row['payee']} {what}") else 0.0
             return {"kind": "cost", "account": acc, "vat": vat}
+    acc = learned_account(row, learned)
+    if acc and acc != "7900":
+        vat = round(row["amount"] * 7 / 107, 2) if acc not in NO_VAT and VAT_PAYEE.search(f"{row['payee']} {what}") else 0.0
+        return {"kind": "cost", "account": acc, "vat": vat, "learned": True}
     return {"kind": "unknown", "account": "7900", "vat": 0.0}
 
 
@@ -190,7 +220,7 @@ def purchase_refs(row: dict, purchases: dict) -> list[dict]:
     text = _norm(f"{row.get('what')} {row.get('note')}")
     out = []
     for key, bill in purchases.items():
-        if len(key) < 5 or str(key).startswith(AI_KEY):
+        if len(key) < 5 or str(key).startswith("~"):         # '~AI:' the AI-read bills, '~RULES' the owner's category choices
             continue
         for m in re.finditer(re.escape(key), text):
             before = text[m.start() - 1] if m.start() else ""
@@ -280,13 +310,16 @@ def build(rows: list[dict], *, branch: str, file_month: date, batch: str, bills:
     1 baht, 24 Nov 2026: 835,380.25 paid on a 835,380.28 bill) pays the bill (Dr 2100) instead of being the cost again.
     purchases = {normalised bill_no: purchase_bills row}: a cheque whose note names an owed purchase bill pays it (Dr 2100). It may
     also hold the open AI-read bills (keys AI_KEY + source_id, see load_refs): a cost row that names one, or has its amount and a
-    similar payee, pays it (Dr 2100) instead of being the cost a second time (review 26 Nov 2026).
+    similar payee, pays it (Dr 2100) instead of being the cost a second time (review 26 Nov 2026). And the owner's category choices
+    under RULE_KEY (classify). An entry whose category the owner may pick carries "pick": {"text", "payee", "learned"}.
     Returns {"entries", "flags", "matched": [{"row", "pea" | "purchase" | "bill", "period"}]} -- what each row was matched to."""
     entries, flags, seen, matched = [], [], {}, []
     bills = bills or {}
     ai_bills, ai_used, run = ai_bills_of(purchases), set(), f"{file_month:%Y-%m}"
+    learned = (purchases or {}).get(RULE_KEY)
     for r in rows:
-        c = classify(r)
+        c = classify(r, learned)
+        pickable = c["kind"] == "unknown" or bool(c.get("learned"))      # the owner may pick this row's category (the drop box)
         bank = paid_from(r)
         other = other_branch(r, branch) if c["account"] == "5050" else None
         if other:
@@ -372,6 +405,8 @@ def build(rows: list[dict], *, branch: str, file_month: date, batch: str, bills:
         entries.append({"entry_date": when.isoformat(), "branch": branch, "source": "hq_cheques", "source_id": f"{batch}:{rid}",
                         "party": (r["payee"] or "HQ")[:100], "description": desc[:300], "doc_type": "tax_invoice" if c.get("vat") else "cheque",
                         "doc_no": r["cheque_no"], "kind": c["kind"],
+                        **({"pick": {"text": r["what"], "payee": r["payee"], "learned": bool(c.get("learned"))}}
+                           if pickable and c["kind"] in ("cost", "unknown") else {}),
                         "lines": [{"account": a, "debit": round(d, 2), "credit": round(cr, 2), "branch": branch, "vehicle_id": None,
                                    "machine_id": None, "memo": None} for a, d, cr in lines]})
     return {"entries": entries, "flags": flags, "matched": matched}
@@ -444,7 +479,47 @@ def load_refs() -> tuple[dict, dict]:
             purchases[AI_KEY + b["source_id"]] = b
     except supabase.SupabaseError:
         pass
+    try:
+        purchases[RULE_KEY] = load_rules()
+    except supabase.SupabaseError:                         # the table is not there yet (schema_v142): no choices remembered
+        pass
     return bills, purchases
+
+
+def load_rules() -> dict:
+    """The owner's category choices (acc_cheque_rules) as classify reads them; a later choice for the same payee wins."""
+    out = {"text": {}, "payee": {}}
+    for x in supabase.select_all("acc_cheque_rules", {"select": "text_key,payee_key,account", "order": "updated_at.asc,text_key.asc"}):
+        if x.get("text_key"):
+            out["text"][x["text_key"]] = x["account"]
+        if x.get("payee_key"):
+            out["payee"][x["payee_key"]] = x["account"]
+    return out
+
+
+def pick_accounts() -> list[list[str]]:
+    """[[code, Thai name], ...]: the cost categories the owner may pick for a row (the chart's active cost accounts, in its order)."""
+    rows = supabase.select("acc_accounts", {"select": "code,name_th,kind,active,sort_order", "order": "sort_order.asc,code.asc"})
+    return [[a["code"], a["name_th"]] for a in rows if a.get("active") and a.get("kind") in ("cogs", "expense")]
+
+
+def save_rule(what: str, payee: str, account: str, who: str = "") -> dict:
+    """Remember the owner's category for a row like this one (one row a rule_key; a new choice replaces the old). Choosing 7900
+    (อื่นๆ) forgets it: the row is "not known" again. Raises ValueError (Thai) for an account that is not a cost category."""
+    from datetime import datetime, timezone
+    key = rule_key(what)
+    if not key:
+        raise ValueError("แถวนี้ไม่มีข้อความให้จำ")
+    account = str(account or "").strip()
+    if account == "7900":
+        supabase.delete("acc_cheque_rules", {"text_key": f"eq.{key}"})
+        return {"text_key": key, "account": None}
+    if account not in {c for c, _ in pick_accounts()}:
+        raise ValueError("เลือกหมวดไม่ถูกต้อง")
+    row = {"text_key": key, "payee_key": payee_key(payee) or None, "what": str(what or "")[:300], "payee": str(payee or "")[:100] or None,
+           "account": account, "updated_by": who or None, "updated_at": datetime.now(timezone.utc).isoformat()}
+    supabase.insert("acc_cheque_rules", [row], on_conflict="text_key")
+    return row
 
 
 def ai_bill_entry(e: dict) -> Optional[dict]:

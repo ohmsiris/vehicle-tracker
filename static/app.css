@@ -2325,6 +2325,8 @@ dialog.ibx-dialog { width: min(1100px, 96vw); max-width: 96vw; max-height: 92vh;
 .ibx-role.cost, .ibx-role.wages { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 .ibx-role.revenue { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
 .ibx-role.unknown { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.ibx-pick { max-width: 230px; font-size: 13px; padding: 3px 6px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface); }
+.ibx-pick.unknown { border-color: var(--warn-line); background: var(--warn-soft); }
 .ibx-role.noncost { background: transparent; border-style: dashed; border-color: var(--line-strong); }
 .ibx-role em { font-style: normal; font-weight: 650; color: var(--muted); }
 .ibx-check { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
