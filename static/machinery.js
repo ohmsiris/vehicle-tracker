@@ -1,11 +1,11 @@
 "use strict";
 
 // เครื่องจักร: the machines, an index of what is on them (motors, pumps, belts, bearings, breakers ... with
-// their specs), and the maintenance reports.
-//   #machinery      the overview: a card per machine with its overdue / coming-up jobs (machplan.js)
-//   #machine-parts  the searchable parts / specs list (อะไหล่และสเปค)
+// their specs), and the maintenance reports. ONE page with tabs (owner, 25 Dec 2026; the head and ถึงกำหนด are machplan.js):
+//   #machinery      ถึงกำหนด (machplan.js)
+//   #machine-parts  the อะไหล่และสเปค tab: the searchable parts / specs list
+//   #machine-log    the ประวัติซ่อมบำรุง tab: the maintenance reports -- filter, add, correct
 //   #machine=<id>   one machine: its details (view / edit), its parts, its latest reports
-//   #machine-log    the maintenance reports: filter, add, correct
 // Lists are read-only; a row opens a form (parts, reports) or a page (machines) where changes are made and saved
 // on purpose. Data: /api/machines, /api/machine-parts, /api/machine-events (app/machinery.py).
 // Loaded BEFORE app.js: nothing here runs at load time.
@@ -42,15 +42,7 @@ function showReady(bannerId) {
   if (b) b.hidden = !needsV9();
 }
 
-// ================================================================== the index (#machinery)
-async function openMachineParts() {
-  showView("machineParts");
-  showErr("mpError", "");
-  const ok = await loadMachineryBase();
-  if (ok !== true) { showErr("mpError", `โหลดข้อมูลเครื่องจักรไม่สำเร็จ: ${ok}`); return; }
-  await loadParts();
-}
-
+// ================================================================== the อะไหล่และสเปค tab (#machine-parts)
 // ---- parts / specs list
 function partQuery(extra = {}) {
   const f = { q: $("mpQ").value.trim(), location: $("mpLocation").value, part: $("mpPart").value, ...extra };
@@ -210,10 +202,12 @@ async function deletePart() {
 // whatever machinery page is showing reloads (counts, lists)
 async function refreshMachineryViews() {
   await loadMachineryBase();
-  if (!$("machineryView").hidden) await openMachineryData();
-  if (!$("machinePartsView").hidden) await loadParts();
-  if (!$("machineView").hidden && mc.current) await renderMachinePage();
-  if (!$("machineLogView").hidden) await loadEvents(true);
+  if (!$("machineryView").hidden) {
+    if (mpn.tab === "parts") await loadParts();
+    else if (mpn.tab === "log") await loadEvents(true);
+    else await openMachineryData();                       // also sets the number beside the menu
+  }
+  if (!$("machineView").hidden && mc.current) { await renderMachinePage(); loadMachineAttention(); }
 }
 
 // ================================================================== one machine (#machine=<id>)
@@ -252,7 +246,7 @@ async function renderMachinePage() {
   const btn = (text, onclick, cls = "") => el("button", { class: `btn${cls ? ` ${cls}` : ""}`, type: "button", text, onclick });
   fill($("mdActions"), ...(mc.editing
     ? [btn("ยกเลิก", cancelMachineEdit), btn("บันทึก", saveMachine, "primary")]
-    : [btn("ราคาและอะไหล่ทั้งหมด", () => openMachinePrices(m)), btn("บันทึกบิลซ่อม (เสียจริง)", () => openRepairBill(m)), btn("บันทึกบำรุงรักษา (ติ๊ก)", () => openJobsDone(m, []), "primary"), btn("แก้ไข", startMachineEdit)]));
+    : [btn("ราคาและอะไหล่ทั้งหมด", () => openMachinePrices(m)), btn("บันทึกบิลซ่อม (เสียจริง)", () => openRepairBill(m)), btn("บันทึกว่าทำแล้ว", () => openJobsDone(m, []), "primary"), btn("แก้ไข", startMachineEdit)]));
   const cards = [];
   if (mc.editing) {
     const d = mc.draft;
@@ -301,7 +295,7 @@ function startMachineEdit() { mc.editing = true; mc.draft = machineDraft(mc.curr
 
 function cancelMachineEdit() {
   if (mc.dirty && !confirm("ยังไม่ได้บันทึก ยกเลิกการแก้ไขใช่ไหม?")) return;
-  if (!mc.current) { goHash("#machinery"); return; }
+  if (!mc.current) { goHash(mcHomeHash()); return; }
   mc.editing = false;
   showErr("mdError", "");
   renderMachinePage();
@@ -325,17 +319,7 @@ async function saveMachine() {
   }
 }
 
-// ================================================================== maintenance reports (#machine-log)
-async function openMachineLog() {
-  showView("machineLog");
-  showErr("mlError", "");
-  const ok = await loadMachineryBase();
-  if (ok !== true) { showErr("mlError", `โหลดข้อมูลเครื่องจักรไม่สำเร็จ: ${ok}`); return; }
-  showReady("mlNeedsV9");
-  fillEventFilters();
-  await loadEvents(true);
-}
-
+// ================================================================== the ประวัติซ่อมบำรุง tab (#machine-log)
 function fillEventFilters() {
   const keepM = $("mlMachine").value, keepK = $("mlKind").value;
   $("mlMachine").replaceChildren(el("option", { value: "", text: "ทุกเครื่อง / พื้นที่" }),
@@ -346,7 +330,9 @@ function fillEventFilters() {
 }
 
 function eventQuery(extra = {}) {
-  const f = { q: $("mlQ").value.trim(), machine_id: $("mlMachine").value, kind: $("mlKind").value, date_from: $("mlFrom").value, date_to: $("mlTo").value, ...extra };
+  // the branch picked in the head narrows the list -- unless one machine is picked, which says more
+  const f = { q: $("mlQ").value.trim(), machine_id: $("mlMachine").value, branch: $("mlMachine").value ? "" : mcBranch(), kind: $("mlKind").value,
+    date_from: $("mlFrom").value, date_to: $("mlTo").value, ...extra };
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(f)) if (v) p.set(k, v);
   return p.toString();
@@ -361,7 +347,7 @@ async function loadEvents(reset) {
     const res = await api(`/api/machine-events?${eventQuery({ limit: mc.evLimit, offset })}`);
     mc.events = reset ? res : { ...res, rows: mc.events.rows.concat(res.rows) };
   } catch (err) {
-    showErr("mlError", `โหลดบันทึกซ่อมบำรุงไม่สำเร็จ: ${err.message}`);
+    showErr("mlError", `โหลดประวัติซ่อมบำรุงไม่สำเร็จ: ${err.message}`);
     return;
   }
   fill($("mlSummary"), el("strong", { text: `พบ ${mc.events.total} รายการ${mc.events.stats.total_cost ? ` · ค่าใช้จ่ายรวม ${fmtMoney(mc.events.stats.total_cost)} ฿` : ""}` }));
@@ -458,7 +444,7 @@ function initMachinery() {
   $("mdBack").addEventListener("click", () => {
     if (mc.editing && mc.dirty && !confirm("ยังไม่ได้บันทึก ออกจากหน้านี้ใช่ไหม?")) return;
     mc.editing = false;
-    goHash("#machinery");
+    goHash(mcHomeHash());
   });
   $("mdPartAdd").addEventListener("click", () => openPartDialog(null, { location: mc.current.name, machine_id: mc.current.id }));
   $("mdEventAll").addEventListener("click", () => { $("mlMachine").value = mc.current.id; goHash("#machine-log"); });

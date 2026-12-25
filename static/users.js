@@ -26,6 +26,7 @@ function applyMe() {
   const keep = new Set(me.nav || []);
   document.querySelectorAll("#sidebar .sideitem:not(.side-out)").forEach((b) => { b.hidden = !keep.has(b.id); });
   $("navSettings").hidden = !stVisible().length;          // ตั้งค่า: for whoever has a menu with a section on that page (settings.js)
+  $("navMachIndex").hidden = !mcTabsFor().length;         // เครื่องจักร: for whoever has one of its tabs (machplan.js)
   document.querySelectorAll("#sidebar .side-group").forEach((g) => { g.hidden = !g.querySelector(".sideitem:not([hidden])"); });
   tidySideSeps();
 }

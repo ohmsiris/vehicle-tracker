@@ -3,6 +3,7 @@
 // ตั้งค่า (#settings/<section>): ONE page for the settings of every part of the app (owner, 22 Dec 2026: "settings are getting
 // overwhelming ... imagine a game settings"). A list of sections on the left, grouped, and one section shown at a time:
 //   รถ               ร้านซ่อม / อู่ · GPS รถ · ระยะซ่อมบำรุง (plan.js) · คิว CP แก่งคอย (gpcp.js)
+//   เครื่องจักร        รอบงานเครื่องจักร: the programs, which machine follows which, the machine mechanics (machplan.js)
 //   ซื้อของ           ร้านค้า / ผู้ขาย (the same shop list, kind "supplier"; static/buy.js reads them)
 //   LINE             ชื่อในกลุ่มหัวหน้ากะ · รูปและวิดีโอ · ทำความสะอาดหน้าโรง (fohclean.js)
 //   ไฟฟ้า            มิเตอร์ไฟ AMR
@@ -27,6 +28,8 @@ const ST_SECTIONS = [
     acts: () => [el("a", { class: "btn small", href: "#gps=cp", text: "ดูรอบเข้า CP" })] },
   { key: "speed", group: "รถ", label: "ความเร็ว · ติดเครื่อง", title: "เกณฑ์ความเร็วและการจอดติดเครื่อง", sub: "ความเร็วเท่าไรนับว่าเร็วเกิน จอดติดเครื่องเท่าไรขึ้นสีแดง", load: () => gvOpenSettings(),
     acts: () => [el("a", { class: "btn small", href: "#gps=speed", text: "ดูความเร็ว · ติดเครื่อง" })] },
+  { key: "machines", group: "เครื่องจักร", label: "รอบงานเครื่องจักร", title: "รอบงานซ่อมบำรุงเครื่องจักร", sub: "งานอะไร ทุกกี่ชั่วโมง / เดือน เครื่องไหนใช้โปรแกรมไหน และรายชื่อช่าง", menu: "machine_plan",
+    load: () => loadMachinePrograms(), acts: () => [el("a", { class: "btn small", href: "#machinery", text: "ดูเครื่องจักร" })] },
   { key: "suppliers", group: "ซื้อของ", label: "ร้านค้า / ผู้ขาย", sub: "ที่ซื้ออะไหล่และของใช้ให้โรงงาน", menu: "app_settings", job: "shops", eager: true,
     load: () => stLoadShops(), acts: () => [stAddShopBtn("supplier")] },
   { key: "line-names", group: "LINE", label: "ชื่อในกลุ่มหัวหน้ากะ", title: "ชื่อใน LINE กลุ่มหัวหน้ากะ", sub: "ใช้ดูว่าแต่ละวันทำกะไหน", eager: true, load: () => loadLinePeople() },

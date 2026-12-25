@@ -444,7 +444,7 @@ def todo_machines(machines: list[dict]) -> list[dict]:
         return []
     late.sort()
     return [item("machines", "warn", f"เครื่องจักรเลยรอบ {len(late)} งาน", detail=" · ".join([t for _, t in late[:2]] + _more(_count(len(late), 2), "งาน")),
-                 link="#machine-plan", link_label="แผนเครื่องจักร")]
+                 link="#machinery", link_label="เครื่องจักร")]
 
 
 # ------------------------------------------------------------------ feeds that stopped (pure)

@@ -11,7 +11,7 @@
 const fleet = { vehicles: [], loaded: false, event: null };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FLEET_VIEWS = ["customers", "iceOrders", "cashFuel", "fohClean", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machineParts", "machinePlan", "machine", "machineLog", "mgr", "mgrCal", "mgrRecurring", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "sunfood", "oa", "purchases", "purchaseNew", "stock", "sheet", "stockKey", "stockCount"];
+const FLEET_VIEWS = ["customers", "iceOrders", "cashFuel", "fohClean", "licences", "payables", "employees", "employee", "loans", "loan", "attendance", "payroll", "advances", "forms", "documents", "document", "roster", "truck", "event", "log", "where", "gps", "plan", "machinery", "machine", "mgr", "mgrCal", "mgrRecurring", "settings", "tyreStock", "odometers", "accounts", "inboxCheck", "electricity", "routes", "salesSheets", "driverDays", "taxInvoices", "sunfood", "oa", "purchases", "purchaseNew", "stock", "sheet", "stockKey", "stockCount"];
 
 // ------------------------------------------------------------------ routing
 function route() {
@@ -19,7 +19,7 @@ function route() {
   if (typeof ickMayLeave === "function" && !ickMayLeave(h)) return null;            // fixes on ตรวจเอกสารก่อนลงบัญชี not saved: asked first
   if (typeof staffMayOpen === "function" && !staffMayOpen(h)) { if (state.me.home) goHash(state.me.home); return; }   // not one of this person's menus
   // every page's settings are sections of the one ตั้งค่า page (settings.js, 22 Dec 2026); the pages they used to be still open there
-  const moved = { users: "users", "plan-settings": "plan", "mgr-settings": "notify" }[h];
+  const moved = { users: "users", "plan-settings": "plan", "mgr-settings": "notify", "machine-plan": "machines" }[h];
   if (moved) { history.replaceState(null, "", `#settings/${moved}`); return openAppSettings(moved); }
   if (h === "settings" || h.startsWith("settings/")) return openAppSettings(h.slice(9));
   if (h === "home") { showView("home"); return loadHome(); }                       // pages without their own hash before (13 Nov 2026: menus for people)
@@ -64,10 +64,9 @@ function route() {
   if (h === "mgr") return openMgr();
   if (h === "mgr-calendar") return openMgrCal();
   if (h === "mgr-recurring") return openMgrRecurring();
-  if (h === "machinery") return openMachinery();
-  if (h === "machine-parts") return openMachineParts();
-  if (h === "machine-plan") return openMachinePrograms();
-  if (h === "machine-log") return openMachineLog();
+  if (h === "machinery") return openMachinery("due");                              // เครื่องจักร: one page, three tabs (machplan.js)
+  if (h === "machine-parts") return openMachinery("parts");
+  if (h === "machine-log") return openMachinery("log");
   if (h === "purchases") return openPurchases();
   if (h === "purchases/parts") return openTruckParts();                            // บิลซื้อของ › อะไหล่รถ (truckparts.js)
   if (h === "purchase-new") return openPurchaseNew();

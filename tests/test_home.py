@@ -337,7 +337,7 @@ def test_machines_lists_the_two_latest_jobs_and_marks_assumed_hours():
     assert len(out) == 1 and out[0]["level"] == "warn" and out[0]["title"] == "เครื่องจักรเลยรอบ 3 งาน"           # "never overhauled" is not "late"
     assert out[0]["detail"] == ("ถ่ายน้ำมันคอมเพรสเซอร์ เครื่องบ่อซอง MYCOM 30 ตัน สระบุรี เลย 115 วัน (ชั่วโมงประมาณ) · "
                                 "ล้างคูลลิ่งทาวเวอร์ เครื่อง 5 สระบุรี เลย 43 วัน · และอีก 1 งาน")
-    assert out[0]["link"] == "#machine-plan"
+    assert out[0]["link"] == "#machinery"
     assert h.todo_machines([{**M5, "plan": {"jobs": [M5["plan"]["jobs"][2]]}}, {"id": "x", "plan": None}]) == []
 
 

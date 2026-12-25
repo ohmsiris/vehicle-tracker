@@ -1,13 +1,14 @@
 "use strict";
 
-// แผนซ่อมบำรุงเครื่องจักร: the front page of เครื่องจักร, the chart on each machine's page, and the programs' settings page.
-//   #machinery      one card per machine (overdue / coming up / no record, the most urgent job, the hour meter) + a machine × job table
-//   #machine=<id>   (machinery.js) the machine's program, its truck-style chart, "+ บันทึกว่าทำแล้ว", its hour-meter readings
-//   #machine-plan   the programs (which jobs, every how many months / hours, level) and which machine follows which program
+// เครื่องจักร: the page (head, tabs, ถึงกำหนด), the chart on each machine's page, and the programs' settings (a section of ตั้งค่า).
+//   #machinery      ถึงกำหนด: the counts, then one row a machine, the most urgent first -- its oil round as a bar of hours, its other
+//                   jobs as tags, "บันทึกว่าทำแล้ว" -- and the machine × job table behind a link
+//   #machine=<id>   (machinery.js) the machine's program, its truck-style chart, "บันทึกว่าทำแล้ว", its hour-meter readings
+//   #settings/machines   the programs (which jobs, every how many months / hours, level), which machine follows which, the mechanics
 // Data: /api/machinery/overview, /api/machines/<id>/plan, /api/machine-programs (app/machine_plan.py). A job done is an
 // ordinary maintenance report carrying the job's key. Loaded after machinery.js, before app.js.
 
-const mpn = { data: null, names: {}, plan: null, readDraft: {}, progs: null, jd: {} };
+const mpn = { data: null, names: {}, plan: null, readDraft: {}, progs: null, jd: {}, jdMachine: null, tab: "due", filter: "all", matrixOpen: false };
 const PLAN_JOB_STATE = { never: ["ไม่เคยทำ", "urgent"], late: ["เลยกำหนด", "urgent"], soon: ["ใกล้ถึง", "warn"], none: ["ไม่มีบันทึก", ""], ok: ["ปกติ", "ok"] };
 // table cells: state -> [symbol, css class, meaning]
 const MP_CELL = {
@@ -30,14 +31,71 @@ function jobDueText(j) {
   return `ครบ ${beDate(j.due_date)} · ${d < 0 ? `เลยมา ${-d} วัน` : d === 0 ? "ครบวันนี้" : d >= 45 ? `อีก ${d} วัน ≈ ${(d / 30.4375).toFixed(1)} เดือน` : `อีก ${d} วัน`}`;
 }
 
-// ================================================================== the overview (#machinery)
-async function openMachinery() {
+// ================================================================== เครื่องจักร: one page, three tabs (owner, 25 Dec 2026)
+// #machinery = ถึงกำหนด · #machine-parts = อะไหล่และสเปค · #machine-log = ประวัติซ่อมบำรุง. Each tab keeps its own address and its own
+// menu tick (app/users.py), so a person sees the tabs they were given; the head (branch, meters, the two files) is the same on all three.
+const MC_TABS = [
+  { key: "due", hash: "machinery", label: "ถึงกำหนด", pane: "mcPaneDue" },
+  { key: "parts", hash: "machine-parts", label: "อะไหล่และสเปค", pane: "mcPaneParts" },
+  { key: "log", hash: "machine-log", label: "ประวัติซ่อมบำรุง", pane: "mcPaneLog" },
+];
+const mcTabsFor = () => MC_TABS.filter((t) => typeof staffMayOpen !== "function" || staffMayOpen(t.hash));
+const mcHomeHash = () => `#${(mcTabsFor()[0] || MC_TABS[0]).hash}`;
+const mcDmy = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split("-"); return `${d}/${m}/${y}`; };      // on screen: DD/MM/YYYY
+const mcShort = (name) => String(name || "").replace(/\s*\(.*\)\s*$/, "");                                       // a job's name without its bracket
+const mcDays = (d) => (d < 0 ? `เลย ${-d} วัน` : d === 0 ? "ครบวันนี้" : `อีก ${d} วัน`);
+const mcNum = (n) => Math.round(Number(n)).toLocaleString("en-US");
+
+async function openMachinery(tab = "due") {
   showView("machinery");
-  showErr("mcError", "");
+  mpn.tab = tab;
+  for (const id of ["mcError", "mpError", "mlError"]) showErr(id, "");
+  for (const t of MC_TABS) $(t.pane).hidden = t.key !== tab;
+  mcPaintTabs();
+  $("mcTools").hidden = !mcTabsFor().some((t) => t.key === "due");           // the meters and the files read the plan: ถึงกำหนด's people only
   const ok = await loadMachineryBase();
   if (ok !== true) { showErr("mcError", `โหลดข้อมูลเครื่องจักรไม่สำเร็จ: ${ok}`); return; }
   showReady("mcNeedsV9");
+  mcPaintBranches();
+  mppExportWire();
+  if (tab === "parts") { $("mcNeedsV33").hidden = true; return loadParts(); }
+  if (tab === "log") { $("mcNeedsV33").hidden = true; showReady("mlNeedsV9"); fillEventFilters(); return loadEvents(true); }
   await openMachineryData();
+}
+
+function mcPaintTabs() {
+  const set = typeof stVisible === "function" && stVisible().some((x) => x.key === "machines");
+  fill($("mcTabs"), ...mcTabsFor().map((t) => el("a", { class: `mcx-tab${t.key === mpn.tab ? " on" : ""}`, href: `#${t.hash}`, "aria-current": t.key === mpn.tab ? "page" : null, text: t.label })),
+    el("span", { class: "grow" }), set ? el("a", { class: "mcx-set", href: "#settings/machines", text: "ตั้งค่ารอบงาน" }) : null);
+}
+
+// the branch switch in the head (owner, 8 Dec 2026): ทั้งหมด / สระบุรี / แก่งคอย, remembered on this device; one branch only -> no switch.
+// It narrows ถึงกำหนด and ประวัติซ่อมบำรุง, and the two files are made for the branch picked. The parts list has no branch, so no switch there.
+const MC_BRANCH_KEY = "mcBranch";
+function mcBranchNames() {
+  const order = state.branches || [];
+  const rank = (b) => (order.indexOf(b) < 0 ? order.length : order.indexOf(b));
+  return [...new Set(mc.machines.filter((m) => m.active !== false).map((m) => m.branch || ""))].filter(Boolean).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "th"));
+}
+function mcBranch() {
+  let pick = "";
+  try { pick = localStorage.getItem(MC_BRANCH_KEY) || ""; } catch (_) { /* private mode */ }
+  return mcBranchNames().includes(pick) ? pick : "";
+}
+function mcPaintBranches() {
+  const names = mcBranchNames(), pick = mcBranch(), seg = $("mcBranchSeg");
+  seg.hidden = names.length < 2 || mpn.tab === "parts";
+  fill(seg, ...[["", "ทั้งหมด"], ...names.map((b) => [b, b])].map(([v, label]) => el("button", {
+    type: "button", class: `segbtn${pick === v ? " active" : ""}`, role: "tab", "aria-selected": String(pick === v),
+    onclick: () => {
+      try { localStorage.setItem(MC_BRANCH_KEY, v); } catch (_) { /* private mode */ }
+      mcPaintBranches();
+      if (mpn.tab === "log") loadEvents(true); else if (mpn.tab === "due" && mpn.data) openMachineryRender();
+    },
+    text: label })));
+  $("mppReport").textContent = pick ? `รายงานประจำปี · ${pick}` : "รายงานประจำปี";
+  $("mppPm").textContent = pick ? `แผน PM · ${pick}` : "แผน PM";
+  $("mppReport").title = $("mppPm").title = pick || names.length < 2 ? "ไฟล์ Excel ขาวดำ พิมพ์ลง A4 ได้เลย" : "ไฟล์ Excel ขาวดำ สาขาละไฟล์";
 }
 
 async function openMachineryData() {
@@ -45,71 +103,158 @@ async function openMachineryData() {
   try {
     data = await api("/api/machinery/overview");
   } catch (err) {
-    showErr("mcError", `โหลดภาพรวมเครื่องจักรไม่สำเร็จ: ${err.message}`);
+    showErr("mcError", `โหลดข้อมูลเครื่องจักรไม่สำเร็จ: ${err.message}`);
     return;
   }
   mpn.data = data;
   for (const j of data.jobs || []) mpn.names[j.key] = j.name;
+  mcBadge(mcCounts(data.machines));
   openMachineryRender();
+}
+
+// ---- ถึงกำหนด: where a machine stands is its job with the fewest days left (plan.due, app/machine_plan.py most_due)
+const mcSoonDays = () => (mpn.data && mpn.data.soon_days) || 30;
+function mcGroup(m) {
+  const d = m.plan && m.plan.due;
+  return !d ? "none" : d.days_left < 0 ? "late" : d.days_left <= mcSoonDays() ? "soon" : "ok";
+}
+const mcLacks = (m) => !!m.plan && m.plan.jobs.some((j) => j.state === "none" || j.state === "never");
+
+function mcCounts(machines) {
+  const c = { machines: 0, late: 0, soon: 0, ok: 0, none: 0, late_jobs: 0, soon_jobs: 0, none_jobs: 0, never: 0, longest: 0 };
+  for (const m of machines) {
+    if (!m.plan) continue;
+    c.machines += 1;
+    c[mcGroup(m)] += 1;
+    for (const j of m.plan.jobs) {
+      if (j.state === "late") { c.late_jobs += 1; c.longest = Math.max(c.longest, -j.days_left); }
+      else if (j.state === "soon") c.soon_jobs += 1;
+      else if (j.state === "none") c.none_jobs += 1;
+      else if (j.state === "never") c.never += 1;
+    }
+  }
+  return c;
+}
+
+// the number beside the menu: machines to look at (overdue or due soon), red once one is overdue -- like the trucks' แผนซ่อมบำรุง
+function mcBadge(c) {
+  if (typeof navBadge !== "function") return;
+  navBadge("navMachIndex", c.late + c.soon, c.late > 0);
+  const b = document.querySelector("#navMachIndex .navbadge");
+  if (b) b.title = [c.late ? `เลยกำหนด ${c.late} เครื่อง` : "", c.soon ? `ใกล้ถึง ${c.soon} เครื่อง` : ""].filter(Boolean).join(" · ");
+}
+
+async function loadMachineAttention() {
+  if (!mcTabsFor().some((t) => t.key === "due")) return;
+  try { mcBadge(await api("/api/machinery/attention")); } catch (err) { /* the menu simply has no number */ }
 }
 
 function openMachineryRender() {
   const data = mpn.data;
   $("mcNeedsV33").hidden = !!data.ready || needsV9();
-  const empty = el("p", { class: "muted empty", text: needsV9() ? "" : "ยังไม่มีเครื่อง — กด “+ เพิ่มเครื่อง”" });
-  const branch = mcBranchPick(data.machines);
+  const branch = mcBranch();
   const shown = branch ? data.machines.filter((m) => (m.branch || "") === branch) : data.machines;
-  const tube = shown.filter((m) => m.kind !== "บ่อซอง");
-  const song = shown.filter((m) => m.kind === "บ่อซอง");
-  fill($("mcCardsTube"), ...(tube.length ? machinesByBranch(tube) : [empty]));
-  fill($("mcCardsSong"), ...(song.length ? machinesByBranch(song) : [el("p", { class: "muted empty", text: "ไม่มีเครื่องบ่อซอง" })]));
-  fill($("mcMatrix"), data.ready ? machineMatrix({ ...data, machines: shown }) : null);
+  mcPaintMeterAge(shown, data.today);
+  const c = mcCounts(shown);
+  const pick = ["late", "soon", "ok", "none"].includes(mpn.filter) ? mpn.filter : "all";
+  const pill = (key, label, n, unit, more, dot = true) => el("button", { type: "button", class: `mcx-f ${key}${pick === key ? " on" : ""}`, "aria-pressed": String(pick === key),
+    onclick: () => { mpn.filter = pick === key ? "all" : key; openMachineryRender(); } },
+    dot ? el("i", {}) : null, el("span", { text: label }), el("b", { text: String(n) }), el("span", { text: unit }), more ? el("em", { text: more }) : null);
+  fill($("mcStrip"), ...(data.ready ? [
+    pill("all", "ทั้งหมด", c.machines, "เครื่อง", "", false),
+    pill("late", "เลยกำหนด", c.late, "เครื่อง", c.late_jobs ? `${c.late_jobs} งาน · นานสุด ${c.longest} วัน` : ""),
+    pill("soon", `ใกล้ถึง (ภายใน ${mcSoonDays()} วัน)`, c.soon, "เครื่อง", c.soon_jobs ? `${c.soon_jobs} งาน` : ""),
+    pill("ok", "ปกติ", c.ok, "เครื่อง"),
+    pill("none", "ไม่มีบันทึก", c.none_jobs, "งาน", c.never ? `ไม่เคยโอเวอร์ฮอล ${c.never} เครื่อง` : "")] : []));
+  const rank = { late: 0, soon: 1, ok: 2, none: 3 };
+  const list = shown.filter((m) => pick === "all" || (pick === "none" ? mcLacks(m) : mcGroup(m) === pick))
+    .sort((a, b) => rank[mcGroup(a)] - rank[mcGroup(b)] || ((a.plan && a.plan.due) ? a.plan.due.days_left - b.plan.due.days_left : 0) || a.name.localeCompare(b.name, "th", { numeric: true }));
+  const empty = el("p", { class: "muted empty", text: needsV9() ? "" : !shown.length ? "ยังไม่มีเครื่อง — กด “+ เพิ่มเครื่อง”" : "ไม่มีเครื่องในกลุ่มนี้" });
+  fill($("mcRows"), mcScale(list), ...(list.length ? list.map((m) => mcRow(m, !branch)) : [empty]));
+  $("mcMatrix").hidden = !mpn.matrixOpen;
+  $("mcMatrixBtn").setAttribute("aria-expanded", String(!!mpn.matrixOpen));
+  $("mcMatrixBtn").hidden = !data.ready;
+  fill($("mcMatrix"), data.ready && mpn.matrixOpen ? machineMatrix({ ...data, machines: shown }) : null);
 }
 
-// the branch switch above the cards (owner, 8 Dec 2026): ทั้งหมด / สระบุรี / แก่งคอย, remembered on this device. Returns the branch
-// picked ("" = all) and draws the buttons; one branch only -> no switch.
-const MC_BRANCH_KEY = "mcBranch";
-function mcBranchPick(machines) {
-  const order = state.branches || [];
-  const rank = (b) => (order.indexOf(b) < 0 ? order.length : order.indexOf(b));
-  const names = [...new Set(machines.map((m) => m.branch || ""))].filter(Boolean).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "th"));
-  let pick = "";
-  try { pick = localStorage.getItem(MC_BRANCH_KEY) || ""; } catch (_) { /* private mode */ }
-  if (!names.includes(pick)) pick = "";
-  const seg = $("mcBranchSeg");
-  seg.hidden = names.length < 2;
-  fill(seg, ...[["", "ทั้งหมด"], ...names.map((b) => [b, b])].map(([v, label]) => el("button", {
-    type: "button", class: `segbtn${pick === v ? " active" : ""}`, role: "tab", "aria-selected": String(pick === v),
-    onclick: () => { try { localStorage.setItem(MC_BRANCH_KEY, v); } catch (_) { /* private mode */ } if (mpn.data) openMachineryRender(); },
-    text: label })));
-  return pick;
+// when the hour meters were last read: the hours on this page are counted on from that day, so an old reading is worth a look
+function mcPaintMeterAge(machines, today) {
+  const box = $("mcMeterAge");
+  const last = machines.map((m) => m.plan && m.plan.hours_now && m.plan.hours_now.read_on).filter(Boolean).sort().pop();
+  box.hidden = !last;
+  if (!last) return;
+  const days = Math.round((new Date(`${today}T00:00:00Z`) - new Date(`${last}T00:00:00Z`)) / 86400000);
+  box.textContent = `จดมิเตอร์ล่าสุด ${mcDmy(last)} · ${days <= 0 ? "วันนี้" : `${days} วันก่อน`}`;
+  box.classList.toggle("old", days > 31);
 }
 
-// the cards under one heading per branch (สระบุรี first, then แก่งคอย -- the settings' branch order), once there is more than one branch
-function machinesByBranch(list) {
-  const order = state.branches || [];
-  const rank = (b) => (order.indexOf(b) < 0 ? order.length : order.indexOf(b));
-  const names = [...new Set(list.map((m) => m.branch || ""))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "th"));
-  if (names.length < 2) return list.map(machineOverviewCard);
-  return names.flatMap((b) => [el("div", { class: "mc-branch", text: b || "ไม่ระบุสาขา" }),
-    ...list.filter((m) => (m.branch || "") === b).map(machineOverviewCard)]);
+// the ruler above the bars, when every machine shown changes its oil at the same hours (the bar runs to one and a half rounds)
+function mcScale(list) {
+  const every = [...new Set(list.map((m) => { const o = m.plan && m.plan.jobs.find((j) => j.key === "oil"); return o && Number(o.hours) ? Number(o.hours) : 0; }).filter(Boolean))];
+  if (every.length !== 1) return null;
+  const h = every[0];
+  return el("div", { class: "mcx-scale", "aria-hidden": "true" }, el("span", {}),
+    el("div", {}, el("span", { style: "left:0", text: "0 ชม." }), el("span", { style: "left:33.333%", text: mcNum(h / 2) }),
+      el("span", { class: "full", style: "left:66.667%", text: `ครบ ${mcNum(h)}` }), el("span", { class: "end", style: "left:100%", text: mcNum(h * 1.5) })), el("span", {}));
 }
 
-const jobCountChip = (n, label, cls) => (n ? el("span", { class: `badge ${cls}`.trim(), text: `${label} ${n}` }) : null);
+const MC_CLS = { late: "bad", never: "bad", soon: "warn", ok: "ok", none: "mu" };
 
-function machineOverviewCard(m) {
-  const p = m.plan;
-  if (!p) return el("a", { class: "mccard", href: `#machine=${m.id}` }, el("div", { class: "mc-name", text: m.name }), el("div", { class: "muted small", text: machineSub(m) || m.branch }));
-  const c = p.counts, next = p.next, h = p.hours_now;
-  const meter = h ? `มิเตอร์ ~${Math.round(h.hours).toLocaleString()} ชม. (${p.rate.source === "มิเตอร์" ? "จากมิเตอร์" : "ประมาณ"})` : `ยังไม่ได้กรอกมิเตอร์ · สมมติ ${p.rate.assumed}`;
-  return el("a", { class: "mccard", href: `#machine=${m.id}` },
-    el("div", { class: "mc-name", text: m.name }),
-    el("div", { class: "muted small", text: [machineSub(m) || m.branch, `โปรแกรม ${p.program.code}`].join(" · ") }),
-    el("div", { class: "mc-chips" },
-      jobCountChip(c.late, "เลยกำหนด", "urgent"), jobCountChip(c.soon, "ใกล้ถึง", "warn"), jobCountChip(c.none, "ไม่มีบันทึก", ""),
-      p.jobs.length && !c.late && !c.soon && !c.none ? el("span", { class: "badge ok", text: "ครบทุกงาน" }) : null),
-    next ? el("div", { class: "mc-next small" }, el("strong", { text: "เร่งสุด: " }), `${next.name} · ${jobDueText(next)}`) : null,
-    el("div", { class: "muted small", text: meter }));
+function mcRow(m, withBranch) {
+  const p = m.plan, g = mcGroup(m), cls = MC_CLS[g];
+  if (!p) return el("div", { class: "mcx-m mu" }, el("div", { class: "mcx-n" }, el("a", { href: `#machine=${m.id}`, text: m.name }), el("span", { text: machineSub(m) || m.branch || "" })));
+  const due = p.due;
+  const sub = [machineSub(m), withBranch ? m.branch : null, p.rate.per_day <= 0 ? "พักใช้งาน" : !p.hours_now ? "ไม่มีเลขมิเตอร์" : null].filter(Boolean).join(" · ");
+  const head = !due ? "ยังไม่มีบันทึก" : `${due.days_left < 0 ? `เลยกำหนด ${-due.days_left} วัน` : mcDays(due.days_left)} · ${mcShort(due.name)}`;
+  const done = (keys) => openJobsDone(m, keys, p);
+  return el("div", { class: `mcx-m ${cls}` },
+    el("div", { class: "mcx-n" }, el("a", { href: `#machine=${m.id}`, text: m.name }), sub ? el("span", { text: sub }) : null, el("u", { class: cls, text: head })),
+    mcGauge(p),
+    el("div", { class: "mcx-c" }, ...mcChips(p, done)),
+    el("button", { class: `btn small${g === "late" ? " primary" : ""}`, type: "button", text: "บันทึกว่าทำแล้ว", onclick: () => done([]) }));
+}
+
+// the compressor oil round as a bar: hours run since the last change, the mark where the round is full, the darker end = hours over
+function mcGauge(p) {
+  const oil = p.jobs.find((j) => j.key === "oil");
+  if (!oil) return el("div", { class: "mcx-g" }, el("div", { class: "muted small", text: "โปรแกรมของเครื่องนี้ไม่มีงานถ่ายน้ำมันคอมเพรสเซอร์" }));
+  const name = mcShort(oil.name), every = Number(oil.hours) || 0;
+  const mark = el("em", { style: "left:66.667%" });
+  if (oil.state === "none" || oil.hours_since == null || !every) {
+    const none = oil.state === "none";
+    return el("div", { class: "mcx-g" },
+      el("div", { class: "mcx-gt" }, el("span", { text: none || !oil.due_date ? name : `${name} · ครบ ${mcDmy(oil.due_date)}` }),
+        el("b", { class: none ? "mu" : MC_CLS[oil.state], text: none ? "ไม่มีบันทึก" : oil.days_left != null ? mcDays(oil.days_left) : p.rate.per_day <= 0 ? "พักใช้งาน" : "" })),
+      el("div", { class: "mcx-bar none" }, mark),
+      el("div", { class: "mcx-gb" }, el("span", { text: none ? "ยังนับไม่ได้ — บันทึกครั้งล่าสุดเพื่อเริ่มนับ" : `ทำล่าสุด ${mcDmy(oil.last_date)}` })));
+  }
+  const cls = MC_CLS[oil.state], used = Math.max(0, oil.hours_since), scale = every * 1.5, est = oil.hours_estimated ? "~" : "";
+  const pct = (h) => `${(100 * Math.min(h, scale) / scale).toFixed(2)}%`;
+  return el("div", { class: "mcx-g" },
+    el("div", { class: "mcx-gt" }, el("span", { text: `${name} · ครบ ${mcDmy(oil.due_date)}` }), el("b", { class: cls, text: mcDays(oil.days_left) })),
+    el("div", { class: `mcx-bar ${cls}`, role: "img", "aria-label": `ใช้ไป ${mcNum(used)} จาก ${mcNum(every)} ชั่วโมง` },
+      el("i", { style: `width:${pct(Math.min(used, every))}` }),
+      used > every ? el("i", { class: "ov", style: `left:66.667%;width:${(100 * (Math.min(used, scale) - every) / scale).toFixed(2)}%` }) : null,
+      used > scale ? el("s", {}) : null, mark),
+    el("div", { class: "mcx-gb" }, el("span", { text: `ใช้ไป ${est}${mcNum(used)} จาก ${mcNum(every)} ชม.` }),
+      el("b", { class: cls, text: oil.hours_left < 0 ? `เกิน ${est}${mcNum(-oil.hours_left)} ชม.` : `เหลือ ${est}${mcNum(oil.hours_left)} ชม.` })));
+}
+
+// the machine's other jobs as tags, the most urgent first: every overdue and coming-up one, then the next two; the jobs without a
+// record are ONE grey tag (they used to fill the table with "?"). A tag opens "บันทึกว่าทำแล้ว" with that job ticked.
+function mcChips(p, done) {
+  const jobs = p.jobs.filter((j) => j.key !== "oil"), out = [];
+  for (const j of jobs.filter((x) => x.state === "never")) {
+    out.push(el("button", { type: "button", class: "mcx-chip never", text: j.key === "overhaul" ? "ไม่เคยโอเวอร์ฮอล" : `ไม่เคยทำ: ${mcShort(j.name)}`, onclick: () => done([j.key]) }));
+  }
+  const dated = jobs.filter((j) => j.days_left != null).sort((a, b) => a.days_left - b.days_left);
+  for (const j of [...dated.filter((x) => x.state === "late" || x.state === "soon"), ...dated.filter((x) => x.state === "ok").slice(0, 2)]) {
+    out.push(el("button", { type: "button", class: `mcx-chip ${MC_CLS[j.state]}`, onclick: () => done([j.key]) },
+      `${mcShort(j.name)} `, el("b", { text: mcDays(j.days_left) }), el("i", { text: mcDmy(j.due_date) })));
+  }
+  const none = jobs.filter((j) => j.state === "none");
+  if (none.length) out.push(el("button", { type: "button", class: "mcx-chip mu", text: `ไม่มีบันทึก ${none.length} งาน`, title: none.map((j) => mcShort(j.name)).join(" · "), onclick: () => done([]) }));
+  return out;
 }
 
 // every machine against every job: the state today, "–" where the machine's program has no such job
@@ -164,14 +309,14 @@ async function renderMachinePlan(m) {
       el("div", { class: "muted small", text: "โปรแกรมของเครื่องนี้" }),
       el("strong", { text: `${plan.program.code} · ${plan.program.label}` }),
       el("div", { class: "muted small", text: `${plan.jobs.length} งาน · ตารางแบ่งรอบละ ${plan.program.step_months} เดือน` })),
-    el("a", { class: "muted small", href: "#machine-plan", text: "เปลี่ยนโปรแกรม / แก้รอบงาน ได้ที่ แผนซ่อมบำรุงเครื่องจักร" }));
+    el("a", { class: "muted small", href: "#settings/machines", text: "เปลี่ยนโปรแกรม / แก้รอบงาน ได้ที่ ตั้งค่า › รอบงานเครื่องจักร" }));
   fill($("mdChart"), machineChart(plan.chart));
   fill($("mdPlanList"), ...plan.jobs.map((j) => machinePlanRow(j, m)), ...(plan.on_demand || []).map((j) => onDemandRow(j, m)));
   renderMachineMeter(res, m);
 }
 
 function machineChart(c) {
-  if (!c || !c.rows.length) return el("p", { class: "muted", text: "โปรแกรมนี้ยังไม่มีงาน — เปิดงานได้ที่ แผนซ่อมบำรุงเครื่องจักร" });
+  if (!c || !c.rows.length) return el("p", { class: "muted", text: "โปรแกรมนี้ยังไม่มีงาน — เปิดงานได้ที่ ตั้งค่า › รอบงานเครื่องจักร" });
   const heads = c.columns.map((col) => el("th", { class: `pl-ch${col.n === 0 ? " latest" : ""}` },
     el("div", { class: "pl-ch-label", text: col.label }), el("div", { class: "pl-ch-date small", text: col.n === 0 ? beDate(col.date) : `ถึง ${beDate(col.date)}` })));
   const body = c.rows.map((r) => el("tr", { class: r.state === "late" || r.state === "never" ? "overdue" : r.state },
@@ -231,17 +376,21 @@ function renderMachineMeter(res, m) {
 }
 
 // ---- "+ บันทึกว่าทำแล้ว": tick the jobs done on one day (one report each)
-function openJobsDone(m, preset = []) {
-  if (!mpn.plan || !mpn.plan.plan) return;
-  const jobs = mpn.plan.plan.chart ? mpn.plan.plan.chart.rows : mpn.plan.plan.jobs;
+// `plan`: the machine's plan when it is opened from the เครื่องจักร list (a row's button or one of its tags); the machine's own page passes none
+function openJobsDone(m, preset = [], plan = null) {
+  plan = plan || (mpn.plan && mpn.plan.plan);
+  if (!plan) return;
+  mpn.jdMachine = m;
+  const jobs = plan.chart ? plan.chart.rows : plan.jobs;
+  const where = (j) => (j.state === "late" || j.state === "soon" ? mcDays(j.days_left) : j.state === "never" ? "ไม่เคยทำ" : j.state === "none" ? "ไม่มีบันทึก" : "");
   const d = mpn.jd = { done_date: todayISO(), job_keys: new Set(preset), performed_by: "", cost: "", hours_at: "", notes: "" };
-  $("jdTitle").textContent = `บันทึกบำรุงรักษา (ติ๊ก) — ${m.name}`;
+  $("jdTitle").textContent = `บันทึกว่าทำแล้ว — ${m.name}`;
   const pick = (j, tag) => el("label", { class: "pl-pick" },
     el("input", { type: "checkbox", checked: d.job_keys.has(j.key), onchange: (e) => { if (e.target.checked) d.job_keys.add(j.key); else d.job_keys.delete(j.key); } }),
     el("span", {}, j.name, tag ? el("span", { class: "muted small", text: ` (${tag})` }) : null));
-  const picks = [...jobs.map((j) => pick(j)), ...(mpn.plan.plan.on_demand || []).map((j) => pick(j, "ทำเมื่อจำเป็น"))];     // no due date: ticked when done
+  const picks = [...jobs.map((j) => pick(j, where(j))), ...(plan.on_demand || []).map((j) => pick(j, "ทำเมื่อจำเป็น"))];     // no due date: ticked when done
   fill($("jdBody"),
-    el("p", { class: "muted small", text: "ติ๊กงานที่ทำในวันเดียวกัน — ระบบนับรอบใหม่ของแต่ละงานจากวันที่นี้ และบันทึกลง “บันทึกซ่อมบำรุง” ด้วย" }),
+    el("p", { class: "muted small", text: "ติ๊กงานที่ทำในวันเดียวกัน — ระบบนับรอบใหม่ของแต่ละงานจากวันที่นี้ และเก็บลง “ประวัติซ่อมบำรุง” ด้วย" }),
     el("div", { class: "pl-picks" }, ...picks),
     el("div", { class: "mfields" },
       mfield(d, "done_date", "วันที่ทำ", { type: "date", caption: true }),
@@ -257,7 +406,7 @@ function openJobsDone(m, preset = []) {
 }
 
 async function saveJobsDone() {
-  const d = mpn.jd, m = mc.current;
+  const d = mpn.jd, m = mpn.jdMachine || mc.current;
   if (!m) return;
   try {
     await api(`/api/machines/${m.id}/jobs-done`, jsonOpts("POST", { ...d, job_keys: [...d.job_keys] }));
@@ -321,29 +470,29 @@ async function saveReading() {
   await refreshMachineryViews();
 }
 
-// ================================================================== the programs (#machine-plan)
-async function openMachinePrograms() {
-  showView("machinePlan");
-  showErr("mppError", "");
-  mppExportWire();
-  await loadMachinePrograms();
-}
-
-// The two downloads: the yearly report for officials and the one-page PM plan (app/machine_reports.py).
+// ================================================================== the two files, one per branch (the head of the page)
+// The yearly report for officials and the one-page PM plan (app/machine_reports.py). With a branch picked the file is that branch's;
+// on ทั้งหมด each branch gets its own file (owner, 25 Dec 2026: "report should be split by branch").
 function mppExportWire() {
   const sel = $("mppYear");
   if (sel.options.length) return;
   const y = new Date().getFullYear();
   for (let x = y; x >= y - 3; x--) sel.append(el("option", { value: String(x), text: String(x + 543) }));
-  $("mppReport").onclick = () => mppDownload("report", $("mppReport"), `รายงานซ่อมบำรุงเครื่องจักร ${Number(sel.value) + 543}.xlsx`);
-  $("mppPm").onclick = () => mppDownload("pm-list", $("mppPm"), `แผน PM เครื่องจักร ${Number(sel.value) + 543}.xlsx`);
+  const go = async (kind, btn, title) => {
+    const names = mcBranchNames(), pick = mcBranch();
+    for (const b of pick ? [pick] : names.length ? names : [""]) {
+      await mppDownload(kind, btn, `${title}${b ? ` ${b}` : ""} ${Number(sel.value) + 543}.xlsx`, b);
+    }
+  };
+  $("mppReport").onclick = () => go("report", $("mppReport"), "รายงานซ่อมบำรุงเครื่องจักร");
+  $("mppPm").onclick = () => go("pm-list", $("mppPm"), "แผน PM เครื่องจักร");
 }
 
-async function mppDownload(kind, btn, filename) {
+async function mppDownload(kind, btn, filename, branch = "") {
   btn.disabled = true;
   $("mppExportError").hidden = true;
   try {
-    const res = await fetch(`/api/machine-files/${kind}.xlsx?year=${encodeURIComponent($("mppYear").value)}`, { headers: { "X-App-Token": state.token } });
+    const res = await fetch(`/api/machine-files/${kind}.xlsx?year=${encodeURIComponent($("mppYear").value)}&branch=${encodeURIComponent(branch)}`, { headers: { "X-App-Token": state.token } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const url = URL.createObjectURL(await res.blob());
     const a = el("a", { href: url, download: filename });
@@ -359,7 +508,9 @@ async function mppDownload(kind, btn, filename) {
   }
 }
 
+// ================================================================== the programs: a section of ตั้งค่า (#settings/machines, settings.js)
 async function loadMachinePrograms() {
+  showErr("mppError", "");
   try {
     [mpn.progs, mpn.mech] = await Promise.all([api("/api/machine-programs"), api("/api/machine-mechanics?include_inactive=true")]);
   } catch (err) {
@@ -570,6 +721,7 @@ function mechanicsCard() {
 
 function initMachPlan() {
   $("mcMeters").addEventListener("click", openMetersDialog);
+  $("mcMatrixBtn").addEventListener("click", () => { mpn.matrixOpen = !mpn.matrixOpen; if (mpn.data) openMachineryRender(); });
   $("mtCancel").addEventListener("click", () => $("metersDialog").close());
   $("mtSave").addEventListener("click", saveMeters);
   $("mdReadAdd").addEventListener("click", openReadDialog);
