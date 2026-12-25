@@ -249,12 +249,21 @@ function tiHeadRow() {
 }
 
 const tiPrintable = (r) => r.kind === "invoice" && r.doc_date && r.kg != null && r.price != null && ((ti_.data.templates || {})[r.customer_code] || {}).bill;
+// a monthly customer's ใบวางบิล made from deliveries (หนองโดน, โรงหมู) has its own file: it gets the same box (owner, 25 Dec 2026)
+const tiMonthlyDoc = (r) => r.kind === "invoice" && (ti_.data.monthly_ids || []).includes(r.id);
+const tiCanPick = (r) => !!(tiMonthlyDoc(r) || tiPrintable(r));
+// the files for the ticked rows: the bills of a per-bill customer in one file (a page each), each ใบวางบิล its own file
+function tiPrintUrls(rows) {
+  const bills = rows.filter((r) => !tiMonthlyDoc(r) && tiPrintable(r)), monthly = rows.filter(tiMonthlyDoc);
+  return [...(bills.length ? [[`/api/tax-invoices/bills.xlsx?ids=${bills.map((r) => r.id).join(",")}`, "บิล"]] : []),
+    ...monthly.map((r) => [`/api/tax-invoices/monthly/${r.id}/file.xlsx`, "ใบวางบิล"])];
+}
 
 // the bar over the list: what is ticked to print, and the buttons (one Excel tab for all of them; the download ticks พิมพ์แล้ว)
 function tiPickBar() {
   const rows = ti_.data.rows.filter((r) => ti_.pick.has(r.id));
   const codes = new Set(rows.map((r) => r.customer_code));
-  const shown = ti_.data.rows.filter((r) => tiPicked(r.customer_code) && tiPrintable(r) && !r.printed_at);
+  const shown = ti_.data.rows.filter((r) => tiPicked(r.customer_code) && tiCanPick(r) && !r.printed_at);
   const pickUnprinted = el("button", { class: "btn", type: "button", text: `เลือกบิลที่ยังไม่พิมพ์ (${shown.length})`, disabled: !shown.length,
     onclick: () => { shown.forEach((r) => ti_.pick.add(r.id)); tiRedrawList(); } });
   if (!rows.length) return el("div", { class: "ti-pickbar" }, el("span", { class: "small muted", text: "ติ๊กช่องหน้าบิลเพื่อพิมพ์หลายใบในครั้งเดียว" }), pickUnprinted);
@@ -262,7 +271,13 @@ function tiPickBar() {
     onclick: async () => {
       const name = (tiCust([...codes][0]) || {}).name || "";
       const ids = rows.map((r) => r.id);                     // downloaded = printed (owner, 17 Nov 2026)
-      if (await tbDownload(`/api/tax-invoices/bills.xlsx?ids=${ids.join(",")}`, `บิล ${name} ${rows.length} ใบ.xlsx`, dl)) await tiSetPrinted(ids, true);
+      const monthly = rows.filter(tiMonthlyDoc);
+      let ok = true, n = 0;
+      for (const [url, what] of tiPrintUrls(rows)) {
+        const file = what === "บิล" ? `บิล ${name} ${rows.length - monthly.length} ใบ.xlsx` : `ใบวางบิล ${name} ${monthly[n++].month}.xlsx`;
+        ok = (await tbDownload(url, file, dl)) && ok;
+      }
+      if (ok) await tiSetPrinted(ids, true);
     } });
   const clear = el("button", { class: "btn", type: "button", text: "ไม่เลือก", onclick: () => { ti_.pick.clear(); tiRedrawList(); } });
   return el("div", { class: "ti-pickbar" }, el("b", { text: `เลือก ${rows.length} ใบ` }),
@@ -307,7 +322,7 @@ function tiRow(r) {
   const cn = r.kind === "credit_note", sign = cn ? -1 : 1;
   const onCn = r.cn_id ? ti_.data.rows.find((x) => x.id === r.cn_id) : null, nBills = tiCnBills(r);
   return el("tr", { class: cn ? "ti-cn" : "" },
-    el("td", {}, tiPrintable(r) ? el("input", { type: "checkbox", checked: ti_.pick.has(r.id), title: "เลือกเพื่อพิมพ์",
+    el("td", {}, tiCanPick(r) ? el("input", { type: "checkbox", checked: ti_.pick.has(r.id), title: tiMonthlyDoc(r) ? "เลือกเพื่อพิมพ์ใบวางบิล" : "เลือกเพื่อพิมพ์",
       onchange: (e) => { if (e.target.checked) ti_.pick.add(r.id); else ti_.pick.delete(r.id); const bar = $("tiPickBar"); if (bar) fill(bar, tiPickBar()); } }) : null),
     el("td", { class: "nowrap" }, cn ? el("span", { class: "badge", text: "ใบลดหนี้" }) : null, ` ${r.doc_no}`,
       r.cn_id && r.weighed_kg != null ? el("span", { class: "ti-cntag", title: onCn ? `อยู่ในใบลดหนี้ ${onCn.doc_no}` : "อยู่ในใบลดหนี้",
