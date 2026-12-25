@@ -10,9 +10,11 @@ the truth, so a new driver, a truck that changed hands or a new phone number is 
 * รถสายสระบุรี: a row an active รถสาย truck, by truck number: its main driver (name, nickname, phone), plate and province. A truck whose
   main driver is not a พนักงานขับรถ (the mechanic's รถ 54) is not listed (owner, 22 Dec 2026: "54 dont add not needed"); a truck with no
   main driver yet is, with the name empty.
-* รถหน้าโรงสระบุรี: every other active truck of สระบุรี, by number: "หน้าโรง" unless it has a main driver, the truck's own nickname
-  (สต๊อคน้ำแข็ง, หัวขาว), รถเล็ก / รถใหญ่, plate and province. The parked ones (retired but still in the yard: a retired truck that has a
-  nickname -- จอดใส่กระสอบ, จอดเป็นอะไหล่) come last, as on his paper; a retired truck with no nickname is gone and is not listed.
+* รถหน้าโรงสระบุรี: every other active truck of สระบุรี, by number: its main driver's name if it has one, else nothing (owner, 25 Dec
+  2026: "cancel the word หน้าโรง" -- the sheet's title already says so), รถเล็ก / รถใหญ่, plate, province, and หมายเหตุ at the end: the
+  truck's own nickname (สต๊อคน้ำแข็ง, หัวขาว), never the driver's ("move ชื่อเล่น change to remarks and note it at the back instead ...
+  remove โรจน์ not needed"). The parked ones (retired but still in the yard: a retired truck that has a nickname -- จอดใส่กระสอบ,
+  จอดเป็นอะไหล่) come last, as on his paper; a retired truck with no nickname is gone and is not listed.
 * รถแก่งคอย (owner, 22 Dec 2026: "yes kk too"): แก่งคอย's trucks on ONE sheet, by number -- there most หน้าโรง trucks have their own
   driver, so the sheet has both the size (two trucks share a number there: one รถเล็ก, one รถใหญ่) and the driver's phone.
 * Print rules: A4 portrait, Sarabun, small margins, no page numbers, the column titles on every page, white backgrounds (the paper's grey
@@ -40,7 +42,6 @@ ROUTE = "รถสาย"
 DRIVER = "พนักงานขับรถ"
 FRONT = "พนักงานขับรถหน้าโรง"
 ALSO = ("อีเวนต์",)                               # on the people sheet after the drivers, as on his paper
-POOL = "หน้าโรง"                                  # the name of a รถหน้าโรง truck nobody is the main driver of
 BLANK_LINES = 8                                   # empty lines under the people, to write a new person in
 TH_SHORT = ["", "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
 
@@ -51,11 +52,12 @@ ONE_PAGE = 34                                    # up to this many rows the tab 
 
 # a tab: (tab name, title, [(column title, width, how: L left / C centre / B centre bold)])
 PEOPLE_TAB = ("หน้าโรง", f"{FRONT} {BRANCH}",
-              [("ลำดับ", 8, "C"), ("ชื่อ - นามสกุล", 30, "L"), ("ชื่อเล่น", 12, "C"), ("ตำแหน่ง", 26, "C"), ("เบอร์โทรศัพท์", 20, "B")])
+              [("ลำดับ", 8, "C"), ("ชื่อ - นามสกุล", 30, "L"), ("ชื่อเล่น", 12, "L"), ("ตำแหน่ง", 26, "L"), ("เบอร์โทรศัพท์", 20, "B")])
+# (ชื่อเล่น and ตำแหน่ง start at the left like the names: centred, the short ones -- สแปร์, อีเวนต์ -- floated mid-column; owner 25 Dec 2026)
 ROUTE_TAB = (f"{ROUTE}{BRANCH}", f"{ROUTE}{BRANCH}",
              [("ชื่อจริง พขร", 28, "L"), ("ชื่อเล่น", 12, "L"), ("รถเบอร์", 11, "C"), ("เบอร์โทร", 18, "B"), ("ทะเบียนรถ", 14, "L"), ("จังหวัด", 19, "L")])
 FRONT_TAB = (f"รถหน้าโรง{BRANCH}", f"รถหน้าโรง{BRANCH}",
-             [("ชื่อจริง พขร", 26, "L"), ("ชื่อเล่น", 20, "L"), ("รถเบอร์", 11, "C"), ("ประเภทรถ", 12, "C"), ("ทะเบียนรถ", 14, "L"), ("จังหวัด", 19, "L")])
+             [("ชื่อจริง พขร", 26, "L"), ("รถเบอร์", 11, "C"), ("ประเภทรถ", 12, "C"), ("ทะเบียนรถ", 14, "L"), ("จังหวัด", 19, "L"), ("หมายเหตุ", 20, "L")])
 KK_TAB = (f"รถ{KK}", f"รถ{KK}",
           [("ชื่อจริง พขร", 24, "L"), ("ชื่อเล่น", 11, "L"), ("รถเบอร์", 9, "C"), ("ประเภทรถ", 11, "C"), ("เบอร์โทร", 17, "B"), ("ทะเบียนรถ", 14, "L"),
            ("จังหวัด", 22, "L")])
@@ -116,9 +118,9 @@ def people_rows(employees: list[dict]) -> list[dict]:
 
 
 def truck_rows(vehicles: list[dict], drivers: list[dict], employees: list[dict], branch: str = BRANCH) -> tuple[list[dict], list[dict]]:
-    """(the รถสาย sheet, the รถหน้าโรง sheet) of a branch: [{name, nickname, truck, phone, kind, plate, province}].
-    A รถสาย truck led by somebody who is not a พนักงานขับรถ is on neither; parked trucks (retired, with a nickname) end the รถหน้าโรง sheet.
-    Only a truck marked รถหน้าโรง is called "หน้าโรง" when nobody is its main driver (the mechanics' truck is not)."""
+    """(the รถสาย sheet, the รถหน้าโรง sheet) of a branch: [{name, nickname, truck, phone, kind, plate, province, remark}] -- name,
+    nickname and phone are the main driver's (empty when the truck has none), remark the truck's own nickname.
+    A รถสาย truck led by somebody who is not a พนักงานขับรถ is on neither; parked trucks (retired, with a nickname) end the รถหน้าโรง sheet."""
     by_id = {d["id"]: d for d in drivers or []}
     position_of = {e["driver_id"]: _norm(e.get("position")) for e in employees or [] if e.get("driver_id") and e.get("status") != "resigned"}
     route, front, parked = [], [], []
@@ -129,14 +131,13 @@ def truck_rows(vehicles: list[dict], drivers: list[dict], employees: list[dict],
         if not active and not nick:
             continue                                                        # retired and gone
         d = by_id.get(v.get("main_driver_id")) if active else None
-        usage = _norm(v.get("usage"))
-        on_route = usage == ROUTE and active
+        on_route = _norm(v.get("usage")) == ROUTE and active
         if on_route and d and d["id"] in position_of and not is_driver(position_of[d["id"]]):
             continue                                                        # the mechanic's truck: not a driver's (owner, 22 Dec 2026)
         number = _norm(v.get("vehicle_number")) or _norm(v.get("plate_number"))
         row = {"truck": number, "plate": _norm(v.get("plate_number")), "province": _norm(v.get("plate_province")),
-               "kind": _norm(v.get("vehicle_class")), "name": _norm(d.get("name")) if d else (POOL if usage == f"รถ{POOL}" else ""),
-               "nickname": (_norm(d.get("nickname")) if d else "") or ("" if on_route else nick), "phone": phone_text(d.get("phone")) if d else ""}
+               "kind": _norm(v.get("vehicle_class")), "name": _norm(d.get("name")) if d else "",
+               "nickname": _norm(d.get("nickname")) if d else "", "phone": phone_text(d.get("phone")) if d else "", "remark": nick}
         if not active:
             row["parked"] = True
         (route if on_route else front if active else parked).append(row)
@@ -211,7 +212,7 @@ def to_xlsx(day: date, people: list[dict], route: list[dict], front: list[dict],
     wb.remove(wb.active)
     _tab(wb, PEOPLE_TAB, day, [[i, p["name"], p["nickname"], p["position"], p["phone"]] for i, p in enumerate(people, start=1)], blank=BLANK_LINES)
     _tab(wb, ROUTE_TAB, day, [[t["name"], t["nickname"], t["truck"], t["phone"], t["plate"], t["province"]] for t in route])
-    _tab(wb, FRONT_TAB, day, [[t["name"], t["nickname"], t["truck"], t["kind"], t["plate"], t["province"]] for t in front])
+    _tab(wb, FRONT_TAB, day, [[t["name"], t["truck"], t["kind"], t["plate"], t["province"], t["remark"]] for t in front])
     if kk:
         _tab(wb, KK_TAB, day, [[t["name"], t["nickname"], t["truck"], t["kind"], t["phone"], t["plate"], t["province"]] for t in kk])
     out = BytesIO()

@@ -91,24 +91,25 @@ def test_route_trucks_by_number_with_their_driver_and_not_the_mechanics_truck():
     route, front = dl.truck_rows(VEHICLES, DRIVERS, EMPLOYEES)
     assert [t["truck"] for t in route] == ["1", "10", "83-2919"]                              # 54 (led by a ช่าง) is on neither sheet
     assert route[0] == {"truck": "1", "plate": "1ฒถ 8966", "province": "กรุงเทพมหานคร", "kind": "รถเล็ก", "name": "รวม ขอนบกกลาง", "nickname": "รวม",
-                        "phone": "095-935-4443"}
-    assert (route[1]["name"], route[1]["nickname"], route[1]["phone"]) == ("", "", "")       # nobody yet: not "หน้าโรง"
+                        "phone": "095-935-4443", "remark": ""}
+    assert (route[1]["name"], route[1]["nickname"], route[1]["phone"]) == ("", "", "")       # nobody yet: empty
     assert "54" not in [t["truck"] for t in front]
 
 
-def test_front_yard_trucks_are_the_pool_with_the_parked_ones_last():
+def test_front_yard_trucks_have_no_name_unless_led_and_the_trucks_nickname_is_the_remark_with_the_parked_ones_last():
     _route, front = dl.truck_rows(VEHICLES, DRIVERS, EMPLOYEES)
-    assert [(t["truck"], t["name"], t["nickname"]) for t in front] == [
-        ("9", "หน้าโรง", ""), ("16", "ประดิษฐ์ วงศ์อนันต์", "โรจน์"), ("41", "หน้าโรง", "สต๊อคน้ำแข็ง"), ("บฉ 6161", "หน้าโรง", "หัวขาว"),
-        ("84-1048", "หน้าโรง", "จอดใส่กระสอบ"), ("วารีเทพ", "หน้าโรง", "จอดสต๊อคน้ำแข็ง")]              # parked last; the retired #33 is gone
+    assert [(t["truck"], t["name"], t["remark"]) for t in front] == [                          # no "หน้าโรง" written in (owner 25 Dec 2026)
+        ("9", "", ""), ("16", "ประดิษฐ์ วงศ์อนันต์", ""), ("41", "", "สต๊อคน้ำแข็ง"), ("บฉ 6161", "", "หัวขาว"),
+        ("84-1048", "", "จอดใส่กระสอบ"), ("วารีเทพ", "", "จอดสต๊อคน้ำแข็ง")]                              # parked last; the retired #33 is gone
+    assert "โรจน์" not in [t["remark"] for t in front]                                         # a remark is the truck's, never the driver's nickname
     assert front[-1]["plate"] == "84-7544" and front[-1]["parked"] is True and "parked" not in front[0]
 
 
 def test_kaeng_khoi_is_one_sheet_by_number_with_size_and_phone():
     kk = dl.one_sheet(*dl.truck_rows(VEHICLES, DRIVERS, EMPLOYEES, "แก่งคอย"))
     assert [(t["truck"], t["kind"], t["name"], t["phone"]) for t in kk] == [
-        ("2", "รถเล็ก", "หน้าโรง", ""), ("2", "รถใหญ่", "สมชาย เพชรจันทร์", "095-230-9704"), ("6", "รถใหญ่", "หนึ่ง ชื่นชม", "092-618-2995"),
-        ("12", "รถเล็ก", "หน้าโรง", ""), ("24", "รถใหญ่", "ทศพร สุขประเสริฐ", "065-734-7844"), ("42", "รถเล็ก", "", "")]
+        ("2", "รถเล็ก", "", ""), ("2", "รถใหญ่", "สมชาย เพชรจันทร์", "095-230-9704"), ("6", "รถใหญ่", "หนึ่ง ชื่นชม", "092-618-2995"),
+        ("12", "รถเล็ก", "", ""), ("24", "รถใหญ่", "ทศพร สุขประเสริฐ", "065-734-7844"), ("42", "รถเล็ก", "", "")]
     assert not any(t["plate"] == "1ฒถ 8966" for t in kk)                                      # สระบุรี's #1 is not แก่งคอย's
 
 
@@ -125,7 +126,7 @@ def test_the_paper_has_a_tab_a_sheet_in_his_columns():
     heads = {ws.title: [c.value for c in ws[2]] for ws in wb}
     assert heads["หน้าโรง"] == ["ลำดับ", "ชื่อ - นามสกุล", "ชื่อเล่น", "ตำแหน่ง", "เบอร์โทรศัพท์"]
     assert heads["รถสายสระบุรี"] == ["ชื่อจริง พขร", "ชื่อเล่น", "รถเบอร์", "เบอร์โทร", "ทะเบียนรถ", "จังหวัด"]
-    assert heads["รถหน้าโรงสระบุรี"] == ["ชื่อจริง พขร", "ชื่อเล่น", "รถเบอร์", "ประเภทรถ", "ทะเบียนรถ", "จังหวัด"]
+    assert heads["รถหน้าโรงสระบุรี"] == ["ชื่อจริง พขร", "รถเบอร์", "ประเภทรถ", "ทะเบียนรถ", "จังหวัด", "หมายเหตุ"]
     assert heads["รถแก่งคอย"] == ["ชื่อจริง พขร", "ชื่อเล่น", "รถเบอร์", "ประเภทรถ", "เบอร์โทร", "ทะเบียนรถ", "จังหวัด"]
     assert wb["หน้าโรง"]["A1"].value == "พนักงานขับรถหน้าโรง สระบุรี  ·  22 ธ.ค. 2569" and wb["รถแก่งคอย"]["A1"].value == "รถแก่งคอย  ·  22 ธ.ค. 2569"
     ws = wb["หน้าโรง"]
@@ -133,7 +134,14 @@ def test_the_paper_has_a_tab_a_sheet_in_his_columns():
     assert [c.value for c in ws[6]] == [4, "ปริญญา นนทโพธิ์เดช", "แจ๊ค", "สแปร์", "061-027-4976"]
     assert ws.max_row == 2 + 6 + dl.BLANK_LINES and ws.cell(ws.max_row, 1).value is None and ws.cell(ws.max_row, 1).border.left.style == "thin"
     assert [c.value for c in wb["รถสายสระบุรี"][3]] == ["รวม ขอนบกกลาง", "รวม", "1", "095-935-4443", "1ฒถ 8966", "กรุงเทพมหานคร"]
-    assert [c.value for c in wb["รถหน้าโรงสระบุรี"][3]] == ["หน้าโรง", None, "9", "รถเล็ก", "1ฒถ 8975", "กรุงเทพมหานคร"]
+    front = wb["รถหน้าโรงสระบุรี"]
+    assert [c.value for c in front[3]] == [None, "9", "รถเล็ก", "1ฒถ 8975", "กรุงเทพมหานคร", None]
+    assert [c.value for c in front[4]] == ["ประดิษฐ์ วงศ์อนันต์", "16", "รถเล็ก", "1ฒถ 2091", "กรุงเทพมหานคร", None]
+    assert [c.value for c in front[5]] == [None, "41", "รถใหญ่", "บต 4622", "นนทบุรี", "สต๊อคน้ำแข็ง"]
+    assert "หน้าโรง" not in [c.value for row in front.iter_rows(min_row=3) for c in row]
+    # every cell sits in the middle of its row; on the people sheet the nickname and the position start at the left like the name
+    assert all(c.alignment.vertical == "center" for s in wb for row in s.iter_rows() for c in row if type(c).__name__ != "MergedCell")
+    assert [ws.cell(3, i).alignment.horizontal for i in range(1, 6)] == ["center", "left", "left", "left", "center"]
     assert wb["รถสายสระบุรี"]["C3"].data_type == "s"                                           # a truck number is text ("83-2919" is not a sum)
 
 
