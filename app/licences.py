@@ -45,7 +45,10 @@ BANDS = [("expired", "หมดแล้ว", "bad"), ("soon", "ภายใน 
 # key -> label, how often it comes round (months; None = it does not, or the paper says), days of warning, how the next date is found;
 # where = the addresses that must have one (others can still add one), whole = one for the whole company (the ทั้งบริษัท column)
 KINDS = {
-    "certificate": {"label": "หนังสือรับรองบริษัท", "whole": True, "months": 3, "warn": 14, "from_issue": True, "note": "อายุ 3 เดือน · ขอใหม่ตลอด"},
+    # owner, 25 Dec 2026: by its age from the date on it -- under 3 months green, 3 to 6 months yellow, past 6 months red. So it runs
+    # out 6 months from its date (months) and turns yellow 3 months from it (yellow_months); warn is used when it has no date of issue
+    "certificate": {"label": "หนังสือรับรองบริษัท", "whole": True, "months": 6, "yellow_months": 3, "warn": 91, "from_issue": True,
+                    "note": "ไม่เกิน 3 เดือนเขียว · 3-6 เดือนเหลือง · เกิน 6 เดือนแดง"},
     "pp20": {"label": "ภพ.20", "where": PLACE_KEYS, "months": None, "warn": 0, "expires": False, "note": "ไม่มีวันหมดอายุ"},
     "rng4": {"label": "รง.4", "where": PLANTS, "months": 12, "warn": 30, "note": "ต่อทุกปี"},
     "hazard": {"label": "ใบอนุญาตกิจการที่เป็นอันตรายต่อสุขภาพ", "where": PLANTS, "months": 12, "warn": 30, "note": "ต่อทุกปี"},
@@ -130,10 +133,24 @@ def expected(kind: str) -> list[str]:
     return [COMPANY_COL] if k.get("whole") else list(k.get("where") or [])
 
 
+def yellow_on(doc: dict) -> Optional[date]:
+    """The day a paper judged by its age turns yellow (a หนังสือรับรอง: 3 months from its date); None = this kind goes by warning days."""
+    k, issued = kind_of(doc), _d(doc.get("issued_on"))
+    return add_months(issued, k["yellow_months"]) if k.get("yellow_months") and issued else None
+
+
+def warn_of(doc: dict) -> int:
+    """Days of warning before the date: what was typed on the row, else from the yellow day of a paper judged by its age, else the kind's."""
+    if doc.get("warn_days") is not None:
+        return doc["warn_days"]
+    exp, yel = _d(doc.get("expires_on")), yellow_on(doc)
+    return max(0, (exp - yel).days) if exp and yel else kind_of(doc)["warn"]
+
+
 def status(doc: dict, today: date) -> dict:
     """{state, days, warn}: expired | soon | submitted (ยื่นแล้ว รอใบใหม่) | ok | nodate (should have a date, has none) | never."""
     k = kind_of(doc)
-    warn = doc.get("warn_days") if doc.get("warn_days") is not None else k["warn"]
+    warn = warn_of(doc)
     exp = _d(doc.get("expires_on"))
     if not exp:
         return {"state": "never" if k.get("expires") is False else "nodate", "days": None, "warn": warn}
@@ -150,7 +167,7 @@ def status(doc: dict, today: date) -> dict:
 
 
 def suggest(kind: str, read: dict, current: dict) -> dict:
-    """The dates to offer after a new copy is uploaded: what the paper says; a หนังสือรับรอง runs 3 months from its date; a yearly
+    """The dates to offer after a new copy is uploaded: what the paper says; a หนังสือรับรอง runs 6 months from its date; a yearly
     payment (ภาษี) moves its due date on a year when the receipt shows none."""
     k = KINDS.get(kind, KINDS["other"])
     issued, exp = _d(read.get("issued_on")), _d(read.get("expires_on"))
@@ -220,6 +237,7 @@ def view(docs: list[dict], files: list[dict], people: dict, today: date) -> dict
                      "kind_label": k["label"], "kind_note": k["note"],
                      "person": p.get("name"), "nickname": p.get("nickname"), "truck": p.get("truck"), "site": p.get("site"),
                      "section": "driving" if d["kind"] == "driving" else "company", **st,
+                     "yellow_on": yellow_on(d).isoformat() if yellow_on(d) else None,
                      "file": {"id": cur["id"], "name": cur.get("name"), "uploaded_at": cur.get("uploaded_at")} if cur else None,
                      "old_files": [{"id": f["id"], "name": f.get("name"), "uploaded_at": f.get("uploaded_at")} for f in fl if not f.get("current")]})
     live = [r for r in rows if not r["not_needed"]]          # a ไม่ต้องมี mark is no document: never due, never missing a file
@@ -328,7 +346,7 @@ def ics(docs: list[dict], people: dict, now: datetime) -> str:
         verb = "ครบกำหนดจ่าย" if k.get("pay") else "หมดอายุ"
         desc = "IceBox › ใบอนุญาต · เอกสาร" + (" · เลขที่ " + d["doc_no"] if d.get("doc_no") else "")
         event(f"doc{d['id']}-{exp:%Y%m%d}", exp, f"{verb}: {name}", desc)
-        warn = d.get("warn_days") if d.get("warn_days") is not None else k["warn"]
+        warn = warn_of(d)
         if warn:
             event(f"doc{d['id']}-{exp:%Y%m%d}-warn", exp - timedelta(days=warn), f"เตือน: {'จ่าย' if k.get('pay') else 'ต่อ'} {name} (อีก {warn} วัน)",
                   f"{verb} {exp.day:02d}/{exp.month:02d}/{exp.year}")

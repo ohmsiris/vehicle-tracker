@@ -17,9 +17,29 @@ def test_status_by_warning_time_and_waiting_for_the_new_paper():
     assert lc.status({"kind": "sign_tax"}, TODAY)["state"] == "nodate"            # should have a due date, has none
 
 
+def test_a_certificate_goes_by_its_age_green_to_three_months_yellow_to_six_then_red():
+    # owner, 25 Dec 2026: "3 months is green, 3-6 months is yellow, post 6 is red"
+    doc = {"kind": "certificate", "issued_on": "2026-11-13", "expires_on": "2027-05-13"}
+    assert lc.status(doc, date(2026, 12, 25)) == {"state": "ok", "days": 139, "warn": 89}
+    assert lc.status(doc, date(2027, 2, 12))["state"] == "ok"                      # the last green day
+    assert lc.status(doc, date(2027, 2, 13))["state"] == "soon"                    # 3 months old: yellow
+    assert lc.status(doc, date(2027, 5, 13))["state"] == "soon"
+    assert lc.status(doc, date(2027, 5, 14)) == {"state": "expired", "days": -1, "warn": 89}   # past 6 months: red
+    assert lc.yellow_on(doc) == date(2027, 2, 13) and lc.yellow_on({"kind": "o2", "issued_on": "2026-11-10"}) is None
+    # no date of issue on the row: the kind's warning days; a warning typed on the row wins
+    assert lc.status({"kind": "certificate", "expires_on": "2027-05-13"}, date(2027, 2, 10))["state"] == "ok"
+    assert lc.status({"kind": "certificate", "expires_on": "2027-05-13"}, date(2027, 2, 12))["state"] == "soon"
+    assert lc.status({**doc, "warn_days": 14}, date(2027, 4, 1))["state"] == "ok"
+    v = lc.view([{"id": 1, "title": "หนังสือรับรองบริษัท", **doc}], [], {}, date(2026, 12, 25))
+    assert v["grid"][0]["cells"][0]["docs"][0]["yellow_on"] == "2027-02-13"
+    # the calendar reminds on the day it turns yellow
+    cal = lc.ics([{"id": 1, "title": "หนังสือรับรองบริษัท", **doc}], {}, datetime(2026, 12, 25, tzinfo=timezone.utc))
+    assert "DTSTART;VALUE=DATE:20270513" in cal and "DTSTART;VALUE=DATE:20270213" in cal
+
+
 def test_suggested_dates_after_a_new_copy():
-    # a หนังสือรับรอง is good for 3 months from its date (owner, 12 Nov 2026)
-    assert lc.suggest("certificate", {"issued_on": "2026-07-21"}, {})["expires_on"] == "2026-10-21"
+    # a หนังสือรับรอง turns red 6 months from its date (owner, 25 Dec 2026; it was 3 months from 12 Nov 2026)
+    assert lc.suggest("certificate", {"issued_on": "2026-07-21"}, {})["expires_on"] == "2027-01-21"
     # what the paper says wins
     assert lc.suggest("o2", {"issued_on": "2026-12-20", "expires_on": "2029-12-31", "doc_no": " 19-2-00758 "}, {}) == \
         {"issued_on": "2026-12-20", "expires_on": "2029-12-31", "doc_no": "19-2-00758"}
