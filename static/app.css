@@ -4504,6 +4504,9 @@ main:has(#settingsView:not([hidden])) { max-width: 1840px; }
 .stx-acts { display: inline-flex; gap: 8px; }
 .stx-sec .strow input[type=checkbox] { width: 16px; }
 .stx-sec .strow.head > label.inline { justify-self: start; }
+.stlm-groups { border-top: 1px solid var(--line, #e5e7eb); margin: 10px 0; padding-top: 8px; }
+.stlm-group { display: flex; gap: 8px; align-items: baseline; margin: 6px 0; cursor: pointer; }
+.stlm-group input[type=checkbox] { width: 16px; flex: none; }
 #mgrSetNotify .mgset > label.inline { display: flex; width: fit-content; }
 .stx-acts a.btn, .plsetlink a.btn { text-decoration: none; color: var(--text); }
 .stx-sec > p.muted:first-of-type { margin: 0 0 14px; max-width: 110ch; }

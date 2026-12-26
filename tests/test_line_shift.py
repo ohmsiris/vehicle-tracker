@@ -213,3 +213,32 @@ def test_days_after_the_last_scan_loaded_get_no_status():
     p = month_of(SWAP[:12], {E1: ls.sessions(SWAP_POSTS)})          # scans to 02/12 08:03; the 2nd's night posts start after it
     assert [x["date"] for x in p["line"]["days"]] == ["2026-12-01"] and p["line"]["counts"] == {"match": 1, "unknown": 0, "mismatch": 0}
     assert month_of(NIGHTS[:5], {E1: ls.sessions(SWAP_POSTS)}).get("line") is None                     # nothing loaded from 01/12
+
+
+# ------------------------------------------------------------------ only the shift leaders' group (the bot is in other groups since 26 Dec 2026)
+def test_only_the_shift_leaders_group_is_shift_evidence(monkeypatch):
+    from app import line_media, supabase
+    asked = {}
+
+    def select_all(table, params, **kw):
+        asked[table] = params
+        return [{"user_id": "Ua", "employee_id": E1, "counts": True}] if table == "line_people" else []
+    monkeypatch.setattr(supabase, "select_all", select_all)
+    monkeypatch.setattr(line_media, "main_group", lambda: "Cleaders")
+    assert ls.load(date(2026, 12, 1), date(2026, 12, 25)) == {E1: []}
+    assert asked["line_messages"]["group_id"] == "eq.Cleaders" and asked["line_messages"]["source_type"] == "eq.group"
+    monkeypatch.setattr(line_media, "main_group", lambda: None)             # the group is not known: every group, as before
+    ls.load(date(2026, 12, 1), date(2026, 12, 25))
+    assert "group_id" not in asked["line_messages"]
+
+
+def test_the_people_list_counts_posts_in_the_shift_leaders_group_only(monkeypatch):
+    from app import line_media, supabase
+    msg = lambda uid, st, gid=None: {"user_id": uid, "display_name": uid, "source_type": st, "group_id": gid, "received_at": "2026-12-26T06:00:00Z"}  # noqa: E731
+    t = {"line_people": [], "employees": [],
+         "line_messages": [msg("Ua", "group", "Cleaders"), msg("Ua", "group", "Cleaders"), msg("Ua", "group", "Cbills"),
+                           msg("Ub", "group", "Cbills"), msg("Uc", "user")]}
+    monkeypatch.setattr(supabase, "select_all", lambda table, params, **kw: t[table])
+    monkeypatch.setattr(line_media, "main_group", lambda: "Cleaders")
+    got = {p["user_id"]: (p["posts"], p["group_posts"]) for p in ls.list_people()["people"]}
+    assert got == {"Ua": (3, 2), "Ub": (1, 0), "Uc": (1, 0)}
