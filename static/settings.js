@@ -33,7 +33,7 @@ const ST_SECTIONS = [
   { key: "suppliers", group: "ซื้อของ", label: "ร้านค้า / ผู้ขาย", sub: "ที่ซื้ออะไหล่และของใช้ให้โรงงาน", menu: "app_settings", job: "shops", eager: true,
     load: () => stLoadShops(), acts: () => [stAddShopBtn("supplier")] },
   { key: "line-names", group: "LINE", label: "ชื่อในกลุ่มหัวหน้ากะ", title: "ชื่อใน LINE กลุ่มหัวหน้ากะ", sub: "ใช้ดูว่าแต่ละวันทำกะไหน", eager: true, load: () => loadLinePeople() },
-  { key: "line-media", group: "LINE", label: "รูปและวิดีโอ", title: "รูปและวิดีโอในกลุ่ม LINE", sub: "เก็บ 7 วัน", eager: true, load: () => loadLineMedia() },
+  { key: "line-media", group: "LINE", label: "รูปและวิดีโอ", title: "รูปและวิดีโอในกลุ่ม LINE", sub: "เก็บ 7 วัน (บางกลุ่ม 30 วัน)", eager: true, load: () => loadLineMedia() },
   { key: "clean", group: "LINE", label: "ทำความสะอาดหน้าโรง", sub: "วันเริ่มนับ และการอ่านข้อความจากกลุ่มไลน์", load: () => fcOpenSettings(),
     acts: () => [el("a", { class: "btn small", href: "#foh-clean", text: "ดูทำความสะอาดหน้าโรง" })] },
   { key: "amr", group: "ไฟฟ้า", label: "มิเตอร์ไฟ AMR", sub: "ดึงจากเว็บ กฟภ. ทุกเช้า", eager: true, load: () => loadAmrPull(),
@@ -176,6 +176,8 @@ async function loadAmrPull() {
 
 // รูปและวิดีโอในกลุ่ม LINE (owner only, 18 Dec 2026): files older than 7 days are cleaned up once a day from 10:00 (app/line_media.py).
 // Still kept: every photo / video of a cleaning record รอตรวจ and of its day; checked cleaning photos are kept smaller. One off switch.
+// The groups ticked below keep their files 30 days, then they are cleaned up the same way (owner, 26 Dec 2026: the groups where the
+// แก่งคอย fuel station posts its bill photos). The shift-leader group cannot be ticked: it alone would fill the storage.
 async function loadLineMedia() {
   const box = $("stLineMedia");
   let r;
@@ -203,8 +205,37 @@ async function loadLineMedia() {
     el("ul", { class: "small" },
       el("li", { text: "ข้อความ เวลา และชื่อคนโพสต์ไม่ถูกลบ ลบเฉพาะไฟล์" }),
       el("li", { text: "ไม่ลบ: รูปและวิดีโอของงานทำความสะอาดที่ยังรอตรวจ และทุกรูปของวันนั้น จนกว่าจะตรวจเสร็จ" }),
-      el("li", { text: "รูปงานทำความสะอาดที่ตรวจแล้ว เก็บเป็นรูปขนาดเล็ก" })),
+      el("li", { text: "รูปงานทำความสะอาดที่ตรวจแล้ว เก็บเป็นรูปขนาดเล็ก" }),
+      el("li", { text: `กลุ่มที่ติ๊กไว้ด้านล่าง เก็บ ${r.long_days} วัน แล้วลบเหมือนกัน` })),
+    lineMediaGroups(r),
     el("div", { class: "pl-set-actions" }, el("span", { class: "muted small", text: lineMediaLast(r.last, r.running) }), now)));
+}
+
+// the groups the bot is in: a tick = that group's photos and videos are kept r.long_days days (saved at once; the whole list is sent)
+function lineMediaGroups(r) {
+  const groups = r.groups || [];
+  if (!groups.length) return null;
+  const said = el("span", { class: "muted small" });
+  const boxes = [];
+  const dmy = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : "");
+  const rows = groups.map((g) => {
+    const tick = el("input", { type: "checkbox", checked: g.long ? "" : null, disabled: g.main ? "" : null });
+    if (!g.main) boxes.push([g.group_id, tick]);
+    tick.addEventListener("change", async () => {
+      boxes.forEach(([, b]) => { b.disabled = true; });
+      try {
+        await api("/api/line/media-cleanup", jsonOpts("PUT", { long_groups: boxes.filter(([, b]) => b.checked).map(([id]) => id) }));
+        said.textContent = "บันทึกแล้ว";
+      } catch (err) { said.textContent = err.message; tick.checked = !tick.checked; }
+      boxes.forEach(([, b]) => { b.disabled = false; });
+    });
+    const about = g.main ? `กลุ่มหัวหน้ากะ · เก็บ ${r.keep_days} วันเสมอ`
+      : [g.joined ? `บอทเข้ากลุ่ม ${dmy(g.joined)}` : "", `เก็บอยู่ ${g.files || 0} ไฟล์`].filter(Boolean).join(" · ");
+    return el("label", { class: "stlm-group" }, tick, el("span", {}, el("strong", { text: g.name || "กลุ่ม LINE (ยังไม่ทราบชื่อ)" }),
+      el("span", { class: "muted small", text: ` ${about}` })));
+  });
+  return el("div", { class: "stlm-groups" },
+    el("div", { class: "strow head" }, el("strong", { text: `กลุ่มที่เก็บรูปและวิดีโอไว้ ${r.long_days} วัน` }), said), ...rows);
 }
 
 function lineMediaLast(x, running) {
@@ -214,7 +245,7 @@ function lineMediaLast(x, running) {
   if (x.failed) return `ล้างล่าสุด ${when} — ไม่สำเร็จ: ${x.failed}`;
   const mb = (n) => (n / 1048576).toFixed(1);
   return `ล้างล่าสุด ${when} — ลบ ${x.removed} ไฟล์ · ย่อรูปงานที่ตรวจแล้ว ${x.made_small} รูป (${mb(x.bytes_before)} → ${mb(x.bytes_after)} MB)`
-    + ` · เก็บไว้เพราะรอตรวจ ${x.kept_waiting} ไฟล์${x.errors ? ` · ผิดพลาด ${x.errors} ครั้ง` : ""}`;
+    + ` · เก็บไว้เพราะรอตรวจ ${x.kept_waiting} ไฟล์${x.kept_long ? ` · ยังไม่ครบ 30 วัน ${x.kept_long} ไฟล์` : ""}${x.errors ? ` · ผิดพลาด ${x.errors} ครั้ง` : ""}`;
 }
 
 // ชื่อใน LINE กลุ่มหัวหน้ากะ (owner only, 3 Dec 2026): who each poster is, so the timetable can read the shift of a day from WHEN they

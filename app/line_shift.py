@@ -259,10 +259,19 @@ def load(start: date, end: date) -> dict[str, list[dict]]:
     lo = datetime.combine(start - timedelta(days=1), datetime.min.time(), BANGKOK).isoformat()
     hi = datetime.combine(end + timedelta(days=2), datetime.min.time(), BANGKOK).isoformat()
     users = ",".join(sorted({p["user_id"] for p in people if p.get("employee_id") and p.get("counts", True)}))
-    messages = supabase.select_all("line_messages", {"select": LOAD_SELECTS["line_messages"], "source_type": "eq.group",
-                                                     "event_type": "eq.message", "user_id": f"in.({users})",
-                                                     "and": f"(event_at.gte.{lo},event_at.lt.{hi})", "order": "id.asc"})
+    params = {"select": LOAD_SELECTS["line_messages"], "source_type": "eq.group", "event_type": "eq.message", "user_id": f"in.({users})",
+              "and": f"(event_at.gte.{lo},event_at.lt.{hi})", "order": "id.asc"}
+    gid = leader_group()
+    if gid:                                     # only the shift leaders' group: a post in another group the bot is in (the fuel
+        params["group_id"] = f"eq.{gid}"        # station's bill groups, 26 Dec 2026) is never shift evidence
+    messages = supabase.select_all("line_messages", params)
     return people_sessions(people, messages)
+
+
+def leader_group() -> Optional[str]:
+    """The shift leaders' group (foh_clean_settings.group_id); None when it is not known -- then every group counts, as before."""
+    from app import line_media
+    return line_media.main_group()
 
 
 def list_people() -> dict:
@@ -273,13 +282,14 @@ def list_people() -> dict:
         if _missing_table(exc):
             return {"ready": False, "message": NEEDS_V110, "people": [], "employees": []}
         raise
-    msgs = supabase.select_all("line_messages", {"select": "user_id,display_name,source_type,received_at", "user_id": "not.is.null", "order": "id.asc"})
+    msgs = supabase.select_all("line_messages", {"select": "user_id,display_name,source_type,group_id,received_at", "user_id": "not.is.null", "order": "id.asc"})
+    gid = leader_group()                        # "โพสต์ในกลุ่ม" counts the shift leaders' group only, not the other groups the bot is in
     emps = supabase.select_all("employees", {"select": "id,code,prefix,full_name,position,status", "order": "code.asc"})
     seen: dict[str, dict] = {}
     for m in msgs:
         x = seen.setdefault(m["user_id"], {"posts": 0, "group_posts": 0, "name": None, "last": None})
         x["posts"] += 1
-        x["group_posts"] += m.get("source_type") == "group"
+        x["group_posts"] += m.get("source_type") == "group" and (not gid or m.get("group_id") == gid)
         x["name"] = m.get("display_name") or x["name"]
         x["last"] = m.get("received_at") or x["last"]
     by_uid = {r["user_id"]: r for r in mapped}

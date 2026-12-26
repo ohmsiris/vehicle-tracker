@@ -4587,10 +4587,14 @@ def api_line_media_cleanup(x_app_token: str = Header(default=""), token: str = Q
 def api_line_media_cleanup_set(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import line_media
     _check_owner(x_app_token, token)
-    if not isinstance(body.get("on"), bool):
-        raise HTTPException(400, "on ต้องเป็น true / false")
     try:
+        if "long_groups" in body:              # the groups whose files are kept a month (owner 26 Dec 2026: the fuel station's bill photos)
+            return line_media.set_long_groups(body["long_groups"])
+        if not isinstance(body.get("on"), bool):
+            raise HTTPException(400, "on ต้องเป็น true / false")
         return line_media.set_on(body["on"])
+    except line_media.InvalidGroups as exc:
+        raise HTTPException(400, str(exc))
     except supabase.SupabaseError as exc:
         raise HTTPException(503, str(exc))
 

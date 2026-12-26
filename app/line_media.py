@@ -14,6 +14,12 @@ What is still needed is never removed (decide(), unit-tested in tests/test_line_
   * gone   -- everything else: removed from Storage, line_messages.media_cleanup = 'gone' (pages say "ลบแล้ว", not "ยังไม่มา").
 If the cleaning records cannot be read, nothing is removed that run.
 
+Groups kept longer (owner, 26 Dec 2026: "keep for max 1 month then"): the bot was added to the three groups where the แก่งคอย fuel
+station posts its bill photos, to be checked later against the station's ใบกำกับภาษี sheet. The groups ticked on the ตั้งค่า page
+(line_settings.media_long_groups, a list of group ids) keep their files LONG_KEEP_DAYS instead of KEEP_DAYS, then they are cleaned
+up like the rest. The shift-leader group (foh_clean_settings.group_id, about 50 MB a day) can never be ticked: it would fill the plan.
+The bot only records in those groups too: nothing is sent.
+
 The one off switch: line_settings.media_cleanup_on (missing = on), on the ตั้งค่า page. Nothing is ever sent anywhere; the last run's
 counts are shown beside the switch. The loading-photo check (an artifact built on the owner's PC from these photos) has no flag here:
 its photos older than KEEP_DAYS are not kept.
@@ -25,17 +31,21 @@ from io import BytesIO
 from typing import Iterable, Optional
 from zoneinfo import ZoneInfo
 
+import httpx
+
 from app import supabase
 
 logger = logging.getLogger("icebox.line_media")
 
 BANGKOK = ZoneInfo("Asia/Bangkok")
 KEEP_DAYS = 7
+LONG_KEEP_DAYS = 30           # the groups ticked on the ตั้งค่า page (the fuel station's bill photos): a month, then cleaned up as usual
 RUN_HOUR = 10                 # once a day, from 10:00 Bangkok (never at night)
 DAY_CUT_HOUR = 4              # the cleaning record's working day changes at 04:00 (app/foh_clean.py working_day)
 SMALL_PX = 1280               # the smaller copy of a checked cleaning photo: long side, JPEG quality SMALL_Q
 SMALL_Q = 70
 BATCH = 100
+NAME_TIMEOUT = 5              # seconds for LINE to say a group's name (the ตั้งค่า page never waits longer per group)
 NEEDS_V127 = "ต้องรัน schema_v127.sql ใน Supabase ก่อน"
 
 
@@ -65,6 +75,12 @@ def decide(row: dict, statuses: Iterable[str], pending_days: set) -> str:
     if statuses & {"confirmed", "rejected"} and row.get("message_type") == "image":
         return "small"
     return "gone"
+
+
+def kept_long(row: dict, long_groups: Iterable[str], now: datetime) -> bool:
+    """True for a file of a group that keeps its files LONG_KEEP_DAYS, while it is not that old yet (now = Bangkok time)."""
+    at = to_bkk(row.get("event_at"))
+    return bool(row.get("group_id")) and row["group_id"] in set(long_groups) and at is not None and at >= now - timedelta(days=LONG_KEEP_DAYS)
 
 
 def shrink(data: bytes) -> Optional[bytes]:
@@ -113,8 +129,8 @@ def view() -> dict:
     if not ready():
         return {"ready": False, "message": NEEDS_V127}
     s = _settings()
-    return {"ready": True, "on": s.get("media_cleanup_on") is not False, "keep_days": KEEP_DAYS, "run_hour": RUN_HOUR,
-            "last": s.get("media_cleanup_last"), "running": _lock.locked()}
+    return {"ready": True, "on": s.get("media_cleanup_on") is not False, "keep_days": KEEP_DAYS, "long_days": LONG_KEEP_DAYS,
+            "run_hour": RUN_HOUR, "last": s.get("media_cleanup_last"), "running": _lock.locked(), "groups": groups(s)}
 
 
 def set_on(on: bool) -> dict:
@@ -122,6 +138,93 @@ def set_on(on: bool) -> dict:
     if not ready():
         raise supabase.SupabaseError(NEEDS_V127)
     _put("media_cleanup_on", bool(on))
+    return view()
+
+
+# ------------------------------------------------------------------ the groups kept a month
+class InvalidGroups(ValueError):
+    pass
+
+
+_group_names: dict = {}
+
+
+def long_groups(s: Optional[dict] = None) -> set:
+    """The ids of the groups whose files are kept LONG_KEEP_DAYS (line_settings.media_long_groups)."""
+    got = (_settings() if s is None else s).get("media_long_groups")
+    return {str(g) for g in got if g} if isinstance(got, list) else set()
+
+
+def main_group() -> Optional[str]:
+    """The shift-leader group (the cleaning records' group): always KEEP_DAYS. None when it cannot be read."""
+    try:
+        rows = supabase.select("foh_clean_settings", {"select": "key,value", "key": "eq.group_id"})
+        return str(rows[0]["value"]) if rows and rows[0].get("value") else None
+    except Exception:                                              # noqa: BLE001 -- the timetable and the pay page ask too: never their failure
+        return None
+
+
+def group_name(gid: str) -> Optional[str]:
+    """The group's name as LINE shows it (a read of LINE's group summary; nothing is sent to the group). Cached once known."""
+    if gid in _group_names:
+        return _group_names[gid]
+    try:
+        from app import line_log
+        if not line_log.access_token():
+            return None
+        r = httpx.get(f"https://api.line.me/v2/bot/group/{gid}/summary", headers={"Authorization": f"Bearer {line_log.access_token()}"},
+                      timeout=NAME_TIMEOUT)
+        name = (r.json().get("groupName") or "").strip() if r.status_code == 200 else ""
+    except Exception:                                              # noqa: BLE001 -- no name: the page shows the day the bot joined
+        logger.exception("line_media: group name lookup failed")
+        return None
+    if name:
+        _group_names[gid] = name
+    return name or None
+
+
+def groups(s: Optional[dict] = None) -> list[dict]:
+    """The groups the bot is in, the newest first: [{group_id, name, joined (the Bangkok day), main, long, files}]. `main` = the shift-leader group
+    (never kept longer); `long` = ticked; `files` = the photos / videos of the group still stored (not counted for the main group)."""
+    keep = long_groups(s)
+    main = main_group()
+    joined: dict = {}
+    inside: dict = {}
+    for r in supabase.select_all("line_messages", {"select": "group_id,event_type,event_at", "source_type": "eq.group",
+                                                   "event_type": "in.(join,leave)", "order": "id.asc"}):
+        gid = r.get("group_id")
+        if gid:
+            inside[gid] = r.get("event_type") == "join"
+            if inside[gid]:
+                joined[gid] = r.get("event_at")
+    ids = {g for g, here in inside.items() if here} | keep | ({main} if main else set())
+    others = sorted(ids - {main})
+    files: dict = {}
+    if others:
+        for r in supabase.select_all("line_messages", {"select": "group_id", "group_id": _in(others), "media_path": "like.line/*",
+                                                       "media_cleanup": "is.null", "order": "id.asc"}):
+            files[r["group_id"]] = files.get(r["group_id"], 0) + 1
+    def day(g):                                                    # the Bangkok day the bot joined, "YYYY-MM-DD"
+        t = to_bkk(joined.get(g))
+        return t.date().isoformat() if t else None
+    order = sorted(ids, key=lambda g: str(joined.get(g) or ""), reverse=True)      # the newest first ...
+    order.sort(key=lambda g: g == main)                                            # ... and the shift-leader group last
+    return [{"group_id": g, "name": group_name(g), "joined": day(g), "main": g == main, "long": g in keep and g != main,
+             "files": None if g == main else files.get(g, 0)} for g in order]
+
+
+def set_long_groups(ids) -> dict:
+    """PUT /api/line/media-cleanup {"long_groups": [group id, ...]}: exactly these groups keep their files LONG_KEEP_DAYS. Only a
+    group the bot is in, never the shift-leader group."""
+    if not ready():
+        raise supabase.SupabaseError(NEEDS_V127)
+    if not isinstance(ids, list) or not all(isinstance(g, str) for g in ids):
+        raise InvalidGroups("รายการกลุ่มไม่ถูกต้อง")
+    known = {g["group_id"] for g in groups() if not g["main"]}
+    want = sorted(set(ids))
+    if any(g not in known for g in want):
+        raise InvalidGroups("เลือกได้เฉพาะกลุ่มที่บอทอยู่ และไม่ใช่กลุ่มหัวหน้ากะ")
+    _put("media_long_groups", want)
     return view()
 
 
@@ -153,13 +256,14 @@ def run(now: Optional[datetime] = None) -> dict:
     now = now or now_bkk()
     cutoff = (now - timedelta(days=KEEP_DAYS)).replace(tzinfo=BANGKOK).isoformat()
     attached, pending_days = _needed()
-    rows = supabase.select_all("line_messages", {"select": "id,event_at,message_type,media_path", "media_path": "like.line/*",
+    keep_long = long_groups() - {main_group()}
+    rows = supabase.select_all("line_messages", {"select": "id,event_at,message_type,media_path,group_id", "media_path": "like.line/*",
                                                  "media_cleanup": "is.null", "event_at": f"lt.{cutoff}", "order": "id.asc"})
-    plan = {"keep": [], "small": [], "gone": []}
+    plan = {"keep": [], "small": [], "gone": [], "long": []}
     for r in rows:
-        plan[decide(r, attached.get(r["id"], ()), pending_days)].append(r)
+        plan["long" if kept_long(r, keep_long, now) else decide(r, attached.get(r["id"], ()), pending_days)].append(r)
     stamp = datetime.now(timezone.utc).isoformat()
-    out = {"at": now.isoformat(timespec="minutes"), "kept_waiting": len(plan["keep"]), "removed": 0, "made_small": 0,
+    out = {"at": now.isoformat(timespec="minutes"), "kept_waiting": len(plan["keep"]), "kept_long": len(plan["long"]), "removed": 0, "made_small": 0,
            "bytes_before": 0, "bytes_after": 0, "errors": 0}
     for part in _chunks(plan["gone"]):
         try:
