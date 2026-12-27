@@ -3471,6 +3471,11 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-adv.edit input:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .ick-adv.edit input.code { width: 92px; text-transform: uppercase; }
 .ick-adv.edit input.num { width: 82px; text-align: right; font-variant-numeric: tabular-nums; }
+/* each column name sits over its boxes (owner, 27 Dec 2026: "misalignment"): the money names end where the boxes end, and on a wide
+   panel the spare width goes to the name, not between the boxes */
+.ick-adv.edit th.num { padding-right: 11px; }
+.ick-adv.edit th.num, .ick-adv.edit td.num, .ick-adv.edit th:first-child, .ick-adv.edit th:last-child { width: 1%; }
+.ick-adv.edit tfoot td.num { padding-right: 11px; }
 .ick-adv.edit td.chg input { border-color: var(--warn); background: var(--warn-soft); }
 .ick-adv.edit tr.edited td:first-child input:not(:focus) { box-shadow: inset 3px 0 0 var(--accent); }
 .ick-adv.edit tr.new input { border-color: var(--accent); }

@@ -140,3 +140,29 @@ def test_saved_fixes_the_server_left_out_are_marked_and_the_servers_dest_is_show
     assert got["p3"] == ["book", "บัญชี 6130 น้ำมันเงินสด · รถ 99-9999 (ไม่พบในทะเบียนรถ)"]
     assert got["l1b"] == {"date": "2026-10-26"}
     assert got["checkable"] == [True, False]
+
+
+def test_an_advance_row_is_a_table_row_under_its_column_names(tmp_path):
+    """Owner, 27 Dec 2026 ("misalignment"): every row of the per-person table carried the class "row" -- the app's flex helper
+    (app.css .row) -- so each <tr> was laid out on its own and its boxes left their column names. An ordinary row has no state class,
+    and the money names carry the boxes' own alignment."""
+    got = run("""(() => {
+      const node = (tag, props, kids) => ({ tag, className: props.class || "", props, kids, hidden: false, disabled: false, textContent: props.text || "",
+        classList: { toggle() {} }, addEventListener() {}, append() {}, replaceChildren() {} });
+      globalThis.el = (tag, props = {}, ...kids) => node(tag, props, kids.filter((k) => k != null));
+      globalThis.fill = (n, ...kids) => { n.kids = kids; return n; };
+      globalThis.fmtMoney = (n) => String(n);
+      ick.editable = true; ick.f = { id: "x", preview: { half: "end" } }; ick.saved = ickEmpty(); ick.draft = ickEmpty();
+      const rows = [{ code: "SB-KK001", name: "ก", amount: 3000 }, { code: "SB-KK002", name: "ข", amount: 3000, unsure: true }];
+      const pg = { n: 1, image: null, adv: { rows, pair: null } };
+      const find = (n, tag) => (n.tag === tag ? [n] : (n.kids || []).flatMap((k) => (k && k.tag ? find(k, tag) : [])));
+      const card = ickAdvEl(pg);
+      ick.draft.rows = { 1: { edits: { 0: { delete: true } }, added: [{ id: "a1", code: "SB-KK003", name: "ค", amount: "100" }] } };
+      const after = ickAdvEl(pg);
+      const body = (c) => find(find(c, "tbody")[0], "tr").map((r) => r.className);
+      return { rows: body(card), after: body(after), head: find(find(card, "thead")[0], "th").map((h) => [h.textContent, h.className]) };
+    })()""", {}, tmp_path)
+    assert got["rows"] == ["", "unsure"]
+    assert got["after"] == ["deleted", "unsure", "new"]
+    assert all("row" not in c.split() for c in got["rows"] + got["after"])
+    assert got["head"] == [["รหัส", ""], ["ชื่อ", ""], ["ยอดเบิก", "num"], ["ส่วนกลาง", "num"], ["ความผิด", "num"], ["อุปกรณ์", "num"], ["", ""]]

@@ -954,7 +954,7 @@ function ickAdvEl(pg0) {
   const foot = el("tr", { "data-adv-foot": String(pg.n) });
   const body = el("tbody", {}, ...view.map((v) => ickAdvRowEl(pg, v, end)), ...loose.map((x) => ickAdvLooseEl(pg, x)));
   const table = el("div", { class: "ick-adv-wrap" }, el("table", { class: "ick-adv edit" },
-    el("thead", {}, el("tr", {}, ...["รหัส", "ชื่อ", "ยอดเบิก", ...ICK_ADV_COLS.map((c) => c[1]), ""].map((t) => el("th", { text: t })))),
+    el("thead", {}, el("tr", {}, ...["รหัส", "ชื่อ", "ยอดเบิก", ...ICK_ADV_COLS.map((c) => c[1]), ""].map((t, i) => el("th", { text: t, class: i >= 2 && t ? "num" : "" })))),
     body, el("tfoot", {}, foot)));
   ickAdvPaintFoot(pg, foot);
   const unsure = view.filter((v) => v.unsure && !v.ok && v.state !== "deleted" && !v.chg.size);
@@ -1027,7 +1027,9 @@ function ickAdvRowEl(pg, v0, end) {
   const row = el("tr", { "data-adv-key": `${pg.n}:${v.key}` }, cells.code, cells.name, cells.amount, ...ICK_ADV_COLS.map(([f]) => cells[f]), el("td", {}, del));
   const paint = () => {
     const unsure = v.unsure && !v.chg.size && v.state !== "deleted";
-    row.className = [v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
+    // an ordinary row gets no state class: "row" is the app's flex helper (app.css .row), which laid every <tr> out on its own and
+    // pulled the boxes out from under their column names (owner, 27 Dec 2026: "misalignment")
+    row.className = [v.state === "row" ? "" : v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
     for (const f of [...ICK_ROW_FIELDS, "name"]) if (cells[f]) cells[f].classList.toggle("chg", v.state !== "new" && v.chg.has(f));
     if (flag) {
       flag.hidden = !unsure;
