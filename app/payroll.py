@@ -270,8 +270,10 @@ SELECTS = {
     "inbox_files": "id,kind,status,month,branches",
     # the scans that were read: their pages as the AI read them, for the mid-month advance lists (nothing else of the preview)
     "advance_files": "id,file_name,kind,status,month,branches,uploaded_at,booked_at,half:preview->half,pages:preview->ai_pages,"
-                     "row_edits:preview->line_edits->rows,work_edits:preview->line_edits->work",
-    "employee_documents": "id,employee_id,doc_date,status,penalty:content->penalty_amount,offence:content->offence_date",
+                     "row_edits:preview->line_edits->rows,work_edits:preview->line_edits->work,papers:preview->papers",
+    # deduct: หักในงวด, the pay round the owner chose for the fine (YYYY-MM; none = the round of the letter's date; 27 Dec 2026)
+    "employee_documents": "id,employee_id,doc_date,status,penalty:content->penalty_amount,offence:content->offence_date,"
+                          "deduct:content->deduct_month",
     # เบิกกลางเดือน (schema_v112.sql, owner 7 Dec 2026): the sheets of the month and who is on them, with the amount (and whether it is
     # still to be checked) only
     "advance_sheets": "id,branch,form,status,confirmed_by,confirmed_at",
@@ -802,6 +804,18 @@ def cash_fuel_words(view: dict, labels: dict[int, str]) -> str:
 # --------------------------------------------------------------------------------------------- the mid-month advance lists (pure)
 ADVANCE_ACCOUNT = "1500"                          # เงินเบิกล่วงหน้าพนักงาน in the drop box's chart (app/inbox_ai.py): what an advance-list line carries
 ADVANCE_READ = ("read", "booked")                 # a drop-box file whose pages can be used: read, or read and booked
+# ... and, for the work records only, a stored file of papers: the time sheets mailed apart from the month-end file book nothing, so
+# they stay "stored" (owner, 27 Dec 2026: "some months they're separate some months they're together"; app/inbox_ai.py is_papers)
+WORK_STATUSES = (*ADVANCE_READ, "stored")
+
+
+def work_file(f: dict) -> bool:
+    """May the work records read this file's pages? A read or booked scan, or a stored file of papers -- never another stored scan
+    (a month-end file a newer one took the place of is stored too, and its rows are not the month's any more)."""
+    if f.get("status") in ADVANCE_READ:
+        return True
+    preview = f.get("preview") if isinstance(f.get("preview"), dict) else {}
+    return f.get("status") == "stored" and bool(f.get("papers") if "papers" in f else preview.get("papers"))
 ADVANCE_NAME = "เบิกกลางเดือน"                    # a list whose heading says nothing more
 CODE_BRANCH = {prefix[3:]: branch for _key, prefix, _title, branch in SCAN_GROUPS}       # {"PD": "สระบุรี", "FR": "สระบุรี", "KK": "แก่งคอย"}
 # "SB-PD001", "sb - kk 073S", "SB-PO022" (a code the reader got wrong): SB, two letters or digits, the number
@@ -1324,7 +1338,7 @@ def _work_files(files: Optional[list[dict]]):
     ranked.sort(key=lambda f: f.get("status") != "booked")
     for f in ranked:
         preview = f.get("preview") if isinstance(f.get("preview"), dict) else {}
-        if f.get("status") not in ADVANCE_READ or (f.get("half") or preview.get("half")) == "mid":
+        if not work_file(f) or (f.get("half") or preview.get("half")) == "mid":
             continue                                          # the mid-month copy has the same columns, still empty
         pages = f.get("pages") if f.get("pages") is not None else preview.get("ai_pages")
         yield f, sorted((x for x in pages or [] if isinstance(x, dict)), key=lambda x: _f(x.get("n")))
@@ -1728,13 +1742,31 @@ WORK_BY_NAME = "ไม่มีรหัส — หน้าคำนวณเ�
 WORK_NOT_USED = "ไฟล์นี้ไม่ใช่ของแก่งคอยไฟล์เดียว — หน้าคำนวณเงินเดือนไม่ใช้ใบลงเวลานี้"
 
 
-def _compare_words(say: str, other: dict) -> str:
-    bits = [f"{num(other['days'])} วัน" if other["days"] is not None else "", f"ค่าเที่ยว {money(other['trip'])}" if other["trip"] else "",
+def _compare_words(say: str, other: dict, far: bool = False) -> str:
+    """far = the other paper is in another file of the month: the file is named (and its money written in full, 7,420.00)."""
+    trip = f"{other['trip']:,.2f}" if far and other["trip"] else money(other["trip"])
+    bits = [f"{num(other['days'])} วัน" if other["days"] is not None else "", f"ค่าเที่ยว {trip}" if other["trip"] else "",
             f"OT {num(other['ot'])} ชม." if other["ot"] else ""]
-    return f"{say} หน้า {other['page']}: " + (" · ".join(x for x in bits if x) or "ไม่ได้เขียนตัวเลข")
+    return f"{say}{' ' + other['short'] if far else ''} หน้า {other['page']}: " + (" · ".join(x for x in bits if x) or "ไม่ได้เขียนตัวเลข")
 
 
-def work_pages_view(preview: dict, branches=None, half=None) -> dict:
+def month_work_files(month: str, skip=None) -> list[dict]:
+    """The month's other files whose work rows the pay page reads (the drop box's check page compares a time sheets file with the
+    month-end file's summary, and the other way round; 27 Dec 2026): the pay page's own select, without the file opened. A failed
+    read gives [] -- the page then compares within the file only."""
+    from app import supabase
+    if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", str(month or "")):
+        return []
+    try:
+        rows = supabase.select_all("inbox_files", {"select": SELECTS["advance_files"], "month": f"eq.{month}", "kind": "eq.scan",
+                                                   "status": f"in.({','.join(WORK_STATUSES)})", "order": "uploaded_at.desc,id.asc"})
+    except (supabase.SupabaseError, httpx.HTTPError):
+        logger.exception("payroll: the month's work files")
+        return []
+    return [r for r in rows or [] if isinstance(r, dict) and r.get("id") != skip and work_file(r)]
+
+
+def work_pages_view(preview: dict, branches=None, half=None, others: Optional[list] = None) -> dict:
     """For the check page (static/inboxcheck.js, GET -- reads only): per work page of a file {"<page>": {"kind": "table" | "trip",
     "rows": [the rows as read -- work_rows_of, never with the fixes, which the page lays over them], "codes": [the staff code each row
     is, WITH its saved fix: "016" -> SB-KK016], "added": {"<added id>": that added row's code}, "compare": {"<row index>" | "+<added
@@ -1744,7 +1776,9 @@ def work_pages_view(preview: dict, branches=None, half=None) -> dict:
     figures across or fixes the other paper in place (owner, 29 Nov 2026: "no place for me to edit total when its a reading error
     like this"), "unused": why the pay page does not use this page ("")}}. Codes and comparisons are of the rows as saved (review,
     29 Nov 2026: a code fixed 028 -> 029 compared the old person). A mid-month file gives nothing: the pay page reads only the
-    end-of-month copy. Pure."""
+    end-of-month copy. others (month_work_files): the month's other files -- a person whose other paper is not in this file is
+    compared with theirs, the file named (27 Dec 2026: the time sheets mailed apart from the summary); nothing is copied across
+    files, each is fixed on its own page. Pure."""
     preview = preview or {}
     if (half or preview.get("half")) == "mid":
         return {}
@@ -1756,6 +1790,8 @@ def work_pages_view(preview: dict, branches=None, half=None) -> dict:
     used = work_branch_file(f)
     table = work_records([f])
     trips = trip_records([f])["by_code"]
+    far_table = work_records(others) if others else {}
+    far_trips = trip_records(others)["by_code"] if others and used else {}
     shown = []                                                # (page, trip?, rows as read, [(key, row as saved, gone, code)])
     for p in pages:
         if not is_work_page(p):
@@ -1806,18 +1842,24 @@ def work_pages_view(preview: dict, branches=None, half=None) -> dict:
                                 f"{'ใบ' if trip else 'แถว'}นั้น ตรวจรหัสกับรูป")
                 differ[key] = True
                 continue
+            far = False
+            if not theirs or theirs.get("blank"):
+                theirs = (far_table if trip else far_trips).get(code)
+                far = True
             if not theirs or theirs.get("blank"):
                 if trip:
                     compare[key] = "ไม่มีในบันทึกการทำงาน"
                 continue
             say = "บันทึกการทำงาน" if trip else "ใบลงเวลา"
-            compare[key] = _compare_words(say, theirs)
-            spot = where.get((not trip, code, theirs.get("page")))
+            compare[key] = _compare_words(say, theirs, far)
+            spot = None if far else where.get((not trip, code, theirs.get("page")))
             if spot and (not trip or used):
                 other[key] = {"n": theirs.get("page"), "key": spot[0], "say": say}
             if mine and not mine.get("blank"):
                 differ[key] = any(mine[k] is not None and theirs[k] is not None and (mine[k] != theirs[k] if k == "days" else abs(mine[k] - theirs[k]) > 1)
                                   for k in ("days", "trip", "ot"))
+                if far and not differ[key]:                   # no "open that page" link to say it: the words do
+                    compare[key] += " · ตรงกัน"
         out[str(p.get("n"))] = {"kind": "trip" if trip else "table", "rows": rows, "codes": codes, "added": added, "compare": compare,
                                 "differ": differ, "other": other, "unused": WORK_NOT_USED if trip and not used else ""}
     return out
@@ -2202,6 +2244,45 @@ def deduct_cell(key: str, label: str, dv: dict, before: float, prev_month: Optio
 ATT_FINE = "เวลาทำงาน (ค่าแรงเต็ม + หักเงิน)"
 
 
+FINE_BACK_MONTHS = 4                               # how many rounds back a letter may be dated and still name this one (หักในงวด)
+
+
+def fine_since(start: date) -> date:
+    """The earliest letter date the pay month reads: a fine may be moved to a later round (หักในงวด), so the letters of the rounds
+    before it are read too and fines_of keeps only those that name this round."""
+    return start - timedelta(days=31 * FINE_BACK_MONTHS)
+
+
+def fine_round(doc: dict) -> Optional[str]:
+    """หักในงวด as stored on the letter (content.deduct_month, YYYY-MM), or None when it names none."""
+    m = re.fullmatch(r"(20\d\d)-(0[1-9]|1[0-2])(?:-\d\d)?", str(doc.get("deduct") or "").strip())
+    return f"{m.group(1)}-{m.group(2)}" if m else None
+
+
+def fines_of(penalties: Optional[list], month: str, start: date, end: date) -> dict:
+    """The ใบเตือน fines of one pay month, per person: a letter that names its round (หักในงวด, owner 27 Dec 2026: "it should show
+    before I press confirm ... a dropdown for me to check") is taken in THAT round and in no other; one that names none is taken in
+    the round of its own date, as before. moved = it is dated outside the period and is here because the owner chose so (the note
+    says it). offence: the day of the offence written on the letter (its doc_date is the day it was issued, often later)."""
+    out: dict = {}
+    for doc in penalties or []:
+        day = _d(doc.get("doc_date"))
+        if not day or _f(doc.get("penalty")) <= 0 or doc.get("status") in ("draft", "cancelled"):
+            continue
+        asked, inside = fine_round(doc), start <= day <= end
+        if (asked != month) if asked else not inside:
+            continue
+        f = {"day": day, "amount": _f(doc["penalty"]), "offence": _d(doc.get("offence")), "id": doc.get("id")}
+        if not inside:
+            f["moved"] = True
+        out.setdefault(doc["employee_id"], []).append(f)
+    return out
+
+
+def fine_words(f: dict) -> str:
+    return f"{dmy(f['day'])} {money(f['amount'])}" + (" (เลือกหักในงวดนี้)" if f.get("moved") else "")
+
+
 def letter_of(att_fines: list[dict], fines: list[dict]) -> tuple[list[dict], list[tuple[dict, dict]]]:
     """(left, same): the attendance page's ค่าแรงเต็ม + หักเงิน fines that are not one of his ใบเตือน of the period, and the pairs
     (attendance fine, letter) that are. The decision is "ค่าแรงเต็ม + ใบเตือน + หักเงิน": the letter follows, often issued a day or more
@@ -2241,7 +2322,7 @@ def penalty_cell(fines: list[dict], att_fines: list[dict], dv: Optional[dict], a
             return cell("miss", note=f"ยังไม่รู้ความผิดในใบเบิกกลางเดือน: {deduct_words(dv['doubt'])}")
         return None
     total = round(sum(f["amount"] for f in fines + att_fines) + sum(extra), 2)
-    words = [f"{label} " + ", ".join(f"{dmy(f['day'])} {money(f['amount'])}" for f in got)
+    words = [f"{label} " + ", ".join(fine_words(f) for f in got)
              for label, got in (("ใบเตือน", fines), (ATT_FINE, att_fines)) if got]
     for f, letter in att_same or []:
         words.append(f"{ATT_FINE} {dmy(f['day'])} {money(f['amount'])} = ใบเตือน {dmy(letter['day'])} {money(letter['amount'])} (นับครั้งเดียว)")
@@ -4246,7 +4327,7 @@ def watch_file(row: dict, preview: dict, work_pages: Optional[dict] = None) -> O
     preview = preview if isinstance(preview, dict) else {}
     month = str(row.get("month") or preview.get("month") or "")
     branches = [b for b in (row.get("branches") or ([preview["branch"]] if preview.get("branch") else [])) if b]
-    if row.get("status") not in ADVANCE_READ or not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month) or not branches:
+    if not work_file({**row, "preview": preview}) or not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month) or not branches:
         return None
     tables = bool(work_pages) or any(isinstance(x, dict) and x.get("page_kind") in WORK_PAGES and (x.get("advance_rows") or x.get("work_rows"))
                                      for x in preview.get("ai_pages") or [])
@@ -4273,7 +4354,7 @@ def file_watch(row: dict, preview: dict, work_pages: Optional[dict] = None) -> O
     def scans():
         try:
             return supabase.select_all("inbox_files", {"select": SELECTS["advance_files"], "month": f"eq.{month}", "kind": "eq.scan",
-                                                       "status": f"in.({','.join(ADVANCE_READ)})", "order": "uploaded_at.desc,id.asc"})
+                                                       "status": f"in.({','.join(WORK_STATUSES)})", "order": "uploaded_at.desc,id.asc"})
         except (supabase.SupabaseError, httpx.HTTPError):
             logger.exception("payroll watch: scans")
             return None
@@ -4293,7 +4374,7 @@ def file_watch(row: dict, preview: dict, work_pages: Optional[dict] = None) -> O
     le = preview.get("line_edits") if isinstance(preview.get("line_edits"), dict) else {}
     f = {"id": row.get("id"), "file_name": row.get("file_name") or "", "status": row.get("status"), "half": row.get("half") or preview.get("half"),
          "branches": branches, "uploaded_at": row.get("uploaded_at"), "pages": [x for x in preview.get("ai_pages") or [] if isinstance(x, dict)],
-         "work_edits": le.get("work") if isinstance(le.get("work"), dict) else {}}
+         "work_edits": le.get("work") if isinstance(le.get("work"), dict) else {}, "papers": bool(preview.get("papers"))}
     papers = [x for x in files or [] if isinstance(x, dict) and x.get("id") != f["id"]] + [f]
     w = month_watch(employees or [], rates, rules, start, end, work_records(papers), kk_match(trip_records(papers), employees or [])["by_code"])
     have = {b["branch"]: b for b in w["branches"]}
@@ -4366,12 +4447,7 @@ def build(src: dict, month: str, today: date) -> dict:
         if d and start <= d <= end:
             scans.setdefault(r["employee_id"], set()).add(d)
             scan_count[r["employee_id"]] = scan_count.get(r["employee_id"], 0) + 1
-    fines: dict = {}
-    for doc in src.get("penalties") or []:
-        day = _d(doc.get("doc_date"))
-        if day and start <= day <= end and _f(doc.get("penalty")) > 0 and doc.get("status") not in ("draft", "cancelled"):
-            # offence: the day of the offence written on the letter (its doc_date is the day it was issued, often later)
-            fines.setdefault(doc["employee_id"], []).append({"day": day, "amount": _f(doc["penalty"]), "offence": _d(doc.get("offence")), "id": doc.get("id")})
+    fines = fines_of(src.get("penalties"), month, start, end)
     # HQ's sheets: this month's own rows (HQ already worked the month out), and per person the LATEST row before it -- the stand-in.
     # HQ's sheet of the month before may never come (IceBox is taking the calculation over), so an older one is used and named.
     sheets = src.get("pay_prev")
@@ -4774,10 +4850,10 @@ def _read(month: str) -> dict:
         ("inbox", "กล่องรับไฟล์", lambda: supabase.select_all("inbox_files", {"select": SELECTS["inbox_files"], "month": f"eq.{month}", "order": "id.asc"})),
         # the scans of the month that were read, with their pages: the mid-month advance lists are among them (advance_lists)
         ("advance_files", "ใบเบิกกลางเดือน", lambda: supabase.select_all("inbox_files", {"select": SELECTS["advance_files"], "month": f"eq.{month}", "kind": "eq.scan",
-                                                                                     "status": f"in.({','.join(ADVANCE_READ)})", "order": "uploaded_at.desc,id.asc"})),
+                                                                                     "status": f"in.({','.join(WORK_STATUSES)})", "order": "uploaded_at.desc,id.asc"})),
         # the เบิกกลางเดือน sheets that count, สระบุรี's and แก่งคอย's (owner, 7 / 8 Dec 2026): no table yet = ABSENT (as before)
         ("advance_sheets", SHEET_LABEL, lambda: advance_sheets(month)),
-        ("penalties", "ใบเตือน", lambda: supabase.select_all("employee_documents", {"select": SELECTS["employee_documents"], "doc_type": "eq.warning", "doc_date": f"gte.{s}",
+        ("penalties", "ใบเตือน", lambda: supabase.select_all("employee_documents", {"select": SELECTS["employee_documents"], "doc_type": "eq.warning", "doc_date": f"gte.{fine_since(start).isoformat()}",
                                                                                    "and": f"(doc_date.lte.{e})", "order": "doc_date.asc,id.asc"})),
         # the export record (owner, 29 Nov 2026): every month's exported forms, and their lines before this one (สะสมยกไป carries over)
         ("closings", "สถานะส่งออกเงินเดือน", closing_rows("pay_closings", {"select": SELECTS["pay_closings"], "order": "month.asc"})),

@@ -254,7 +254,9 @@ function ibxRow(f, month) {
   const acts = [];
   if (f.status === "needs_choice" || (f.pending && f.pending.status === "needs_choice")) acts.push(btn(ibxChoiceLabel(f), () => ibxPreview(f.id), "btn small primary"));
   if (["read", "booked", "stored", "needs_choice"].includes(f.status) || (f.batches || []).length) {
-    acts.push(btn(f.status === "read" && !sup ? "ดูก่อนลงบัญชี" : "ดูรายการ", look));
+    // staff papers on their own (27 Dec 2026): the button says how many of their matters still wait on the check page
+    if (f.papers) acts.push(btn(f.hr_pending ? `ตรวจ · เรื่องพนักงาน (${f.hr_pending})` : "ตรวจเอกสาร", look, f.hr_pending ? "btn small primary" : "btn small"));
+    else acts.push(btn(f.status === "read" && !sup ? "ดูก่อนลงบัญชี" : "ดูรายการ", look));
   }
   if (f.status === "read" && !sup) acts.push(btn("ลงบัญชี", () => ibxBook(f), "btn small primary"));
   if (f.needs_ai && f.status !== "ai_running") {

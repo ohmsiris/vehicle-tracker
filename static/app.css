@@ -3414,6 +3414,7 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-hr.dismissed { border-color: var(--line); border-left-color: var(--line-strong); background: var(--surface-2); }
 .ick-hr-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .ick-hr-kind { background: var(--hr-soft); color: var(--hr); }
+.ick-papers { background: var(--hr-soft); color: var(--hr); }
 .ick-hr-who { display: flex; gap: 4px 8px; align-items: center; flex-wrap: wrap; }
 .ick-hr-picker { flex: 1 1 200px; max-width: 320px; }
 .ick-hr-pick, .ick-hr-f input, .ick-hr-f select, .ick-hr-lock input { width: 100%; min-width: 0; font: inherit; font-size: 13px; padding: 5px 7px;
@@ -3421,8 +3422,16 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-hr-pick:focus, .ick-hr-f input:focus, .ick-hr-f select:focus, .ick-hr-lock input:focus { outline: none; border-color: var(--hr); box-shadow: var(--ring); }
 .ick-hr-fields { display: grid; gap: 8px 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .ick-hr-f { display: grid; gap: 2px; min-width: 0; }
-.ick-hr-f.f-text { grid-column: span 2; }
+.ick-hr-f.f-text, .ick-hr-f.k-deduct_month { grid-column: span 2; }      /* หักในงวด "ธ.ค. 2569 · จ่าย 01/01/2570" needs the room */
 .ick-hr-f.f-money input { text-align: right; font-variant-numeric: tabular-nums; }
+.ick-hire { display: grid; gap: 8px; min-width: 0; }
+.ick-hire-more { margin-top: 2px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.ick-hire-ok { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.ick-hire-cmp { border-collapse: collapse; width: 100%; max-width: 720px; }
+.ick-hire-cmp th { text-align: left; font-weight: 600; color: var(--muted); padding: 2px 10px 2px 0; }
+.ick-hire-cmp td { padding: 3px 10px 3px 0; border-top: 1px solid var(--line); }
+.ick-hire-cmp tr.diff td { background: var(--warn-soft, #fff7e6); }
+.ick-hr-who .btn.small { white-space: normal; text-align: left; }
 .ick-hr-f .dtf { min-width: 0; }
 .ick-hr-f .dtf > .dtf-text { padding-right: 34px; }
 .ick-hr-now { padding: 6px 9px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; }
@@ -3451,6 +3460,9 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; padding-top: 8px; border-top: 2px solid var(--line-strong); font-size: 14px; }
 .ick-card { display: grid; gap: 6px; justify-items: start; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; min-width: 0; overflow-wrap: anywhere; }
 .ick-card p, .ick-parts { margin: 0; }
+/* a time sheets file: where its ผลิต slips went (27 Dec 2026) */
+.ick-slips.warn { background: var(--warn-soft); border-color: var(--warn-line); }
+.ick-slips .ick-footbtns { display: flex; flex-wrap: wrap; gap: 8px; }
 .ick-parts { padding-left: 18px; }
 .ick-stack { display: grid; gap: 10px; min-width: 0; }
 /* ใบเบิกกลางเดือน: ส่วนกลาง / ความผิด / อุปกรณ์ per person, read-only beside the scan (28 Nov 2026) */

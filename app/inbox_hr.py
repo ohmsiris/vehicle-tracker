@@ -36,8 +36,10 @@ from app import supabase
 
 logger = logging.getLogger("vehicle_tracker.inbox_hr")
 
-KINDS = ("warning", "resign", "loan", "loan_terms", "role_change")
-KIND_TH = {"warning": "หนังสือเตือน", "resign": "ลาออก", "loan": "เงินกู้", "loan_terms": "เปลี่ยนการผ่อน", "role_change": "เปลี่ยนตำแหน่ง"}
+KINDS = ("warning", "resign", "loan", "loan_terms", "role_change", "hire", "licence")     # hire / licence: app/inbox_hire.py
+KIND_TH = {"warning": "หนังสือเตือน", "resign": "ลาออก", "loan": "เงินกู้", "loan_terms": "เปลี่ยนการผ่อน", "role_change": "เปลี่ยนตำแหน่ง",
+           "hire": "ใบสมัครงาน", "licence": "ใบขับขี่"}
+OWN_KINDS = ("hire", "licence")                  # checked, shown and written by app/inbox_hire.py; never a row of hr_suggestions
 LOAN_KINDS = ("loan", "advance", "accident", "other")
 HR_PAGE_KINDS = ("memo", "other")                # the AI's page_kind for memos, warnings, resignations (pay lists are "payslip")
 LOAN_ACCOUNT = "1510"                            # เงินกู้พนักงาน on the expense list
@@ -54,11 +56,14 @@ MAX_RATE = 5000
 SAME_LOAN_BAHT = 1.0
 
 FIELDS = {
-    "warning": ("doc_date", "offence_date", "offence", "punishment", "penalty_amount", "level"),
-    "resign": ("end_date", "reason"),
+    "warning": ("doc_date", "offence_date", "offence", "punishment", "penalty_amount", "level", "deduct_month"),
+    "resign": ("end_date", "reason", "refund", "refund_month", "refund_note"),
     "loan": ("loan_kind", "amount", "loan_date", "repay_amount", "first_month", "reason"),
     "loan_terms": ("repay_amount", "first_month"),
     "role_change": ("change_date", "to_position", "to_branch", "daily_rate", "reason"),
+    "hire": ("prefix", "full_name", "nickname", "branch", "position", "start_date", "daily_rate", "probation", "phone", "id_card",
+             "pay_group", "vehicle_id", "paid_by", "bank_no"),
+    "licence": ("licence_no", "issued_on", "expires_on"),
 }
 NO_ACCESS = "บันทึกเรื่องพนักงานได้เฉพาะผู้ที่มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)"
 
@@ -78,14 +83,20 @@ def _err(msg: str):
 
 
 # ------------------------------------------------------------------ what the call reads (text only)
+TIME_SHEET_RE = re.compile(r"ใบลงเวลา")
+
+
 def sources(preview: dict) -> dict:
     """{"pages": the memo / HR pages as the page reads have them, "lines": the 1510 staff-loan lines of the expense list}."""
     pages = []
     for r in preview.get("ai_pages") or []:
         if r.get("page_kind") not in HR_PAGE_KINDS or not (r.get("summary") or r.get("title") or r.get("person")):
             continue
+        if TIME_SHEET_RE.search(str(r.get("title") or "")):
+            continue                                       # a time sheet (ใบลงเวลา ผลิต / พขร.): days and OT, never a staff matter
         pages.append({"page": r.get("n"), "title": r.get("title") or "", "date": r.get("date_from") or "", "summary": r.get("summary") or "",
-                      "person": r.get("person") or "", "employee_codes": [str(c) for c in r.get("employee_codes") or []]})
+                      "person": r.get("person") or "", "employee_codes": [str(c) for c in r.get("employee_codes") or []],
+                      "details": str(r.get("details") or "")[:2000]})          # the facts as written (page reads since 27 Dec 2026)
     lines = []
     for row in ((preview.get("batches") or [{}])[0] or {}).get("rows") or []:
         if row.get("account") == LOAN_ACCOUNT and row.get("dest_kind") == "book" and row.get("key"):
@@ -118,35 +129,65 @@ _ITEM = {
         "repay_amount": {"type": "number", "description": "loan / loan_terms: baht deducted per month; 0 when not written"},
         "first_month": {"type": "string", "description": "loan / loan_terms: first month deducted YYYY-MM-01 when written; else ''"},
         "change_date": {"type": "string", "description": "role_change: the day it takes effect (มีผล) YYYY-MM-DD; else ''"},
-        "to_position": {"type": "string", "enum": [], "description": "role_change: the new position; '' otherwise"},
-        "to_branch": {"type": "string", "enum": [], "description": "role_change: the new branch when it changes; else ''"},
-        "daily_rate": {"type": "number", "description": "role_change: the new daily wage in baht; 0 when not written"},
+        "to_position": {"type": "string", "enum": [], "description": "role_change: the new position; hire: the position taken on; '' otherwise"},
+        "to_branch": {"type": "string", "enum": [], "description": "role_change: the new branch when it changes; hire: the branch when written or clear; else ''"},
+        "daily_rate": {"type": "number", "description": "role_change / hire: the daily wage in baht; 0 when not written"},
+        "title": {"type": "string", "enum": ["", "นาย", "นาง", "นางสาว"], "description": "hire: the title before the name as written; else ''"},
+        "nickname": {"type": "string", "description": "hire: the nickname (ชื่อเล่น) when written; else ''"},
+        "phone": {"type": "string", "description": "hire: the applicant's own phone number, digits; else ''"},
+        "start_date": {"type": "string", "description": "hire: the first working day (เริ่มงาน) YYYY-MM-DD when written; else ''"},
+        "probation": {"type": "string", "enum": ["", "yes", "no"],
+                      "description": "hire: yes = a trial period is written; no = the paper says there is none (ไม่มีช่วงทดลองงาน); '' = it says nothing"},
+        "id_card": {"type": "string", "description": "hire: the 13-digit ID-card number as written (also from an ID-card copy of the same person); else ''"},
+        "name_unsure": {"type": "boolean", "description": "hire: true when the handwritten name could not be read with confidence"},
+        "licence_no": {"type": "string", "description": "licence: the licence number; else ''"},
+        "issued_on": {"type": "string", "description": "licence: the issue date YYYY-MM-DD; else ''"},
+        "expires_on": {"type": "string", "description": "licence: the expiry date YYYY-MM-DD; else ''"},
+        "deduct_date": {"type": "string", "description": "warning: the day the fine is to be taken from pay WHEN WRITTEN (หัก 1/1/70 -> 2027-01-01); else ''"},
+        "refund_date": {"type": "string", "description": "resign: the day the savings are to be paid back WHEN WRITTEN (คืนสะสม 1/2/2570 -> 2027-02-01); else ''"},
+        "unsure": {"type": "string", "description": "what on the paper could not be read with confidence or was struck out and corrected, one short Thai line; else ''"},
     },
     "required": ["source", "page", "line_key", "kind", "employee_code", "employee_name", "summary", "doc_date", "offence_date", "offence",
                  "punishment", "penalty_amount", "level", "end_date", "reason", "loan_kind", "amount", "loan_date", "repay_amount",
-                 "first_month", "change_date", "to_position", "to_branch", "daily_rate"],
+                 "first_month", "change_date", "to_position", "to_branch", "daily_rate", "deduct_date", "refund_date", "unsure",
+                 "title", "nickname", "phone", "start_date", "probation", "id_card", "name_unsure", "licence_no", "issued_on", "expires_on"],
 }
 
 PROMPT = """You turn what was read from a Thai ice factory's end-of-month papers (company สระบุรีวารีเทพ, branches สระบุรี and แก่งคอย) into
-the staff records the owner has to make. You get JSON: "pages" (HR / memo pages: title, date, summary, person, employee codes) and
+the staff records the owner has to make. You get JSON: "pages" (HR / memo pages: title, date, summary, person, employee codes, and
+"details": the facts written on the page, one per line -- may be empty on a page read before this field existed) and
 "lines" (expense-list lines booked as a staff loan, account 1510: key, date, text, amount). Work ONLY from that text; never invent.
 
 One item per thing to record:
 - warning: a หนังสือเตือน (warning letter) about one employee. doc_date = the letter's date; offence; punishment as written (for example
-  "ไม่อนุมัติเบี้ยขยัน", "หักเงิน 1,000 บาท"); penalty_amount = baht deducted as a fine (0 if none); level = ครั้งที่ if written (else 0).
-- resign: a resignation (หนังสือลาออก) or dismissal. end_date = the last working day.
+  "ไม่อนุมัติเบี้ยขยัน", "หักเงิน 1,000 บาท"); penalty_amount = baht deducted as a fine (0 if none); level = ครั้งที่ if written (else 0);
+  deduct_date = the day the fine is taken from pay, ONLY when the paper writes one ("หัก 1/1/70" -> 2027-01-01), else "".
+- resign: a resignation (หนังสือลาออก) or dismissal. end_date = the last working day (a date struck out and rewritten: the correction);
+  refund_date = the day the savings are paid back, ONLY when written ("คืนสะสม 1/2/2570" -> 2027-02-01), else "".
 - loan: a staff loan / advance / damage to be paid back by salary deduction -- a memo approving it (ขออนุมัติ ... เงินกู้ยืม) or an expense
   line (source "line", line_key = its key, amount = its amount unless the text says otherwise). repay_amount per month: "(2500x4)" means
   2,500 a month for 4 months; "5,000 บาท เดือนละ 1,000 บาท 5 เดือน" means amount 5000, repay 1000. first_month only when written.
 - loan_terms: a memo that only changes how an EXISTING loan is paid back (new monthly amount / start month), no new money lent.
 - role_change: a memo moving someone to another position or branch (จาก...เป็น...). to_position must be one of the positions listed;
   daily_rate = the new daily wage if written (วันละ 400 บาท -> 400); change_date = the day it takes effect (มีผล).
+- hire: an ใบสมัครงาน (job application) of someone the company took on -- it carries a start date, a wage or an approval. ONE item per
+  applicant, on the application's first page, even when the form runs over two pages. employee_name = the full name without the
+  title (title = นาย / นาง / นางสาว as written); nickname; phone; to_position = the job taken, one of the positions listed
+  ("พขร.หน้าโรง" = พนักงานขับรถหน้าโรง, "พขร.สาย" = พนักงานขับรถสาย); to_branch when written or clear; daily_rate; start_date;
+  probation = "yes" when a trial period is written, "no" when the paper says there is none, "" when it says nothing; id_card = the
+  13-digit ID number as written on the form or on an ID-card copy of the same person (an ID-card copy is never an item of its own);
+  name_unsure = true when the handwritten name could not be read with confidence (say which part in unsure). An application the
+  company did not take on (no start date, no wage, no approval) is not an item.
+- licence: a copy of a driving licence (สำเนาใบอนุญาตขับรถ). ONE item per licence (front and back are one). employee_name = the
+  holder's name as printed; licence_no; issued_on; expires_on (a lifetime licence: "").
 Skip everything that is not about one employee: insurance settlements (สัญญาประนีประนอมยอมความ), covers, pay lists, fuel, attendance
 summaries without a decision. A page about two people gives two items.
 
 Dates are Buddhist Era (69 = 2569 BE = 2026): return YYYY-MM-DD Gregorian. A day and month with no year take the year of the page.
 Numbers are plain baht. employee_code exactly as written (SB-FR024, SB-PD011, SB-KK003); "" when the paper has none. employee_name
-without the title นาย / นาง / นางสาว. Text fields not used by the item's kind are "" and number fields 0."""
+without the title นาย / นาง / นางสาว. Text fields not used by the item's kind are "" and number fields 0.
+unsure (any kind): one short Thai line naming what on the paper was read without confidence or was struck out and corrected
+("วันสุดท้ายเขียน 25 ม.ค. 2570 แล้วขีดแก้เป็น ธ.ค. ด้วยปากกาแดง"); "" when everything is clear."""
 
 
 def _schema() -> dict:
@@ -314,15 +355,68 @@ def _txt(v, limit: int = 300) -> str:
     return re.sub(r"\s+", " ", str(v or "")).strip()[:limit]
 
 
+# ---- pay rounds (owner, 27 Dec 2026): a fine's หักในงวด and a leaver's คืนสะสม are chosen on the card, before บันทึก
+ROUNDS_AHEAD = 3                                 # the rounds after the letter's own that หักในงวด offers
+REFUNDS = {"pay": "คืนในงวด", "paid": "คืนแล้ว (นอกเงินเดือน)", "withheld": "ไม่คืน (ต้องใส่เหตุผล)"}
+
+
+def _month(v) -> Optional[str]:
+    m = re.fullmatch(r"(20\d\d)-(0[1-9]|1[0-2])(?:-\d\d)?", str(v or "").strip())
+    return f"{m.group(1)}-{m.group(2)}" if m else None
+
+
+def _add_months(month: str, n: int) -> str:
+    i = int(month[:4]) * 12 + int(month[5:7]) - 1 + n
+    return f"{i // 12}-{i % 12 + 1:02d}"
+
+
+def round_of(day) -> Optional[str]:
+    """The pay round (company month, 26th - 25th) a day falls in."""
+    from app import inbox_common as ic
+    iso = _iso(day)
+    return ic.company_month(date.fromisoformat(iso)) if iso else None
+
+
+def round_paid_on(d: date) -> str:
+    """The round a pay day pays: the latest one that ended (on the 25th) before it. "หัก 1/1/70" = the round 26 Nov - 25 Dec."""
+    return f"{d.year}-{d.month:02d}" if d.day > 25 else _add_months(f"{d.year}-{d.month:02d}", -1)
+
+
+def round_name(month: str) -> str:
+    from app import inbox_common as ic
+    return f"{ic.THAI_SHORT[int(month[5:7]) - 1]} {int(month[:4]) + 543}"
+
+
+def round_label(month: str) -> str:
+    """"ธ.ค. 2569 · จ่าย 01/01/2570": the round and the day it is paid (the 1st after it ends)."""
+    return f"{round_name(month)} · จ่าย {dmy(_add_months(month, 1) + '-01')}"
+
+
+def round_picks(first: Optional[str], *also) -> list[list[str]]:
+    """[[YYYY-MM, label]]: the letter's own round and the next few, plus any round already set (so a select never loses its value)."""
+    months = [_add_months(first, i) for i in range(ROUNDS_AHEAD + 1)] if first else []
+    months += [m for m in also if m and m not in months]
+    return [[m, round_label(m)] for m in sorted(months)]
+
+
 def fields_from(kind: str, x: dict, line: Optional[dict] = None) -> dict:
     """The kind's fields from the model's answer (a 1510 line fills a loan's amount, date and reason when the answer has none)."""
+    if kind in OWN_KINDS:
+        from app import inbox_hire
+        return inbox_hire.fields_from(kind, x)
     if kind == "warning":
         lvl = x.get("level")
-        return {"doc_date": _iso(x.get("doc_date")), "offence_date": _iso(x.get("offence_date")), "offence": _txt(x.get("offence")),
-                "punishment": _txt(x.get("punishment")), "penalty_amount": _pos(x.get("penalty_amount")),
-                "level": int(lvl) if isinstance(lvl, (int, float)) and 1 <= int(lvl) <= 3 else None}
+        pen, doc, asked = _pos(x.get("penalty_amount")), _iso(x.get("doc_date")), _iso(x.get("deduct_date"))
+        return {"doc_date": doc, "offence_date": _iso(x.get("offence_date")), "offence": _txt(x.get("offence")),
+                "punishment": _txt(x.get("punishment")), "penalty_amount": pen,
+                "level": int(lvl) if isinstance(lvl, (int, float)) and 1 <= int(lvl) <= 3 else None,
+                # หักในงวด: the round the paper writes, else the round of the letter's own date; none without a fine
+                "deduct_month": (round_paid_on(date.fromisoformat(asked)) if asked else round_of(doc)) if pen else None}
     if kind == "resign":
-        return {"end_date": _iso(x.get("end_date")), "reason": _txt(x.get("reason"))}
+        back = _iso(x.get("refund_date"))
+        return {"end_date": _iso(x.get("end_date")), "reason": _txt(x.get("reason")),
+                # คืนสะสม: only what the paper writes -- no note, no choice made here (the pay page still asks)
+                "refund": "pay" if back else None, "refund_month": round_paid_on(date.fromisoformat(back)) if back else None, "refund_note": None}
     if kind in ("loan", "loan_terms"):
         amount = _pos(x.get("amount")) or (_pos((line or {}).get("amount")) if line else None)
         loan_date = _iso(x.get("loan_date")) or _iso((line or {}).get("date"))
@@ -363,6 +457,9 @@ def build_items(raw: list, src: dict, people: list[dict]) -> list[dict]:
             if page not in pages:
                 continue
         emp, how = resolve(x.get("employee_code"), x.get("employee_name"), people)
+        if kind in OWN_KINDS:                          # no code on these papers: the name, strictly (a shared surname is not enough)
+            from app import inbox_hire
+            emp, how = inbox_hire.find(x.get("employee_name"), x.get("nickname"), people, x.get("start_date"))
         code = emp["code"] if emp else None
         base = _safe_id(f"{key}:{kind}" if key else f"p{page}:{kind}:{code or 'x'}")
         iid, i = base, 2
@@ -372,6 +469,12 @@ def build_items(raw: list, src: dict, people: list[dict]) -> list[dict]:
         out.append({"id": iid, "page": page, "source": source, "line_key": key, "kind": kind, "employee_code": code,
                     "employee_name_read": _txt(x.get("employee_name"), 120) or None, "code_read": norm_code(x.get("employee_code")),
                     "match": how, "fields": fields_from(kind, x, line_at.get(key) if key else None), "summary": _txt(x.get("summary")),
+                    # what the paper itself writes, for the card's notes (never edited): the pay day of a fine, the day savings
+                    # are paid back, and what the reader was not sure of
+                    "read": {k: v for k, v in (("deduct_date", _iso(x.get("deduct_date")) if kind == "warning" else None),
+                                               ("refund_date", _iso(x.get("refund_date")) if kind == "resign" else None),
+                                               ("unsure", _txt(x.get("unsure"), 200)),
+                                               ("name_unsure", kind == "hire" and x.get("name_unsure") is True)) if v},
                     "status": "pending", "result": None, "applied_at": None})
     return out
 
@@ -459,7 +562,7 @@ def clean_fields(kind: str, data, today: Optional[date] = None) -> dict:
     """The fields of one item as the owner sends them, checked strictly (Thai messages). Raises InboxError."""
     from app import employees
     today = today or employees.today_th()
-    if kind not in FIELDS:
+    if kind not in FIELDS or kind in OWN_KINDS:
         raise _err("ประเภทรายการไม่ถูกต้อง")
     if not isinstance(data, dict):
         raise _err("ข้อมูลไม่ถูกต้อง")
@@ -480,12 +583,31 @@ def clean_fields(kind: str, data, today: Optional[date] = None) -> dict:
         offence = _txt(data.get("offence"))
         if not offence:
             raise _err("ใส่ความผิดด้วย")
-        return {"doc_date": _date_in(data.get("doc_date"), "วันที่ของหนังสือเตือน", today),
-                "offence_date": _date_in(data.get("offence_date"), "วันที่ทำผิด", today, need=False), "offence": offence,
-                "punishment": _txt(data.get("punishment")), "level": level,
-                "penalty_amount": _money_in(data.get("penalty_amount"), "ยอดหักเงิน", MAX_PENALTY, need=False)}
+        doc = _date_in(data.get("doc_date"), "วันที่ของหนังสือเตือน", today)
+        pen = _money_in(data.get("penalty_amount"), "ยอดหักเงิน", MAX_PENALTY, need=False)
+        own, asked = round_of(doc), data.get("deduct_month")
+        if not pen:
+            deduct = None                              # no fine: nothing is taken in any round
+        elif asked in (None, ""):
+            deduct = own
+        else:
+            deduct = _month(asked)
+            if not deduct or not own <= deduct <= _add_months(own, 12):
+                raise _err(f"งวดที่หักไม่ถูกต้อง — ต้องเป็นงวดของใบเตือน ({round_name(own)}) หรือหลังจากนั้น")
+        return {"doc_date": doc, "offence_date": _date_in(data.get("offence_date"), "วันที่ทำผิด", today, need=False), "offence": offence,
+                "punishment": _txt(data.get("punishment")), "level": level, "penalty_amount": pen, "deduct_month": deduct}
     if kind == "resign":
-        return {"end_date": _date_in(data.get("end_date"), "วันสุดท้ายที่ทำงาน", today, ahead=60), "reason": _txt(data.get("reason")) or None}
+        refund = data.get("refund") or None
+        if refund not in (None, *REFUNDS):
+            raise _err("คืนสะสม: เลือก ยังไม่ตัดสิน / คืนในงวด / คืนแล้ว / ไม่คืน")
+        month = _month(data.get("refund_month")) if refund == "pay" else None
+        if refund == "pay" and not month:
+            raise _err("คืนสะสม: เลือกงวดที่คืนด้วย")
+        note = _txt(data.get("refund_note"), 200) or None if refund == "withheld" else None
+        if refund == "withheld" and not note:
+            raise _err("ไม่คืนสะสม: ใส่เหตุผลด้วย")
+        return {"end_date": _date_in(data.get("end_date"), "วันสุดท้ายที่ทำงาน", today, ahead=60), "reason": _txt(data.get("reason")) or None,
+                "refund": refund, "refund_month": month, "refund_note": note}
     if kind in ("loan", "loan_terms"):
         first = data.get("first_month")
         if kind == "loan":
@@ -561,13 +683,17 @@ def context(items: list[dict], people: Optional[list] = None) -> dict:
         except supabase.SupabaseError:
             logger.warning("inbox HR: could not read %s", table)
             return None
-    return {"by_code": by_code,
+    out = {"by_code": by_code,
             "loans": grouped("employee_loans", {"select": "id,employee_id,kind,amount,loan_date,repay_mode,repay_amount,repay_months,repay_percent,first_month,status",
                                                 "status": "eq.active", "order": "loan_date.asc"}),
             "warnings": grouped("employee_documents", {"select": "id,employee_id,doc_type,doc_date,status,warning_level", "doc_type": "eq.warning",
                                                        "order": "doc_date.asc"}),
             "rates": grouped("employee_rates", {"select": "id,employee_id,daily_rate,effective_from,kind", "order": "effective_from.desc"}),
-            "rules": grouped("employee_pay_rules", {"select": "employee_id,pay_group,route_until", "order": "employee_id.asc"})}
+            "rules": grouped("employee_pay_rules", {"select": "employee_id,pay_group,route_until,paid_by", "order": "employee_id.asc"})}
+    if any(it.get("kind") in OWN_KINDS for it in items):
+        from app import inbox_hire
+        out["hire"] = inbox_hire.context(items, by_code)
+    return out
 
 
 def _loan_text(ln: dict) -> str:
@@ -583,7 +709,63 @@ def _target_loan(active: list[dict]) -> Optional[dict]:
     return general[0] if general else (active[0] if len(active) == 1 else None)
 
 
+def picks_of(it: dict) -> dict:
+    """{field: [[value, label]]}: the choices the card offers BEFORE บันทึก (owner, 27 Dec 2026: "it should show before I press
+    confirm ... a dropdown for me to check") -- a fine's pay round, a leaver's savings."""
+    f = it.get("fields") or {}
+    if it["kind"] == "warning" and f.get("penalty_amount"):
+        return {"deduct_month": round_picks(round_of(f.get("doc_date")), f.get("deduct_month"))}
+    if it["kind"] == "resign":
+        return {"refund": [["", "ยังไม่ตัดสิน"], *[[k, v] for k, v in REFUNDS.items()]],
+                "refund_month": round_picks(round_of(f.get("end_date")), f.get("refund_month"))}
+    return {}
+
+
+def notes_of(it: dict) -> list[dict]:
+    """[{text, warn}]: what the paper itself writes about a choice, and what the reader was not sure of -- said on the card."""
+    f, read, out = it.get("fields") or {}, it.get("read") or {}, []
+    if it["kind"] == "warning" and read.get("deduct_date"):
+        asked, own = round_paid_on(date.fromisoformat(read["deduct_date"])), round_of(f.get("doc_date"))
+        head = f"บนกระดาษเขียน: หัก {dmy(read['deduct_date'])} = งวด {round_name(asked)}"
+        if not own or asked == own:
+            out.append({"text": f"{head} ตรงกับวันที่ใบเตือน", "warn": False})
+        else:
+            out.append({"text": f"{head} แต่ใบเตือนลงวันที่ {dmy(f.get('doc_date'))} (งวด {round_name(own)}) — คนละงวด "
+                                "ตั้งตามที่เขียนไว้ให้แล้ว ตรวจก่อนกดบันทึก", "warn": True})
+    if it["kind"] == "resign" and read.get("refund_date"):
+        out.append({"text": f"บนกระดาษเขียน: คืนสะสม {dmy(read['refund_date'])} = งวด {round_name(round_paid_on(date.fromisoformat(read['refund_date'])))}",
+                    "warn": False})
+    if read.get("unsure"):
+        out.append({"text": f"อ่านไม่ชัด: {read['unsure']} — ตรวจกับรูปก่อนบันทึก", "warn": True})
+    return out
+
+
+def refund_words(f: dict) -> str:
+    kind = f.get("refund")
+    if kind == "pay":
+        return f"คืนสะสมในงวด {round_name(f['refund_month'])}" if f.get("refund_month") else "คืนสะสม"
+    return {"paid": "คืนสะสมแล้ว (นอกเงินเดือน)", "withheld": f"ไม่คืนสะสม ({f.get('refund_note') or 'ยังไม่ใส่เหตุผล'})"}.get(kind, "")
+
+
 def state_of(it: dict, ctx: dict, today: Optional[date] = None) -> dict:
+    """_state_of plus what the card offers and says before บันทึก: picks {field: choices}, notes [{text, warn}], and the pay round of
+    a fine / the savings choice named in dest."""
+    if it["kind"] in OWN_KINDS:
+        from app import inbox_hire
+        out = inbox_hire.state(it, ctx, today)
+    else:
+        out = _state_of(it, ctx, today)
+    f = it.get("fields") or {}
+    out["picks"], out["notes"] = {**picks_of(it), **(out.get("picks") or {})}, notes_of(it) + (out.get("notes") or [])
+    if out.get("employee") and out.get("dest"):
+        if it["kind"] == "warning" and f.get("penalty_amount") and f.get("deduct_month"):
+            out["dest"] += f" + หักเงิน {baht(f['penalty_amount'])} ในเงินเดือนงวด {round_name(f['deduct_month'])}"
+        if it["kind"] == "resign" and f.get("refund"):
+            out["dest"] += f" · {refund_words(f)}"
+    return out
+
+
+def _state_of(it: dict, ctx: dict, today: Optional[date] = None) -> dict:
     """{"now": what is in พนักงาน now, "dest": where recording sends it, "block": why it cannot be recorded (None = it can),
     "employee": {code, name, ...} | None, "level": a warning's level}. For one item, from context()."""
     from app import documents, employees
@@ -614,7 +796,8 @@ def state_of(it: dict, ctx: dict, today: Optional[date] = None) -> dict:
             out["block"] = f"วันสุดท้ายต้องไม่ก่อนวันเริ่มงาน ({dmy(emp['start_date'])})"
         if gone:
             if end and emp.get("end_date") == end:
-                out.update(now=f"ลาออกแล้ว วันสุดท้าย {dmy(emp['end_date'])} — มีแล้ว ตรงกัน", block="มีแล้ว ตรงกัน — ไม่มีอะไรต้องบันทึก",
+                out.update(now=f"ลาออกแล้ว วันสุดท้าย {dmy(emp['end_date'])} — มีแล้ว ตรงกัน" + (" · บันทึก = เรื่องคืนสะสมอย่างเดียว" if f.get("refund") else ""),
+                           block=None if f.get("refund") else "มีแล้ว ตรงกัน — ไม่มีอะไรต้องบันทึก",
                            dest=f"{head} · ลาออก วันสุดท้าย {dmy(end)}")
             else:
                 out.update(now=f"ลาออกแล้ว วันสุดท้าย {dmy(emp.get('end_date')) or 'ไม่ได้ใส่'} — ในกระดาษ {dmy(end) or 'ไม่ได้อ่าน'} ไม่ตรงกัน"
@@ -704,7 +887,7 @@ def view(preview: dict, access: str = "none", ai_ready: bool = False) -> dict:
            "sources": ({"pages": len(src["pages"]), "lines": len(src["lines"])} if src else None)}
     if access != "ok":
         for it in items:
-            it.update(now=None, block=NO_ACCESS if access == "none" else "ใส่ PIN ส่วนพนักงานก่อน",
+            it.update(now=None, block=NO_ACCESS if access == "none" else "ใส่ PIN ส่วนพนักงานก่อน", picks={}, notes=[],
                       dest="พนักงาน · " + (it.get("employee_name_read") or it.get("employee_code") or "?"), employee=None)
         return out
     out["options"] = {"positions": list(employees.POSITION_PRESETS), "branches": list(employees.BRANCHES), "loan_kinds": loans.KINDS}
@@ -739,8 +922,8 @@ def _open(file_id: str) -> tuple[dict, dict, list]:
     row = inbox._get(file_id)
     inbox._refuse_running(row)
     p = dict(row.get("preview") or {})
-    if not p.get("acc_docs_batch"):
-        raise _err("ไฟล์นี้ไม่ใช่เอกสารเบิกที่อ่านด้วย AI")
+    if not p.get("acc_docs_batch") and not inbox.is_papers(p):       # an expense paper, or staff papers on their own (27 Dec 2026)
+        raise _err("ไฟล์นี้ไม่ใช่เอกสารที่อ่านด้วย AI ซึ่งมีเรื่องพนักงาน")
     return row, p, [dict(x) for x in p.get("hr_items") or [] if isinstance(x, dict)]
 
 
@@ -775,7 +958,7 @@ def _history(row: dict, p: dict, it: dict, status: str) -> None:
     key, so a row may be there already: one recorded there ("applied") is never overwritten, and a ไม่บันทึก here leaves a row of the
     queue as it is (it is that page's own decision). Never fails the write it follows: before schema_v95.sql the table refuses kind
     role_change, and a history row is not worth undoing a recorded warning for."""
-    if not it.get("employee_code"):
+    if not it.get("employee_code") or it.get("kind") in OWN_KINDS:
         return
     rec = {"batch": _batch_key(row, p), "page": int(it["page"]), "kind": it["kind"], "employee_code": it["employee_code"],
            "payload": it.get("fields") or {}, "summary": it.get("summary") or None, "status": status,
@@ -791,7 +974,7 @@ def _history(row: dict, p: dict, it: dict, status: str) -> None:
 
 def _unhistory(row: dict, p: dict, it: dict) -> None:
     """เอากลับมา: only the ไม่บันทึก row this page wrote goes; an applied one, or one the พนักงาน queue decided, stays."""
-    if not it.get("employee_code"):
+    if not it.get("employee_code") or it.get("kind") in OWN_KINDS:
         return
     try:
         for h in supabase.select("hr_suggestions", {"select": "id,status,result", **_hkey(row, p, it)}):
@@ -811,13 +994,18 @@ def _write(it: dict, emp: dict, f: dict, ctx: dict, ref: str, level: Optional[in
     name = f"{employees.display_name(emp.get('prefix'), emp['full_name'])} ({emp['code']})"
     kind = it["kind"]
     if kind == "resign":
-        hr_suggest.write_resign(emp, f["end_date"], f.get("reason"))
-        return f"{name} · " + (f"แก้วันสุดท้ายเป็น {dmy(f['end_date'])}" if emp.get("status") == "resigned" else f"ลาออก วันสุดท้าย {dmy(f['end_date'])}")
+        same = emp.get("status") == "resigned" and emp.get("end_date") == f["end_date"]
+        if not same:
+            hr_suggest.write_resign(emp, f["end_date"], f.get("reason"))
+        said = "ลาออกแล้ว วันสุดท้ายตรงกัน" if same else (f"แก้วันสุดท้ายเป็น {dmy(f['end_date'])}" if emp.get("status") == "resigned"
+                                                       else f"ลาออก วันสุดท้าย {dmy(f['end_date'])}")
+        return f"{name} · {said}" + _write_refund(emp, f)
     if kind == "warning":
         lvl = hr_suggest.write_warning(emp, {**f, "level": f.get("level") or level},
                                               f"บันทึกจากหน้าตรวจเอกสาร ({ref}) — กระดาษออกนอกโปรแกรม เซ็นแล้ว",
                                               (ctx.get("warnings") or {}).get(emp["id"], []))[1]
-        pen = f" · หักเงิน {baht(f['penalty_amount'])} (ลงวันที่ {dmy(f['doc_date'])})" if f.get("penalty_amount") else ""
+        pen = (f" · หักเงิน {baht(f['penalty_amount'])} (ลงวันที่ {dmy(f['doc_date'])})"
+               + (f" · หักในงวด {round_name(f['deduct_month'])}" if f.get("deduct_month") else "")) if f.get("penalty_amount") else ""
         return f"{name} · หนังสือเตือนครั้งที่ {lvl} (เซ็นแล้ว){pen}"
     if kind == "loan":
         hr_suggest.write_loan(emp, f, ref)
@@ -833,6 +1021,24 @@ def _write(it: dict, emp: dict, f: dict, ctx: dict, ref: str, level: Optional[in
         f"ค่าแรง {baht(f['daily_rate'])}/วัน จาก {dmy(f['change_date'])} (ลงในอัตราค่าแรงที่หน้าเงินเดือนใช้)" if f.get("daily_rate") else "") if x)
 
 
+def _write_refund(emp: dict, f: dict) -> str:
+    """คืนสะสม chosen on a resignation (owner, 27 Dec 2026: "what about คืนสะสม can i choose too"): written where the pay page keeps
+    its own choice (app/payroll_rules.save -- the same checks, the same columns), so that page shows it at once and can still change
+    it. The resignation is already written when this runs: a choice the pay page refuses is SAID in the result, never raised (the
+    item must still end up recorded, or บันทึก would write the resignation twice)."""
+    if not f.get("refund"):
+        return ""
+    from app import employees, payroll, payroll_rules
+    month = f.get("refund_month") if f["refund"] == "pay" else round_of(f["end_date"])
+    try:
+        payroll_rules.save(emp["id"], {"savings_refund": f["refund"], "savings_refund_month": month, "savings_refund_note": f.get("refund_note")},
+                           employees.today_th())
+    except (payroll_rules.RuleError, payroll.PayrollError, supabase.SupabaseError) as exc:
+        logger.warning("inbox HR: savings refund not written for %s: %r", emp.get("code"), exc)
+        return f" · คืนสะสมยังไม่ได้บันทึก ({exc}) — เลือกที่หน้าคำนวณเงินเดือน"
+    return f" · {refund_words(f)}"
+
+
 def apply(file_id: str, item_id: str, body: Optional[dict] = None, who: str = "") -> None:
     """บันทึก: the owner's fields (over what was read) and person, checked strictly; refused when it would duplicate what is there;
     written; the item marked applied with the result. Applying twice is refused."""
@@ -845,6 +1051,11 @@ def apply(file_id: str, item_id: str, body: Optional[dict] = None, who: str = ""
             raise _err("บันทึกรายการนี้ไปแล้ว — บันทึกซ้ำไม่ได้")
         if it.get("status") == "dismissed":
             raise _err("รายการนี้กด “ไม่บันทึก” ไว้ — กด “เอากลับมา” ก่อน")
+        if it["kind"] in OWN_KINDS:                    # ใบสมัครงาน / ใบขับขี่: checked and written by app/inbox_hire.py
+            from app import inbox_hire
+            it.update(inbox_hire.record(row, it, items, body, who), status="applied", applied_at=_now_iso(), applied_by=(who or "")[:80] or None)
+            _store(row["id"], p, items)
+            return
         sent = body.get("fields")
         if sent is not None and not isinstance(sent, dict):
             raise _err("ข้อมูลไม่ถูกต้อง")
@@ -905,8 +1116,11 @@ def set_person(file_id: str, item_id: str, code) -> None:
         it = _find(items, item_id)
         if it.get("status") == "applied":
             raise _err("บันทึกไปแล้ว — เปลี่ยนคนไม่ได้")
-        emp = _person(code)
-        it.update(employee_code=emp["code"], match="picked")
+        if it.get("kind") == "hire" and not re.sub(r"\s+", "", str(code or "")):
+            it.update(employee_code=None, match="new")     # "คนใหม่": the owner says this applicant is nobody on the list
+        else:
+            emp = _person(code)
+            it.update(employee_code=emp["code"], match="picked")
         _store(row["id"], p, items)
 
 

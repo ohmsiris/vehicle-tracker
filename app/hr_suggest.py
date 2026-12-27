@@ -141,6 +141,8 @@ def write_warning(emp: dict, p: dict, note: str, history: Optional[list] = None)
                        "penalty_amount": p.get("penalty_amount"), "show_witnesses": False},
            "with_signature": False, "status": "signed", "issued_at": f"{p['doc_date']}T09:00:00+07:00", "acknowledged_date": p["doc_date"],
            "notes": note}
+    if p.get("deduct_month") and p.get("penalty_amount"):   # หักในงวด (owner, 27 Dec 2026): the pay round the fine is taken in --
+        doc["content"]["deduct_month"] = p["deduct_month"]   # app/payroll.fines_of reads it; none = the round of the letter's date
     doc["snapshot"] = documents._snapshot(doc, emp, None)
     supabase.insert("employee_documents", [doc])
     return f"เพิ่มหนังสือเตือนครั้งที่ {level} (เซ็นแล้ว)", level

@@ -696,6 +696,23 @@ def api_delete_rate(rate_id: str, x_app_token: str = Header(default=""), token: 
     return _hr_call(x_hr_pin, rates.delete_rate, rate_id)
 
 
+@app.get("/api/employees/{employee_id}/id-card")
+def api_employee_id_card(employee_id: str, show: int = Query(default=0), x_app_token: str = Header(default=""), token: str = Query(default=""),
+                         x_hr_pin: str = Header(default="")) -> dict:
+    """เลขบัตรประชาชน on the person's page (app/staff_private.py): whether there is one; the number itself only with show=1 (แสดง)."""
+    from app import staff_private
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, staff_private.view, employee_id, bool(show))
+
+
+@app.put("/api/employees/{employee_id}/id-card")
+def api_employee_id_card_save(employee_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""),
+                              x_hr_pin: str = Header(default="")) -> dict:
+    from app import staff_private
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, staff_private.save, employee_id, body)
+
+
 @app.get("/api/employees/{employee_id}")
 def api_employee(employee_id: str, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)
@@ -1606,6 +1623,17 @@ def api_inbox_edits(file_id: str, body: dict = Body(...), x_app_token: str = Hea
     _check_token(x_app_token, token)
     return _inbox_call(inbox.save_edits, file_id, body.get("line_edits"), _sees_pay(x_app_token or token), str(body.get("version") or ""),
                        _hr_access(x_app_token or token, x_hr_pin))
+
+
+@app.post("/api/accounts/inbox/{file_id}/slips/send")
+def api_inbox_slips_send(file_id: str, body: dict = Body(default={}), x_app_token: str = Header(default=""), token: str = Query(default=""),
+                         x_hr_pin: str = Header(default="")) -> dict:
+    """ส่งไปหน้าใบลงเวลา ({"branch": ...} when the file does not say): the ผลิต time slips of a time sheets file handed to เวลาทำงาน ›
+    ใบลงเวลา of that branch and the file's month (app/inbox_slips.py; owner, 27 Dec 2026). Answers what GET does."""
+    from app import inbox_slips
+    _check_token(x_app_token, token)
+    supplied = x_app_token or token
+    return _inbox_call(inbox_slips.send, file_id, body, _who(supplied), _sees_pay(supplied), _hr_access(supplied, x_hr_pin))
 
 
 # ตรวจเอกสารก่อนลงบัญชี › บันทึกในพนักงาน (owner, 28 Nov 2026, app/inbox_hr.py): HR pages and staff loans recorded straight away, one

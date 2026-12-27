@@ -209,7 +209,9 @@ def fully_superseded(preview: dict) -> bool:
 def file_values(kind: str, preview: dict, error: Optional[str]) -> dict:
     """The inbox_files columns that follow from a read (status / month / branches / preview / error)."""
     branches = sorted({b.get("branch") for b in preview.get("batches") or [] if b.get("branch")})
-    if not branches:
+    if not branches and preview.get("store_only"):    # papers that book nothing: the branch its pages voted for, or none (27 Dec 2026)
+        branches = [preview["branch"]] if preview.get("branch") else []
+    elif not branches:
         branches = sorted({s["value"] for s in preview.get("signals") or [] if s.get("what") == "branch" and s.get("value")})[:2]
     month = preview.get("month")
     if not month and preview.get("store_only"):
@@ -375,10 +377,17 @@ def _num(x) -> Optional[float]:
 def checkable(preview: dict) -> bool:
     """Opened on ตรวจเอกสารก่อนลงบัญชี: an AI-read expense paper whose rows say where they go (key / dest_kind). One read before that
     page (28 Nov 2026) has neither -- it keeps the dialog (its อ่านใหม่, no AI cost, gives them) instead of showing empty pages."""
+    if is_papers(preview):                         # staff papers on their own (27 Dec 2026): nothing to book, recorded on that page
+        return True
     if not preview.get("acc_docs_batch"):
         return False
     rows = ((preview.get("batches") or [{}])[0] or {}).get("rows") or []
     return any(r.get("key") and r.get("dest_kind") for r in rows)
+
+
+def is_papers(preview: dict) -> bool:
+    """A stored AI read of papers that book nothing (app/inbox_ai.is_papers): never a file with rows to book."""
+    return bool(preview.get("papers")) and bool(preview.get("store_only")) and not preview.get("acc_docs_batch")
 
 
 def row_view(row: dict, running: Optional[set] = None) -> dict:
@@ -400,6 +409,8 @@ def row_view(row: dict, running: Optional[set] = None) -> dict:
             "superseded": bool(sup_by) and status == "stored", "superseded_by": sup_by,
             "remove_note": p.get("remove_note") or "",
             "check": checkable(p),                         # an AI-read expense paper: opened on ตรวจเอกสารก่อนลงบัญชี (28 Nov 2026)
+            # staff papers on their own (27 Dec 2026): the list says how many of their matters still wait to be recorded
+            "papers": is_papers(p), "hr_pending": sum(1 for it in p.get("hr_items") or [] if isinstance(it, dict) and it.get("status") == "pending"),
             "pending": ({"status": pend.get("status"), "status_label": STATUS_LABEL.get(pend.get("status"), pend.get("status")),
                          "message": PENDING_MSG.get(pend.get("status"), ""), "note": (pend["preview"].get("note") or "")} if pend else None),
             "conflicts": ((pend["preview"] if pend else p).get("conflicts") or []),
@@ -595,8 +606,7 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
         # nothing written: the rows as read, the staff code each is, the other paper's figures for the same person
         pw = _optional("payroll")
         if pw is not None and hasattr(pw, "work_pages_view"):
-            out["work_pages"] = pw.work_pages_view(out["preview"], row.get("branches"), row.get("half"))
-            out["work_names"] = work_names(out["work_pages"])
+            _work_pages(pw, out, row)
         # ต้องตรวจก่อนสรุปเงินเดือน (owner, 29 Nov 2026): a branch's month-end file shows what changes in the pay period (probation
         # ending, rates, who starts / leaves, days that need dates) -- pay data, for who may see pay; read only, never fails the page
         if see_pay and pw is not None and hasattr(pw, "file_watch"):
@@ -608,7 +618,55 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
         hr_mod = _optional("inbox_hr")
         if hr_mod is not None:
             out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())
-    return out
+    elif is_papers(out["preview"]):                   # staff papers on their own (27 Dec 2026): บันทึกในพนักงาน, nothing to book
+        hr_mod = _optional("inbox_hr")
+        if hr_mod is not None:
+            out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())
+        # the time sheets mailed apart from the month-end file: the drivers' trip sheets are the pay page's -- shown, compared with the
+        # month's summary in the other file and fixable here (the only thing of such a file that is) -- and the ผลิต slips go to the
+        # ใบลงเวลา page (app/inbox_slips.py)
+        pw = _optional("payroll")
+        if pw is not None and hasattr(pw, "work_pages_view") and _work_pages(pw, out, row):
+            out["edits_version"] = edits_version(out["preview"])
+            out["can_edit_rows"] = bool(see_pay)
+            if see_pay and hasattr(pw, "file_watch"):
+                try:
+                    out["pay_watch"] = pw.file_watch(row, out["preview"], out.get("work_pages"))
+                except Exception:                             # noqa: BLE001 -- a panel, not the file
+                    logger.exception("inbox: pay watch")
+                    out["pay_watch"] = None
+        slips = _optional("inbox_slips")
+        if slips is not None:
+            try:
+                out["slips"] = slips.view(row, out["preview"])
+            except Exception:                                 # noqa: BLE001 -- a card, not the file
+                logger.exception("inbox: slips card")
+                out["slips"] = None
+    hire = _optional("inbox_hire")
+    return hire.scrub(out, hr) if hire is not None else out      # the written facts and ID-card numbers stay on the server
+
+
+def _work_pages(pw, out: dict, row: dict) -> bool:
+    """work_pages / work_names / work_with of get() (IN PLACE): the file's work rows as the pay page reads them, each person compared
+    with the other paper -- in this file, else in the month's other files (27 Dec 2026: the time sheets mailed apart from the summary;
+    work_with = the file the summary rows came from, None when the month has no other). False: the file has no work page."""
+    pv = out["preview"]
+    half = row.get("half")
+    pages = pw.work_pages_view(pv, row.get("branches"), half)
+    out["work_with"] = None
+    if pages and hasattr(pw, "month_work_files"):
+        try:
+            others = pw.month_work_files(row.get("month") or pv.get("month"), row.get("id"))
+            if others:
+                pages = pw.work_pages_view(pv, row.get("branches"), half, others=others)
+                trip = any(p.get("kind") == "trip" for p in pages.values())
+                names = [r["file"] for r in (pw.work_records(others) if trip else pw.trip_records(others)["by_code"]).values() if r.get("file")]
+                out["work_with"] = max(set(names), key=names.count) if names else None
+        except Exception:                                     # noqa: BLE001 -- the other files are a comparison, not this file
+            logger.exception("inbox: the month's other work files")
+    out["work_pages"] = pages
+    out["work_names"] = work_names(pages)
+    return bool(pages)
 
 
 def edits_version(preview: dict) -> str:
@@ -653,12 +711,20 @@ def save_edits(file_id: str, line_edits: dict, see_pay: bool = True, version: Op
         if pending_of(row):
             raise InboxError("อ่านใหม่แล้วยังมีเรื่องต้องเลือก — เลือกก่อน แล้วค่อยแก้รายการ")
         base = base_preview(row)
-        if not base.get("acc_docs_batch") or not _ai_read(row):
+        papers = is_papers(base)                     # a time sheets file: only its trip sheets' rows can be fixed (27 Dec 2026)
+        if not (base.get("acc_docs_batch") or papers) or not _ai_read(row):
             raise InboxError("ไฟล์นี้ไม่ใช่เอกสารเบิกที่อ่านด้วย AI — แก้รายการที่นี่ไม่ได้")
         if version is not None and version != edits_version(base):
             raise InboxError("มีการแก้ไฟล์นี้จากที่อื่นแล้ว — เปิดหน้าตรวจใหม่ (การแก้ในหน้านี้ยังไม่ได้บันทึก)")
         try:
-            clean = ai.clean_line_edits(base, line_edits, ai._vehicles())
+            if papers:
+                le = line_edits if isinstance(line_edits, dict) else {}
+                if le.get("edits") or le.get("added") or le.get("rows"):
+                    raise ValueError("ไฟล์นี้ไม่มีรายการลงบัญชี — แก้ได้เฉพาะวันทำงาน / ค่าเที่ยว / เบี้ยขยันของใบลงเวลา พขร.")
+                work = ai.clean_work_edits(base, le.get("work"))
+                clean = {"work": work} if work else {}
+            else:
+                clean = ai.clean_line_edits(base, line_edits, ai._vehicles())
         except ValueError as exc:
             raise InboxError(str(exc))
         if not see_pay:
@@ -1132,6 +1198,9 @@ def _ai_job(mod, row: dict) -> None:
     try:
         data = _download(row)
         preview = _normal(mod.run(row, data, progress), None)
+        slips = _optional("inbox_slips")               # a time sheets file: its ผลิต slips go to the ใบลงเวลา page (never fails the read)
+        if slips is not None:
+            slips.after_read(row, data, preview)
         values = file_values(preview.get("kind") or row.get("kind") or "scan", preview, None)
         values["ai_usage"] = preview.get("ai_usage")
         values["choices"] = {}
