@@ -896,11 +896,13 @@ def _ts_call(fn, *args, **kwargs):
 
 
 @app.get("/api/attendance/slips")
-def api_attendance_slips(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
-    """The month's ใบลงเวลา: its uploads and read, every slip with both reads of each cell, and the roll call (made on first look)."""
+def api_attendance_slips(month: str = "", branch: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""),
+                         x_hr_pin: str = Header(default="")) -> dict:
+    """The month's ใบลงเวลา of a branch (สระบุรี when none is named): its uploads and read, every slip with both reads of each cell, and
+    the roll call (made on first look)."""
     from app import mgr, timeslip
     _check_token(x_app_token, token)
-    return _hr_call(x_hr_pin, _ts_call, timeslip.month_view, month, mgr.today_th())
+    return _hr_call(x_hr_pin, _ts_call, timeslip.month_view, month, mgr.today_th(), branch or timeslip.BRANCH)
 
 
 @app.get("/api/attendance/slips/sheet/{sheet_id}")

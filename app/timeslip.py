@@ -80,6 +80,24 @@ TH_MONTHS = ["", "มกราคม", "กุมภาพันธ์", "มี
 TH_ABBR = ["", "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
 EN_MONTHS = ["", "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 NOT_HERE = "ใบนี้ไม่ใช่ ผลิต สระบุรี"
+# แก่งคอย (owner, 27 Dec 2026: "yes" -- IceBox reads แก่งคอย's ผลิต slips too, and pays its ผลิต from them): the same paper, the older
+# print (กะที่ 1 / กะที่ 2 (ต่อกะ)), but its staff number and name are HANDWRITTEN ("060", "สรินทร์") and everyone of the branch who is not
+# on a driver's trip sheet hands one in (ผลิต, ช่าง, ล้างกระสอบ, เสมียน). One sheet a month AND branch (timeslip_sheets.branch). SITES:
+# prefix = the staff codes of the branch (SB-<prefix>nnn); bare = a number written alone is that branch's code; not_here = the hold
+# of a slip of another branch.
+KK = "แก่งคอย"
+KK_NOT_HERE = "ใบนี้ไม่ใช่ของ แก่งคอย"
+TRIP_SHEET_POSITIONS = ("พนักงานขับรถ", "เด็กรถ")       # แก่งคอย's drivers and helpers fill a trip sheet (app/payroll.py trip_records), no slip
+SITES = {BRANCH: {"prefix": "FR", "bare": False, "not_here": NOT_HERE, "first": FIRST_MONTH},
+         KK: {"prefix": "KK", "bare": True, "not_here": KK_NOT_HERE, "first": "2026-12"}}
+NOT_HERE_ALL = tuple(x["not_here"] for x in SITES.values())
+NAME_CLOSE = 0.6                                   # a handwritten name read a letter or two off is still the code's person
+
+
+def site(branch) -> dict:
+    if branch not in SITES:
+        raise TimeslipError("สาขานี้ยังไม่มีใบลงเวลา")
+    return SITES[branch]
 DROPPED = "ไม่ใช้ใบนี้"                              # set aside by the clerk (a stray copy): never a hold on the person's real slip
 
 
@@ -163,6 +181,12 @@ def row_date(day, month: str) -> Optional[date]:
 # --------------------------------------------------------------------------------------------- the cells as written (pure)
 _DIGITS = str.maketrans("၀၁၂၃၄၅၆၇၈၉๐๑๒๓๔๕๖๗๘๙", "01234567890123456789")
 _DASH = re.compile(r"^[\-–—_~]+$")
+_TICKED = re.compile(r"(?<=[^\s✓✔/\\])\s*[✓✔/\\]+$")   # a checker's tick or slash right after a value ("20:00/", "3 ✓"): not part of it
+
+
+def unticked(raw: str) -> str:
+    """A cell without the tick a checker put beside its value (แก่งคอย's checker ticks every cell, in red). A tick alone stays."""
+    return _TICKED.sub("", raw).strip()
 
 
 def digits(text) -> str:
@@ -178,7 +202,7 @@ def norm_time(text) -> tuple[str, bool]:
         return "", True
     if _DASH.match(raw):
         return "–", True
-    t = re.sub(r"\s+", "", raw).replace(".", ":").replace(";", ":").replace(",", ":")
+    t = re.sub(r"\s+", "", unticked(raw)).replace(".", ":").replace(";", ":").replace(",", ":")
     t = re.sub(r"(?i)(น\.?|น:)$", "", t)                   # "8.00 น."
     if re.fullmatch(r"\d{1,2}", t):
         t += ":00"
@@ -198,7 +222,7 @@ def norm_time(text) -> tuple[str, bool]:
 def norm_ot(text) -> tuple[str, bool]:
     """OT as written -> ("n" whole hours 0-12 | "" none, clean). Owner, 7 Dec 2026: OT is whole hours."""
     raw = digits(text).strip()
-    t = re.sub(r"\s*(ชม\.?|ชั่วโมง|h|hr|hrs)$", "", raw, flags=re.I).strip()
+    t = re.sub(r"\s*(ชม\.?|ชั่วโมง|h|hr|hrs)$", "", unticked(raw), flags=re.I).strip()
     if not t or _DASH.match(t):
         return "", True
     m = re.fullmatch(r"(\d{1,2})(?:[.:]0+)?", t)
@@ -210,7 +234,7 @@ def norm_ot(text) -> tuple[str, bool]:
 def norm_count(text) -> tuple[str, bool]:
     """A figure of the สรุป box ("26", "26 วัน", "40 ชม.") -> its whole number, clean; blank is clean."""
     raw = digits(text).strip()
-    t = re.sub(r"\s*(วัน|ชม\.?|ชั่วโมง)$", "", raw).strip()
+    t = re.sub(r"\s*(วัน|ชม\.?|ชั่วโมง)$", "", unticked(raw)).strip()
     if not t or _DASH.match(t):
         return "", True
     m = re.fullmatch(r"(\d{1,3})(?:[.:]0+)?", t)
@@ -236,12 +260,15 @@ def shift_length(t_in: str, t_out: str) -> Optional[int]:
 
 
 # --------------------------------------------------------------------------------------------- the header (pure)
-def slip_code(text) -> Optional[str]:
-    """The code as printed or written -> SB-XXnnn: "FR024", "FR 24", "fr-024", "SB-FR024" -> "SB-FR024" (payroll.CODE_RE needs SB)."""
+def slip_code(text, bare: Optional[str] = None) -> Optional[str]:
+    """The code as printed or written -> SB-XXnnn: "FR024", "FR 24", "fr-024", "SB-FR024" -> "SB-FR024" (payroll.CODE_RE needs SB).
+    bare = the prefix of a branch whose slips carry the number alone, by hand: "060" -> "SB-KK060" (แก่งคอย)."""
     from app import payroll
     t = digits(text).strip()
     if not t:
         return None
+    if bare and re.fullmatch(r"\d{1,3}", t):
+        return f"SB-{bare}{int(t):03d}"
     m = re.fullmatch(r"\s*([A-Za-z]{2})\s*[-–—_.]?\s*(\d{1,4})\s*", t)
     if m:
         t = f"SB-{m.group(1)}{m.group(2)}"
@@ -311,67 +338,111 @@ def code_key(code) -> tuple:
     return (0, m.group(1).upper(), int(m.group(2)), "") if m else (1, "", 0, str(code or ""))
 
 
-def on_list(e: dict, start: date, end: date) -> bool:
+def on_list(e: dict, start: date, end: date, branch: str = BRANCH) -> bool:
     """On this pay month's slips: active ผลิต of สระบุรี -- and เด็กรถ from the month POSITIONS says -- (paid by us), not gone before the
-    26th that opens it, not starting after its 25th. The same list the forms page prints the slips for."""
+    26th that opens it, not starting after its 25th. The same list the forms page prints the slips for. แก่งคอย: everyone of the branch
+    we pay who is not on a driver's trip sheet (TRIP_SHEET_POSITIONS), from its first month."""
     from app import advances
-    since = POSITIONS.get((e.get("position") or "").strip())
-    if not since or month_of(end) < since or (e.get("pay_group") or "company") == "hq":
+    position = (e.get("position") or "").strip()
+    if (e.get("pay_group") or "company") == "hq":
         return False
-    return advances.listed(e, start, end)
+    if branch == BRANCH:
+        since = POSITIONS.get(position)
+    else:
+        since = None if position.startswith(TRIP_SHEET_POSITIONS) else site(branch)["first"]
+    if not since or month_of(end) < since:
+        return False
+    return advances.listed(e, start, end, (branch,))
 
 
-def roster(employees: list[dict], month: str) -> list[dict]:
+def roster(employees: list[dict], month: str, branch: str = BRANCH) -> list[dict]:
     """[{employee_id, code, name, position, leaving, start}] of a pay month: who should hand in a slip (and who gets one printed). ผลิต
-    first, then เด็กรถ (POSITIONS' order: the slips are handed out a group at a time), each by code."""
+    first, then เด็กรถ (POSITIONS' order: the slips are handed out a group at a time), each by code. แก่งคอย: by code alone."""
     from app import advances
+    site(branch)
     start, end = period_bounds(month)
-    order = list(POSITIONS)
+    order = list(POSITIONS) if branch == BRANCH else []
     out = []
     for e in employees:
-        if on_list(e, start, end):
+        if on_list(e, start, end, branch):
             out.append({"employee_id": e["id"], "code": e.get("code") or "", "name": _emp.with_foreign_name(e.get("full_name"), e.get("nickname")),
                         "position": (e.get("position") or "").strip(),
                         "leaving": advances.leaving(e, start, end), "start": _d(e.get("start_date"))})
-    out.sort(key=lambda p: (order.index(p["position"]), code_key(p["code"])))
+    out.sort(key=lambda p: (order.index(p["position"]) if order else 0, code_key(p["code"])))
     return out
 
 
-def identify(read: dict, employees: list[dict], month: str) -> dict:
+def name_close(name, e: dict) -> bool:
+    """Is a HANDWRITTEN name, as read, this person's? His name or his other name (nickname): the same (name_same), or its first word
+    nearly so -- "สรินทร์" for สวรินทร์ (a letter lost in the reading). Only ever a cross-check of a code that was read, never a match
+    by itself."""
+    from difflib import SequenceMatcher
+
+    from app import payroll
+    mine = payroll.name_key(name).split(" ")[0]
+    for other in (e.get("full_name"), e.get("nickname")):
+        if name_same(name, other):
+            return True
+        theirs = payroll.name_key(other).split(" ")[0]
+        if mine and theirs and SequenceMatcher(None, mine, theirs).ratio() >= NAME_CLOSE:
+            return True
+    return False
+
+
+def identify(read: dict, employees: list[dict], month: str, branch: str = BRANCH) -> dict:
     """Who a slip is: {employee_id, match code|name|none, why, held}. Never guessed (the critic, 7 Dec 2026): a written code that
     differs from the printed one, two reads of the code that differ, a code and a name of two people, an unknown code, someone gone
-    before the month -> none, for the bookkeeper to pick. A name alone (no code) -> match name: a suggestion she confirms. SB-KK / SB-PD
-    -> held (not this form)."""
+    before the month -> none, for the bookkeeper to pick. A name alone (no code) -> match name: a suggestion she confirms. A code of
+    another branch -> held (not this sheet's: SITES' not_here). แก่งคอย (handwritten numbers, no print to check them against): every
+    read of the number must agree, and a name that is not the number's person makes him a suggestion she confirms (match name)."""
+    st = site(branch)
     start, end = period_bounds(month)
     by_code = {(e.get("code") or "").upper(): e for e in employees}
-    printed = [slip_code(x) for x in (read.get("code_printed"), read.get("code_printed_b")) if str(x or "").strip()]
-    written = slip_code(read.get("code_written"))
+    bare = st["prefix"] if st["bare"] else None
     name = read.get("name_printed") or read.get("name_written") or ""
     none = {"employee_id": None, "match": "none", "held": None}
-    if len(set(c for c in printed if c)) > 1:
-        return {**none, "why": "อ่านรหัสสองครั้งได้ไม่ตรงกัน"}
-    code = next((c for c in printed if c), None)
-    if code and written and written != code:
-        return {**none, "why": f"รหัสที่เขียน {written} ไม่ตรงกับที่พิมพ์ {code}"}
-    code = code or written
+    by_hand = False
+    if st["bare"]:
+        codes = {c for c in (slip_code(read.get(k), bare) for k in ("code_printed", "code_printed_b", "code_written", "code_written_b")) if c}
+        if len(codes) > 1:
+            return {**none, "why": "อ่านรหัสสองครั้งได้ไม่ตรงกัน"}
+        code = next(iter(codes), None)
+        by_hand = True
+    else:
+        printed = [slip_code(x) for x in (read.get("code_printed"), read.get("code_printed_b")) if str(x or "").strip()]
+        written = slip_code(read.get("code_written"))
+        if len(set(c for c in printed if c)) > 1:
+            return {**none, "why": "อ่านรหัสสองครั้งได้ไม่ตรงกัน"}
+        code = next((c for c in printed if c), None)
+        if code and written and written != code:
+            return {**none, "why": f"รหัสที่เขียน {written} ไม่ตรงกับที่พิมพ์ {code}"}
+        code = code or written
     if code:
-        if code[3:5] != "FR":
+        if code[3:5] != st["prefix"]:
             e = by_code.get(code)
-            return {"employee_id": e["id"] if e else None, "match": "code" if e else "none", "why": NOT_HERE, "held": NOT_HERE}
+            return {"employee_id": e["id"] if e else None, "match": "code" if e else "none", "why": st["not_here"], "held": st["not_here"]}
         e = by_code.get(code)
         if not e:
             return {**none, "why": f"ไม่พบรหัส {code} ในรายชื่อพนักงาน"}
+        ed = _d(e.get("end_date"))
+        gone = (e.get("status") != "active" and not ed) or (ed and ed < start)
+        if by_hand:
+            if gone:
+                return {**none, "why": f"{code} ลาออกแล้ว" + (f" ({dmy(ed)})" if ed else "")}
+            if name.strip() and not name_close(name, e):
+                return {"employee_id": e["id"], "match": "name", "held": None,
+                        "why": f"รหัสที่เขียน {code} คือ {e.get('full_name')} แต่ชื่อในใบอ่านได้ {name} — ยืนยันคน"}
+            return {"employee_id": e["id"], "match": "code", "why": None, "held": None}
         if name_same(name, e.get("full_name")) is False:
             other = next((x for x in employees if name_same(name, x.get("full_name")) and x["id"] != e["id"]), None)
             who = f" ({other.get('code')})" if other else ""
             return {**none, "why": f"รหัส {code} เป็นของ {e.get('full_name')} แต่ชื่อในใบคือ {name}{who}"}
-        ed = _d(e.get("end_date"))
-        if (e.get("status") != "active" and not ed) or (ed and ed < start):
+        if gone:
             return {**none, "why": f"{code} ลาออกแล้ว" + (f" ({dmy(ed)})" if ed else "")}
         return {"employee_id": e["id"], "match": "code", "why": None, "held": None}
     if not name.strip():
         return {**none, "why": "ไม่มีรหัสและชื่อ"}
-    hits = [e for e in employees if on_list(e, start, end) and name_same(name, e.get("full_name"))]
+    hits = [e for e in employees if on_list(e, start, end, branch) and (name_close(name, e) if by_hand else name_same(name, e.get("full_name")))]
     if len(hits) == 1:
         return {"employee_id": hits[0]["id"], "match": "name", "why": "จับคู่จากชื่อเท่านั้น — ยืนยันคน", "held": None}
     return {**none, "why": f"ไม่มีรหัส และหาชื่อ {name} ไม่พบ" if not hits else f"ไม่มีรหัส และชื่อ {name} ตรงหลายคน"}
@@ -673,7 +744,7 @@ def problems(slip: dict, days: list[dict]) -> list[str]:
     if slip.get("match") == "none":
         out.append("ไม่รู้ว่าเป็นใคร: " + (s.get("why") or "เลือกคน"))
     elif slip.get("match") == "name":
-        out.append("จับคู่จากชื่อเท่านั้น — ยืนยันคน")
+        out.append(s.get("why") or "จับคู่จากชื่อเท่านั้น — ยืนยันคน")
     if slip.get("state") == "clash":
         out.append("มีใบของคนนี้สองใบที่ไม่ตรงกัน — เลือกใบที่ถูก")
     if s.get("retake"):
@@ -837,6 +908,8 @@ instead: still d_in/d_out = the first pair, n_in/n_out = the second pair.) Then 
 RULES = """Rules:
 - Read exactly what is written; never add anything up and never fill a cell from the rows around it.
 - Times as written ("7.00", "07:00", "7", "19.30"); Myanmar ၀-၉ and Thai ๐-๙ digits -> 0-9. A tick or "/" -> "✓"; a ditto mark -> "〃".
+- A checker's tick or slash beside a value (often in red, after every cell she checked) is not part of the value: give the value alone.
+  A figure of the สรุป box that was corrected (struck through with another beside it, often in red): give the corrected figure.
 - A blank cell is "". A dash "–" in a cell is "–" (marked off), not blank. หยุด written across a row: off = true, the cells "".
 - Text running across the time cells (ลา, ป่วย, ขาด ...) is the row's remark, not a time: put it in remark, leave the cells "".
 - A night shift stays on the row it is written on (in 19:00 on one row, out 07:00 on the same row).
@@ -1112,9 +1185,9 @@ def _employees() -> list[dict]:
     return _sb().select_all("employees", {"select": EMP_COLS, "order": "code.asc,id.asc"})
 
 
-def roster_for(month: str) -> list[dict]:
+def roster_for(month: str, branch: str = BRANCH) -> list[dict]:
     """The people a pay month's ผลิต slips are for (roster), read from the database: also what the forms page prints."""
-    return roster(_employees(), month)
+    return roster(_employees(), month, branch)
 
 
 def _sheet(sheet_id: int) -> dict:
@@ -1135,18 +1208,23 @@ def _slip(slip_id: int) -> dict:
     return got[0]
 
 
-def _find_sheet(month: str) -> Optional[dict]:
-    got = _sb().select("timeslip_sheets", {"select": "*", "month": f"eq.{month}", "branch": f"eq.{BRANCH}", "form": f"eq.{FORM}", "limit": "1"})
+def _find_sheet(month: str, branch: str = BRANCH) -> Optional[dict]:
+    got = _sb().select("timeslip_sheets", {"select": "*", "month": f"eq.{month}", "branch": f"eq.{branch}", "form": f"eq.{FORM}", "limit": "1"})
     return got[0] if got else None
 
 
-def _ensure_sheet(month: str) -> dict:
-    """The month's sheet, made the first time it is opened (a second page opening it at the same moment is harmless)."""
-    have = _find_sheet(month)
+def _ensure_sheet(month: str, branch: str = BRANCH) -> dict:
+    """The month's sheet of a branch, made the first time it is opened (a second page opening it at the same moment is harmless)."""
+    have = _find_sheet(month, branch)
     if have:
         return have
-    _sb().insert("timeslip_sheets", [{"month": month, "branch": BRANCH, "form": FORM}], on_conflict="month,branch,form", ignore_duplicates=True)
-    return _find_sheet(month)
+    _sb().insert("timeslip_sheets", [{"month": month, "branch": branch, "form": FORM}], on_conflict="month,branch,form", ignore_duplicates=True)
+    return _find_sheet(month, branch)
+
+
+def branch_of(sheet: dict) -> str:
+    """The branch a sheet is of (a sheet made before the column was used is สระบุรี's)."""
+    return sheet.get("branch") if sheet.get("branch") in SITES else BRANCH
 
 
 def scan_pages(scans: list[dict]) -> list[dict]:
@@ -1208,20 +1286,27 @@ def public_sheet(sheet: dict, slips: list[dict], employees: list[dict]) -> dict:
         read["retry"] = [] if read["state"] == "reading" else retry_pages(sheet)
     start, end = period_bounds(month)
     left = [p for p in pubs if p["state"] in ("read", "clash")]
-    return {"id": sheet["id"], "month": month, "label": label(month), "period": [start.isoformat(), end.isoformat()],
+    from app import advances
+    branch = branch_of(sheet)
+    # who a slip can be picked for: everyone of the branch still there in the month (a driver too: a stray slip), by code
+    pick = sorted(({"employee_id": e["id"], **people[e["id"]]} for e in employees if advances.listed(e, start, end, (branch,))),
+                  key=lambda x: code_key(x["code"]))
+    return {"id": sheet["id"], "month": month, "branch": branch, "branches": list(SITES), "label": label(month),
+            "period": [start.isoformat(), end.isoformat()],
             "period_text": period_label(month), "status": sheet.get("status") or "draft", "checked_by": sheet.get("checked_by"),
             "checked_at": sheet.get("checked_at"),
             "scans": [{"n": p["n"], "name": p["name"], "pages": p["pages"]} for p in scan_pages(sheet.get("scans") or [])],
-            "read": read, "slips": pubs, "roll": roll_call_of(roster(employees, month), pubs),
+            "read": read, "slips": pubs, "roll": roll_call_of(roster(employees, month, branch), pubs), "people": pick,
             "counts": {"slips": len(pubs), "checked": sum(p["state"] == "checked" for p in pubs), "left": len(left),
                        "ready": sum(p["checkable"] for p in pubs)}}
 
 
 @_guard
-def month_view(month: str, today: date) -> dict:
-    """GET /api/attendance/slips: the month's sheet (made on first look) with its slips and roll call."""
+def month_view(month: str, today: date, branch: str = BRANCH) -> dict:
+    """GET /api/attendance/slips: the month's sheet of a branch (made on first look) with its slips and roll call."""
+    site(branch)
     month = check_month(month, today)
-    sheet = _ensure_sheet(month)
+    sheet = _ensure_sheet(month, branch)
     prev, nxt = add_month(month, -1), add_month(month, 1)
     return {**public_sheet(sheet, _slips(sheet["id"]), _employees()), "prev": prev if prev >= FIRST_MONTH else None,
             "next": nxt if nxt <= add_month(month_of(today), 1) else None}
@@ -1404,7 +1489,8 @@ def _store_page(sheet: dict, n: int, got: dict, replace: Optional[int], employee
     found = got.get("slips") or []
     for x in found:
         slip = combine(x["a"], x.get("b"), month)
-        who = identify({**x["a"], "code_printed_b": (x.get("b") or {}).get("code_printed")}, employees, month)
+        who = identify({**x["a"], "code_printed_b": (x.get("b") or {}).get("code_printed"),
+                        "code_written_b": (x.get("b") or {}).get("code_written")}, employees, month, branch_of(sheet))
         old = have.get((n, x["pos"]))
         if old and old.get("match") == "picked":
             who = {**who, "employee_id": old["employee_id"], "match": "picked", "why": None}
@@ -1517,7 +1603,7 @@ def slip_image(slip_id: int) -> bytes:
 
 
 # --------------------------------------------------------------------------------------------- the bookkeeper's fixes
-def slip_changes(slip: dict, body: dict, month: str, employees: list[dict]) -> dict:
+def slip_changes(slip: dict, body: dict, month: str, employees: list[dict], branch: str = BRANCH) -> dict:
     """PATCH body -> the columns to write (pure). One change at a time:
       {day, field, value}   her value for a cell (checked like the paper's: a time, whole OT hours, a remark class)
       {day, field, ok:true} ตรงกับรูป: the value shown is right (refused when it is not a clean value)
@@ -1596,7 +1682,7 @@ def slip_changes(slip: dict, body: dict, month: str, employees: list[dict]) -> d
         if not e:
             raise TimeslipError("ไม่พบพนักงานคนนี้")
         out = {"employee_id": eid, "match": "picked"}
-        if slip.get("state") == "held" and s.get("held") == NOT_HERE and (e.get("code") or "").upper().startswith("SB-FR"):
+        if slip.get("state") == "held" and s.get("held") in NOT_HERE_ALL and (e.get("code") or "").upper().startswith(f"SB-{site(branch)['prefix']}"):
             s.pop("held", None)
             out.update(state="read", summary=s)
         return out
@@ -1609,7 +1695,7 @@ def slip_changes(slip: dict, body: dict, month: str, employees: list[dict]) -> d
             out.update(state="read", summary=s)
         return out
     if body.get("release"):
-        if slip.get("state") != "held" or s.get("held") == NOT_HERE or (s.get("held") or "").startswith("อ่านหัวตาราง"):
+        if slip.get("state") != "held" or s.get("held") in NOT_HERE_ALL or (s.get("held") or "").startswith("อ่านหัวตาราง"):
             raise TimeslipError("ปล่อยใบนี้ไม่ได้")
         s.pop("held", None)
         s.pop("dropped", None)
@@ -1645,7 +1731,7 @@ def update_slip(slip_id: int, body: dict, who: str) -> dict:
                 sb.update("timeslip_slips", {"id": f"eq.{other['id']}"}, {"state": "replaced", "updated_by": who, "updated_at": _now()})
         values = {"state": "read"}
     else:
-        values = slip_changes(slip, body, sheet["month"], employees)
+        values = slip_changes(slip, body, sheet["month"], employees, branch_of(sheet))
         if slip.get("state") == "checked" and "state" not in values:
             values["state"] = "read"
     values.update({"updated_by": who, "updated_at": _now()})
@@ -1697,7 +1783,7 @@ def mark_checked(sheet_id: int, who: str) -> dict:
 
 
 # --------------------------------------------------------------------------------------------- for the timetable (app/timeslip_check.py)
-def slips_for(month: str) -> dict:
+def slips_for(month: str, branch: str = BRANCH) -> dict:
     """The CHECKED slips of a pay month, in a plain shape for app/timeslip_check.attach (it never reads the tables itself):
 
       {"month": "2026-12", "ready": bool (False: schema_v113 not run -- no error), "sheet_id": int | None,
@@ -1717,11 +1803,11 @@ def slips_for(month: str) -> dict:
     A slip counts once the bookkeeper has checked it (state checked); twins, replaced and held slips never come. Months before
     FIRST_MONTH have no sheet."""
     empty = {"month": month, "ready": True, "sheet_id": None, "status": "none", "checked_at": None, "acks": {}, "slips": [], "pending": []}
-    if not valid_month(month) or month < FIRST_MONTH:
+    if not valid_month(month) or month < site(branch)["first"]:
         return empty
     sb = _sb()
     try:
-        sheet = _find_sheet(month)
+        sheet = _find_sheet(month, branch)
         if not sheet:
             return empty
         slips = _slips(sheet["id"])
@@ -1744,17 +1830,17 @@ def _set_aside(slip: dict) -> bool:
     """A held slip that holds nobody's timetable: another branch's / form's (NOT_HERE), or one the clerk does not use (DROPPED) -- a stray
     copy must never grey out the person's real, checked slip."""
     s = slip.get("summary") or {}
-    return s.get("held") in (NOT_HERE, DROPPED) or bool(s.get("dropped"))
+    return s.get("held") in NOT_HERE_ALL + (DROPPED,) or bool(s.get("dropped"))
 
 
-def roll_call(month: str) -> dict:
+def roll_call(month: str, branch: str = BRANCH) -> dict:
     """The roll call of a pay month (roll_call_of) on its own, for the pay page or the timetable card. Fails soft: {} when the
     tables are not there yet or the month has no sheet."""
-    if not valid_month(month) or month < FIRST_MONTH:
+    if not valid_month(month) or month < site(branch)["first"]:
         return {}
     sb = _sb()
     try:
-        sheet = _find_sheet(month)
+        sheet = _find_sheet(month, branch)
         if not sheet:
             return {}
         employees = _employees()
@@ -1764,4 +1850,4 @@ def roll_call(month: str) -> dict:
         if any(x in str(exc) for x in NO_TABLE):
             return {}
         raise
-    return {**roll_call_of(roster(employees, month), pubs), "status": sheet.get("status") or "draft", "sheet_id": sheet["id"]}
+    return {**roll_call_of(roster(employees, month, branch), pubs), "status": sheet.get("status") or "draft", "sheet_id": sheet["id"]}

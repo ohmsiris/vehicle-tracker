@@ -1,0 +1,158 @@
+"""ใบลงเวลา of แก่งคอย (owner, 27 Dec 2026: "yes" -- IceBox reads แก่งคอย's ผลิต slips too, and pays from them): the same paper as
+สระบุรี's older print (กะที่ 1 / กะที่ 2 (ต่อกะ)), but the staff number and the name are HANDWRITTEN ("060", "สรินทร์"), and everyone of
+the branch who is not on a driver's trip sheet hands one in (ผลิต, ช่าง, ล้างกระสอบ, เสมียน). One sheet a month and branch; สระบุรี's
+sheet, list and holds stay as they were. The pure rules with literal reads, the flow over the in-memory database of test_timeslip."""
+import pytest
+
+from app import timeslip as ts
+from tests.test_timeslip import EMPLOYEES, GOOD, MONTH, TODAY, FakeDB, emp, rd, reads
+
+KK = "แก่งคอย"
+
+
+def kk(code, name, position="ผลิต", **kw):
+    return emp(code, name, branch=KK, position=position, **kw)
+
+
+STAFF = EMPLOYEES + [
+    kk("SB-KK001", "สายัณห์ พวนกิ่ง", "พนักงานขับรถหน้าโรง", nickname="สายัณห์"), kk("SB-KK004", "หนึ่ง ชื่นชม", "พนักงานขับรถสาย"),
+    kk("SB-KK011", "อ๋อง(คนเก่า)", "เด็กรถ"), kk("SB-KK034", "ชำนาญ เถื่อนผา", "ช่าง"), kk("SB-KK044", "เยซา", "ล้างกระสอบ"),
+    kk("SB-KK052", "จอซู"), kk("SB-KK060", "สวรินทร์ วิตฟิลด์", "เสมียนออฟฟิศ"), kk("SB-KK063", "จอกู", nickname="Kyaw Ko Ko"),
+    kk("SB-KK065", "มิน ตุน อ๋อง", status="resigned", end_date="2026-10-31"), kk("SB-KK099", "คนของ HQ", pay_group="hq")]
+
+
+def hand(code, name, **kw):
+    """A read of a แก่งคอย slip: nothing printed, the number and the name written by hand."""
+    return rd(GOOD, code_printed="", code_written=code, name_printed=name, variant="shift12", **kw)
+
+
+def who(code, name, **kw):
+    return ts.identify(hand(code, name, **kw), STAFF, MONTH, KK)
+
+
+# --------------------------------------------------------------------------------------------- who hands one in
+def test_everyone_of_the_branch_who_has_no_trip_sheet_hands_in_a_slip():
+    got = [p["code"] for p in ts.roster(STAFF, MONTH, KK)]
+    assert got == ["SB-KK010", "SB-KK034", "SB-KK044", "SB-KK052", "SB-KK060", "SB-KK063"]     # no driver, no เด็กรถ, nobody gone, not HQ's
+    assert [p["code"] for p in ts.roster(STAFF, MONTH)] == ["SB-FR024", "SB-FR025", "SB-FR026", "SB-FR031"]   # สระบุรี's list is its own
+
+
+def test_a_branch_without_slips_is_refused():
+    with pytest.raises(ts.TimeslipError, match="สาขา"):
+        ts.roster(STAFF, MONTH, "ลพบุรี")
+
+
+# --------------------------------------------------------------------------------------------- who a slip is
+def test_a_handwritten_number_is_the_branchs_staff_code():
+    assert who("060", "สวรินทร์") == {"employee_id": "id-SB-KK060", "match": "code", "why": None, "held": None}
+    assert who("KK 60", "สวรินทร์")["employee_id"] == "id-SB-KK060" and who("SB-KK060", "")["match"] == "code"
+    assert who("60", "สรินทร์")["match"] == "code"                       # the name read a letter short: still him
+    assert who("063", "จอกู")["employee_id"] == "id-SB-KK063" and who("063", "Kyaw Ko Ko")["match"] == "code"    # his other name
+    assert ts.slip_code("060") is None and ts.slip_code("060", "KK") == "SB-KK060"      # a bare number means nothing on สระบุรี's slips
+
+
+def test_a_number_and_a_name_of_two_people_wait_for_her():
+    got = who("052", "ชำนาญ")                                             # the number is จอซู's, the name is the mechanic's
+    assert got["match"] == "name" and got["employee_id"] == "id-SB-KK052" and got["held"] is None
+    assert "SB-KK052" in got["why"] and "จอซู" in got["why"] and "ชำนาญ" in got["why"] and "ยืนยันคน" in got["why"]
+    s = {"id": 1, "state": "read", "match": "name", "summary": {"why": got["why"]}, "rows": [], "edits": {}}
+    assert ts.problems(s, ts.slip_days(s, MONTH)) == [got["why"]]         # said as it is, not "matched from the name only"
+
+
+def test_two_reads_of_the_handwritten_number_that_differ_are_nobody():
+    got = who("052", "จอซู", code_written_b="063")
+    assert got["match"] == "none" and got["employee_id"] is None and got["why"] == "อ่านรหัสสองครั้งได้ไม่ตรงกัน"
+    assert who("052", "จอซู", code_written_b="052")["match"] == "code"
+    assert who("052", "จอซู", code_printed_b="52")["match"] == "code"      # the second read took the number for print
+
+
+def test_unknown_gone_and_other_branch_numbers():
+    assert "ไม่พบรหัส SB-KK098" in who("098", "ใคร")["why"]
+    assert "ลาออกแล้ว" in who("065", "มิน ตุน อ๋อง")["why"]
+    held = who("FR024", "โซอู")
+    assert held["held"] == ts.SITES[KK]["not_here"] and held["held"] != ts.NOT_HERE
+    assert ts.identify(hand("KK060", "สวรินทร์"), STAFF, MONTH)["held"] == ts.NOT_HERE  # on สระบุรี's sheet a แก่งคอย code is still held
+    assert ts.identify(hand("060", "สวรินทร์"), STAFF, MONTH)["match"] == "none"        # ... and a bare number is nobody there
+    assert who("", "ชำนาญ")["match"] == "name" and who("", "ชำนาญ")["employee_id"] == "id-SB-KK034"    # no number: the name suggests
+    assert who("", "โซอู")["match"] == "none"                              # a สระบุรี name is nobody here
+
+
+# --------------------------------------------------------------------------------------------- the flow
+@pytest.fixture
+def db(monkeypatch):
+    d = FakeDB({"employees": STAFF, "timeslip_sheets": [], "timeslip_slips": []})
+    monkeypatch.setattr(ts, "_sb", lambda: d)
+    return d
+
+
+def test_each_branch_has_its_own_sheet_roll_call_and_checked_slips(db, monkeypatch):
+    srb = ts.month_view(MONTH, TODAY)
+    view = ts.month_view(MONTH, TODAY, KK)
+    assert view["id"] != srb["id"] and (srb["branch"], view["branch"]) == ("สระบุรี", KK)
+    assert view["roll"]["text"] == "ได้ใบลงเวลา 0 จาก 6 คน" and srb["roll"]["text"] == "ได้ใบลงเวลา 0 จาก 3 คน"
+    assert view["branches"] == ["สระบุรี", KK]
+    sid = view["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [b"p1"])
+    ts.add_scan(sid, [("เอกสาร 1464.pdf", b"%PDF-1")], "เจ้าของ", start_thread=False)
+    a, b = hand("060", "สรินทร์", total_days="30", total_ot_box="71"), hand("060", "สวรินทร์", total_days="30", total_ot_box="71")
+    pages = {b"p1": [(a, {**b, "code_written": "60"}), (hand("052", "ชำนาญ"), hand("052", "ชำนาญ"))]}
+    monkeypatch.setattr(ts, "read_image", reads(pages))
+    ts.run_read(sid, [1])
+    one, two = sorted(ts.sheet_view(sid)["slips"], key=lambda s: s["pos"])
+    assert (one["code"], one["match"], one["checkable"]) == ("SB-KK060", "code", True)
+    assert two["match"] == "name" and two["code"] == "SB-KK052" and not two["checkable"]
+    assert ts.mark_checked(sid, "เจ้าของ")["checked"] == 1
+    got = ts.slips_for(MONTH, KK)
+    assert [(s["code"], s["summary"]["total_days"], s["summary"]["total_ot"]) for s in got["slips"]] == [("SB-KK060", 30, 71)]
+    assert [p["code"] for p in got["pending"]] == ["SB-KK052"]
+    assert ts.slips_for(MONTH)["slips"] == [] and ts.slips_for(MONTH)["sheet_id"] == srb["id"]     # สระบุรี's timetable sees none of it
+    assert ts.roll_call(MONTH, KK)["text"] == "ได้ใบลงเวลา 1 จาก 6 คน" and ts.roll_call(MONTH)["text"] == "ได้ใบลงเวลา 0 จาก 3 คน"
+    # she confirms the person; a slip of another branch on this sheet can never be picked free
+    assert ts.update_slip(two["id"], {"employee_id": "id-SB-KK052"}, "เจ้าของ")["match"] == "picked"
+    assert ts.mark_checked(sid, "เจ้าของ")["sheet"]["status"] == "checked"
+
+
+def test_a_saraburi_slip_on_the_kaeng_khoi_sheet_is_held_until_a_kaeng_khoi_person_is_picked(db, monkeypatch):
+    sid = ts.month_view(MONTH, TODAY, KK)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [b"p1"])
+    ts.add_scan(sid, [("x.pdf", b"%PDF-1")], "เจ้าของ", start_thread=False)
+    monkeypatch.setattr(ts, "read_image", reads({b"p1": [(rd(GOOD), rd(GOOD))]}))           # SB-FR024's printed slip
+    ts.run_read(sid, [1])
+    (s,) = ts.sheet_view(sid)["slips"]
+    assert s["state"] == "held" and s["held"] == ts.SITES[KK]["not_here"]
+    with pytest.raises(ts.TimeslipError, match="ปล่อยใบนี้ไม่ได้"):
+        ts.update_slip(s["id"], {"release": True}, "เจ้าของ")
+    assert ts.update_slip(s["id"], {"employee_id": "id-SB-FR025"}, "เจ้าของ")["state"] == "held"   # still not this branch's
+    assert ts.update_slip(s["id"], {"employee_id": "id-SB-KK052"}, "เจ้าของ")["state"] == "read"   # the number was misread: it is his
+
+
+def test_the_sheet_gives_the_branchs_people_to_pick_from(db):
+    codes = [p["code"] for p in ts.month_view(MONTH, TODAY, KK)["people"]]
+    assert codes == sorted(codes) and {"SB-KK001", "SB-KK011", "SB-KK060"} <= set(codes)     # a driver can be picked too (a stray slip)
+    assert not {"SB-FR024", "SB-KK065"} & set(codes)                                         # nobody of another branch, nobody gone
+    assert [p["code"] for p in ts.month_view(MONTH, TODAY)["people"]][0] == "SB-FR024"
+
+
+def test_the_page_asks_for_a_branchs_sheet(monkeypatch):
+    from tests.test_upload_any_number import _client
+    main, client = _client(monkeypatch)
+    seen = []
+    monkeypatch.setattr(ts, "month_view", lambda month, today, branch=ts.BRANCH: seen.append((month, branch)) or {})
+    monkeypatch.setattr(main.employees, "check_pin", lambda pin: None)
+    assert client.get("/api/attendance/slips", params={"token": "secret", "month": MONTH, "branch": KK}).status_code == 200
+    assert client.get("/api/attendance/slips", params={"token": "secret", "month": MONTH}).status_code == 200
+    assert seen == [(MONTH, KK), (MONTH, "สระบุรี")]
+
+
+# --------------------------------------------------------------------------------------------- the checker's red ticks
+def test_a_checkers_tick_beside_a_value_is_not_part_of_it():
+    """แก่งคอย's checker ticks every cell she has checked, in red, right beside the writing ("20:00/", "3 ✓", "30 ✓")."""
+    for written, want in (("20:00 ✓", "20:00"), ("20:00/", "20:00"), ("08.00✓", "08:00"), ("8 /", "08:00")):
+        assert ts.norm_time(written) == (want, True), written
+    for written, want in (("3✓", "3"), ("3 /", "3"), ("3/", "3"), ("2 ชม. ✓", "2")):
+        assert ts.norm_ot(written) == (want, True), written
+    for written, want in (("30 ✓", "30"), ("30/", "30"), ("71 ✓✓", "71"), ("22 วัน /", "22")):
+        assert ts.norm_count(written) == (want, True), written
+    # a tick alone, or a slash between two values, is still not a value
+    assert ts.norm_time("✓")[1] is False and ts.norm_time("7/19")[1] is False and ts.norm_ot("/")[1] is False
+    assert "tick" in ts.RULES and "corrected" in ts.RULES
