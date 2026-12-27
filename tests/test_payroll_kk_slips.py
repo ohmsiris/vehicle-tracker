@@ -216,3 +216,15 @@ def test_the_link_opens_kaeng_khois_slips_on_the_timetable_page(tmp_path):
                   sub: [atSlipsBranch('2026-12/slips=kk'), atSlipsBranch('2026-12'), atSlipsBranch('2026-12/slips=x')] })""", {"ref": SLIPS}, tmp_path)
     assert g["go"] == {"href": "#attendance/2026-12/slips=kk", "label": "ใบลงเวลา แก่งคอย"} and g["bad"] is None
     assert g["sub"] == ["แก่งคอย", None, None]
+
+
+def test_someone_who_fills_a_trip_sheet_is_never_missing_a_production_slip():
+    """A driver whose pay group is not KK-DRV (yet) is not on the ใบลงเวลา card's list (timeslip.TRIP_SHEET_POSITIONS): his summary row
+    is not amber for a slip he never fills."""
+    from app import timeslip
+    assert pw.SLIP_NOT_FOR == timeslip.TRIP_SHEET_POSITIONS
+    people = [kk("SB-KK013", "อาซู"), kk("SB-KK006", "จำเริญ เพ็ชรมาลี", position="พนักงานขับรถหน้าโรง")]
+    out = pw.build(src(employees=people, rules=[rule("SB-KK013", "KK-PROD", ot_rate=40), rule("SB-KK006", "DAY")], rates=[rate(p["id"], 325) for p in people],
+                       advance_files=[kk_file(SUMMARY)], kk_slips=got(slip("SB-KK060", 31, 0, sid=12))), MONTH, TODAY)
+    assert "ใบลงเวลา ผลิต" not in one(out, "SB-KK006")["cells"]["days"]["note"]
+    assert "ไม่มีใบลงเวลา ผลิต ของคนนี้" in one(out, "SB-KK013")["cells"]["days"]["note"]

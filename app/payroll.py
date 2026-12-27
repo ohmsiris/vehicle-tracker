@@ -1570,6 +1570,7 @@ def kk_row(table: Optional[dict], sheet: Optional[dict], need_sheet: bool = Fals
 
 SLIP_PAPER = "ใบลงเวลา ผลิต"
 SLIP_BRANCH = "แก่งคอย"
+SLIP_NOT_FOR = ("พนักงานขับรถ", "เด็กรถ")           # they fill a trip sheet, never a ผลิต slip (= timeslip.TRIP_SHEET_POSITIONS)
 SLIP_GO = {"to": "slips", "branch": SLIP_BRANCH, "say": "ใบลงเวลา"}      # the ใบลงเวลา card of that branch (static/payroll.js pwGoHref)
 
 
@@ -1666,6 +1667,12 @@ def kk_work(table: Optional[dict], sheet: Optional[dict], slips: Optional[dict],
         return w
     refs = w.get("refs") or check_refs([w], "บันทึกการทำงาน")
     return {**w, "extra": [*(w.get("extra") or []), (why, True)], "refs": [*refs, dict(SLIP_GO)]}
+
+
+def slips_of(p: dict, slips: Optional[dict]) -> Optional[dict]:
+    """slip_records' answer for someone who hands in a ผลิต slip; None for whoever fills a trip sheet by his position (a driver whose
+    pay group is not KK-DRV yet is never "missing" a slip he does not fill)."""
+    return None if (p.get("position") or "").strip().startswith(SLIP_NOT_FOR) else slips
 
 
 def slip_days(w: dict, first: date, last: date) -> dict:
@@ -3020,7 +3027,7 @@ def build_person(p: dict, ctx: dict) -> dict:
     # 2026: "those are all เด็กรถ that's why the sheets are the same" -- SB-KK011 / 022 / 027 / 028 / 029 / 033)
     sheet_first = group == "KK-DRV" or (p.get("position") or "").strip() == HELPER
     # since 27 Dec 2026 (owner: "Pay from the time sheets"): anyone else from his checked ผลิต slip, the summary compared (kk_work)
-    work = kk_work(ctx.get("work", {}).get(code), (ctx.get("trip") or {}).get(code), ctx.get("kk_slip"), code,
+    work = kk_work(ctx.get("work", {}).get(code), (ctx.get("trip") or {}).get(code), slips_of(p, ctx.get("kk_slip")), code,
                    need_sheet=group == "KK-DRV" and cells["trip"]["state"] != "na", driver=sheet_first) if kk else None
     undated = ""                                             # why two rates of the period cannot be split (the ค่าแรง line says it)
     if kk:
@@ -4197,7 +4204,7 @@ def month_watch(employees: list[dict], rates: Optional[dict], rules: Optional[di
         if p.get("branch") in WORK_BRANCHES and len(spans) > 1:
             code = (p.get("code") or "").upper()
             group = (rule or {}).get("pay_group") or ""
-            w = kk_work((work or {}).get(code), (trips or {}).get(code), slips, code,
+            w = kk_work((work or {}).get(code), (trips or {}).get(code), slips_of(p, slips), code,
                         driver=group == "KK-DRV" or (p.get("position") or "").strip() == HELPER)
             refs = (w.get("refs") or check_refs([w], "บันทึกการทำงาน")) if w else []
             if not w or w.get("blank") or w.get("days") is None:
