@@ -942,6 +942,8 @@ the table. Return every slip on the image, left to right then top to bottom:
   rather a little too big than too small.
 - rotation: how far the slip must be turned clockwise to stand upright ("0" when it already does).
 - code: the staff code as printed (or handwritten); name: the printed name; whole: false when part of the slip is outside the image.
+A driver's trip sheet (ใบลงเวลา – พนักงานขับรถ: one to an A4 page, a column of trips (เที่ยว) and ค่าเที่ยว for every day, a เบี้ยขยัน
+tick box) is NOT this slip: never return it (a page of them is no_slips).
 page: slips; no_slips when there is none; unreadable when the image is too blurred or dark to tell."""
 
 

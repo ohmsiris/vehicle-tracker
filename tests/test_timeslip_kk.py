@@ -156,3 +156,9 @@ def test_a_checkers_tick_beside_a_value_is_not_part_of_it():
     # a tick alone, or a slash between two values, is still not a value
     assert ts.norm_time("✓")[1] is False and ts.norm_time("7/19")[1] is False and ts.norm_ot("/")[1] is False
     assert "tick" in ts.RULES and "corrected" in ts.RULES
+
+
+def test_the_reader_is_told_a_drivers_trip_sheet_is_not_a_slip():
+    """The bookkeeper's one PDF holds the ผลิต slips and then the drivers' trip sheets (ใบลงเวลา – พนักงานขับรถ, one a page, read by
+    กล่องรับไฟล์): on the ใบลงเวลา card those pages hold no slip."""
+    assert "ใบลงเวลา – พนักงานขับรถ" in ts.PROMPT_LOCATE and "is NOT this slip" in ts.PROMPT_LOCATE
