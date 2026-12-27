@@ -49,7 +49,9 @@ function ickCopy(le) {
 // drop: the page's booked lines no row is (advance_pairs rest_lines) taken away by the owner (review, 29 Nov 2026) -- line indexes
 const ickDropOf = (pe) => [...new Set((Array.isArray((pe || {}).drop) ? pe.drop : []).filter((j) => Number.isInteger(j)))].sort((a, b) => a - b);
 // may this viewer fix the table? Its numbers are the pay page's advances and deductions: only who may see pay (inbox.get can_edit_rows)
-const ickRowsEd = () => !!ick.editable && !(ick.f && ick.f.can_edit_rows === false);
+// ick.workable: a time sheets file (papers; owner, 27 Dec 2026) -- nothing of it is booked, but its drivers' trip sheets are the pay
+// page's and their rows are fixed here like a month-end file's
+const ickRowsEd = () => (!!ick.editable || !!ick.workable) && !(ick.f && ick.f.can_edit_rows === false);
 const ICK_ROW_NUMS = ["amount", "common", "fault", "other"];
 const ICK_ROW_FIELDS = ["code", ...ICK_ROW_NUMS];
 const ICK_TOTAL_ROW = /^\s*(?:ยอด)?รวม|^\s*total/i;
@@ -776,6 +778,83 @@ function ickTake(f) {
   ick.draft = ickCopy(ick.saved);
   ick.version = f.edits_version || "";
   ick.editable = ickLinesEditable(f.preview) && f.status !== "ai_running" && !f.pending;
+  ick.workable = ickPapers(f.preview) && Object.keys(f.work_pages || {}).length > 0 && f.status !== "ai_running" && !f.pending;
+}
+
+// ---- a time sheets file (owner, 27 Dec 2026: the slips mailed apart from the month-end file; app/inbox_slips.py) -- pure parts
+// the badge of a file of papers: what is in it
+function ickPapersBadge(f) {
+  const sheets = Object.keys((f || {}).work_pages || {}).length > 0 || !!(f || {}).slips;
+  const hr = (((f || {}).hr || {}).items || []).length > 0;
+  return `${!sheets || hr ? "เอกสารพนักงาน · " : ""}${sheets ? "ใบลงเวลา · " : ""}ไม่มีรายการลงบัญชี`;
+}
+
+// [1, 2, 3, 7] -> "1-3, 7"
+function ickSpans(pages) {
+  const out = [];
+  let a = null, b = null;
+  for (const n of pages || []) {
+    if (a === null) { a = b = n; continue; }
+    if (n === b + 1) { b = n; continue; }
+    out.push(a === b ? String(a) : `${a}-${b}`);
+    a = b = n;
+  }
+  if (a !== null) out.push(a === b ? String(a) : `${a}-${b}`);
+  return out.join(", ");
+}
+
+const ickSlipPage = (f, n) => !!((f || {}).slips && ((f.slips.pages || []).includes(n)));
+
+// the ผลิต slips card (inbox.get "slips"): { title, lines, send: [the branches a send button is offered for], link, warn }
+function ickSlipsLines(s) {
+  const pages = s.pages || [];
+  const title = `ใบลงเวลา ผลิต ${pages.length} หน้า (หน้า ${ickSpans(pages)})`;
+  const where = "เวลาทำงาน › ใบลงเวลา";
+  if (s.sent) {
+    const m = String(s.sent.month || s.month || "");
+    const lines = [`ส่งไปหน้า ${where} (${s.sent.branch}) งวด ${m.slice(5)}/${m.slice(0, 4)} แล้ว — อ่านและตรวจที่หน้านั้น ไม่อ่านซ้ำที่นี่`];
+    if (s.state) lines.push(`ที่หน้าใบลงเวลาตอนนี้: ${s.state}`);
+    lines.push("ใบที่ตรวจแล้วเท่านั้นที่ใช้คิดเงินเดือน");
+    return { title, lines, send: [], link: s.link || "", warn: false };
+  }
+  if (!s.branch) return { title, lines: [`ยังไม่รู้ว่าเป็นใบลงเวลาของสาขาไหน — เลือกสาขาเพื่อส่งไปหน้า ${where}`], send: [...(s.branches || [])], link: "", warn: true };
+  return { title, lines: [`ยังไม่ได้ส่งไปหน้า ${where} — อ่านและตรวจที่หน้านั้น ไม่อ่านที่นี่`], send: [s.branch], link: "", warn: true };
+}
+
+async function ickSlipsSend(branch) {
+  const f = ick.f;
+  if (!f || ick.slipsBusy) return;
+  if (ickDirty()) { ickSay("มีการแก้ที่ยังไม่ได้บันทึก — บันทึกการแก้ก่อน แล้วค่อยส่งใบลงเวลา", true); return; }
+  ick.slipsBusy = true;
+  ickRender();
+  let res = null;
+  await ibxRun(f.id, async () => {
+    try { res = await api(`/api/accounts/inbox/${f.id}/slips/send`, jsonOpts("POST", { branch })); }
+    catch (err) { ick.msg = { text: err.message, bad: true }; }
+  });
+  ick.slipsBusy = false;
+  if (res) { ick.msg = { text: `ส่งใบลงเวลา ผลิต ไปหน้าใบลงเวลา ${branch} แล้ว`, bad: false }; ickTake(res); }
+  ickRender();
+}
+
+function ickSlipsEl(f) {
+  const s = (f || {}).slips;
+  if (!s) return null;
+  const c = ickSlipsLines(s);
+  return el("div", { class: `ick-card ick-slips${c.warn ? " warn" : ""}` }, el("strong", { text: c.title }),
+    ...c.lines.map((t, i) => el("p", { class: i === 0 && c.warn ? "small warn-text" : "small", text: t })),
+    el("div", { class: "ick-footbtns" },
+      ...c.send.map((b) => el("button", { class: "btn small primary", type: "button", "data-ibx-file": f.id, disabled: !!ick.slipsBusy,
+        text: ick.slipsBusy ? "กำลังส่ง…" : `ส่งไปหน้าใบลงเวลา ${b}`, onclick: () => ickSlipsSend(b) })),
+      c.link ? el("a", { class: "btn small", href: c.link, text: `เปิดหน้าใบลงเวลา ${s.sent.branch}` }) : null));
+}
+
+// under the bar of a time sheets file: which month-end file its drivers' sheets are compared with (found by month, never chosen)
+function ickWorkWithEl(f) {
+  if (!ick.workable || !Object.values(f.work_pages || {}).some((w) => w.kind === "trip")) return null;
+  return f.work_with
+    ? el("div", { class: "ick-note", text: `ใบลงเวลา พขร. ของไฟล์นี้เทียบกับบันทึกการทำงานใน ${f.work_with} (เอกสารสิ้นเดือนของงวดเดียวกัน หาให้เอง)` })
+    : el("div", { class: "ick-note warn", text: "ยังไม่มีเอกสารสิ้นเดือนของงวดนี้ที่อ่านแล้ว — ยังเทียบใบลงเวลา พขร. กับบันทึกการทำงานไม่ได้ (หน้าคำนวณเงินเดือนใช้ใบลงเวลานี้ได้เลย)" });
 }
 
 function ickSay(text, bad = false) {
@@ -793,7 +872,8 @@ function ickRender() {
   const was = document.querySelector("#inboxCheckView .ick-strip");
   if (was) ick.stripX = was.scrollLeft;
   fill($("ickBody"), ickTop(f), ickStrip(pages), ickPayWatch(f),
-    el("div", { id: "ickMain", class: "ick-main" }, ick.page === "all" ? ickHrAll(f) : null, ...shown.map(ickPageEl),
+    el("div", { id: "ickMain", class: "ick-main" }, ick.page === "all" || ickSlipPage(f, ick.page) ? ickSlipsEl(f) : null,
+      ick.page === "all" ? ickHrAll(f) : null, ...shown.map(ickPageEl),
       !pages.length ? el("p", { class: "muted", text: "ไม่มีหน้าในไฟล์นี้" }) : null));
   ickStripRestore();
   ickRefresh();
@@ -863,7 +943,7 @@ function ickTop(f) {
   const back = el("button", { class: "btn small", type: "button", text: "กลับ", onclick: () => { if (!ickDirty() || confirm(ICK_LEAVE)) { ick.draft = ickCopy(ick.saved); goHash("#accounts-in"); } } });
   const fileLink = el("a", { class: "btn small", href: `/api/accounts/inbox/${f.id}/file?token=${encodeURIComponent(state.token)}`, target: "_blank", rel: "noopener", text: "เปิดไฟล์" });
   const papers = ickPapers(p);
-  const save = papers ? null : el("button", { id: "ickSave", class: "btn", type: "button", "data-ibx-file": f.id, onclick: ickSave });
+  const save = papers && !ick.workable ? null : el("button", { id: "ickSave", class: "btn", type: "button", "data-ibx-file": f.id, onclick: ickSave });
   const book = f.status === "read" && !sup ? el("button", { id: "ickBook", class: "btn primary", type: "button", "data-ibx-file": f.id, text: "ลงบัญชี", onclick: ickBook })
     : sup && (p.batches || []).length ? el("button", { id: "ickBook", class: "btn", type: "button", "data-ibx-file": f.id, text: "ลงบัญชีไฟล์นี้อีกครั้ง", onclick: ickBook }) : null;
   const why = el("span", { id: "ickWhy", class: "ick-why" });
@@ -877,7 +957,7 @@ function ickTop(f) {
     el("ul", { class: "small" }, ...p.flags.map((x) => el("li", { text: x })))) : null;
   return el("div", { class: "ick-top" },
     el("div", { class: "ick-bar" }, back, el("h2", { text: f.file_name || "ไฟล์" }),
-      papers ? el("span", { class: "badge ick-papers", text: "เอกสารพนักงาน · ไม่มีรายการลงบัญชี" }) : ibxBadge(f),
+      papers ? el("span", { class: "badge ick-papers", text: ickPapersBadge(f) }) : ibxBadge(f),
       el("div", { class: "ick-actions" }, fileLink, hrRead, save, book)),
     el("div", { class: "ick-sub small" },
       el("span", { class: "muted", text: [(f.branches || []).join(", ") || p.branch, f.month ? `งวด ${ibxMonth(f.month)}` : null, half].filter(Boolean).join(" · ") }),
@@ -886,7 +966,7 @@ function ickTop(f) {
     f.pending ? el("div", { class: "ick-note warn", text: `อ่านใหม่แล้ว ${f.pending.message || "ต้องเลือกก่อน"} — รายการเดิมยังอยู่ในบัญชี · เลือกก่อนแล้วค่อยแก้รายการ` }) : null,
     sup ? el("div", { class: "ick-note warn", text: `ไฟล์นี้ถูกแทนที่ด้วย ${sup.by || "ไฟล์ที่ส่งทีหลัง"} — รายการของไฟล์นั้นอยู่ในบัญชีแทน` })
       : f.error ? el("div", { class: "ick-note warn", text: f.error }) : null,
-    conflicts, flags);
+    conflicts, flags, papers ? ickWorkWithEl(f) : null);
 }
 
 function ickStrip(pages) {
@@ -918,8 +998,11 @@ function ickStripRestore() {
 }
 
 function ickPageEl(pg) {
-  const head = el("div", { class: "ick-page-head" }, el("h3", { text: `หน้า ${pg.n}` }), pg.kind_th ? el("span", { class: "badge", text: pg.kind_th }) : null,
-    pg.title ? el("span", { class: "muted small", text: pg.title }) : null);
+  const slip = ickSlipPage(ick.f, pg.n);                    // a ผลิต slip page of a time sheets file: read and checked on the ใบลงเวลา page
+  const head = el("div", { class: "ick-page-head" }, el("h3", { text: `หน้า ${pg.n}` }),
+    slip ? el("span", { class: "badge", text: "ใบลงเวลา ผลิต" }) : pg.kind_th ? el("span", { class: "badge", text: pg.kind_th }) : null,
+    pg.title ? el("span", { class: "muted small", text: pg.title }) : null,
+    slip ? el("span", { class: "muted small", text: "· อ่านและตรวจที่หน้าใบลงเวลา" }) : null);
   const side = pg.money ? ickTable(pg)      // a page the AI found no money on can still take a missed line
     : pg.canAdd && ick.editable ? el("div", { class: "ick-stack" }, ickCard(pg), ickTable(pg)) : ickCard(pg);
   const onPage = ickHrSplit(ick.f, pg).onPage;              // บันทึกในพนักงาน of a memo page (a loan line's sits under its line)
@@ -1197,8 +1280,9 @@ function ickWorkEl(pg) {
     wp.unused ? el("p", { class: "small warn-text", text: wp.unused }) : el("p", { class: "small muted", text: kind === "trip"
       ? "หน้าคำนวณเงินเดือนใช้ใบลงเวลานี้เป็นหลักสำหรับ พขร. แก่งคอย (กลุ่ม KK-DRV; บันทึกการทำงานไว้เทียบ ไม่ตรงกัน = ให้ตรวจ · คนกลุ่มอื่นใช้บันทึกการทำงาน ใบลงเวลาไว้เทียบ) · เบี้ยขยัน ตามติ๊ก ถ้าไม่ได้ติ๊ก หยุดได้ 4 วัน"
       : "หน้าคำนวณเงินเดือนใช้ตารางนี้ (พขร. ที่มีใบลงเวลา ใช้ใบลงเวลาเป็นหลัก ตารางนี้ไว้เทียบ)" }),
-    el("p", { class: "small muted", text: ickRowsEd() ? "แก้แล้วกด บันทึกการแก้ (Ctrl+S) · ตัวเลขที่ไม่ตรงกับอีกใบ แก้ได้ที่นี่ทั้งสองใบ"
-      : ick.editable ? "แก้ตารางนี้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)" : "" }), again);
+    el("p", { class: "small muted", text: ickRowsEd() ? (ick.workable ? "แก้แล้วกด บันทึกการแก้ (Ctrl+S) · บันทึกการทำงานอยู่ในเอกสารสิ้นเดือน แก้ที่หน้าตรวจของไฟล์นั้น"
+      : "แก้แล้วกด บันทึกการแก้ (Ctrl+S) · ตัวเลขที่ไม่ตรงกับอีกใบ แก้ได้ที่นี่ทั้งสองใบ")
+      : ick.editable || ick.workable ? "แก้ตารางนี้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)" : "" }), again);
 }
 
 // the line under a row: what the other paper writes for the same person and, when the two disagree, the fix right there (owner, 29 Nov
@@ -1223,7 +1307,7 @@ function ickWorkCrossEl(pg, wp, getV, onChange) {
       if (first) first.focus(); else if (back) back.focus();
     } });
   const kids = ({ v, o }) => {
-    if (!o) return v.compare && v.state !== "deleted" ? [el("span", { class: `ick-work-cmp small ${v.differ ? "warn-text" : "muted"}`,
+    if (!o) return v.compare && v.state !== "deleted" ? [el("span", { class: `ick-work-cmp small ${v.differ ? "warn-text" : /ตรงกัน$/.test(v.compare) ? "ok-text" : "muted"}`,
       text: `${v.differ ? "ไม่ตรงกับ " : ""}${v.compare}` })] : [];
     const open = el("button", { class: "linkbtn small", type: "button", text: `เปิดหน้า ${o.n}`, title: `ดู${o.say} หน้า ${o.n} กับรูป`,
       onclick: () => ickWorkGoRow(o.n, o.key) });

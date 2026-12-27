@@ -83,12 +83,17 @@ def _err(msg: str):
 
 
 # ------------------------------------------------------------------ what the call reads (text only)
+TIME_SHEET_RE = re.compile(r"ใบลงเวลา")
+
+
 def sources(preview: dict) -> dict:
     """{"pages": the memo / HR pages as the page reads have them, "lines": the 1510 staff-loan lines of the expense list}."""
     pages = []
     for r in preview.get("ai_pages") or []:
         if r.get("page_kind") not in HR_PAGE_KINDS or not (r.get("summary") or r.get("title") or r.get("person")):
             continue
+        if TIME_SHEET_RE.search(str(r.get("title") or "")):
+            continue                                       # a time sheet (ใบลงเวลา ผลิต / พขร.): days and OT, never a staff matter
         pages.append({"page": r.get("n"), "title": r.get("title") or "", "date": r.get("date_from") or "", "summary": r.get("summary") or "",
                       "person": r.get("person") or "", "employee_codes": [str(c) for c in r.get("employee_codes") or []],
                       "details": str(r.get("details") or "")[:2000]})          # the facts as written (page reads since 27 Dec 2026)

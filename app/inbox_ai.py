@@ -501,9 +501,19 @@ def apply_choices(preview: dict, choices: dict) -> dict:
         return preview
     out = from_pages(preview["ai_pages"], preview.get("file_name") or "", dict(choices or {}),
                      usage=preview.get("ai_usage"), images=preview.get("ai_images") or {}, line_edits=preview.get("line_edits"))
-    if "hr_items" in preview:                          # บันทึกในพนักงาน (app/inbox_hr.py): kept like the line fixes, never read again here
-        out["hr_items"] = preview["hr_items"]
-    return out
+    return carry(preview, out)
+
+
+CARRIED = ("hr_items", "slips_sent")
+
+
+def carry(old: dict, new: dict) -> dict:
+    """What a rebuild of the preview never works out again, kept from the one before: บันทึกในพนักงาน's items (app/inbox_hr.py) and
+    where the ผลิต slips were handed (app/inbox_slips.py: never sent twice)."""
+    for k in CARRIED:
+        if k in (old or {}):
+            new[k] = old[k]
+    return new
 
 
 MAX_REREAD = 10                                        # pages one อ่านหน้านี้ใหม่ may send (a click is one page; a whole file is อ่านด้วย AI)
@@ -631,8 +641,7 @@ def reread_pages(preview: dict, pages, choices: Optional[dict] = None, fetch: Op
     reads = [done.get(r.get("n"), r) for r in reads]
     out = from_pages(reads, preview.get("file_name") or "", dict(choices or {}), usage=usage, images=images,
                      line_edits=edits if has_edits(edits) else None)
-    if "hr_items" in preview:
-        out["hr_items"] = preview["hr_items"]
+    carry(preview, out)
     notes = [f"อ่านหน้า {n} ใหม่ไม่สำเร็จ ({why}) — ยังใช้ที่อ่านไว้เดิม" for n, why in failed]
     for n in sorted(set(dropped)):
         notes.append(f"หน้า {n} อ่านใหม่แล้วบรรทัดไม่ตรงกับเดิม (จำนวนบรรทัดหรือยอดเปลี่ยน) — การแก้บรรทัดของหน้านี้ที่บันทึกไว้ {dropped.count(n)} บรรทัดถูกเอาออก ตรวจหน้านี้อีกครั้ง")
@@ -820,10 +829,14 @@ PAPER_KINDS = ("memo", "other")          # staff papers a file may hold on its o
 def is_papers(reads: list[dict]) -> bool:
     """A file that books nothing but still has work on ตรวจเอกสาร (owner, 27 Dec 2026: "some months they're separate, some months
     they're together"): no expense page, no bill to book, and at least one staff paper that says something. Such a file stays
-    store_only -- it never gets a batch key, so it can never take the month-end file's place -- and opens on the check page."""
+    store_only -- it never gets a batch key, so it can never take the month-end file's place -- and opens on the check page. The time
+    sheets sent apart from the month-end file are such papers too: a driver's trip sheet (the pay page's, app/payroll.py trip_records)
+    and the ผลิต slips (handed to the ใบลงเวลา page, app/inbox_slips.py)."""
     if is_expense_document(reads) or any(r.get("page_kind") == "bill" and _is_bill(r.get("bill")) for r in reads):
         return False
-    return any(r.get("page_kind") in PAPER_KINDS and (r.get("summary") or r.get("title") or r.get("person")) for r in reads)
+    from app import payroll
+    return any((r.get("page_kind") in PAPER_KINDS and (r.get("summary") or r.get("title") or r.get("person"))) or payroll.is_trip_sheet(r)
+               for r in reads)
 
 
 def _cash_fuel_lines(month: str, branch: str, half: str) -> list[dict]:
@@ -1615,7 +1628,7 @@ def from_pages(reads: list[dict], name: str, choices: dict, usage: Optional[dict
     elif any(r.get("page_kind") == "bill" and _is_bill(r.get("bill")) for r in reads):
         out = _bill_preview(reads, name, choices, vehicles)
     else:
-        out = _store_preview(reads, name, choices)
+        out = _store_preview(reads, name, choices, vehicles, line_edits)
     errors = [r for r in reads if r.get("page_kind") == "error"]
     if errors:
         out["flags"].insert(0, f"อ่านไม่สำเร็จ {len(errors)} หน้า: " + ", ".join(str(r["n"]) for r in errors) + " — ตรวจหน้าเหล่านี้เอง")
@@ -2147,7 +2160,8 @@ def _already_booked(account: str, amount: float, branch: str, start: date, end: 
 
 
 # ------------------------------------------------------------------ not for the books
-def _store_preview(reads: list[dict], name: str, choices: dict) -> dict:
+def _store_preview(reads: list[dict], name: str, choices: dict, vehicles: Optional[list] = None, line_edits: Optional[dict] = None) -> dict:
+    from app import payroll
     hints = name_hints(name)
     kinds = Counter(r.get("page_kind") for r in reads)
     what = ", ".join(f"{KIND_TH.get(k, k)} {n} หน้า" for k, n in kinds.most_common())
@@ -2163,7 +2177,36 @@ def _store_preview(reads: list[dict], name: str, choices: dict) -> dict:
     summaries = [f"หน้า {r['n']}: {r.get('summary') or r.get('title') or ''}" for r in reads if r.get("page_kind") != "error"]
     pv["note"] = f"{what} — ไม่ใช่เอกสารลงบัญชี เก็บไว้กับเดือน"
     pv["contents"] = summaries
-    if is_papers(reads):                               # opens on ตรวจเอกสาร: its staff matters are recorded there (app/inbox_hr.py)
-        pv["papers"] = True
-        pv["note"] = f"{what} — ไม่มีรายการลงบัญชี · เรื่องพนักงานบันทึกได้ที่หน้าตรวจ"
+    if not is_papers(reads):
+        return pv
+    # opens on ตรวจเอกสาร: its staff matters are recorded there (app/inbox_hr.py), its drivers' trip sheets are the pay page's and its
+    # ผลิต slips go to the ใบลงเวลา page (app/inbox_slips.py) -- both need the branch, voted as an expense paper's is (27 Dec 2026)
+    from app import inbox_slips
+    pv["papers"] = True
+    sheets = sum(1 for r in reads if payroll.is_trip_sheet(r))
+    slips = sum(1 for r in reads if inbox_slips.is_slip(r))
+    staff = any(r.get("page_kind") in PAPER_KINDS and not inbox_slips.is_slip(r) and not payroll.is_trip_sheet(r) for r in reads)
+    pv["note"] = f"{what} — ไม่มีรายการลงบัญชี" + (" · เรื่องพนักงานบันทึกได้ที่หน้าตรวจ" if staff or not (sheets or slips) else "")
+    if slips:
+        pv["note"] += f" · ใบลงเวลา ผลิต {slips} หน้า อ่านและตรวจที่หน้าใบลงเวลา"
+    branch_sig = _branch_signals(reads, vehicles or [], hints)
+    if sheets:                                         # only แก่งคอย's drivers fill a trip sheet (app/payroll.py WORK_BRANCHES)
+        branch_sig.append({"what": "branch", "source": f"ใบลงเวลา พขร. ({sheets} ใบ)", "value": payroll.WORK_BRANCHES[0], "weight": 2})
+    pv["signals"] = signals + branch_sig
+    branch, cf = pick(pv["signals"], "branch", choices, lambda v: v, "สาขา")
+    pv["conflicts"] = conflicts + cf
+    if branch:
+        pv["branch"] = branch
+    if sheets:
+        pv["note"] += f" · ใบลงเวลา พขร. {sheets} ใบ (วัน / ค่าเที่ยว / เบี้ยขยัน) ใช้ในหน้าคำนวณเงินเดือน"
+    # the owner's fixes of the trip sheets' rows (line_edits["work"]; nothing else of such a file can be fixed): only on a page that
+    # still is a work page
+    work_fix = line_edits.get("work") if isinstance(line_edits, dict) and isinstance(line_edits.get("work"), dict) else None
+    if work_fix:
+        usable = {str(r.get("n")) for r in reads if payroll.is_work_page(r)}
+        for k in sorted((k for k in work_fix if k not in usable), key=lambda k: int(k) if str(k).isdigit() else 0):
+            pv["flags"].append(f"การแก้วัน / ค่าเที่ยวที่บันทึกไว้ของหน้า {k} ใช้ไม่ได้ (หน้านี้ไม่ใช่บันทึกการทำงานหรือใบลงเวลาแล้ว) — ไม่ได้นำมาใช้")
+        keep = {k: v for k, v in work_fix.items() if k in usable}
+        if keep:
+            pv["line_edits"] = {"work": keep}
     return pv

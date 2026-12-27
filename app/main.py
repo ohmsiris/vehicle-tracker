@@ -1625,6 +1625,17 @@ def api_inbox_edits(file_id: str, body: dict = Body(...), x_app_token: str = Hea
                        _hr_access(x_app_token or token, x_hr_pin))
 
 
+@app.post("/api/accounts/inbox/{file_id}/slips/send")
+def api_inbox_slips_send(file_id: str, body: dict = Body(default={}), x_app_token: str = Header(default=""), token: str = Query(default=""),
+                         x_hr_pin: str = Header(default="")) -> dict:
+    """ส่งไปหน้าใบลงเวลา ({"branch": ...} when the file does not say): the ผลิต time slips of a time sheets file handed to เวลาทำงาน ›
+    ใบลงเวลา of that branch and the file's month (app/inbox_slips.py; owner, 27 Dec 2026). Answers what GET does."""
+    from app import inbox_slips
+    _check_token(x_app_token, token)
+    supplied = x_app_token or token
+    return _inbox_call(inbox_slips.send, file_id, body, _who(supplied), _sees_pay(supplied), _hr_access(supplied, x_hr_pin))
+
+
 # ตรวจเอกสารก่อนลงบัญชี › บันทึกในพนักงาน (owner, 28 Nov 2026, app/inbox_hr.py): HR pages and staff loans recorded straight away, one
 # item at a time, by their own buttons (never by ลงบัญชี). Each answers what GET /api/accounts/inbox/<id> does.
 def _inbox_hr(file_id: str, supplied: str, pin: str, fn, *args) -> dict:
