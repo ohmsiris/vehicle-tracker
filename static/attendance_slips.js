@@ -94,6 +94,18 @@ function atsDraw() {
       el("span", { class: "muted small", text: sh ? sh.period_text : "" }), status),
     ats_.said ? el("p", { class: "ats-said small", text: ats_.said }) : null,
     atsKK() ? el("p", { class: "muted small", text: "แก่งคอย: วันทำงานและ OT ของใบที่ตรวจแล้ว ใช้ในหน้าคำนวณเงินเดือน (บันทึกการทำงานใช้เทียบ)" }) : atsOwner(s), clerk);
+  if (ats_.show && sh) { ats_.show = false; if (box.scrollIntoView) box.scrollIntoView({ block: "start" }); }   // asked for by the pay page
+}
+
+// a visit from the pay page (#attendance/<month>/slips=kk): that branch's card, brought into view once it is drawn
+function atsWant(b) {
+  if (!ATS_BRANCHES.some(([x]) => x === b)) return;
+  if (b !== ats_.branch) {
+    for (const u of Object.values(ats_.urls)) URL.revokeObjectURL(u);
+    Object.assign(ats_, { branch: b, month: null, sheet: null, err: "", open: null, said: "", clerk: null, allSlips: false, allDays: false, urls: {}, edit: null });
+    atsStopPoll();
+  }
+  ats_.show = true;
 }
 
 // the other branch's sheet of the same month

@@ -1568,6 +1568,120 @@ def kk_row(table: Optional[dict], sheet: Optional[dict], need_sheet: bool = Fals
     return w
 
 
+SLIP_PAPER = "ใบลงเวลา ผลิต"
+SLIP_BRANCH = "แก่งคอย"
+SLIP_GO = {"to": "slips", "branch": SLIP_BRANCH, "say": "ใบลงเวลา"}      # the ใบลงเวลา card of that branch (static/payroll.js pwGoHref)
+
+
+def slip_records(source: Optional[dict]) -> dict:
+    """แก่งคอย's CHECKED ผลิต time slips (the ใบลงเวลา page, app/timeslip.slips_for(month, "แก่งคอย"); owner, 27 Dec 2026: "Pay from the
+    time sheets"), per person in work_records' row shape. source = _read's "kk_slips" ({"got": slips_for}); None = that read failed.
+    -> {"by_code": {code: row}, "pending": {codes whose slip is read and not checked yet -- never paid}, "sheet": the month has a
+    แก่งคอย slip sheet, "failed"}. A row: days = the slip's own สรุป box (the checker's figure), else the rows counted; ot = the box,
+    else the รวม row, else the OT cells added up; counted / ot_rows = what the rows give (a shift pair with a time in it is a shift,
+    both pairs on one date = "2 แรง" = 2); box_days / box_ot = the box as written (None: blank or unreadable); dates = [(date,
+    worth)] of the shifts. Pure."""
+    if source is None:
+        return {"by_code": {}, "pending": set(), "sheet": False, "failed": True}
+    got = source.get("got") if isinstance(source, dict) else None
+    out: dict = {"by_code": {}, "pending": set(), "sheet": False, "failed": False}
+    if not isinstance(got, dict) or not got.get("sheet_id"):
+        return out
+    out["sheet"] = True
+    out["pending"] = {str(x.get("code") or "").upper() for x in got.get("pending") or [] if x.get("code")}
+    for s in got.get("slips") or []:
+        code = str(s.get("code") or "").upper()
+        if not code or code in out["by_code"]:
+            continue
+        dates, ot_rows = [], 0
+        for r in s.get("rows") or []:
+            d = _d(r.get("date"))
+            worth = float(bool(r.get("d_in") or r.get("d_out"))) + float(bool(r.get("n_in") or r.get("n_out")))
+            if d and worth:
+                dates.append((d, worth))
+            ot_rows += r["ot"] if isinstance(r.get("ot"), int) and not isinstance(r.get("ot"), bool) else 0
+        box = s.get("summary") or {}
+        counted = sum(w for _d0, w in dates)
+        counted = int(counted) if counted == int(counted) else counted
+        box_days, box_ot, row_ot = box.get("total_days"), box.get("total_ot"), box.get("total_ot_row")
+        out["by_code"][code] = {
+            "code": code, "name": "", "days": box_days if box_days is not None else counted,
+            "ot": box_ot if box_ot is not None else row_ot if row_ot is not None else ot_rows, "trip": None, "note": "", "unsure": False,
+            "file": SLIP_PAPER, "short": SLIP_PAPER, "page": s.get("page"), "file_id": None, "clash": "", "blank": False, "edited": False,
+            "off": None, "src": "slip", "slip_id": s.get("slip_id"), "pos": s.get("pos"), "counted": counted, "ot_rows": ot_rows,
+            "box_days": box_days, "box_ot": box_ot, "row_ot": row_ot, "dates": dates}
+    return out
+
+
+def kk_slip_row(table: Optional[dict], slip: dict) -> dict:
+    """A แก่งคอย person paid from his checked ผลิต slip (owner, 27 Dec 2026): the slip's days and OT, the summary (บันทึกการทำงาน) only
+    compared -- a figure the two write differently is `cross` (amber, both said, the slip's paid; OT to the hour: an hour is money).
+    ค่าเที่ยว and the note column (เบี้ยขยัน) stay the summary's: a slip has neither. The slip's own box against its rows: amber with
+    both, never explained (extra). -> kk_row's shape (sheet None: no driver's trip sheet) + only {field:
+    [amber words of that cell alone]}. Pure."""
+    base = table if table is not None and not table.get("blank") else None
+    where = f"หน้า {slip.get('page')}"
+    # name "": the slip was matched to him on the ใบลงเวลา page -- the summary's spelling of his name is no doubt here
+    w = {**slip, "name": "", "trip": (base or {}).get("trip"), "note": (base or {}).get("note") or "", "sheet": None, "table": table,
+         "cross": {}, "extra": [], "only": {}, "use": "ใบลงเวลา", "said": f"ตาม{SLIP_PAPER} ที่ตรวจแล้ว ({where})"}
+    for field in ("days", "ot"):
+        mine, theirs = slip.get(field), (base or {}).get(field)
+        if field == "ot":
+            mine, theirs = mine or 0, (theirs or 0) if base is not None else None
+        if mine is not None and theirs is not None and mine != theirs:
+            w["cross"][field] = (f"ใบลงเวลา {where}: {_work_value(field, mine)} · "
+                                 f"บันทึกการทำงาน หน้า {base.get('page')}: {_work_value(field, theirs)}")
+    if slip.get("box_days") is None:
+        w["only"]["days"] = [f"ช่องสรุปวันทำงานในใบว่างหรืออ่านไม่ได้ — นับจากช่องเวลาได้ {num(slip['counted'])} วัน"]
+    elif slip["box_days"] != slip["counted"]:
+        w["only"]["days"] = [f"ช่องสรุปในใบเขียน {num(slip['box_days'])} วัน แต่นับจากช่องเวลาได้ {num(slip['counted'])} วัน — ตรวจใบลงเวลา"]
+    if slip.get("box_ot") is not None and slip["box_ot"] != slip["ot_rows"]:
+        w["only"]["ot"] = [f"ช่องสรุปในใบเขียน OT {num(slip['box_ot'])} ชม. แต่รวมจากช่อง OT ได้ {num(slip['ot_rows'])} ชม. — ตรวจใบลงเวลา"]
+    elif slip.get("box_ot") is None and slip.get("row_ot") is not None and slip["row_ot"] != slip["ot_rows"]:
+        w["only"]["ot"] = [f"แถวรวมในใบเขียน OT {num(slip['row_ot'])} ชม. แต่รวมจากช่อง OT ได้ {num(slip['ot_rows'])} ชม. — ตรวจใบลงเวลา"]
+    if base is None:
+        w["extra"].append(("ไม่มีในบันทึกการทำงาน" if table is None else "บันทึกการทำงานมีชื่อแต่ไม่ได้เขียนตัวเลข", False))
+    elif not w["cross"]:
+        w["extra"].append((f"ตรงกับบันทึกการทำงาน ({_where(base)})", False))
+    w["refs"] = [dict(SLIP_GO), *_refs((table, "บันทึกการทำงาน"))]
+    return w
+
+
+def kk_work(table: Optional[dict], sheet: Optional[dict], slips: Optional[dict], code: str, need_sheet: bool = False,
+            driver: bool = True) -> Optional[dict]:
+    """A แก่งคอย person's work row, whichever paper pays him: a driver / เด็กรถ from his trip sheet (kk_row); anyone else from his
+    checked ผลิต slip when he has one (kk_slip_row), else the summary -- amber once the month has a แก่งคอย slip sheet and his slip is
+    missing or not checked yet, or when the slips could not be read. slips = slip_records' answer (None / {}: nobody asked). Pure."""
+    slips = slips or {}
+    if driver:
+        return kk_row(table, sheet, need_sheet=need_sheet, driver=True)
+    mine = (slips.get("by_code") or {}).get(code)
+    if mine is not None:
+        return kk_slip_row(table, mine)
+    w = kk_row(table, sheet, need_sheet=need_sheet, driver=False)
+    why = (f"โหลด{SLIP_PAPER} ไม่สำเร็จ — ใช้บันทึกการทำงานไปก่อน" if slips.get("failed")
+           else f"{SLIP_PAPER} ของคนนี้ยังไม่ได้ตรวจ — ใช้บันทึกการทำงานไปก่อน" if code in (slips.get("pending") or ())
+           else f"ไม่มี{SLIP_PAPER} ของคนนี้ — ใช้บันทึกการทำงาน" if slips.get("sheet") else "")
+    if w is None or not why:
+        return w
+    refs = w.get("refs") or check_refs([w], "บันทึกการทำงาน")
+    return {**w, "extra": [*(w.get("extra") or []), (why, True)], "refs": [*refs, dict(SLIP_GO)]}
+
+
+def slip_days(w: dict, first: date, last: date) -> dict:
+    """The worked DATES of someone paid from his ผลิต slip, as kk_days gives them from a วันหยุด: his shifts inside his span, when they
+    add up to the days paid -- {"state": "ok" (dated [(date, worth, "slip")]) | "mismatch", "dated", "count", "days"}. Pure."""
+    dated = [(d, worth, "slip") for d, worth in w.get("dates") or [] if first <= d <= last]
+    count = sum(x[1] for x in dated)
+    ok = w.get("days") is not None and abs(count - w["days"]) < 0.005
+    return {"state": "ok" if ok else "mismatch", "dated": dated if ok else None, "count": count, "days": w.get("days")}
+
+
+def slip_days_words(kd: dict) -> str:
+    return (f"ใบลงเวลาจ่าย {num(kd['days'])} วัน แต่ช่องเวลาในงวดของเขานับได้ {num(kd['count'])} วัน"
+            " — ตรวจใบลงเวลา")
+
+
 def kk_bonus(w: Optional[dict], days, period_days: int) -> dict:
     """เบี้ยขยัน of a แก่งคอย driver (owner, 29 Nov 2026): the ได้ / ไม่ได้ tick on his trip sheet decides; with no tick (or no sheet), the
     แก่งคอย rule -- "we allow for 4 rest days per month": days >= the period's days - KK_REST_DAYS. The summary's own word (เบี้ยขยัน /
@@ -2905,8 +3019,9 @@ def build_person(p: dict, ctx: dict) -> dict:
     # a เด็กรถ rides on the truck and carries his own trip sheet (the same as his driver's): paid from it like a driver (owner, 29 Nov
     # 2026: "those are all เด็กรถ that's why the sheets are the same" -- SB-KK011 / 022 / 027 / 028 / 029 / 033)
     sheet_first = group == "KK-DRV" or (p.get("position") or "").strip() == HELPER
-    work = kk_row(ctx.get("work", {}).get(code), (ctx.get("trip") or {}).get(code),
-                  need_sheet=group == "KK-DRV" and cells["trip"]["state"] != "na", driver=sheet_first) if kk else None
+    # since 27 Dec 2026 (owner: "Pay from the time sheets"): anyone else from his checked ผลิต slip, the summary compared (kk_work)
+    work = kk_work(ctx.get("work", {}).get(code), (ctx.get("trip") or {}).get(code), ctx.get("kk_slip"), code,
+                   need_sheet=group == "KK-DRV" and cells["trip"]["state"] != "na", driver=sheet_first) if kk else None
     undated = ""                                             # why two rates of the period cannot be split (the ค่าแรง line says it)
     if kk:
         dated = None                                         # the work record gives a count, no dates
@@ -2921,12 +3036,22 @@ def build_person(p: dict, ctx: dict) -> dict:
         else:
             # วันหยุด (owner, 29 Nov 2026): his dates = his days of the period less the days off, when that is the count his paper
             # writes -- then a rate that changes inside the period is split by date (SB-KK073: 16 x 357 + 12 x 400)
-            kd = kk_days(work, first, last, start, end)
+            by_slip = work.get("src") == "slip"              # his slip's rows are his dates: no วันหยุด to type
+            kd = slip_days(work, first, last) if by_slip else kk_days(work, first, last, start, end)
             change = len(spans) > 1
             c = cells["days"]
             notes = [c["note"]]
             st = c["state"]
-            if kd["state"] == "ok":
+            if by_slip:
+                if kd["state"] == "ok":
+                    dated = kd["dated"]
+                    if change:
+                        notes.append("แยกค่าแรงตามวันที่ในใบลงเวลา")
+                elif change:
+                    undated = f"{slip_days_words(kd)} — แยกค่าแรงตามอัตราไม่ได้"
+                    st = "carry" if st == "ok" else st
+                    notes.append(undated)
+            elif kd["state"] == "ok":
                 dated = kd["dated"]
                 if change:
                     notes.append(f"วันหยุด {kd['said']}: ทำงาน {num(kd['count'])} วัน ตรงกับกระดาษ — แยกค่าแรงตามวันที่")
@@ -3208,7 +3333,7 @@ def work_files(work: dict) -> str:
 
 def work_missing(w: Optional[dict], work: dict) -> str:
     """Why a แก่งคอย person's days are not known: his days come from the work table only (owner, 29 Nov 2026), never from his scans."""
-    paper = "ใบลงเวลา" if w and w.get("src") == "trip" else "บันทึกการทำงาน"
+    paper = "ใบลงเวลา" if w and w.get("src") in ("trip", "slip") else "บันทึกการทำงาน"
     if w and not w.get("blank"):
         return f"ช่องวันทำงานว่างใน{paper} ({w['short']} หน้า {w['page']}) — ดูกระดาษ"
     if w:
@@ -3350,6 +3475,9 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
 
     def mark(field: str, st: str, notes: list) -> tuple:
         """A field the trip sheet and the summary write differently: amber, both figures said."""
+        own = (w.get("only") or {}).get(field) or []         # this cell's own doubt (a slip's box against its rows)
+        if own:
+            st, notes = "carry", [*notes, *own]
         return ("carry", [*notes, f"ไม่ตรงกัน: {cross[field]} (ใช้{w.get('use') or 'ใบลงเวลา'})"]) if field in cross else (st, notes)
     state = "carry" if doubt else "ok"
     can = (last - first).days + 1
@@ -3366,7 +3494,8 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
         st, notes = mark("ot", state, [said, *doubt])
         cells["ot"] = cell(st, w["ot"], f"{num(w['ot'])} ชม.", " · ".join(notes))
     elif cells["ot"]["state"] != "na" and w["days"] is not None:      # an OT person with his days filled and the OT cell blank: none
-        cells["ot"] = cell(state, 0, "0 ชม.", " · ".join([said, "ช่อง OT ว่าง", *doubt]))
+        st, notes = mark("ot", state, [said, "ไม่มี OT ในใบลงเวลา" if w.get("src") == "slip" else "ช่อง OT ว่าง", *doubt])
+        cells["ot"] = cell(st, 0, "0 ชม.", " · ".join(notes))
     if (w["trip"] is None or w["trip"] <= 0) and cells["trip"]["state"] != "na" and w["days"] is not None and w["days"] > 0:
         # (a month of 0 days has no trips to pay: SB-KK047, 11/2026, left without working -- owner 29 Nov 2026)
         # a driver (or someone HQ paid ค่าเที่ยว last) with the cell blank: 0, to be looked at -- a driver never has a month of no trips
@@ -3797,10 +3926,20 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
                      + f": {len(mine) - len(lost)} จาก {len(mine)} คน"]
             if lost:
                 words.append(f"ยังไม่มีวันทำงาน {len(lost)} คน: " + ", ".join(_who(p) for p in lost[:6]) + (f" และอีก {len(lost) - 6} คน" if len(lost) > 6 else ""))
+            # แก่งคอย's ผลิต slips (the ใบลงเวลา page; owner, 27 Dec 2026): how many pay, how many still wait to be checked
+            ks = ctx.get("kk_slip") or {}
+            if ks.get("failed"):
+                words.append(f"โหลด{SLIP_PAPER} ไม่สำเร็จ")
+            elif ks.get("sheet"):
+                words.append(f"{SLIP_PAPER} ที่ตรวจแล้ว {len(ks['by_code'])} ใบ (หน้าเวลาทำงาน)"
+                             + (f" · {SLIP_PAPER} ที่ยังไม่ได้ตรวจ {len(ks['pending'])} ใบ" if ks.get("pending") else ""))
             crossed = [p for p in mine if any("ไม่ตรงกัน: ใบลงเวลา" in str(p["cells"][k].get("note") or "") for k in ("days", "trip", "ot"))]
             if crossed:
-                used = ("ใช้ใบลงเวลา" if all(p.get("group") == "KK-DRV" for p in crossed) else "ใช้บันทึกการทำงาน"
-                        if not any(p.get("group") == "KK-DRV" for p in crossed) else "พขร. ใช้ใบลงเวลา คนอื่นใช้บันทึกการทำงาน")
+                # which paper is paid is said on each cell ("(ใช้ใบลงเวลา)": a driver's trip sheet, a checked ผลิต slip)
+                uses = {u for p in crossed for k in ("days", "trip", "ot") for u in ("ใบลงเวลา", "บันทึกการทำงาน")
+                        if f"(ใช้{u})" in str(p["cells"][k].get("note") or "")}
+                used = ("ใช้ใบลงเวลา" if uses == {"ใบลงเวลา"} else "ใช้บันทึกการทำงาน" if uses == {"บันทึกการทำงาน"}
+                        else "พขร. ใช้ใบลงเวลา คนอื่นใช้บันทึกการทำงาน" if not ks.get("by_code") else "ใช้ตามที่เขียนไว้ของแต่ละคน")
                 words.append(f"ใบลงเวลาไม่ตรงกับบันทึกการทำงาน {len(crossed)} คน ({used}): " + ", ".join(_who(p) for p in crossed[:6])
                              + (f" และอีก {len(crossed) - 6} คน" if len(crossed) > 6 else ""))
             if unsure:
@@ -3977,7 +4116,7 @@ def _split_words(dated: list[tuple], spans: list[tuple]) -> str:
 
 
 def month_watch(employees: list[dict], rates: Optional[dict], rules: Optional[dict], start: date, end: date,
-                work: Optional[dict] = None, trips: Optional[dict] = None) -> dict:
+                work: Optional[dict] = None, trips: Optional[dict] = None, slips: Optional[dict] = None) -> dict:
     """ต้องตรวจก่อนสรุปเงินเดือน: per branch, the people of the pay period whose pay changes inside it -- probation ending (with the rate
     after it, or amber: probation_flag), a rate that changes (old -> new, from which date), who starts and who leaves (his last day),
     and a แก่งคอย person whose days come as a count while his rate changes (amber until his วันหยุด gives the dates: kk_days). rates =
@@ -4058,10 +4197,17 @@ def month_watch(employees: list[dict], rates: Optional[dict], rules: Optional[di
         if p.get("branch") in WORK_BRANCHES and len(spans) > 1:
             code = (p.get("code") or "").upper()
             group = (rule or {}).get("pay_group") or ""
-            w = kk_row((work or {}).get(code), (trips or {}).get(code), driver=group == "KK-DRV" or (p.get("position") or "").strip() == HELPER)
+            w = kk_work((work or {}).get(code), (trips or {}).get(code), slips, code,
+                        driver=group == "KK-DRV" or (p.get("position") or "").strip() == HELPER)
             refs = (w.get("refs") or check_refs([w], "บันทึกการทำงาน")) if w else []
             if not w or w.get("blank") or w.get("days") is None:
                 add("undated", "carry", "อัตราเปลี่ยนกลางงวด แต่ยังไม่มีวันทำงานจากเอกสารสิ้นเดือน", [*refs, pay])
+            elif w.get("src") == "slip":                     # his checked ผลิต slip: its rows are his dates
+                kd = slip_days(w, first, last)
+                if kd["state"] == "ok":
+                    add("undated", "ok", f"ทำงาน {num(kd['count'])} วัน ตามวันที่ในใบลงเวลา · {_split_words(kd['dated'], spans)}", [*refs, pay])
+                else:
+                    add("undated", "carry", slip_days_words(kd), [*refs, pay])
             else:
                 kd = kk_days(w, first, last, start, end)
                 if kd["state"] == "ok":
@@ -4244,6 +4390,8 @@ def build(src: dict, month: str, today: date) -> dict:
            "adv_sheets": None if "advance_sheets" in src and src["advance_sheets"] is None
                          else src["advance_sheets"] if isinstance(src.get("advance_sheets"), dict) else {},
            "work": work_records(src.get("advance_files")),
+           # แก่งคอย's checked ผลิต slips (the ใบลงเวลา page): the days and OT of everyone not on a trip sheet (owner, 27 Dec 2026)
+           "kk_slip": slip_records(src["kk_slips"]) if "kk_slips" in src else slip_records({}),
            # the drivers' trip sheets (ใบลงเวลา): the main source of a แก่งคอย driver's days and ค่าเที่ยว (owner, 29 Nov 2026), by person
            **(lambda m: {"trip": m["by_code"], "trip_unmatched": m["unmatched"]})(kk_match(trip_records(src.get("advance_files")), employees)),
            "split": {r["employee_id"] for r in src.get("split") or [] if r.get("money_split")},
@@ -4323,7 +4471,7 @@ def build(src: dict, month: str, today: date) -> dict:
             "advance_unmatched": advance_unmatched(ctx["advance"], rows, employees) if not ctx["hq_done"] else [],
             "decisions": build_decisions(rows, ctx), "failed": list(src.get("failed") or []),
             # ต้องตรวจก่อนสรุปเงินเดือน (owner, 29 Nov 2026): what changes inside the period, per branch
-            "watch": month_watch(employees, rates, rules, start, end, ctx["work"], ctx["trip"]),
+            "watch": month_watch(employees, rates, rules, start, end, ctx["work"], ctx["trip"], ctx["kk_slip"]),
             # the money: the pay forms (สระบุรี's two, แก่งคอย's one) with their columns and totals, and per form whether it may be
             # exported (export_status)
             "money_columns": pm.columns(), "forms": pm.forms(rows),
@@ -4545,6 +4693,12 @@ def _read(month: str) -> dict:
             logger.exception("payroll checklist: time slips")
             return {"error": True}
 
+    def kk_slip_rows() -> dict:
+        # แก่งคอย's checked ผลิต slips: their days and OT are PAID (owner, 27 Dec 2026), so unlike the note above a failed read is a
+        # failure -- named in "failed", which holds the export
+        from app import timeslip
+        return {"got": timeslip.slips_for(month, SLIP_BRANCH)}
+
     def rules_rows() -> list:
         # the newest columns first; a schema file not run yet (v102: savings_refund_note, v99: bonus_off, v96: paid_by, v98: the owner's
         # settings) falls back to
@@ -4631,6 +4785,7 @@ def _read(month: str) -> dict:
         # LINE line, never in "failed", which holds the export back)
         ("line", "LINE กลุ่มหัวหน้ากะ", line_rows),
         ("timeslip", "ใบลงเวลา", slip_rows),
+        ("kk_slips", "ใบลงเวลา แก่งคอย", kk_slip_rows),
     ]
 
     def guarded(name: str, fn: Callable[[], list]) -> Callable[[], Optional[list]]:
