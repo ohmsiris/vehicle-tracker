@@ -24,7 +24,7 @@ def page(kind, **kw):
     out = {"page_kind": kind, "title": kw.pop("title", kind), "date_from": None, "date_to": None, "written_total": None,
            "cover_parts": {"expense": 0, "fuel": 0, "advance": 0}, "lines": [], "branch_hints": [], "employee_codes": [],
            "bill": {"party": "", "doc_no": "", "date": "", "period_month": "", "total": None, "what": "", "account": "7900"},
-           "summary": "", "person": ""}
+           "summary": "", "person": "", "details": ""}
     out.update(kw)
     return out
 

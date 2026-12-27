@@ -271,7 +271,7 @@ def test_what_is_there_now_for_each_example(read):
     nw = v["p16:warning:SB-PD007"]
     assert nw["dest"] == "พนักงาน · นายนาวิน (SB-PD007) · หนังสือเตือนครั้งที่ 1" and nw["now"] == "ยังไม่มีหนังสือเตือนในระบบ · ฉบับนี้จะเป็นครั้งที่ 1"
     lm = v["p17:warning:SB-FR034"]
-    assert lm["dest"] == "พนักงาน · นายลามิน (SB-FR034) · หนังสือเตือนครั้งที่ 2"
+    assert lm["dest"] == "พนักงาน · นายลามิน (SB-FR034) · หนังสือเตือนครั้งที่ 2 + หักเงิน 1,000.00 ในเงินเดือนงวด พ.ย. 2569"
     assert lm["now"] == "หนังสือเตือนที่มีแล้ว: ครั้งที่ 1 (07/08/2569) · ฉบับนี้จะเป็นครั้งที่ 2" and lm["block"] is None
     tr = v["p20:resign:SB-FR061"]
     assert tr["now"] == "ลาออกแล้ว วันสุดท้าย 25/11/2569 — มีแล้ว ตรงกัน" and tr["block"] == "มีแล้ว ตรงกัน — ไม่มีอะไรต้องบันทึก"
@@ -334,7 +334,7 @@ def test_warnings_get_their_level_and_the_fine(db, read):
     inbox_hr.apply(FID, "p17:warning:SB-FR034", {})
     w = [d for d in db.t["employee_documents"] if d["employee_id"] == uid(4) and d["doc_date"] == "2026-11-23"][0]
     assert (w["warning_level"], w["status"], w["content"]["penalty_amount"], w["content"]["offence"]) == (2, "signed", 1000.0, "หยุดงานโดยไม่แจ้ง")
-    assert items_of(db)["p17:warning:SB-FR034"]["result"] == "นายลามิน (SB-FR034) · หนังสือเตือนครั้งที่ 2 (เซ็นแล้ว) · หักเงิน 1,000.00 (ลงวันที่ 23/11/2569)"
+    assert items_of(db)["p17:warning:SB-FR034"]["result"] == "นายลามิน (SB-FR034) · หนังสือเตือนครั้งที่ 2 (เซ็นแล้ว) · หักเงิน 1,000.00 (ลงวันที่ 23/11/2569) · หักในงวด พ.ย. 2569"
     inbox_hr.apply(FID, "p16:warning:SB-PD007", {"fields": {"punishment": "ไม่อนุมัติเบี้ยขยัน (งวด พ.ย.)"}})
     n = [d for d in db.t["employee_documents"] if d["employee_id"] == uid(3)][0]
     assert n["warning_level"] == 1 and n["content"]["punishment"] == "ไม่อนุมัติเบี้ยขยัน (งวด พ.ย.)" and n["content"]["penalty_amount"] is None
@@ -519,7 +519,7 @@ def test_a_dismiss_here_leaves_a_waiting_queue_row_and_an_applied_one_here_repla
 def test_a_recorded_warning_keeps_the_level_it_was_written_with(db, read):
     inbox_hr.apply(FID, "p17:warning:SB-FR034", {"fields": {"level": None}})   # left on "ตามระบบ"
     assert items_of(db)["p17:warning:SB-FR034"]["fields"]["level"] == 2
-    assert hr_view()["p17:warning:SB-FR034"]["dest"] == "พนักงาน · นายลามิน (SB-FR034) · หนังสือเตือนครั้งที่ 2"
+    assert hr_view()["p17:warning:SB-FR034"]["dest"] == "พนักงาน · นายลามิน (SB-FR034) · หนังสือเตือนครั้งที่ 2 + หักเงิน 1,000.00 ในเงินเดือนงวด พ.ย. 2569"
 
 
 def test_a_last_day_before_the_first_day_is_refused(db, read):

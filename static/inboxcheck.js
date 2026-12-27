@@ -1755,8 +1755,10 @@ function ickChoose() {
 const ICK_HR_KIND = { warning: "หนังสือเตือน", resign: "ลาออก", loan: "เงินกู้", loan_terms: "เปลี่ยนการผ่อน", role_change: "เปลี่ยนตำแหน่ง" };
 const ICK_HR_FIELDS = {          // [field, label, input]
   warning: [["doc_date", "วันที่หนังสือ", "date"], ["offence_date", "วันที่ทำผิด", "date"], ["level", "ครั้งที่", "level"],
-    ["offence", "ความผิด", "text"], ["punishment", "บทลงโทษ", "text"], ["penalty_amount", "หักเงิน (บาท)", "money"]],
-  resign: [["end_date", "วันสุดท้ายที่ทำงาน", "date"], ["reason", "เหตุผล", "text"]],
+    ["offence", "ความผิด", "text"], ["punishment", "บทลงโทษ", "text"], ["penalty_amount", "หักเงิน (บาท)", "money"],
+    ["deduct_month", "หักในงวด", "pick"]],
+  resign: [["end_date", "วันสุดท้ายที่ทำงาน", "date"], ["reason", "เหตุผล", "text"], ["refund", "คืนสะสม", "refund"],
+    ["refund_note", "เหตุผลที่ไม่คืน", "refund_note"]],
   loan: [["loan_kind", "ประเภท", "loan_kind"], ["amount", "ยอดกู้ (บาท)", "money"], ["loan_date", "วันที่กู้", "date"],
     ["repay_amount", "หักต่อเดือน (บาท)", "money"], ["first_month", "เริ่มหักเดือน", "month"], ["reason", "เหตุผล", "text"]],
   loan_terms: [["repay_amount", "หักต่อเดือน (บาท)", "money"], ["first_month", "เริ่มหักเดือน", "month"]],
@@ -1786,6 +1788,31 @@ function ickHrValue(it, field) {
 
 const ickHrEdited = (it) => Object.keys(ickHr.drafts[it.id] || {}).length > 0;
 
+// คืนสะสม is ONE dropdown on the card (owner, 27 Dec 2026: "what about คืนสะสม can i choose too"): ยังไม่ตัดสิน / คืนในงวด <each round> /
+// คืนแล้ว / ไม่คืน -- kept as the two fields the server checks (refund + refund_month, app/inbox_hr.clean_fields)
+const ickHrRefundValue = (refund, month) => (refund === "pay" ? (month ? `pay:${month}` : "") : (refund || ""));
+function ickHrRefundFields(value) {
+  const m = /^pay:(\d{4}-\d{2})$/.exec(String(value || ""));
+  return m ? { refund: "pay", refund_month: m[1] } : { refund: String(value || ""), refund_month: "" };
+}
+function ickHrRefundOptions(it) {
+  const picks = it.picks || {}, out = [];
+  for (const [k, label] of picks.refund || []) {
+    if (k === "pay") for (const [m, text] of picks.refund_month || []) out.push([`pay:${m}`, `${label} ${text}`]);
+    else out.push([k, label]);
+  }
+  return out;
+}
+// a draft value over what was read: the same as read = no draft (so บันทึก says nothing was changed)
+function ickHrDraft(it, changes) {
+  const d = { ...(ickHr.drafts[it.id] || {}) };
+  for (const [field, value] of Object.entries(changes)) {
+    const read = (it.fields || {})[field];
+    if (String(value ?? "") === (read == null ? "" : String(read))) delete d[field]; else d[field] = value;
+  }
+  if (Object.keys(d).length) ickHr.drafts[it.id] = d; else delete ickHr.drafts[it.id];
+}
+
 // DD/MM/YYYY (Buddhist year) HH:MM, Bangkok time
 function ickHrWhen(iso) {
   const d = new Date(iso);
@@ -1810,6 +1837,23 @@ function ickHrInput(it, field, label, kind, ro) {
     if (value && !list.includes(value)) input.append(el("option", { value, text: value }));
   } else if (kind === "branch") {
     input = el("select", {}, el("option", { value: "", text: "สาขาเดิม" }), ...(opts.branches || []).map((b) => el("option", { value: b, text: b })));
+  } else if (kind === "pick") {                     // a choice the server offers for this item (หักในงวด): none offered = no field
+    const list = (it.picks || {})[field] || [];
+    if (!list.length) return null;
+    input = el("select", {}, ...list.map(([v, t]) => el("option", { value: v, text: t })));
+    if (value && !list.some(([v]) => v === value)) input.append(el("option", { value, text: value }));
+  } else if (kind === "refund") {                   // คืนสะสม: one dropdown over refund + refund_month
+    const list = ickHrRefundOptions(it);
+    if (!list.length) return null;
+    input = el("select", {}, ...list.map(([v, t]) => el("option", { value: v, text: t })));
+    input.value = ickHrRefundValue(ickHrValue(it, "refund"), ickHrValue(it, "refund_month"));
+    input.disabled = ro;
+    input.addEventListener("change", () => { ickHrDraft(it, ickHrRefundFields(input.value)); ickHrRepaint(it.page); });
+    return el("label", { class: "ick-hr-f f-text" }, el("span", { class: "muted small", text: label }), input);
+  } else if (kind === "refund_note") {              // only when ไม่คืน is chosen
+    if (ickHrValue(it, "refund") !== "withheld") return null;
+    input = el("input", { type: "text", value, maxlength: "200", placeholder: "ต้องใส่" });
+    kind = "text";
   } else {
     input = el("input", { type: kind === "money" ? "text" : kind, value, inputmode: kind === "money" ? "decimal" : null, maxlength: kind === "text" ? "300" : null });
   }
@@ -1903,11 +1947,13 @@ function ickHrEl(it) {
     e ? el("span", { class: "muted small", text: ` ${e.position || ""} · ${e.branch || ""}${e.status === "resigned" ? " · ลาออกแล้ว" : ""}` }) : null,
     ickHrPicker(it));
   const fields = el("div", { class: "ick-hr-fields" }, ...(ICK_HR_FIELDS[it.kind] || []).map(([f, label, kind]) => ickHrInput(it, f, label, kind, busy)));
+  // what the paper itself writes about a choice (หัก 1/1/70, คืนสะสม 1/2/2570) and what was read unsure: amber = look before บันทึก
+  const notes = (it.notes || []).map((n) => el("div", { class: `ick-hr-note small ${n.warn ? "warn-text" : "ok-text"}`, text: n.text }));
   const now = el("div", { class: "ick-hr-now small" }, el("span", { class: "muted", text: "ในระบบตอนนี้: " }), it.now || "—");
   const save = el("button", { class: "btn small primary", type: "button", "data-hr-save": it.id, text: busy ? "กำลังบันทึก…" : "บันทึก", onclick: () => ickHrApply(it) });
   const skip = el("button", { class: "btn small", type: "button", text: "ไม่บันทึก", disabled: busy, onclick: () => ickHrAct(it, "dismiss") });
   const why = el("span", { class: "ick-hr-why small", "data-hr-why": it.id });
-  fill(box, head, dest, who, it.mismatch ? el("div", { class: "warn-text small", text: it.mismatch }) : null, fields, now,
+  fill(box, head, dest, who, it.mismatch ? el("div", { class: "warn-text small", text: it.mismatch }) : null, fields, ...notes, now,
     el("div", { class: "ick-hr-act" }, save, skip, why), ickHrNote(ickHr.msgs[it.id]));
   ickHrButtons(it, box);
   return box;

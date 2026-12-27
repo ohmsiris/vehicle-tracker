@@ -174,3 +174,122 @@ def test_the_check_page_opens_a_papers_file_but_offers_no_line_editing(offline, 
     })()""", {"preview": json.loads(json.dumps(pv))}, tmp_path)
     assert got == {"open": True, "papers": True, "lines": False, "pages": [[1, "memo", False, False, True], [2, "memo", False, False, False]],
                    "plain": [False, False]}
+
+
+# ------------------------------------------------------------------ หักในงวด (a fine's pay round) and คืนสะสม (a leaver's savings)
+def test_the_round_a_pay_day_pays():
+    assert inbox_hr.round_paid_on(date(2027, 1, 1)) == "2026-12"         # หัก 1/1/70: the round that ended 25 Dec
+    assert inbox_hr.round_paid_on(date(2026, 12, 31)) == "2026-12" and inbox_hr.round_paid_on(date(2027, 2, 1)) == "2027-01"
+    assert inbox_hr.round_label("2026-12") == "ธ.ค. 2569 · จ่าย 01/01/2570"
+
+
+def one_item(db, monkeypatch, *answer, pages=None):
+    monkeypatch.setattr(inbox_ai, "_client", lambda: HrClient(list(answer)))
+    pv = inbox_ai.from_pages(pages or hr_reads(), "scan.pdf", {})
+    items, _ = inbox_hr.read_items(pv)
+    stored(db, {**pv, "hr_items": items})
+    return items
+
+
+def test_a_fine_is_set_to_the_round_written_on_the_paper_and_offered_as_a_pick(db, monkeypatch):
+    items = one_item(db, monkeypatch, {**ANSWER[0], "deduct_date": "2027-01-01"})
+    assert items[0]["fields"]["deduct_month"] == "2026-12" and items[0]["read"]["deduct_date"] == "2027-01-01"
+    it = inbox.get(FID, True, "ok")["hr"]["items"][0]
+    assert it["picks"]["deduct_month"] == [["2026-12", "ธ.ค. 2569 · จ่าย 01/01/2570"], ["2027-01", "ม.ค. 2570 · จ่าย 01/02/2570"],
+                                           ["2027-02", "ก.พ. 2570 · จ่าย 01/03/2570"], ["2027-03", "มี.ค. 2570 · จ่าย 01/04/2570"]]
+    assert it["notes"] == [{"text": "บนกระดาษเขียน: หัก 01/01/2570 = งวด ธ.ค. 2569 ตรงกับวันที่ใบเตือน", "warn": False}]
+    assert "หักเงิน 6,000.00 ในเงินเดือนงวด ธ.ค. 2569" in it["dest"]
+
+
+def test_a_paper_that_names_another_round_is_amber_and_the_fine_goes_there(db, monkeypatch):
+    one_item(db, monkeypatch, {**ANSWER[0], "deduct_date": "2027-02-01"})
+    it = inbox.get(FID, True, "ok")["hr"]["items"][0]
+    assert it["fields"]["deduct_month"] == "2027-01" and it["notes"][0]["warn"] is True and "คนละงวด" in it["notes"][0]["text"]
+    inbox_hr.apply(FID, it["id"], {}, "owner")
+    assert db.t["employee_documents"][0]["content"]["deduct_month"] == "2027-01"
+    assert "หักในงวด ม.ค. 2570" in db.t["inbox_files"][0]["preview"]["hr_items"][0]["result"]
+
+
+def test_no_round_written_means_the_round_of_the_letter_and_the_owner_may_pick_another(db, monkeypatch):
+    items = one_item(db, monkeypatch, ANSWER[0])
+    assert items[0]["fields"]["deduct_month"] == "2026-12" and not items[0]["read"].get("deduct_date")
+    inbox_hr.apply(FID, items[0]["id"], {"fields": {"deduct_month": "2027-02"}}, "owner")
+    assert db.t["employee_documents"][0]["content"]["deduct_month"] == "2027-02"
+
+
+def test_a_round_before_the_letter_or_one_that_is_no_month_is_refused(db, monkeypatch):
+    items = one_item(db, monkeypatch, ANSWER[0])
+    for bad in ("2026-11", "2026-13", "x"):
+        with pytest.raises(inbox.InboxError, match="งวดที่หัก"):
+            inbox_hr.apply(FID, items[0]["id"], {"fields": {"deduct_month": bad}}, "owner")
+    assert db.t["employee_documents"] == []
+
+
+def test_a_warning_with_no_fine_has_no_round(db, monkeypatch):
+    items = one_item(db, monkeypatch, {**ANSWER[0], "penalty_amount": 0, "punishment": "ตักเตือน"})
+    assert items[0]["fields"]["deduct_month"] is None
+    it = inbox.get(FID, True, "ok")["hr"]["items"][0]
+    assert "deduct_month" not in it["picks"]
+    inbox_hr.apply(FID, it["id"], {}, "owner")
+    assert "deduct_month" not in db.t["employee_documents"][0]["content"]
+
+
+def test_the_savings_note_on_a_resignation_becomes_the_pay_pages_own_choice(db, monkeypatch):
+    db.t["employee_pay_rules"] = [{"employee_id": uid(2), "pay_group": "DAY"}]
+    one_item(db, monkeypatch, {**ANSWER[1], "refund_date": "2027-02-01"})
+    it = inbox.get(FID, True, "ok")["hr"]["items"][0]
+    assert (it["fields"]["refund"], it["fields"]["refund_month"]) == ("pay", "2027-01")
+    assert [p[0] for p in it["picks"]["refund"]] == ["", "pay", "paid", "withheld"]
+    assert it["notes"][0]["text"] == "บนกระดาษเขียน: คืนสะสม 01/02/2570 = งวด ม.ค. 2570"
+    inbox_hr.apply(FID, it["id"], {}, "owner")
+    rule = db.t["employee_pay_rules"][0]
+    assert (rule["savings_refund"], rule["savings_refund_month"], rule["savings_refund_on"]) == ("pay", "2027-01", TODAY.isoformat())
+    assert "คืนสะสมในงวด ม.ค. 2570" in db.t["inbox_files"][0]["preview"]["hr_items"][0]["result"]
+
+
+def test_no_savings_choice_writes_nothing_on_the_pay_rule_and_not_paying_back_needs_its_reason(db, monkeypatch):
+    db.t["employee_pay_rules"] = [{"employee_id": uid(2), "pay_group": "DAY"}]
+    items = one_item(db, monkeypatch, ANSWER[1])
+    assert items[0]["fields"]["refund"] is None
+    with pytest.raises(inbox.InboxError, match="เหตุผล"):
+        inbox_hr.apply(FID, items[0]["id"], {"fields": {"refund": "withheld"}}, "owner")
+    inbox_hr.apply(FID, items[0]["id"], {}, "owner")
+    assert "savings_refund" not in db.t["employee_pay_rules"][0]
+    assert next(e for e in db.t["employees"] if e["code"] == "SB-FR029")["status"] == "resigned"
+
+
+def test_what_the_reader_was_unsure_of_is_said_on_the_card(db, monkeypatch):
+    one_item(db, monkeypatch, {**ANSWER[1], "unsure": "วันสุดท้ายเขียน 25 ม.ค. 2570 แล้วขีดแก้เป็น ธ.ค."})
+    it = inbox.get(FID, True, "ok")["hr"]["items"][0]
+    assert {"text": "อ่านไม่ชัด: วันสุดท้ายเขียน 25 ม.ค. 2570 แล้วขีดแก้เป็น ธ.ค. — ตรวจกับรูปก่อนบันทึก", "warn": True} in it["notes"]
+
+
+def test_the_page_read_hands_its_details_to_the_staff_call(db, monkeypatch):
+    c = HrClient(ANSWER)
+    monkeypatch.setattr(inbox_ai, "_client", lambda: c)
+    reads = hr_reads()
+    reads[0]["details"] = "การลงโทษ: หักเงิน 6,000 บาท หัก 1/1/70"
+    inbox_hr.read_items(inbox_ai.from_pages(reads, "scan.pdf", {}))
+    assert c.sent["pages"][0]["details"] == "การลงโทษ: หักเงิน 6,000 บาท หัก 1/1/70" and c.sent["pages"][1]["details"] == ""
+    assert "details" in inbox_ai.PAGE_SCHEMA["required"] and "deduct_date" in inbox_hr._schema()["properties"]["items"]["items"]["required"]
+
+
+def test_the_savings_dropdown_is_one_list_over_the_two_fields(tmp_path):
+    from tests.test_inbox_check_page import NODE, run
+    if NODE is None:
+        pytest.skip("Node is not installed")
+    it = {"id": "a", "fields": {"refund": "pay", "refund_month": "2027-01"},
+          "picks": {"refund": [["", "ยังไม่ตัดสิน"], ["pay", "คืนในงวด"], ["paid", "คืนแล้ว (นอกเงินเดือน)"], ["withheld", "ไม่คืน (ต้องใส่เหตุผล)"]],
+                    "refund_month": [["2026-12", "ธ.ค. 2569 · จ่าย 01/01/2570"], ["2027-01", "ม.ค. 2570 · จ่าย 01/02/2570"]]}}
+    got = run("""(() => {
+      const it = DATA.it;
+      const out = { options: ickHrRefundOptions(it).map((o) => o[0]), label: ickHrRefundOptions(it)[2][1],
+                    now: ickHrRefundValue("pay", "2027-01"), none: ickHrRefundValue(null, null), back: ickHrRefundFields("pay:2026-12"),
+                    off: ickHrRefundFields("withheld") };
+      ickHrDraft(it, ickHrRefundFields("pay:2027-01")); out.same = ickHr.drafts.a || null;          // what was read: no draft
+      ickHrDraft(it, ickHrRefundFields("paid")); out.changed = ickHr.drafts.a;
+      return out;
+    })()""", {"it": it}, tmp_path)
+    assert got == {"options": ["", "pay:2026-12", "pay:2027-01", "paid", "withheld"], "label": "คืนในงวด ม.ค. 2570 · จ่าย 01/02/2570",
+                   "now": "pay:2027-01", "none": "", "back": {"refund": "pay", "refund_month": "2026-12"},
+                   "off": {"refund": "withheld", "refund_month": ""}, "same": None, "changed": {"refund": "paid", "refund_month": ""}}

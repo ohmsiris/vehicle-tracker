@@ -271,7 +271,9 @@ SELECTS = {
     # the scans that were read: their pages as the AI read them, for the mid-month advance lists (nothing else of the preview)
     "advance_files": "id,file_name,kind,status,month,branches,uploaded_at,booked_at,half:preview->half,pages:preview->ai_pages,"
                      "row_edits:preview->line_edits->rows,work_edits:preview->line_edits->work",
-    "employee_documents": "id,employee_id,doc_date,status,penalty:content->penalty_amount,offence:content->offence_date",
+    # deduct: หักในงวด, the pay round the owner chose for the fine (YYYY-MM; none = the round of the letter's date; 27 Dec 2026)
+    "employee_documents": "id,employee_id,doc_date,status,penalty:content->penalty_amount,offence:content->offence_date,"
+                          "deduct:content->deduct_month",
     # เบิกกลางเดือน (schema_v112.sql, owner 7 Dec 2026): the sheets of the month and who is on them, with the amount (and whether it is
     # still to be checked) only
     "advance_sheets": "id,branch,form,status,confirmed_by,confirmed_at",
@@ -2202,6 +2204,45 @@ def deduct_cell(key: str, label: str, dv: dict, before: float, prev_month: Optio
 ATT_FINE = "เวลาทำงาน (ค่าแรงเต็ม + หักเงิน)"
 
 
+FINE_BACK_MONTHS = 4                               # how many rounds back a letter may be dated and still name this one (หักในงวด)
+
+
+def fine_since(start: date) -> date:
+    """The earliest letter date the pay month reads: a fine may be moved to a later round (หักในงวด), so the letters of the rounds
+    before it are read too and fines_of keeps only those that name this round."""
+    return start - timedelta(days=31 * FINE_BACK_MONTHS)
+
+
+def fine_round(doc: dict) -> Optional[str]:
+    """หักในงวด as stored on the letter (content.deduct_month, YYYY-MM), or None when it names none."""
+    m = re.fullmatch(r"(20\d\d)-(0[1-9]|1[0-2])(?:-\d\d)?", str(doc.get("deduct") or "").strip())
+    return f"{m.group(1)}-{m.group(2)}" if m else None
+
+
+def fines_of(penalties: Optional[list], month: str, start: date, end: date) -> dict:
+    """The ใบเตือน fines of one pay month, per person: a letter that names its round (หักในงวด, owner 27 Dec 2026: "it should show
+    before I press confirm ... a dropdown for me to check") is taken in THAT round and in no other; one that names none is taken in
+    the round of its own date, as before. moved = it is dated outside the period and is here because the owner chose so (the note
+    says it). offence: the day of the offence written on the letter (its doc_date is the day it was issued, often later)."""
+    out: dict = {}
+    for doc in penalties or []:
+        day = _d(doc.get("doc_date"))
+        if not day or _f(doc.get("penalty")) <= 0 or doc.get("status") in ("draft", "cancelled"):
+            continue
+        asked, inside = fine_round(doc), start <= day <= end
+        if (asked != month) if asked else not inside:
+            continue
+        f = {"day": day, "amount": _f(doc["penalty"]), "offence": _d(doc.get("offence")), "id": doc.get("id")}
+        if not inside:
+            f["moved"] = True
+        out.setdefault(doc["employee_id"], []).append(f)
+    return out
+
+
+def fine_words(f: dict) -> str:
+    return f"{dmy(f['day'])} {money(f['amount'])}" + (" (เลือกหักในงวดนี้)" if f.get("moved") else "")
+
+
 def letter_of(att_fines: list[dict], fines: list[dict]) -> tuple[list[dict], list[tuple[dict, dict]]]:
     """(left, same): the attendance page's ค่าแรงเต็ม + หักเงิน fines that are not one of his ใบเตือน of the period, and the pairs
     (attendance fine, letter) that are. The decision is "ค่าแรงเต็ม + ใบเตือน + หักเงิน": the letter follows, often issued a day or more
@@ -2241,7 +2282,7 @@ def penalty_cell(fines: list[dict], att_fines: list[dict], dv: Optional[dict], a
             return cell("miss", note=f"ยังไม่รู้ความผิดในใบเบิกกลางเดือน: {deduct_words(dv['doubt'])}")
         return None
     total = round(sum(f["amount"] for f in fines + att_fines) + sum(extra), 2)
-    words = [f"{label} " + ", ".join(f"{dmy(f['day'])} {money(f['amount'])}" for f in got)
+    words = [f"{label} " + ", ".join(fine_words(f) for f in got)
              for label, got in (("ใบเตือน", fines), (ATT_FINE, att_fines)) if got]
     for f, letter in att_same or []:
         words.append(f"{ATT_FINE} {dmy(f['day'])} {money(f['amount'])} = ใบเตือน {dmy(letter['day'])} {money(letter['amount'])} (นับครั้งเดียว)")
@@ -4366,12 +4407,7 @@ def build(src: dict, month: str, today: date) -> dict:
         if d and start <= d <= end:
             scans.setdefault(r["employee_id"], set()).add(d)
             scan_count[r["employee_id"]] = scan_count.get(r["employee_id"], 0) + 1
-    fines: dict = {}
-    for doc in src.get("penalties") or []:
-        day = _d(doc.get("doc_date"))
-        if day and start <= day <= end and _f(doc.get("penalty")) > 0 and doc.get("status") not in ("draft", "cancelled"):
-            # offence: the day of the offence written on the letter (its doc_date is the day it was issued, often later)
-            fines.setdefault(doc["employee_id"], []).append({"day": day, "amount": _f(doc["penalty"]), "offence": _d(doc.get("offence")), "id": doc.get("id")})
+    fines = fines_of(src.get("penalties"), month, start, end)
     # HQ's sheets: this month's own rows (HQ already worked the month out), and per person the LATEST row before it -- the stand-in.
     # HQ's sheet of the month before may never come (IceBox is taking the calculation over), so an older one is used and named.
     sheets = src.get("pay_prev")
@@ -4777,7 +4813,7 @@ def _read(month: str) -> dict:
                                                                                      "status": f"in.({','.join(ADVANCE_READ)})", "order": "uploaded_at.desc,id.asc"})),
         # the เบิกกลางเดือน sheets that count, สระบุรี's and แก่งคอย's (owner, 7 / 8 Dec 2026): no table yet = ABSENT (as before)
         ("advance_sheets", SHEET_LABEL, lambda: advance_sheets(month)),
-        ("penalties", "ใบเตือน", lambda: supabase.select_all("employee_documents", {"select": SELECTS["employee_documents"], "doc_type": "eq.warning", "doc_date": f"gte.{s}",
+        ("penalties", "ใบเตือน", lambda: supabase.select_all("employee_documents", {"select": SELECTS["employee_documents"], "doc_type": "eq.warning", "doc_date": f"gte.{fine_since(start).isoformat()}",
                                                                                    "and": f"(doc_date.lte.{e})", "order": "doc_date.asc,id.asc"})),
         # the export record (owner, 29 Nov 2026): every month's exported forms, and their lines before this one (สะสมยกไป carries over)
         ("closings", "สถานะส่งออกเงินเดือน", closing_rows("pay_closings", {"select": SELECTS["pay_closings"], "order": "month.asc"})),

@@ -202,9 +202,10 @@ PAGE_SCHEMA = {
                          "description": "ONLY for page_kind advance: one row per person of the list, with its deduction columns; else []"},
         "summary": {"type": "string", "description": "one short Thai line: what this page is"},
         "person": {"type": "string", "description": "who a memo / payslip is about; empty if none"},
+        "details": {"type": "string", "description": "memo / other pages about an employee: the facts a staff record needs, one per line; else ''"},
     },
     "required": ["page_kind", "title", "date_from", "date_to", "written_total", "cover_parts", "lines", "branch_hints",
-                 "employee_codes", "bill", "work_rows", "advance_rows", "summary", "person"],
+                 "employee_codes", "bill", "work_rows", "advance_rows", "summary", "person", "details"],
 }
 
 PROMPT = """You read ONE scanned page of a Thai ice factory's papers (company สระบุรีวารีเทพ; two branches: สระบุรี, code SRB / SB, and
@@ -223,8 +224,9 @@ page_kind:
   copy of that list with deductions (หักส่วนกลาง, ค่าความผิด).
 - trip_sheet: ONE driver's own time sheet "ใบลงเวลา – พนักงานขับรถ": a day-by-day grid of his trips with a rate per trip, totals such
   as รวมค่าเที่ยว and จำนวนวันทำงาน, a เบี้ยขยัน box ได้ / ไม่ได้, signatures. Never a memo.
-- memo: an HR or office paper with no money to book: memo (บันทึกข้อความ), warning letter, resignation, attendance / fingerprint record,
-  per-person daily work grid that is not a driver's ใบลงเวลา, sack report.
+- memo: an HR or office paper with no money to book: memo (บันทึกข้อความ), warning letter, resignation, job application (ใบสมัครงาน)
+  and the copies attached to it (driving licence, ID card), attendance / fingerprint record, per-person daily work grid that is not a
+  driver's ใบลงเวลา, sack report.
 - payslip: a pay slip or a salary sheet.
 - bill: a bill, receipt, tax invoice or statement from a shop or a utility.
 - other: anything else.
@@ -267,7 +269,14 @@ bill: filled ONLY for page_kind bill (on other pages: every text "", total null,
   date (YYYY-MM-DD); period_month = YYYY-MM of the month the bill is FOR when stated (ประจำเดือน / รอบการใช้), else "";
   total = the amount to pay; what = what it is for, short Thai; account = best account.
 summary: one short Thai line saying what the page is (e.g. "หนังสือเตือน 21 ต.ค. 69 — ตีห้า (SB-FR068)").
-person: the people a memo / payslip is about, or ""."""
+person: the people a memo / payslip is about, or "".
+details: ONLY on a memo / other page about an employee -- a warning letter, a resignation, a job application (ใบสมัครงาน, also its second
+  page with การพิจารณาว่าจ้าง), a loan or transfer memo, a copy of a driving licence or an ID card. Every fact WRITTEN on the page that
+  a staff record needs, one per line as "label: value" in Thai, exactly as written: the person's full name, nickname, staff code,
+  phone, ID-card number; position, daily wage, start date, whether there is a trial period (ทดลองงาน) or none; the offence, the fine
+  and WHEN it is taken from pay (e.g. "หัก 1/1/70"); the last working day; a note about paying back savings (e.g. "คืนสะสม 1/2/2570");
+  a licence's number, type, date of issue and date of expiry. A figure or date struck out and rewritten: give both and say which is
+  the correction and in what ink. Handwriting you cannot read with confidence: say so on that line. "" on every other page."""
 
 
 def _system_prompt() -> str:
