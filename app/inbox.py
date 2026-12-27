@@ -621,7 +621,8 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
         hr_mod = _optional("inbox_hr")
         if hr_mod is not None:
             out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())
-    return out
+    hire = _optional("inbox_hire")
+    return hire.scrub(out, hr) if hire is not None else out      # the written facts and ID-card numbers stay on the server
 
 
 def edits_version(preview: dict) -> str:

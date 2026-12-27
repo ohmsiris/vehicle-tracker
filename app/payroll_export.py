@@ -1340,6 +1340,13 @@ def accounts() -> dict:
     return {str(r["employee_id"]): str(r["bank_account"]).strip() for r in rows if str(r.get("bank_account") or "").strip()}
 
 
+def set_account(employee_id: str, account: str) -> bool:
+    """The account number of someone who has a pay rule, written -- the ONLY writer in the app, beside the only reader (owner, 27 Dec
+    2026: typed by him on a new person's ใบสมัครงาน card). False = no pay rule row to keep it on. Never logged, never echoed."""
+    from app import supabase
+    return bool(supabase.update("employee_pay_rules", {"employee_id": f"eq.{employee_id}"}, {"bank_account": str(account).strip()}))
+
+
 CHANGED = "ตัวเลขเปลี่ยนตั้งแต่เปิดหน้า — ดูหน้าที่โหลดใหม่แล้วกดดาวน์โหลดอีกครั้ง"
 
 
