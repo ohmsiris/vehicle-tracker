@@ -15,7 +15,7 @@
 const ick = { id: null, f: null, page: null, saved: null, draft: null, version: null, msg: null, seq: 0, wired: false, editable: false, ro: null };
 const ICK_MONEY = new Set(["expense", "fuel", "advance"]);        // pages whose lines are booked (acc_docs.build)
 const ICK_ADDABLE = new Set(["expense", "fuel"]);                 // pages a missed line can be added to (as the AI read them)
-const ICK_LINE = new Set(["book", "cashfuel", "deleted"]);        // rows that are lines of a page (noted rows are about a page)
+const ICK_LINE = new Set(["book", "cashfuel", "copy", "deleted"]);        // rows that are lines of a page (noted rows are about a page)
 const ICK_FIELDS = ["date", "text", "amount", "account", "vehicle_id"];
 const ICK_UNSURE = /\s*\(อ่านไม่ชัด\)/g;
 const ICK_DEST_NAME = { 1500: "เงินเบิกล่วงหน้า", 1510: "เงินกู้พนักงาน" };
@@ -578,7 +578,8 @@ function ickWorkAdd(n) {
 
 // the lines of one page as the screen shows them: the server's row with the fixes not saved yet laid over it.
 // state: book (goes to the books) / new (added here, not saved) / unapplied (an added line saved but the server could not use it --
-// e.g. its date fell outside the half after another month was picked) / cashfuel (already on the cash-fuel page) / deleted.
+// e.g. its date fell outside the half after another month was picked) / cashfuel (already on the cash-fuel page) / copy (the same
+// line is on an earlier page of the file: a second copy of the fuel list, never booked twice -- 27 Dec 2026) / deleted.
 // l.chg: the fields changed on the screen and not saved yet (draft against saved); l.unapplied: fields saved but not what the server
 // used (its row still shows the read value) -- both per field, so a fix the server left out is never mistaken for one waiting to save.
 // an advance page's one booked line when the page has its per-person table: the table's sum (app/inbox_ai.table_line_edits)
@@ -635,7 +636,7 @@ function ickLinesOf(pg, draft, saved) {
       chg: same ? new Set() : new Set(ICK_FIELDS), unapplied: same ? new Set(ICK_FIELDS) : new Set(),
       state: a._gone ? "deleted" : same ? "unapplied" : "new" });
   }
-  const order = { book: 0, new: 0, unapplied: 0, cashfuel: 1, deleted: 2 };
+  const order = { book: 0, new: 0, unapplied: 0, cashfuel: 1, copy: 1, deleted: 2 };
   return out.map((l, i) => [l, i]).sort((x, y) => order[x[0].state] - order[y[0].state] || x[1] - y[1]).map((x) => x[0]);
 }
 
@@ -645,6 +646,11 @@ function ickChanged(l) {
 }
 
 // รวมบรรทัด of a page: what is left on it (cash-fuel lines count, as acc_docs.build counts them against the paper)
+// a line that is not booked: already on the cash-fuel page, a copy of a line on an earlier page of the file (27 Dec 2026), or deleted
+function ickOff(l) {
+  return l.state === "cashfuel" || l.state === "copy" || l.state === "deleted";
+}
+
 function ickPageSum(lines) {
   return Math.round(lines.filter((l) => l.state !== "deleted" && l.state !== "unapplied").reduce((s, l) => s + (Number.isFinite(ickNum(l.v.amount)) ? ickNum(l.v.amount) : 0), 0) * 100) / 100;
 }
@@ -674,7 +680,7 @@ function ickDest(l, accounts, vehicles) {
   if (l.state === "deleted") return ["deleted", "ลบแล้ว · ไม่ลง"];
   if (l.state === "unapplied") return ["unapplied", "ใส่ไม่ได้ · ไม่ลงบัญชี — ดูหมายเหตุจากการอ่าน แล้วแก้ให้ถูก"];
   const changed = ickChanged(l).size > 0;
-  if (l.state === "cashfuel") return ["cashfuel", `${l.row.dest}${changed ? " · ตรวจใหม่เมื่อบันทึก" : ""}`];
+  if (l.state === "cashfuel" || l.state === "copy") return [l.state, `${l.row.dest}${changed ? " · ตรวจใหม่เมื่อบันทึก" : ""}`];
   if (l.row && l.row.dest && !changed) return ["book", l.row.dest];
   return ["book", ickDestText(l.v.account, l.v.vehicle_id, accounts, vehicles)];
 }
@@ -1430,7 +1436,7 @@ function ickCard(pg) {
 
 function ickTable(pg) {
   const lines = ickLinesOf(pg, ick.draft);
-  const on = lines.filter((l) => l.state === "book" || l.state === "new" || l.state === "unapplied"), off = lines.filter((l) => l.state === "cashfuel" || l.state === "deleted");
+  const on = lines.filter((l) => l.state === "book" || l.state === "new" || l.state === "unapplied"), off = lines.filter(ickOff);
   const total = el("div", { class: "ick-total", "data-total": String(pg.n) });
   const add = pg.canAdd && ick.editable ? el("button", { class: "btn small", type: "button", text: "+ เพิ่มบรรทัด", onclick: () => ickAdd(pg, lines) }) : null;
   const unsure = lines.filter((l) => l.flag && !l.added && l.state !== "deleted" && !ickChanged(l).size);
@@ -1669,7 +1675,7 @@ function ickRefresh() {
       if (!pg.money && !pg.canAdd) continue;
       for (const l of ickLinesOf(pg, ick.draft)) {
         const a = Number.isFinite(ickNum(l.v.amount)) ? ickNum(l.v.amount) : 0;
-        if (l.state === "book" || l.state === "new") rows += a; else if (l.state === "cashfuel") cf += a;
+        if (l.state === "book" || l.state === "new") rows += a; else if (l.state === "cashfuel") cf += a;      // a copy is in neither: the file's total counts the list once
       }
     }
     rows = Math.round(rows * 100) / 100; cf = Math.round(cf * 100) / 100;

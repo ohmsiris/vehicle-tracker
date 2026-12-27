@@ -3389,9 +3389,9 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-r.new input, .ick-r.new select { border-color: var(--accent); }
 .ick-r.edited > .c-text input:not(:focus) { box-shadow: inset 3px 0 0 var(--accent); }
 .ick-r.unapplied input, .ick-r.unapplied select, .ick-r .unapplied input, .ick-r .unapplied select { border-color: var(--bad); border-style: dashed; }
-.ick-r.cashfuel, .ick-r.deleted { opacity: .6; }
-.ick-r.cashfuel:focus-within, .ick-r.cashfuel:hover { opacity: 1; }
-.ick-r.cashfuel input, .ick-r.cashfuel select, .ick-r.deleted input, .ick-r.deleted select { background: var(--surface-2); color: var(--text-2); }
+.ick-r.cashfuel, .ick-r.copy, .ick-r.deleted { opacity: .6; }
+.ick-r.cashfuel:focus-within, .ick-r.cashfuel:hover, .ick-r.copy:focus-within, .ick-r.copy:hover { opacity: 1; }
+.ick-r.cashfuel input, .ick-r.cashfuel select, .ick-r.copy input, .ick-r.copy select, .ick-r.deleted input, .ick-r.deleted select { background: var(--surface-2); color: var(--text-2); }
 .ick-r.deleted input, .ick-r.deleted select { text-decoration: line-through; }
 .ick-flag { display: block; font-size: 12px; margin-top: 1px; }
 .ick-accnote { display: block; font-size: 12px; margin-top: 2px; }
@@ -3400,6 +3400,7 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-dest { display: block; font-size: 12px; font-weight: 600; line-height: 1.35; padding: 4px 9px; border-radius: 6px; border-left: 3px solid; overflow-wrap: anywhere; }
 .ick-dest.book { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .ick-dest.cashfuel { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.ick-dest.copy { background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
 .ick-dest.noted { display: inline-block; background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
 .ick-dest.unapplied { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
 .ick-dest.deleted { background: transparent; color: var(--muted); border-color: var(--bad); text-decoration: line-through; }

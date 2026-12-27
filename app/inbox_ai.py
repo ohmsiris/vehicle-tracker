@@ -818,6 +818,83 @@ def _cash_fuel_lines(month: str, branch: str, half: str) -> list[dict]:
         return []
 
 
+def _line_truck(ln, vehicles: Optional[list], branch: Optional[str]) -> Optional[str]:
+    """The id of a batch line's truck: the one the owner picked (opt["vid"]), else the plate written on the paper."""
+    opt = ln[5] or {}
+    if opt.get("vid"):
+        return opt["vid"]
+    plate = opt.get("v")
+    v = match_truck(plate, None, vehicles, branch)[0] if plate and vehicles else None
+    return (v or {}).get("id")
+
+
+COPY_SHARE = 0.8                                       # of a fuel page's lines found on earlier fuel pages: the page is a copy of them
+COPY_MIN = 3                                           # ...and at least this many lines (fewer only on the page after a copy: its last page)
+
+
+def skip_fuel_copies(batch: dict, vehicles: Optional[list] = None) -> tuple[list, list[str]]:
+    """A fuel list that is in the file TWICE is booked once (owner, 27 Dec 2026: แก่งคอย's end-of-month paper of ธ.ค. 69 held the
+    handwritten เบิกค่าน้ำมัน pages and the typed รายการค่าน้ำมัน printed from the น้ำมันเงินสด page -- the same 49 lines, 102,500 baht,
+    read as two lists). A later fuel page is a COPY when COPY_SHARE of its lines are, one to one, a line of an earlier fuel page: the
+    same day and amount, and never another truck (both trucks known and different = another fill-up; a truck misread into nothing
+    or not written still pairs). The cover decides first: when its fuel part is every fuel page added up, both lists are real and
+    nothing is touched. A page that is a copy line for line becomes a page that is kept and not booked (a memo); when it also has
+    lines the earlier pages do not have (or a line the owner added), it stays: its copied lines are marked not booked
+    (opt["skip"], opt["copy_of"] = the page they are on), the others are booked from it and flagged. -> (the lines marked on
+    pages that stay, flags)."""
+    month, branch = batch.get("month") or "", batch.get("branch")
+    fuel_pages = [p for p in batch.get("pages") or [] if p.get("kind") == "fuel"]
+    pool: list[dict] = []                              # the lines of the earlier fuel pages no copy has been paired with yet
+    found, after_copy = [], False
+    for p in fuel_pages:
+        mine = [{"page": p["page"], "day": _line_day(ln[0], month), "amount": round(float(ln[2]), 2),
+                 "vid": _line_truck(ln, vehicles, branch), "ln": ln} for ln in p.get("lines") or []]
+        read = [m for m in mine if not m["ln"][5].get("added")]             # a line the owner typed in himself is never a copy
+        free, pairs = list(pool), []
+        for same_truck in (True, False):               # a line takes the line of ITS truck before another line of that day and amount
+            for m in read:
+                if not m["day"] or any(m is a for a, _ in pairs):
+                    continue
+                for o in free:
+                    known = bool(m["vid"] and o["vid"])
+                    if o["day"] == m["day"] and o["amount"] == m["amount"] and (known and m["vid"] == o["vid"] if same_truck
+                                                                                 else not (known and m["vid"] != o["vid"])):
+                        pairs.append((m, o))
+                        free.remove(o)
+                        break
+        if pairs and len(pairs) >= COPY_SHARE * len(read) and (len(pairs) >= COPY_MIN or after_copy):
+            found.append((p, pairs))
+            taken = [id(m) for m, _ in pairs]
+            pool = free + [m for m in mine if id(m) not in taken]
+            after_copy = True
+        else:
+            pool += mine
+            after_copy = False
+    if not found:
+        return [], []
+    want = [float(c["parts"]["fuel"]) for c in batch.get("covers") or [] if (c.get("parts") or {}).get("fuel")]
+    if want and abs(sum(ln[2] for p in fuel_pages for ln in p.get("lines") or []) - sum(want)) < 0.5:
+        return [], []                                  # the cover counts every fuel page: two real lists that look alike
+    marked, flags = [], []
+    for p, pairs in found:
+        for m, o in pairs:
+            m["ln"][5].update({"skip": True, "copy_of": o["page"], "page": p["page"]})
+        of = ", ".join(str(n) for n in sorted({o["page"] for _, o in pairs}))
+        title = p.get("title") or KIND_TH["fuel"]
+        said = f"สำเนาของหน้า {of} — {len(pairs)} รายการ ({sum(m['amount'] for m, _ in pairs):,.2f} บาท) ไม่ลงซ้ำ"
+        rest = [ln for ln in p["lines"] if not ln[5].get("copy_of")]
+        if rest:
+            marked += [ln for ln in p["lines"] if ln[5].get("copy_of")]           # in the page's own order
+            flags.append(f"หน้า {p['page']} ({title}): {said} · อีก {len(rest)} รายการ ({sum(ln[2] for ln in rest):,.2f} บาท) "
+                         f"ไม่มีในหน้า {of} ลงจากหน้านี้ — ตรวจ")
+            continue
+        batch["pages"].remove(p)
+        batch["memos"].append({"page": p["page"], "file": p.get("file"), "file_page": p.get("file_page"), "kind": "other",
+                               "title": f"{title} (สำเนา)", "summary": said, "person": None})
+        flags.append(f"หน้า {p['page']} ({title}): {said}")
+    return marked, flags
+
+
 def skip_cash_fuel(batch: dict, done: list[dict], vehicles: Optional[list] = None) -> list:
     """Mark the paper's fuel lines (6130) that ARE on the cash-fuel page as not booked (acc_docs still counts them in the page total):
     first the same day and amount; then the same day and truck (an amount misread: her checked 500 read as 600 off the paper -- her
@@ -826,14 +903,9 @@ def skip_cash_fuel(batch: dict, done: list[dict], vehicles: Optional[list] = Non
     left = [{"day": str(r["day"])[:10], "amount": round(float(r["amount"]), 2), "vehicle_id": r.get("vehicle_id")} for r in done]
 
     def truck(ln) -> Optional[str]:
-        """The id of the line's truck: the one the owner picked (opt["vid"]), else the plate written on the paper."""
-        opt = ln[5] or {}
-        if opt.get("vid"):
-            return opt["vid"]
-        plate = opt.get("v")
-        v = match_truck(plate, None, vehicles, batch.get("branch"))[0] if plate and vehicles else None
-        return (v or {}).get("id")
-    lines = [(p, ln) for p in batch.get("pages") or [] for ln in p.get("lines") or [] if ln[3] == "6130"]
+        return _line_truck(ln, vehicles, batch.get("branch"))
+    # a line that is a copy of an earlier page's line (skip_fuel_copies) is not a fill-up of its own: it never takes her line
+    lines = [(p, ln) for p in batch.get("pages") or [] for ln in p.get("lines") or [] if ln[3] == "6130" and not ln[5].get("copy_of")]
     month = batch.get("month") or ""
     out = []
 
@@ -1635,6 +1707,8 @@ def _expense_preview(reads: list[dict], name: str, choices: dict, vehicles: list
     book_edits, tflags = table_line_edits(line_edits, reads)
     deleted, eflags = apply_line_edits(batch, book_edits, vehicles, month, half, reads, feed)
     pv["flags"] += tflags + eflags
+    copies, cflags = skip_fuel_copies(batch, vehicles)          # a second copy of the fuel list in the file: booked once
+    pv["flags"] += cflags
     done = _cash_fuel_lines(month, branch, half)
     skipped = skip_cash_fuel(batch, done, vehicles) if done else []
     if skipped:
@@ -1654,7 +1728,7 @@ def _expense_preview(reads: list[dict], name: str, choices: dict, vehicles: list
                          for d in sorted(out["docs"], key=lambda d: d["page"])]
 
     # Every row says where it goes (ไปที่, owner 28 Nov 2026): key = the line's stable key (p<page>:l<n>, or p<page>:<id> for a line
-    # the owner added), dest = the Thai text, dest_kind book / cashfuel / noted / deleted. Lines not booked keep their text as read;
+    # the owner added), dest = the Thai text, dest_kind book / cashfuel / copy / noted / deleted. Lines not booked keep their text as read;
     # the reason is in dest, never glued onto the text.
     line_at = {(p["page"], i): ln for p in batch["pages"] for i, ln in enumerate(p["lines"], 1)}
     rows = []
@@ -1669,13 +1743,14 @@ def _expense_preview(reads: list[dict], name: str, choices: dict, vehicles: list
                      "page": e["doc_page"], "branch": e["branch"], "key": opt.get("key"), "vehicle_id": debit.get("vehicle_id"),
                      "dest": dest_text(debit["account"], veh, opt.get("v")), "dest_kind": "book",
                      "edited": bool(opt.get("edited")), "added": bool(opt.get("added"))})
-    for dm, text, amount, account, party, opt in skipped:
+    for dm, text, amount, account, party, opt in skipped + copies:
         her = f" ({opt['cf_amount']:,.2f})" if opt.get("cf_amount") not in (None, amount) else ""
         veh = _vehicle_of(opt.get("v"), vehicles, branch, opt.get("vid"))
         unsure = "(อ่านไม่ชัด)" in (text or "")
+        dest = (f"สำเนาของหน้า {opt['copy_of']} · ไม่ลงซ้ำ", "copy") if opt.get("copy_of") else (f"มีแล้วในน้ำมันเงินสด{her}", "cashfuel")
         rows.append({"date": _line_day(dm, month), "text": text, "party": party, "amount": 0.0, "read_amount": float(amount), "role": "info",
                      "account": account, "flag": "อ่านไม่ชัด" if unsure else None, "page": opt.get("page"), "key": opt.get("key"),
-                     "vehicle_id": (veh or {}).get("id"), "dest": f"มีแล้วในน้ำมันเงินสด{her}", "dest_kind": "cashfuel",
+                     "vehicle_id": (veh or {}).get("id"), "dest": dest[0], "dest_kind": dest[1],
                      "edited": bool(opt.get("edited")), "added": bool(opt.get("added"))})
     for x in deleted:
         veh = _vehicle_of(x.get("v"), vehicles, branch, x.get("vid"))
