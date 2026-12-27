@@ -375,10 +375,17 @@ def _num(x) -> Optional[float]:
 def checkable(preview: dict) -> bool:
     """Opened on ตรวจเอกสารก่อนลงบัญชี: an AI-read expense paper whose rows say where they go (key / dest_kind). One read before that
     page (28 Nov 2026) has neither -- it keeps the dialog (its อ่านใหม่, no AI cost, gives them) instead of showing empty pages."""
+    if is_papers(preview):                         # staff papers on their own (27 Dec 2026): nothing to book, recorded on that page
+        return True
     if not preview.get("acc_docs_batch"):
         return False
     rows = ((preview.get("batches") or [{}])[0] or {}).get("rows") or []
     return any(r.get("key") and r.get("dest_kind") for r in rows)
+
+
+def is_papers(preview: dict) -> bool:
+    """A stored AI read of papers that book nothing (app/inbox_ai.is_papers): never a file with rows to book."""
+    return bool(preview.get("papers")) and bool(preview.get("store_only")) and not preview.get("acc_docs_batch")
 
 
 def row_view(row: dict, running: Optional[set] = None) -> dict:
@@ -400,6 +407,8 @@ def row_view(row: dict, running: Optional[set] = None) -> dict:
             "superseded": bool(sup_by) and status == "stored", "superseded_by": sup_by,
             "remove_note": p.get("remove_note") or "",
             "check": checkable(p),                         # an AI-read expense paper: opened on ตรวจเอกสารก่อนลงบัญชี (28 Nov 2026)
+            # staff papers on their own (27 Dec 2026): the list says how many of their matters still wait to be recorded
+            "papers": is_papers(p), "hr_pending": sum(1 for it in p.get("hr_items") or [] if isinstance(it, dict) and it.get("status") == "pending"),
             "pending": ({"status": pend.get("status"), "status_label": STATUS_LABEL.get(pend.get("status"), pend.get("status")),
                          "message": PENDING_MSG.get(pend.get("status"), ""), "note": (pend["preview"].get("note") or "")} if pend else None),
             "conflicts": ((pend["preview"] if pend else p).get("conflicts") or []),
@@ -605,6 +614,10 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
             except Exception:                                 # noqa: BLE001 -- a panel, not the file
                 logger.exception("inbox: pay watch")
                 out["pay_watch"] = None
+        hr_mod = _optional("inbox_hr")
+        if hr_mod is not None:
+            out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())
+    elif is_papers(out["preview"]):                   # staff papers on their own (27 Dec 2026): บันทึกในพนักงาน, nothing to edit or book
         hr_mod = _optional("inbox_hr")
         if hr_mod is not None:
             out["hr"] = hr_mod.view(out["preview"], hr, ai_ready())

@@ -759,15 +759,23 @@ async function openInboxCheck(id, page = null) {
 // the same rule as app/inbox.row_view "check": an AI-read expense paper whose rows say where they go (one read before this page has
 // none -- it stays on the dialog, whose อ่านใหม่ (no AI cost) gives it them)
 function ickCheckable(p) {
-  return !!(p && p.acc_docs_batch && (((p.batches || [])[0] || {}).rows || []).some((r) => r.key && r.dest_kind));
+  return ickPapers(p) || !!(p && p.acc_docs_batch && (((p.batches || [])[0] || {}).rows || []).some((r) => r.key && r.dest_kind));
 }
+
+// staff papers that came on their own (owner, 27 Dec 2026; app/inbox.is_papers): the file books nothing -- no lines to fix, no
+// บันทึกการแก้, no ลงบัญชี -- its pages are shown beside their pictures and its staff matters recorded by their own buttons
+function ickPapers(p) {
+  return !!(p && p.papers && p.store_only && !p.acc_docs_batch);
+}
+
+const ickLinesEditable = (p) => !ickPapers(p) && ickCheckable(p);
 
 function ickTake(f) {
   ick.f = f;
   ick.saved = ickCopy((f.preview || {}).line_edits);
   ick.draft = ickCopy(ick.saved);
   ick.version = f.edits_version || "";
-  ick.editable = ickCheckable(f.preview) && f.status !== "ai_running" && !f.pending;
+  ick.editable = ickLinesEditable(f.preview) && f.status !== "ai_running" && !f.pending;
 }
 
 function ickSay(text, bad = false) {
@@ -854,7 +862,8 @@ function ickTop(f) {
   const half = p.half === "mid" ? "กลางเดือน (26–10)" : p.half === "end" ? "ปลายเดือน (11–25)" : "";
   const back = el("button", { class: "btn small", type: "button", text: "กลับ", onclick: () => { if (!ickDirty() || confirm(ICK_LEAVE)) { ick.draft = ickCopy(ick.saved); goHash("#accounts-in"); } } });
   const fileLink = el("a", { class: "btn small", href: `/api/accounts/inbox/${f.id}/file?token=${encodeURIComponent(state.token)}`, target: "_blank", rel: "noopener", text: "เปิดไฟล์" });
-  const save = el("button", { id: "ickSave", class: "btn", type: "button", "data-ibx-file": f.id, onclick: ickSave });
+  const papers = ickPapers(p);
+  const save = papers ? null : el("button", { id: "ickSave", class: "btn", type: "button", "data-ibx-file": f.id, onclick: ickSave });
   const book = f.status === "read" && !sup ? el("button", { id: "ickBook", class: "btn primary", type: "button", "data-ibx-file": f.id, text: "ลงบัญชี", onclick: ickBook })
     : sup && (p.batches || []).length ? el("button", { id: "ickBook", class: "btn", type: "button", "data-ibx-file": f.id, text: "ลงบัญชีไฟล์นี้อีกครั้ง", onclick: ickBook }) : null;
   const why = el("span", { id: "ickWhy", class: "ick-why" });
@@ -867,7 +876,8 @@ function ickTop(f) {
   const flags = (p.flags || []).length ? el("details", { class: "ick-flags" }, el("summary", { text: `หมายเหตุจากการอ่าน (${p.flags.length})` }),
     el("ul", { class: "small" }, ...p.flags.map((x) => el("li", { text: x })))) : null;
   return el("div", { class: "ick-top" },
-    el("div", { class: "ick-bar" }, back, el("h2", { text: f.file_name || "ไฟล์" }), ibxBadge(f),
+    el("div", { class: "ick-bar" }, back, el("h2", { text: f.file_name || "ไฟล์" }),
+      papers ? el("span", { class: "badge ick-papers", text: "เอกสารพนักงาน · ไม่มีรายการลงบัญชี" }) : ibxBadge(f),
       el("div", { class: "ick-actions" }, fileLink, hrRead, save, book)),
     el("div", { class: "ick-sub small" },
       el("span", { class: "muted", text: [(f.branches || []).join(", ") || p.branch, f.month ? `งวด ${ibxMonth(f.month)}` : null, half].filter(Boolean).join(" · ") }),
@@ -1669,7 +1679,7 @@ function ickRefresh() {
     hrBox.className = `ick-hr-count${waiting ? " wait" : ""}`;
   }
   if (hrRead) { hrRead.textContent = ickHr.reading ? "กำลังอ่าน…" : "อ่านเรื่องพนักงาน"; hrRead.disabled = ickHr.reading || ibx.busy.has(f.id); }
-  if (totals) {
+  if (totals && !ickPapers(f.preview)) {
     const b = ((f.preview || {}).batches || [])[0] || {};
     // รวมแถว = what will be booked; the paper's own total also holds the fuel already on the cash-fuel page, so the difference counts it
     let rows = 0, cf = 0;

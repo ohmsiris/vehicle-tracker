@@ -3414,6 +3414,7 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-hr.dismissed { border-color: var(--line); border-left-color: var(--line-strong); background: var(--surface-2); }
 .ick-hr-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .ick-hr-kind { background: var(--hr-soft); color: var(--hr); }
+.ick-papers { background: var(--hr-soft); color: var(--hr); }
 .ick-hr-who { display: flex; gap: 4px 8px; align-items: center; flex-wrap: wrap; }
 .ick-hr-picker { flex: 1 1 200px; max-width: 320px; }
 .ick-hr-pick, .ick-hr-f input, .ick-hr-f select, .ick-hr-lock input { width: 100%; min-width: 0; font: inherit; font-size: 13px; padding: 5px 7px;

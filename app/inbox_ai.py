@@ -444,7 +444,7 @@ def run(file_row: dict, data: bytes, on_progress: Optional[Callable] = None) -> 
     images = page_images(name, data)
     reads, usage = read_pages(images, on_progress)
     stored, flags = {}, []
-    if file_row.get("id") and is_expense_document(reads):
+    if file_row.get("id") and (is_expense_document(reads) or is_papers(reads)):
         from app import acc_docs
         try:
             stored = acc_docs.store_page_images(f"inbox/{file_row['id']}", {i: img for i, img in enumerate(images, 1)})
@@ -459,7 +459,7 @@ def run(file_row: dict, data: bytes, on_progress: Optional[Callable] = None) -> 
         err.usage, err.partial_pages = usage, reads
         raise err from exc
     preview["flags"] = flags + preview["flags"]
-    if preview.get("acc_docs_batch"):
+    if preview.get("acc_docs_batch") or preview.get("papers"):
         _read_hr(preview, usage)
     return preview
 
@@ -805,6 +805,18 @@ def is_expense_document(reads: list[dict]) -> bool:
 
 
 # ------------------------------------------------------------------ the preview
+PAPER_KINDS = ("memo", "other")          # staff papers a file may hold on its own: warnings, resignations, memos (owner, 27 Dec 2026)
+
+
+def is_papers(reads: list[dict]) -> bool:
+    """A file that books nothing but still has work on ตรวจเอกสาร (owner, 27 Dec 2026: "some months they're separate, some months
+    they're together"): no expense page, no bill to book, and at least one staff paper that says something. Such a file stays
+    store_only -- it never gets a batch key, so it can never take the month-end file's place -- and opens on the check page."""
+    if is_expense_document(reads) or any(r.get("page_kind") == "bill" and _is_bill(r.get("bill")) for r in reads):
+        return False
+    return any(r.get("page_kind") in PAPER_KINDS and (r.get("summary") or r.get("title") or r.get("person")) for r in reads)
+
+
 def _cash_fuel_lines(month: str, branch: str, half: str) -> list[dict]:
     """The bookkeeper's checked, non-duplicate cash-fuel lines of this branch and half ([] = she has not done it: the paper books its fuel)."""
     if not _db_ready():
@@ -2142,4 +2154,7 @@ def _store_preview(reads: list[dict], name: str, choices: dict) -> dict:
     summaries = [f"หน้า {r['n']}: {r.get('summary') or r.get('title') or ''}" for r in reads if r.get("page_kind") != "error"]
     pv["note"] = f"{what} — ไม่ใช่เอกสารลงบัญชี เก็บไว้กับเดือน"
     pv["contents"] = summaries
+    if is_papers(reads):                               # opens on ตรวจเอกสาร: its staff matters are recorded there (app/inbox_hr.py)
+        pv["papers"] = True
+        pv["note"] = f"{what} — ไม่มีรายการลงบัญชี · เรื่องพนักงานบันทึกได้ที่หน้าตรวจ"
     return pv

@@ -739,8 +739,8 @@ def _open(file_id: str) -> tuple[dict, dict, list]:
     row = inbox._get(file_id)
     inbox._refuse_running(row)
     p = dict(row.get("preview") or {})
-    if not p.get("acc_docs_batch"):
-        raise _err("ไฟล์นี้ไม่ใช่เอกสารเบิกที่อ่านด้วย AI")
+    if not p.get("acc_docs_batch") and not inbox.is_papers(p):       # an expense paper, or staff papers on their own (27 Dec 2026)
+        raise _err("ไฟล์นี้ไม่ใช่เอกสารที่อ่านด้วย AI ซึ่งมีเรื่องพนักงาน")
     return row, p, [dict(x) for x in p.get("hr_items") or [] if isinstance(x, dict)]
 
 
