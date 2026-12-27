@@ -1752,7 +1752,8 @@ function ickChoose() {
 // ---------------------------------------------------------------- บันทึกในพนักงาน (owner, 28 Nov 2026; app/inbox_hr.py)
 // HR pages and staff loans of the paper recorded STRAIGHT AWAY, one item at a time, each by its own buttons (never by ลงบัญชี): who
 // it goes to (the ไปที่ pill), the fields read from the paper (editable), what พนักงาน has now, then บันทึก / ไม่บันทึก.
-const ICK_HR_KIND = { warning: "หนังสือเตือน", resign: "ลาออก", loan: "เงินกู้", loan_terms: "เปลี่ยนการผ่อน", role_change: "เปลี่ยนตำแหน่ง" };
+const ICK_HR_KIND = { warning: "หนังสือเตือน", resign: "ลาออก", loan: "เงินกู้", loan_terms: "เปลี่ยนการผ่อน", role_change: "เปลี่ยนตำแหน่ง",
+  hire: "ใบสมัครงาน", licence: "ใบขับขี่" };
 const ICK_HR_FIELDS = {          // [field, label, input]
   warning: [["doc_date", "วันที่หนังสือ", "date"], ["offence_date", "วันที่ทำผิด", "date"], ["level", "ครั้งที่", "level"],
     ["offence", "ความผิด", "text"], ["punishment", "บทลงโทษ", "text"], ["penalty_amount", "หักเงิน (บาท)", "money"],
@@ -1764,8 +1765,20 @@ const ICK_HR_FIELDS = {          // [field, label, input]
   loan_terms: [["repay_amount", "หักต่อเดือน (บาท)", "money"], ["first_month", "เริ่มหักเดือน", "month"]],
   role_change: [["change_date", "มีผลวันที่", "date"], ["to_position", "ตำแหน่งใหม่", "position"], ["to_branch", "สาขา", "branch"],
     ["daily_rate", "ค่าแรงต่อวัน (บาท)", "money"], ["reason", "เหตุผล", "text"]],
+  licence: [["licence_no", "เลขที่ใบขับขี่", "short"], ["issued_on", "วันออก", "date"], ["expires_on", "วันหมดอายุ", "date"]],
 };
-const ickHr = { drafts: {}, msgs: {}, busy: null, reading: false, people: null, loading: null };
+// ใบสมัครงาน (owner, 27 Dec 2026; app/inbox_hire.py): a new person gets every field -- the second group is optional, to be filled now or
+// later on the พนักงาน page; someone ALREADY on the staff list gets only what is still empty there (never the person's own record)
+const ICK_HIRE_MAIN = [["prefix", "คำนำหน้า", "pick"], ["full_name", "ชื่อ - สกุล", "text"], ["nickname", "ชื่อเล่น", "short"], ["branch", "สาขา", "hbranch"],
+  ["position", "ตำแหน่ง", "position"], ["start_date", "วันเริ่มงาน", "date"], ["daily_rate", "ค่าแรง / วัน (บาท)", "money"],
+  ["probation", "ทดลองงาน", "pick"], ["phone", "เบอร์โทร", "short"]];
+const ICK_HIRE_MORE = [["pay_group", "กลุ่มคิดเงิน", "pick"], ["vehicle_id", "รถที่ขับ (คนขับหลัก)", "pick"], ["paid_by", "จ่ายทาง", "pick"],
+  ["bank_no", "เลขบัญชี (พิมพ์เอง)", "plain"], ["id_card", "เลขบัตรประชาชน", "secret"]];
+function ickHireFields(it) {
+  if (it.employee) return [[], ICK_HIRE_MORE.filter(([f]) => (it.empty || []).includes(f))];
+  return [ICK_HIRE_MAIN, ICK_HIRE_MORE];
+}
+const ickHr = { drafts: {}, msgs: {}, busy: null, reading: false, people: null, loading: null, nameOk: {} };
 
 const ickHrItems = (f) => ((f && f.hr && f.hr.items) || []);
 const ickHrPendingOn = (f, n) => ickHrItems(f).filter((it) => it.page === n && it.status === "pending").length;
@@ -1837,6 +1850,19 @@ function ickHrInput(it, field, label, kind, ro) {
     if (value && !list.includes(value)) input.append(el("option", { value, text: value }));
   } else if (kind === "branch") {
     input = el("select", {}, el("option", { value: "", text: "สาขาเดิม" }), ...(opts.branches || []).map((b) => el("option", { value: b, text: b })));
+  } else if (kind === "hbranch") {                  // a new person's branch: one must be chosen
+    input = el("select", {}, el("option", { value: "", text: "— เลือกสาขา —" }), ...(opts.branches || []).map((b) => el("option", { value: b, text: b })));
+  } else if (kind === "secret") {                   // the ID-card number: hidden until แสดง (never shown to someone without the staff menu)
+    input = el("input", { type: "password", value, inputmode: "numeric", maxlength: "17", autocomplete: "off", placeholder: "13 หลัก (ไม่บังคับ)" });
+    const show = el("button", { class: "linkbtn small", type: "button", text: "แสดง" });
+    show.addEventListener("click", () => { const on = input.type === "password"; input.type = on ? "text" : "password"; show.textContent = on ? "ซ่อน" : "แสดง"; });
+    input.disabled = ro;
+    const go = () => { ickHrDraft(it, { [field]: input.value }); ickHrButtons(it); };
+    input.addEventListener("input", go);
+    return el("label", { class: "ick-hr-f f-secret" }, el("span", { class: "muted small" }, label, " ", show), input);
+  } else if (kind === "plain" || kind === "short") {
+    input = el("input", { type: "text", value, maxlength: kind === "plain" ? "25" : "60", autocomplete: "off", inputmode: kind === "plain" ? "numeric" : null,
+      placeholder: kind === "plain" ? "ไม่บังคับ" : null });
   } else if (kind === "pick") {                     // a choice the server offers for this item (หักในงวด): none offered = no field
     const list = (it.picks || {})[field] || [];
     if (!list.length) return null;
@@ -1942,11 +1968,21 @@ function ickHrEl(it) {
     return box;
   }
   const e = it.employee;
-  const who = el("div", { class: "ick-hr-who" }, el("span", { class: "muted small", text: "คน: " }),
+  const who = it.kind === "hire" ? ickHireWho(it, busy) : el("div", { class: "ick-hr-who" }, el("span", { class: "muted small", text: "คน: " }),
     e ? el("strong", { text: `${e.name} (${e.code})` }) : el("strong", { class: "warn-text", text: `ยังไม่ได้เลือก${it.employee_name_read ? ` — ในกระดาษ: ${it.employee_name_read}` : ""}` }),
     e ? el("span", { class: "muted small", text: ` ${e.position || ""} · ${e.branch || ""}${e.status === "resigned" ? " · ลาออกแล้ว" : ""}` }) : null,
     ickHrPicker(it));
-  const fields = el("div", { class: "ick-hr-fields" }, ...(ICK_HR_FIELDS[it.kind] || []).map(([f, label, kind]) => ickHrInput(it, f, label, kind, busy)));
+  let fields = el("div", { class: "ick-hr-fields" }, ...(ICK_HR_FIELDS[it.kind] || []).map(([f, label, kind]) => ickHrInput(it, f, label, kind, busy)));
+  if (it.kind === "hire") {
+    const [main, more] = ickHireFields(it);
+    const row = (list) => el("div", { class: "ick-hr-fields" }, ...list.map(([f, label, kind]) => ickHrInput(it, f, label, kind, busy)));
+    const ok = el("input", { type: "checkbox", checked: !!ickHr.nameOk[it.id], disabled: busy });
+    ok.addEventListener("change", () => { ickHr.nameOk[it.id] = ok.checked; });
+    fields = el("div", { class: "ick-hire" }, ickHireCompare(it), main.length ? row(main) : null,
+      it.name_unsure && !e ? el("label", { class: "ick-hire-ok small warn-text" }, ok, " ชื่ออ่านไม่ชัด — ตรวจกับรูปแล้ว ชื่อในช่องถูกต้อง") : null,
+      more.length ? el("div", { class: "ick-hire-more muted small", text: e ? "ยังว่างในระบบ — เติมได้ที่นี่ (ไม่บังคับ)" : "ไม่บังคับ — ใส่ตอนนี้ หรือทีหลังที่หน้าพนักงาน" }) : null,
+      more.length ? row(more) : null);
+  }
   // what the paper itself writes about a choice (หัก 1/1/70, คืนสะสม 1/2/2570) and what was read unsure: amber = look before บันทึก
   const notes = (it.notes || []).map((n) => el("div", { class: `ick-hr-note small ${n.warn ? "warn-text" : "ok-text"}`, text: n.text }));
   const now = el("div", { class: "ick-hr-now small" }, el("span", { class: "muted", text: "ในระบบตอนนี้: " }), it.now || "—");
@@ -1964,13 +2000,55 @@ function ickHrButtons(it, root) {
   const scope = root || [...document.querySelectorAll("#inboxCheckView [data-hr]")].find((x) => x.dataset.hr === it.id);
   if (!scope) return;
   const save = scope.querySelector("[data-hr-save]"), why = scope.querySelector("[data-hr-why]");
-  const blocked = !!it.block && (!ickHrEdited(it) || !it.employee);
+  const blocked = ickHrBlocked(it);
   if (save) { save.disabled = blocked || ickHr.busy === it.id; save.title = blocked ? it.block : ""; }
   if (why) why.textContent = blocked ? it.block : ickHrEdited(it) ? "แก้แล้ว — กดบันทึกเพื่อใช้ค่าที่แก้" : "";
 }
 
+// บันทึก is off while the item cannot be recorded as it stands: nobody picked, a question only the owner can answer (hard: the same
+// person or a new one), or nothing typed yet that could change the answer. A new person (ใบสมัครงาน) needs nobody picked.
+function ickHrBlocked(it) {
+  if (!it.block) return false;
+  return !!it.hard || !ickHrEdited(it) || (!it.employee && it.kind !== "hire");
+}
+
+function ickHrBody(it) {
+  const body = { fields: { ...(ickHr.drafts[it.id] || {}) }, employee_code: it.employee_code || null };
+  if (it.kind === "hire" && ickHr.nameOk[it.id]) body.name_ok = true;
+  return body;
+}
+
 function ickHrApply(it) {
-  ickHrAct(it, "apply", { fields: { ...(ickHr.drafts[it.id] || {}) }, employee_code: it.employee_code || null });
+  ickHrAct(it, "apply", ickHrBody(it));
+}
+
+// ใบสมัครงาน: who it is -- someone found on the staff list (with a way to say "not him"), the close names to choose from, or a new person
+function ickHireWho(it, busy) {
+  const e = it.employee, d = ickHr.drafts[it.id] || {};
+  const pick = (code) => () => ickHrAct(it, "person", { employee_code: code });
+  const parts = [el("span", { class: "muted small", text: "คน: " })];
+  if (e) {
+    parts.push(el("strong", { class: "ok-text", text: `มีในระบบแล้ว: ${e.name} (${e.code})` }),
+      el("span", { class: "muted small", text: ` ${e.position || ""} · ${e.branch || ""}${e.status === "resigned" ? " · ลาออกแล้ว" : ""}` }),
+      el("button", { class: "linkbtn small", type: "button", text: "ไม่ใช่คนนี้ — เป็นคนใหม่", disabled: busy, onclick: pick("") }));
+  } else {
+    const near = it.near || [], asking = near.length > 0 && it.match !== "new";
+    const code = ("branch" in d || "position" in d) ? "รหัสออกตอนบันทึก ตามสาขาและตำแหน่งที่เลือก" : it.new_code ? `รหัส ${it.new_code}` : "เลือกสาขาก่อน";
+    parts.push(el("strong", { class: asking ? "warn-text" : "", text: asking ? "ไม่แน่ใจว่ามีในระบบแล้วหรือยัง — เลือก:" : `ไม่พบในระบบ — จะเพิ่มเป็นคนใหม่ · ${code}` }));
+    for (const n of near) parts.push(el("button", { class: "btn small", type: "button", text: `คนเดิม: ${n.name}`, disabled: busy, onclick: pick(n.code) }));
+    if (asking) parts.push(el("button", { class: "btn small", type: "button", text: "คนใหม่", disabled: busy, onclick: pick("") }));
+  }
+  parts.push(ickHrPicker(it));
+  return el("div", { class: "ick-hr-who" }, ...parts);
+}
+
+// the paper beside IceBox, line by line (someone already on the staff list)
+function ickHireCompare(it) {
+  if (!it.compare || !it.compare.length) return null;
+  return el("table", { class: "ick-hire-cmp small" },
+    el("thead", {}, el("tr", {}, el("th", {}), el("th", { text: "ในกระดาษ" }), el("th", { text: "ใน IceBox" }), el("th", {}))),
+    el("tbody", {}, ...it.compare.map((c) => el("tr", { class: c.same ? "" : "diff" }, el("td", { class: "muted", text: c.label }),
+      el("td", { text: c.paper }), el("td", { text: c.system }), el("td", { class: c.same ? "ok-text" : "warn-text", text: c.same ? "ตรงกัน" : "ไม่ตรง" })))));
 }
 
 async function ickHrAct(it, what, body) {

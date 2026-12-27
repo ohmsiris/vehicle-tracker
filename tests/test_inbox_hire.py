@@ -310,3 +310,36 @@ def test_pure_parts():
     assert inbox_hire.default_group("สระบุรี", "พนักงานขับรถหน้าโรง") == "DRV-F" and inbox_hire.default_group("แก่งคอย", "ผลิต") == "KK-PROD"
     assert inbox_hire.default_group("สระบุรี", "พนักงานขับรถสาย") is None          # which route group is the owner's call
     assert licences.KINDS["driving"]["label"] == "ใบขับขี่" and date(2026, 12, 27) == TODAY
+
+
+# ------------------------------------------------------------------ the card on the check page (static/inboxcheck.js)
+def test_the_card_shows_a_new_person_all_fields_and_someone_there_only_the_empty_ones(tmp_path):
+    from tests.test_inbox_check_page import NODE, run
+    if NODE is None:
+        pytest.skip("Node is not installed")
+    new = {"id": "n", "kind": "hire", "employee": None, "block": None, "fields": {"full_name": "สมพล", "branch": "สระบุรี"}, "near": [], "empty": None}
+    old = {"id": "o", "kind": "hire", "employee_code": "SB-PD053", "employee": {"code": "SB-PD053"}, "block": "มีแล้ว ตรงกัน — เติมช่องที่ยังว่างก่อนถ้าจะบันทึก",
+           "fields": {}, "empty": ["paid_by", "id_card"]}
+    ask = {"id": "q", "kind": "hire", "employee": None, "block": "ชื่อใกล้เคียง", "hard": True, "fields": {}, "near": [{"code": "SB-PD053"}]}
+    need = {"id": "m", "kind": "hire", "employee": None, "block": "ใส่ วันเริ่มงาน ก่อน", "fields": {}, "near": []}
+    lic = {"id": "l", "kind": "licence", "employee": None, "block": "เลือกพนักงานก่อน", "fields": {}}
+    got = run("""(() => {
+      const names = (it) => ickHireFields(it).map((g) => g.map((f) => f[0]));
+      const out = { kinds: [ICK_HR_KIND.hire, ICK_HR_KIND.licence], licence: ICK_HR_FIELDS.licence.map((f) => f[0]),
+                    new: names(DATA.new), old: names(DATA.old),
+                    blocked: [DATA.new, DATA.old, DATA.ask, DATA.need, DATA.lic].map((it) => ickHrBlocked(it)) };
+      ickHrDraft(DATA.old, { paid_by: "cash" }); ickHrDraft(DATA.ask, { nickname: "x" }); ickHrDraft(DATA.need, { start_date: "2026-12-12" });
+      ickHrDraft(DATA.lic, { expires_on: "2029-01-01" });
+      out.after = [DATA.old, DATA.ask, DATA.need, DATA.lic].map((it) => ickHrBlocked(it));
+      ickHr.nameOk.n = true;
+      out.body = ickHrBody(DATA.new); out.body_old = ickHrBody(DATA.old);
+      return out;
+    })()""", {"new": new, "old": old, "ask": ask, "need": need, "lic": lic}, tmp_path)
+    assert got["kinds"] == ["ใบสมัครงาน", "ใบขับขี่"] and got["licence"] == ["licence_no", "issued_on", "expires_on"]
+    assert got["new"] == [["prefix", "full_name", "nickname", "branch", "position", "start_date", "daily_rate", "probation", "phone"],
+                          ["pay_group", "vehicle_id", "paid_by", "bank_no", "id_card"]]
+    assert got["old"] == [[], ["paid_by", "id_card"]]                    # nothing of the person's record, only what is empty there
+    assert got["blocked"] == [False, True, True, True, True]
+    assert got["after"] == [False, True, False, True]                    # a person to decide, or nobody picked, is not fixed by typing
+    assert got["body"] == {"fields": {}, "employee_code": None, "name_ok": True}
+    assert got["body_old"] == {"fields": {"paid_by": "cash"}, "employee_code": "SB-PD053"}

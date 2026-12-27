@@ -3424,6 +3424,14 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-hr-f { display: grid; gap: 2px; min-width: 0; }
 .ick-hr-f.f-text { grid-column: span 2; }
 .ick-hr-f.f-money input { text-align: right; font-variant-numeric: tabular-nums; }
+.ick-hire { display: grid; gap: 8px; min-width: 0; }
+.ick-hire-more { margin-top: 2px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.ick-hire-ok { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.ick-hire-cmp { border-collapse: collapse; width: 100%; max-width: 720px; }
+.ick-hire-cmp th { text-align: left; font-weight: 600; color: var(--muted); padding: 2px 10px 2px 0; }
+.ick-hire-cmp td { padding: 3px 10px 3px 0; border-top: 1px solid var(--line); }
+.ick-hire-cmp tr.diff td { background: var(--warn-soft, #fff7e6); }
+.ick-hr-who .btn.small { white-space: normal; text-align: left; }
 .ick-hr-f .dtf { min-width: 0; }
 .ick-hr-f .dtf > .dtf-text { padding-right: 34px; }
 .ick-hr-now { padding: 6px 9px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; }

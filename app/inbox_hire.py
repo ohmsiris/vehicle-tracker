@@ -216,7 +216,7 @@ def _state_new(it: dict, ctx: dict, h: dict) -> dict:
            "name_unsure": bool((it.get("read") or {}).get("name_unsure")), "picks": _hire_picks(h, f), "notes": []}
     people = h.get("people")
     if people is None:
-        return {**out, "now": "อ่านรายชื่อพนักงานไม่สำเร็จ — ลองเปิดใหม่", "dest": "พนักงาน · เพิ่มคนใหม่", "block": "อ่านข้อมูลในระบบไม่สำเร็จ"}
+        return {**out, "now": "อ่านรายชื่อพนักงานไม่สำเร็จ — ลองเปิดใหม่", "dest": "พนักงาน · เพิ่มคนใหม่", "block": "อ่านข้อมูลในระบบไม่สำเร็จ", "hard": True}
     chosen = it.get("match") == "new"                        # the owner said so: a close name is no longer a question
     sure, _how = find(f.get("full_name"), f.get("nickname"), people, f.get("start_date")) if f.get("full_name") else (None, None)
     out["near"] = near(f, people) if f.get("full_name") else []
@@ -234,10 +234,10 @@ def _state_new(it: dict, ctx: dict, h: dict) -> dict:
         now += (" · เริ่มงานวันเดียวกันที่" + f["branch"] + ": " + ", ".join(_disp(p) for p in same_day[:4])) if same_day else (
             "" if any(n["same_start"] for n in out["near"]) else f" · ไม่มีคนเริ่มงานวันที่ {hr.dmy(f['start_date'])} ที่{f['branch']}")
     missing = [label for key, label in NEED if not f.get(key)]
-    if sure and not chosen:
-        out["block"] = f"มีคนนี้ในรายชื่อพนักงานแล้ว: {_disp(sure)} — เลือกคนเดิม หรือกด “คนใหม่”"
+    if sure and not chosen:                                  # hard: typing in a field does not answer "the same person or a new one"
+        out.update(block=f"มีคนนี้ในรายชื่อพนักงานแล้ว: {_disp(sure)} — เลือกคนเดิม หรือกด “คนใหม่”", hard=True)
     elif out["near"] and not chosen:
-        out["block"] = "มีคนชื่อใกล้เคียงในระบบ — เลือกคนเดิม หรือกด “คนใหม่” ก่อน"
+        out.update(block="มีคนชื่อใกล้เคียงในระบบ — เลือกคนเดิม หรือกด “คนใหม่” ก่อน", hard=True)
     elif missing:
         out["block"] = "ใส่ " + ", ".join(missing) + " ก่อน"
     dest = "พนักงาน · เพิ่มคนใหม่" + (f" รหัส {out['new_code']} (รหัสถัดไป)" if out["new_code"] else "")
@@ -297,7 +297,7 @@ def _state_old(it: dict, emp: dict, ctx: dict, h: dict) -> dict:
     else:
         block = "มีแล้ว ตรงกัน — เติมช่องที่ยังว่างก่อนถ้าจะบันทึก" if empty else "มีแล้ว ตรงกัน — ไม่มีอะไรต้องบันทึก"
     dest = f"พนักงาน · {name} ({emp['code']}) · ไม่เพิ่มคนใหม่" + (" · เติม: " + ", ".join(FILL_TH[k] for k in fill) if fill else "")
-    return {"employee": who, "level": None, "block": block, "now": now, "dest": dest, "new_code": None, "near": [], "compare": compare,
+    return {"employee": who, "level": None, "block": block, "hard": gone, "now": now, "dest": dest, "new_code": None, "near": [], "compare": compare,
             "empty": empty, "name_unsure": False, "picks": _hire_picks(h, f, ("pay_group", "paid_by")), "notes": notes}
 
 
