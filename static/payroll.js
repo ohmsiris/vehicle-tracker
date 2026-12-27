@@ -122,6 +122,9 @@ function pwGoHref(ref, month) {
     case "attendance":
       if (pwIsId(ref.emp) && m) { href = `#attendance/${m}/emp=${ref.emp}`; label = "เวลาทำงาน"; }
       break;
+    case "slips":                     // the ใบลงเวลา card of แก่งคอย on the timetable page (ผลิต slips paid since 27 Dec 2026)
+      if (m && ref.branch === "แก่งคอย") { href = `#attendance/${m}/slips=kk`; label = "ใบลงเวลา แก่งคอย"; }
+      break;
     case "check":
       if (pwIsId(ref.file) && Number.isInteger(ref.n) && ref.n > 0 && ref.n < 1000) { href = `#accounts-in/check=${ref.file}/page=${ref.n}`; label = `${ref.say || "เอกสาร"} หน้า ${ref.n}`; }
       break;

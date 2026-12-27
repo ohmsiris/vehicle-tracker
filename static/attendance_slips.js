@@ -10,9 +10,14 @@
 // Data: GET /api/attendance/slips (the bookkeeper's sheet), d.slip of GET /api/attendance (the owner's list; atLoad). Loaded after
 // attendance_grid.js; nothing runs at load time (atRenderTop calls atsRender).
 
-const ats_ = { month: null, sheet: null, err: "", poll: 0, seq: 0, open: null, urls: {}, busy: false, said: "", clerk: null, allSlips: false, allDays: false, uploading: "",
+const ats_ = { month: null, branch: "สระบุรี", sheet: null, err: "", poll: 0, seq: 0, open: null, urls: {}, busy: false, said: "", clerk: null, allSlips: false, allDays: false, uploading: "",
   edit: null, loading: false };                                  // edit: "<slip id>:<day>:<field>" -- a sure cell she opened to correct
-const ATS_NOT_HERE = "ใบนี้ไม่ใช่ ผลิต สระบุรี";   // timeslip.NOT_HERE: a hold that "ใช้ใบนี้ในงวดนี้" cannot release
+const ATS_NOT_HERE = "ใบนี้ไม่ใช่";             // timeslip.SITES' not_here texts start so: a hold that "ใช้ใบนี้ในงวดนี้" cannot release
+// The branches with slips (timeslip.SITES; owner, 27 Dec 2026: แก่งคอย's ผลิต slips are read too and its ผลิต are paid from them). One
+// sheet a month and branch; the owner's list below (slips against the scans) is สระบุรี's only -- แก่งคอย's checked slips go to
+// คำนวณเงินเดือน instead (app/payroll.py).
+const ATS_BRANCHES = [["สระบุรี", "ผลิต สระบุรี"], ["แก่งคอย", "แก่งคอย"]];
+const atsKK = () => ats_.branch !== "สระบุรี";
 const ATS_REMARKS = [["none", "— ไม่มี —"], ["leave_sick", "ลาป่วย"], ["leave_personal", "ลากิจ"], ["leave", "ลา"], ["absent", "ขาด"], ["off", "หยุด"],
   ["forgot_scan", "ลืมสแกน"], ["machine_fault", "เครื่องสแกนเสีย"], ["double_shift", "ควบกะ"], ["swap_shift", "แลกกะ"], ["late", "มาสาย"],
   ["left_early", "กลับก่อน"], ["truck", "ขึ้นรถ"], ["other", "อื่นๆ"]];   // timeslip.REMARK_CLASSES: what a remark in any language means
@@ -58,7 +63,7 @@ async function atsLoad() {
   const seq = ++ats_.seq, month = ats_.month;
   ats_.loading = true;
   try {
-    const sh = await api(`/api/attendance/slips?month=${encodeURIComponent(month)}`);
+    const sh = await api(`/api/attendance/slips?month=${encodeURIComponent(month)}&branch=${encodeURIComponent(ats_.branch)}`);
     if (seq !== ats_.seq) return;
     ats_.sheet = sh; ats_.err = "";
   } catch (err) {
@@ -81,11 +86,36 @@ function atsDraw() {
   const clerk = el("details", { class: "ats-clerk", ontoggle: (e) => { ats_.clerk = e.currentTarget.open; } },
     el("summary", { text: `ส่วนของเสมียน: อัปโหลดและตรวจใบลงเวลา${sh ? ` · ${sh.roll.text}` : ""}` }), atsClerk(sh));
   clerk.open = !!ats_.clerk;
+  const pick = el("span", { class: "atseg", role: "group", "aria-label": "สาขา" }, ...ATS_BRANCHES.map(([b, t]) =>
+    el("button", { class: `btn small${b === ats_.branch ? " primary" : ""}`, type: "button", "aria-pressed": String(b === ats_.branch), text: t,
+      onclick: () => atsBranch(b) })));
   box.replaceChildren(
-    el("div", { class: "ats-head" }, el("h3", { text: "ใบลงเวลา (ผลิต สระบุรี)" }),
+    el("div", { class: "ats-head" }, el("h3", { text: "ใบลงเวลา" }), pick,
       el("span", { class: "muted small", text: sh ? sh.period_text : "" }), status),
     ats_.said ? el("p", { class: "ats-said small", text: ats_.said }) : null,
-    atsOwner(s), clerk);
+    atsKK() ? el("p", { class: "muted small", text: "แก่งคอย: วันทำงานและ OT ของใบที่ตรวจแล้ว ใช้ในหน้าคำนวณเงินเดือน (บันทึกการทำงานใช้เทียบ)" }) : atsOwner(s), clerk);
+  if (ats_.show && sh) { ats_.show = false; if (box.scrollIntoView) box.scrollIntoView({ block: "start" }); }   // asked for by the pay page
+}
+
+// a visit from the pay page (#attendance/<month>/slips=kk): that branch's card, brought into view once it is drawn
+function atsWant(b) {
+  if (!ATS_BRANCHES.some(([x]) => x === b)) return;
+  if (b !== ats_.branch) {
+    for (const u of Object.values(ats_.urls)) URL.revokeObjectURL(u);
+    Object.assign(ats_, { branch: b, month: null, sheet: null, err: "", open: null, said: "", clerk: null, allSlips: false, allDays: false, urls: {}, edit: null });
+    atsStopPoll();
+  }
+  ats_.show = true;
+}
+
+// the other branch's sheet of the same month
+function atsBranch(b) {
+  if (b === ats_.branch) return;
+  for (const u of Object.values(ats_.urls)) URL.revokeObjectURL(u);
+  Object.assign(ats_, { branch: b, sheet: null, err: "", open: null, said: "", clerk: null, allSlips: false, allDays: false, urls: {}, edit: null });
+  atsStopPoll();
+  atsDraw();
+  atsLoad();
 }
 
 // ------------------------------------------------------------------ the owner's list (d.slip)
@@ -252,7 +282,7 @@ function atsRoll(sh) {
   const names = (list) => list.map((x) => `${x.code || "—"} ${x.name || ""}`.trim()).join(", ");
   return el("div", { class: "ats-roll small" },
     el("strong", { text: r.text || "" }),
-    (r.missing || []).length ? el("div", { text: `ยังไม่ได้ใบ ${r.missing.length} คน: ${names(r.missing)} (ไม่ใช่การลงโทษ — สแกนเป็นหลัก)` }) : null,
+    (r.missing || []).length ? el("div", { text: `ยังไม่ได้ใบ ${r.missing.length} คน: ${names(r.missing)} ${atsKK() ? "(คนที่ไม่มีใบ ใช้ตัวเลขจากบันทึกการทำงาน)" : "(ไม่ใช่การลงโทษ — สแกนเป็นหลัก)"}` }) : null,
     (r.leaving || []).length ? el("div", { class: "muted", text: `ลาออกในงวด: ${r.leaving.map((x) => `${x.code} ${x.name} (${x.leaving_text}${x.has_slip ? " มีใบ" : ""})`).join(", ")}` }) : null,
     (r.retake || []).length ? el("div", { class: "warn-text", text: `ถ่ายใหม่: ${r.retake.map((x) => x.text).join(" · ")}` }) : null,
     (r.unmatched || []).length ? el("div", { class: "warn-text", text: `ยังไม่รู้ว่าเป็นของใคร ${r.unmatched.length} ใบ` }) : null,
@@ -293,7 +323,8 @@ function atsSlipTools(x) {
   // the person: picked by her when the code was not read, or two people's (a name alone is a suggestion she confirms)
   if (x.match !== "code" || x.state === "held") {
     const people = new Map();
-    for (const p of at.data.people) if (p.branch === "สระบุรี") people.set(p.employee_id, `${p.code} ${p.name}`);
+    // everyone of the sheet's branch (sh.people); a sheet from before that list came: the timetable's people of the branch
+    for (const p of ats_.sheet.people || at.data.people.filter((q) => q.branch === ats_.branch)) people.set(p.employee_id, `${p.code} ${p.name}`);
     for (const p of (ats_.sheet.roll || {}).missing || []) people.set(p.employee_id, `${p.code} ${p.name}`);
     const sel = el("select", { "aria-label": "เลือกพนักงานของใบนี้", onchange: (e) => atsFix(x, { employee_id: e.target.value || null }) },
       el("option", { value: "", text: x.employee_id ? "— ไม่ใช่คนนี้ —" : "— เลือกพนักงาน —" }),
@@ -311,7 +342,7 @@ function atsSlipTools(x) {
   }
   if (x.state === "held") {
     // another branch's slip, or a header not read (the form picker above releases it), is not released here: the server refuses it
-    const fixed = x.held === ATS_NOT_HERE || (x.held || "").startsWith("อ่านหัวตาราง");
+    const fixed = (x.held || "").startsWith(ATS_NOT_HERE) || (x.held || "").startsWith("อ่านหัวตาราง");
     row.append(el("span", { class: "warn-text", text: `${x.held || "พักไว้"} ` }),
       fixed ? null : el("button", { class: "btn small", type: "button", onclick: () => atsFix(x, { release: true }), text: "ใช้ใบนี้ในงวดนี้" }));
   }

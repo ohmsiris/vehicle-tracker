@@ -101,6 +101,11 @@ function atParseSub(sub) {
   return { month: /^20\d\d-(0[1-9]|1[0-2])$/.test(m || "") ? m : "", emp: x ? x[1] : null };
 }
 
+// "<month>/slips=kk" (the pay page opens แก่งคอย's ใบลงเวลา card; owner, 27 Dec 2026) -> the branch, else null. Pure.
+function atSlipsBranch(sub) {
+  return String(sub || "").split("/")[1] === "slips=kk" ? "แก่งคอย" : null;
+}
+
 // ------------------------------------------------------------------ loading
 async function atLoad(month) {
   try {
@@ -125,6 +130,7 @@ async function openAttendance(sub = "") {
   showErr("atError", "");
   at.keep.clear();
   const want = atParseSub(sub);
+  if (atSlipsBranch(sub) && typeof atsWant === "function") atsWant(atSlipsBranch(sub));   // that branch's card, scrolled to (attendance_slips.js)
   at.rowIds = null; at.anchor = ""; at.sel = null; at.also = null;  // a visit opens on the half with waiting cells (atRenderGrid)
   at.only = want.emp;
   at.view = "grid";                                                 // every visit opens on the grid; แบบรายการ is for this visit only
