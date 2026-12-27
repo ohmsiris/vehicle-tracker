@@ -233,6 +233,28 @@ async function openEmployee(id, part = "") {
   if (emp.current && emp.current.id === id && !$("employeeView").hidden) empScrollTo(part);
 }
 
+// เลขบัตรประชาชน (owner, 27 Dec 2026; app/staff_private.py): the page only learns WHETHER there is one; the number itself is fetched
+// when แสดง is pressed and goes away again with ซ่อน or when the page is left. Never printed, never exported.
+async function renderEmployeeIdCard(e, shown) {
+  const box = $("empIdCard");
+  if (!box) return;
+  let d;
+  try { d = await api(`/api/employees/${e.id}/id-card${shown ? "?show=1" : ""}`); }
+  catch (err) { fill(box, el("span", { class: "muted", text: "–" })); return; }
+  if (emp.current !== e || !$("empIdCard")) return;
+  if (d.unready) { fill(box, el("span", { class: "muted", text: "–" })); return; }
+  const edit = el("button", { class: "linkbtn small", type: "button", text: d.has ? "แก้" : "ใส่", onclick: async () => {
+    const v = prompt("เลขบัตรประชาชน 13 หลัก (เว้นว่าง = ลบ)", shown && d.id_card ? d.id_card : "");
+    if (v === null) return;
+    try { await api(`/api/employees/${e.id}/id-card`, jsonOpts("PUT", { id_card: v.trim() })); renderEmployeeIdCard(e, false); }
+    catch (err) { alert(err.message); }
+  } });
+  if (!d.has) { fill(box, el("span", { class: "muted", text: "ยังไม่มี " }), edit); return; }
+  const text = shown && d.id_card ? d.id_card.replace(/^(\d)(\d{4})(\d{5})(\d{2})(\d)$/, "$1 $2 $3 $4 $5") : "• •••• ••••• •• •";
+  fill(box, el("span", { text: `${text} ` }),
+    el("button", { class: "linkbtn small", type: "button", text: shown ? "ซ่อน" : "แสดง", onclick: () => renderEmployeeIdCard(e, !shown) }), " ", edit);
+}
+
 function renderEmployee() {
   const e = emp.current;
   const off = e.status === "resigned";
@@ -249,7 +271,8 @@ function renderEmployee() {
   fill($("empBody"),
     card("ข้อมูลพนักงาน", kvAll("รหัส", e.code), kvAll("คำนำหน้า", e.prefix), kvAll("ชื่อ-สกุล", e.full_name), kvAll("เพศ", e.gender), kvAll("ชื่อเล่น", e.nickname), kvAll("สาขา", e.branch), kvAll("ตำแหน่ง/แผนก", e.position),
       kvAll("เบอร์โทร", "", e.phone ? el("span", { class: "kv-v" }, el("span", { text: `${e.phone} ` }), callLink(e.phone, "", true)) : null),
-      kvAll("คนขับในระบบรถ", e.driver_name)),
+      kvAll("คนขับในระบบรถ", e.driver_name),
+      kvAll("เลขบัตรประชาชน", "", el("span", { class: "kv-v", id: "empIdCard" }, el("span", { class: "muted", text: "…" })))),
     card("การทำงาน", kvAll("สถานะ", off ? "ลาออกแล้ว" : "ทำงานอยู่"),
       kvAll("กะ / เวลาทำงาน", empShiftText(e)),
       kvAll("วันเริ่มงาน", e.start_date ? beDate(e.start_date) : ""),
@@ -261,7 +284,7 @@ function renderEmployee() {
     el("section", { class: "card tkcard" }, el("h3", { text: "ใบเตือน / บันทึกข้อความ" }), el("div", { id: "empDocsBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))),
     /ขับรถ|พขร/.test(e.position || "") ? el("section", { class: "card tkcard" }, el("h3", { text: "ใบขับขี่" }), el("div", { id: "empLicBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))) : null,
     el("section", { class: "card tkcard emp-pay" }, el("h3", { text: "เงินเดือนรายเดือน" }), el("div", { id: "empPayBox" }, el("p", { class: "muted small", text: "กำลังโหลด…" }))));
-  return Promise.allSettled([renderEmployeeLoans(e), renderEmployeeDocs(e), renderEmployeeRates(e),
+  return Promise.allSettled([renderEmployeeLoans(e), renderEmployeeDocs(e), renderEmployeeRates(e), renderEmployeeIdCard(e),
     typeof renderEmployeePay === "function" ? renderEmployeePay(e) : null, typeof lcEmployeeBox === "function" ? lcEmployeeBox(e) : null]);
 }
 

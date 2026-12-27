@@ -5,6 +5,7 @@ accident: it is read here only, for whoever may open พนักงาน, one 
     have(ids)            -> the ids that have a number (None = the table cannot be read: say nothing, offer nothing)
     get(employee_id)     -> the number or None
     put(employee_id, v)  -> stored (13 digits) / cleared (None)
+    view(employee_id, show) / save(employee_id, body) -> the person page's row: {"has", "id_card"} -- the number only on แสดง
 """
 from __future__ import annotations
 
@@ -67,3 +68,27 @@ def put(employee_id: str, value) -> Optional[str]:
     supabase.insert(TABLE, [{"employee_id": str(employee_id), "id_card": v, "updated_at": datetime.now(timezone.utc).isoformat()}],
                     on_conflict="employee_id")
     return v
+
+
+def view(employee_id: str, show: bool = False) -> dict:
+    """GET /api/employees/<id>/id-card: whether there is a number; the number itself only when asked (show). A database without the
+    table yet says so (unready) instead of failing the page."""
+    from app import employees
+    emp = employees._get(employee_id)
+    try:
+        v = get(emp["id"])
+    except supabase.SupabaseError:
+        logger.warning("staff_private: %s cannot be read (schema_v143.sql not run yet?)", TABLE)
+        return {"has": False, "id_card": None, "unready": True}
+    return {"has": bool(v), "id_card": v if show else None}
+
+
+def save(employee_id: str, body) -> dict:
+    """PUT /api/employees/<id>/id-card {"id_card": "..."}: 13 digits however written; empty = cleared."""
+    from app import employees
+    emp = employees._get(employee_id)
+    try:
+        v = put(emp["id"], (body or {}).get("id_card") if isinstance(body, dict) else None)
+    except InvalidId as exc:
+        raise employees.InvalidEmployee(str(exc))
+    return {"has": bool(v), "id_card": None}

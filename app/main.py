@@ -696,6 +696,23 @@ def api_delete_rate(rate_id: str, x_app_token: str = Header(default=""), token: 
     return _hr_call(x_hr_pin, rates.delete_rate, rate_id)
 
 
+@app.get("/api/employees/{employee_id}/id-card")
+def api_employee_id_card(employee_id: str, show: int = Query(default=0), x_app_token: str = Header(default=""), token: str = Query(default=""),
+                         x_hr_pin: str = Header(default="")) -> dict:
+    """เลขบัตรประชาชน on the person's page (app/staff_private.py): whether there is one; the number itself only with show=1 (แสดง)."""
+    from app import staff_private
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, staff_private.view, employee_id, bool(show))
+
+
+@app.put("/api/employees/{employee_id}/id-card")
+def api_employee_id_card_save(employee_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""),
+                              x_hr_pin: str = Header(default="")) -> dict:
+    from app import staff_private
+    _check_token(x_app_token, token)
+    return _hr_call(x_hr_pin, staff_private.save, employee_id, body)
+
+
 @app.get("/api/employees/{employee_id}")
 def api_employee(employee_id: str, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)
