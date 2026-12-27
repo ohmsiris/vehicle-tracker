@@ -3422,7 +3422,7 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-hr-pick:focus, .ick-hr-f input:focus, .ick-hr-f select:focus, .ick-hr-lock input:focus { outline: none; border-color: var(--hr); box-shadow: var(--ring); }
 .ick-hr-fields { display: grid; gap: 8px 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .ick-hr-f { display: grid; gap: 2px; min-width: 0; }
-.ick-hr-f.f-text { grid-column: span 2; }
+.ick-hr-f.f-text, .ick-hr-f.k-deduct_month { grid-column: span 2; }      /* หักในงวด "ธ.ค. 2569 · จ่าย 01/01/2570" needs the room */
 .ick-hr-f.f-money input { text-align: right; font-variant-numeric: tabular-nums; }
 .ick-hire { display: grid; gap: 8px; min-width: 0; }
 .ick-hire-more { margin-top: 2px; padding-top: 6px; border-top: 1px dashed var(--line); }

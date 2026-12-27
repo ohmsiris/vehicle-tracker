@@ -1979,7 +1979,7 @@ function ickHrInput(it, field, label, kind, ro) {
   };
   input.addEventListener("input", go);
   input.addEventListener("change", go);
-  return el("label", { class: `ick-hr-f f-${kind}` }, el("span", { class: "muted small", text: label }), input);
+  return el("label", { class: `ick-hr-f f-${kind} k-${field}` }, el("span", { class: "muted small", text: label }), input);
 }
 
 // the people to pick from (/api/employees, the HR section's own list): loaded once, the first time a picker is used
