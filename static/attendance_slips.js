@@ -77,23 +77,43 @@ async function atsLoad() {
   atsMaybePoll();
 }
 
+// the head's one line on where the month's slips stand ({text, tone}; owner, 28 Dec 2026, sent here from the drop box while 15 pages
+// were being read: "what is this section and how do i check"): being read / could not be read / waiting to be checked / checked
+function atsStatusOf(sh) {
+  if (!sh) return null;
+  if (sh.status === "checked") return { text: "ตรวจครบแล้ว", tone: "ok" };
+  const rd = sh.read || {}, c = sh.counts || {};
+  if (rd.state === "reading") return { text: `กำลังอ่านใบลงเวลา${rd.total ? ` ${rd.done || 0} จาก ${rd.total} หน้า` : ""} — ยังตรวจไม่ได้`, tone: "shop" };
+  if (rd.state === "error") return { text: "อ่านไม่สำเร็จ — กด อ่านใหม่ ด้านล่าง", tone: "urgent" };
+  const left = c.left || 0, fix = Math.max(0, left - (c.ready || 0)), retry = (rd.retry || []).length;
+  if (retry) return { text: `อ่านไม่ได้ ${retry} หน้า — กด อ่านใหม่ ด้านล่าง${left ? ` · รอตรวจ ${left} ใบ` : ""}`, tone: "urgent" };
+  if (!(c.slips || 0)) return { text: "ยังไม่มีใบลงเวลา — อัปโหลดด้านล่าง", tone: "" };
+  if (left) return { text: `อ่านแล้ว รอตรวจ ${left} ใบ${fix ? ` (ต้องแก้ ${fix})` : ""}`, tone: "warn" };
+  return { text: "ตรวจทุกใบแล้ว — กด ตรวจใบลงเวลาครบ", tone: "warn" };
+}
+
 function atsDraw() {
   const box = $("atSlips");
   if (!box || box.hidden) return;
   const sh = ats_.sheet, s = at.data.slip;
-  const status = sh ? (sh.status === "checked" ? el("span", { class: "badge ok", text: "ตรวจครบแล้ว" }) : el("span", { class: "badge warn", text: "ยังตรวจไม่ครบ" })) : null;
-  if (ats_.clerk === null) ats_.clerk = !!sh && sh.status !== "checked";      // the bookkeeper's part opens by itself until the month is checked
+  const st = atsStatusOf(sh);
+  const status = st ? el("span", { class: `badge ${st.tone}`.trim(), text: st.text }) : null;
+  // the bookkeeper's part opens by itself until the month is checked -- decided once the sheet is there, not on the empty first draw
+  // (28 Dec 2026: it stayed folded after a switch of branch)
+  if (ats_.clerk === null && sh) ats_.clerk = sh.status !== "checked";
   const clerk = el("details", { class: "ats-clerk", ontoggle: (e) => { ats_.clerk = e.currentTarget.open; } },
     el("summary", { text: `ส่วนของเสมียน: อัปโหลดและตรวจใบลงเวลา${sh ? ` · ${sh.roll.text}` : ""}` }), atsClerk(sh));
   clerk.open = !!ats_.clerk;
   const pick = el("span", { class: "atseg", role: "group", "aria-label": "สาขา" }, ...ATS_BRANCHES.map(([b, t]) =>
     el("button", { class: `btn small${b === ats_.branch ? " primary" : ""}`, type: "button", "aria-pressed": String(b === ats_.branch), text: t,
       onclick: () => atsBranch(b) })));
-  box.replaceChildren(
+  // replaceChildren writes a bare null as the word "null" (seen on the card, 28 Dec 2026): only real parts are handed over
+  box.replaceChildren(...[
     el("div", { class: "ats-head" }, el("h3", { text: "ใบลงเวลา" }), pick,
       el("span", { class: "muted small", text: sh ? sh.period_text : "" }), status),
     ats_.said ? el("p", { class: "ats-said small", text: ats_.said }) : null,
-    atsKK() ? el("p", { class: "muted small", text: "แก่งคอย: วันทำงานและ OT ของใบที่ตรวจแล้ว ใช้ในหน้าคำนวณเงินเดือน (บันทึกการทำงานใช้เทียบ)" }) : atsOwner(s), clerk);
+    atsKK() ? el("p", { class: "muted small", text: "แก่งคอย: วันทำงานและ OT ของใบที่ตรวจแล้ว ใช้ในหน้าคำนวณเงินเดือน (บันทึกการทำงานใช้เทียบ)" }) : atsOwner(s), clerk,
+  ].filter(Boolean));
   if (ats_.show && sh) { ats_.show = false; if (box.scrollIntoView) box.scrollIntoView({ block: "start" }); }   // asked for by the pay page
 }
 
@@ -106,6 +126,7 @@ function atsWant(b) {
     atsStopPoll();
   }
   ats_.show = true;
+  ats_.clerk = true;                             // sent here to work on the slips: the part to do it in is open
 }
 
 // the other branch's sheet of the same month
@@ -500,7 +521,12 @@ function atsMaybePoll() {
     try { sh = await api(`/api/attendance/slips/sheet/${id}`); }
     catch (e) { ats_.poll = setTimeout(tick, ATS_POLL_MS * 2); return; }          // a blip: ask again a little later
     if (!atsShown() || seq !== ats_.seq) return;
-    if (sh.read && sh.read.state === "reading") { ats_.poll = setTimeout(tick, ATS_POLL_MS); return; }
+    if (sh.read && sh.read.state === "reading") {
+      const was = (ats_.sheet.read || {}).done;
+      ats_.sheet = sh;
+      if (sh.read.done !== was) atsDraw();         // "กำลังอ่าน 3 จาก 15 หน้า" moves as the pages come in
+      ats_.poll = setTimeout(tick, ATS_POLL_MS); return;
+    }
     ats_.sheet = sh;
     atsDraw();
   };
