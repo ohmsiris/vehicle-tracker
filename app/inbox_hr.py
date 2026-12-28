@@ -15,7 +15,9 @@ AWAY from the check page, seeing before each write who it goes to, what will cha
   (app/payroll._consonants, Thai-tolerant); nobody sure -> employee_code None and the page asks to pick.
 * What is there now is worked out on every GET, never stored (view / state_of): resign -> still working / resigned on which day (the
   same day: "มีแล้ว ตรงกัน", nothing to write); warning -> the warnings so far and the level this one would be; loan -> the active
-  loans (one of the same amount, within 1 baht, is "มีแล้ว" and cannot be recorded again); loan_terms -> the loan it changes;
+  loans (the SAME loan -- the same amount within 1 baht AND lent within SAME_LOAN_DAYS of this one, same_loan -- is "มีแล้ว" and
+  cannot be recorded again; an older loan of that amount is another loan, and this one goes on top of it); loan_terms -> the loan
+  it changes;
   role_change -> position, branch, daily rate (employee_rates, what payroll reads), pay group and route_until.
 * Recorded only by the item's own buttons (apply / dismiss / reopen), never by ลงบัญชี; the writes are hr_suggest.write_* (the same
   as พนักงาน › จากเอกสารสิ้นเดือน), and an applied / dismissed row is left in hr_suggestions so that list's history shows it.
@@ -54,6 +56,7 @@ MAX_PENALTY = 100_000
 MAX_LOAN = 1_000_000
 MAX_RATE = 5000
 SAME_LOAN_BAHT = 1.0
+SAME_LOAN_DAYS = 15                              # the same loan on two papers (memo 21/11, petty cash line 19/11) is days apart, never months
 
 FIELDS = {
     "warning": ("doc_date", "offence_date", "offence", "punishment", "penalty_amount", "level", "deduct_month"),
@@ -649,9 +652,10 @@ def dmy(iso) -> str:
     return f"{d.day:02d}/{d.month:02d}/{d.year + 543}"
 
 
-def my(iso) -> str:
-    m = re.match(r"(\d{4})-(\d{2})", str(iso or ""))
-    return f"{m.group(2)}/{int(m.group(1)) + 543}" if m else ""
+def paid(month) -> str:
+    """A loan's first month as the owner reads it (16 Dec 2026: the payout day, never the pay month): 2027-01 -> เงินเดือนออก 01/02/2570."""
+    from app import loans
+    return f"เงินเดือนออก {loans.pay_day(str(month or '')[:7])}" if _month(month) else ""
 
 
 def baht(x) -> str:
@@ -685,7 +689,7 @@ def context(items: list[dict], people: Optional[list] = None) -> dict:
             return None
     out = {"by_code": by_code,
             "loans": grouped("employee_loans", {"select": "id,employee_id,kind,amount,loan_date,repay_mode,repay_amount,repay_months,repay_percent,first_month,status",
-                                                "status": "eq.active", "order": "loan_date.asc"}),
+                                                "status": "neq.cancelled", "order": "loan_date.asc"}),   # closed ones too: same_loan
             "warnings": grouped("employee_documents", {"select": "id,employee_id,doc_type,doc_date,status,warning_level", "doc_type": "eq.warning",
                                                        "order": "doc_date.asc"}),
             "rates": grouped("employee_rates", {"select": "id,employee_id,daily_rate,effective_from,kind", "order": "effective_from.desc"}),
@@ -699,8 +703,21 @@ def context(items: list[dict], people: Optional[list] = None) -> dict:
 def _loan_text(ln: dict) -> str:
     from app import loans
     return f"{loans.KINDS.get(ln.get('kind'), '')} {baht(ln['amount'])} " + (
-        f"ผ่อน {baht(ln['repay_amount'])}/เดือน เริ่ม {my(ln.get('first_month'))}" if ln.get("repay_mode") == "monthly_fixed" and ln.get("repay_amount")
+        f"ผ่อน {baht(ln['repay_amount'])}/เดือน เริ่มหัก {paid(ln.get('first_month'))}" if ln.get("repay_mode") == "monthly_fixed" and ln.get("repay_amount")
         else loans.describe(ln)) + (f" (กู้ {dmy(ln['loan_date'])})" if ln.get("loan_date") else "")
+
+
+def same_loan(ln: dict, amount, loan_date) -> bool:
+    """Is `ln` (a loan in the system, not cancelled) THIS loan of the paper? The same amount (within SAME_LOAN_BAHT) lent within
+    SAME_LOAN_DAYS of it -- the same paper dropped twice, or a memo and its petty-cash line. Owner, 28 Dec 2026 (สอาด SB-FR002: an old
+    5,000 with 1,000 left, a new 5,000 on 25/12): "it should be able to add on top of it" -- an OLDER loan of the same amount is another
+    loan. A date missing on either side cannot tell them apart: the same (money is never counted twice)."""
+    if amount is None or abs(float(ln["amount"]) - float(amount)) > SAME_LOAN_BAHT:
+        return False
+    a, b = _iso(ln.get("loan_date")), _iso(loan_date)
+    if not a or not b:
+        return True
+    return abs((date.fromisoformat(a) - date.fromisoformat(b)).days) <= SAME_LOAN_DAYS
 
 
 def _target_loan(active: list[dict]) -> Optional[dict]:
@@ -827,16 +844,23 @@ def _state_of(it: dict, ctx: dict, today: Optional[date] = None) -> dict:
         act = ctx.get("loans")
         if act is None:
             return {**out, "now": "อ่านเงินกู้ในระบบไม่สำเร็จ — ลองเปิดใหม่", "dest": f"{head} · {KIND_TH[kind]}", "block": "อ่านข้อมูลในระบบไม่สำเร็จ"}
-        mine = act.get(emp["id"], [])
+        every = act.get(emp["id"], [])                                         # active and closed (never a cancelled one)
+        mine = [ln for ln in every if ln.get("status", "active") == "active"]
         now = ("เงินกู้ที่ผ่อนอยู่: " + "; ".join(_loan_text(ln) for ln in mine)) if mine else "ยังไม่มีเงินกู้ที่ผ่อนอยู่"
         if kind == "loan":
             amount = f.get("amount")
-            same = [ln for ln in mine if amount is not None and abs(float(ln["amount"]) - float(amount)) <= SAME_LOAN_BAHT]
+            same = [ln for ln in every if same_loan(ln, amount, f.get("loan_date"))]
             if same:
-                now += " — มีแล้ว (ยอดเดียวกัน ไม่บันทึกซ้ำ)"
+                when = f" กู้ {dmy(same[0]['loan_date'])}" if same[0].get("loan_date") else ""
+                now += f" — มีแล้ว (ยอดเดียวกัน{when}{' จ่ายครบแล้ว' if same[0].get('status') == 'closed' else ''} ไม่บันทึกซ้ำ)"
                 out["block"] = "มีเงินกู้นี้แล้ว"
             elif gone:
                 out["block"] = "คนนี้ลาออกแล้ว — บันทึกเงินกู้ใหม่ไม่ได้"
+            else:                                      # an older loan of the same amount: another loan -- said in amber, never refused
+                old = [ln for ln in mine if amount is not None and abs(float(ln["amount"]) - float(amount)) <= SAME_LOAN_BAHT]
+                if old:
+                    out["notes"] = [{"text": f"มีเงินกู้ยอดเดียวกันอยู่แล้ว (กู้ {dmy(old[0]['loan_date'])}) — รายการนี้กู้ {dmy(f.get('loan_date'))} "
+                                             "คนละครั้ง · บันทึก = เพิ่มเป็นเงินกู้ใหม่อีกรายการ", "warn": True}]
             dest = f"{head} · เงินกู้ {baht(amount)}" + (f" ผ่อน {baht(f['repay_amount'])}/เดือน" if f.get("repay_amount") else "") if amount else f"{head} · เงินกู้"
             return {**out, "now": now, "dest": dest}
         tgt = _target_loan(mine)
@@ -847,7 +871,7 @@ def _state_of(it: dict, ctx: dict, today: Optional[date] = None) -> dict:
                 and str(tgt.get("first_month") or "")[:7] == str(f.get("first_month") or "")[:7]):
             out["block"] = "การผ่อนตรงกับที่มีแล้ว"
         return {**out, "now": f"เงินกู้ที่จะเปลี่ยน: {_loan_text(tgt)}",
-                "dest": f"{head} · เปลี่ยนการผ่อนเป็น {baht(f.get('repay_amount'))}/เดือน" + (f" เริ่ม {my(f['first_month'])}" if f.get("first_month") else "")}
+                "dest": f"{head} · เปลี่ยนการผ่อนเป็น {baht(f.get('repay_amount'))}/เดือน" + (f" เริ่มหัก {paid(f['first_month'])}" if f.get("first_month") else "")}
 
     # role_change
     rates_of = (ctx.get("rates") or {}).get(emp["id"], [])
@@ -1009,11 +1033,11 @@ def _write(it: dict, emp: dict, f: dict, ctx: dict, ref: str, level: Optional[in
         return f"{name} · หนังสือเตือนครั้งที่ {lvl} (เซ็นแล้ว){pen}"
     if kind == "loan":
         hr_suggest.write_loan(emp, f, ref)
-        return f"{name} · เงินกู้ {baht(f['amount'])} ผ่อน {baht(f['repay_amount'])}/เดือน เริ่ม {my(f['first_month'])}"
+        return f"{name} · เงินกู้ {baht(f['amount'])} ผ่อน {baht(f['repay_amount'])}/เดือน เริ่มหัก {paid(f['first_month'])}"
     if kind == "loan_terms":
-        tgt = _target_loan((ctx.get("loans") or {}).get(emp["id"], []))
+        tgt = _target_loan([ln for ln in (ctx.get("loans") or {}).get(emp["id"], []) if ln.get("status", "active") == "active"])
         hr_suggest.write_loan_terms(tgt, f)
-        return f"{name} · ผ่อน {baht(f['repay_amount'])}/เดือน เริ่ม {my(f['first_month'])}"
+        return f"{name} · ผ่อน {baht(f['repay_amount'])}/เดือน เริ่มหัก {paid(f['first_month'])}"
     hr_suggest.write_role_change(emp, f, ref)
     moved = f["to_position"] != (emp.get("position") or None) or (f.get("to_branch") or emp.get("branch")) != emp.get("branch")
     return f"{name} · " + " · ".join(x for x in (
