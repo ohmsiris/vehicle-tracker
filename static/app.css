@@ -3536,7 +3536,10 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-wk-r.deleted > .c { opacity: .6; }
 .ick-wk-r.deleted input, .ick-wk-r.deleted .ick-wk-name { text-decoration: line-through; }
 .ick-wk-name { display: block; padding: 5px 0 0; overflow-wrap: anywhere; }
-.ick-wk-who { display: block; margin-top: 1px; white-space: nowrap; }
+/* "= SB-KK061 ชื่อในทะเบียน": a line of its own across the row, under the boxes and over วันหยุด (owner, 28 Dec 2026: it hung out of the
+   รหัส cell and a name on two lines was printed over it) */
+.ick-wk-r > .ick-wk-who { grid-column: 1 / -1; grid-row: 2; min-width: 0; padding-left: 2px; overflow-wrap: anywhere; }
+.ick-wk-r.has-who > .c-off { grid-row: 3; }
 .ick-wk-r > .c-act { display: flex; flex-wrap: wrap; gap: 2px 10px; justify-content: flex-end; align-items: center; padding-top: 5px; }
 .ick-wk-r > .c-act .ick-okbtn { margin-left: 0; }
 .ick-wk-x { grid-column: 1 / -1; display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
@@ -3553,9 +3556,12 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
   /* the code column a little wider: "SB-KK022" whole in its box on a 375 px phone (review, 29 Nov 2026); วันหยุด on a line of its own */
   .ick-wk-r { grid-template-columns: minmax(84px, 1.2fr) repeat(3, minmax(0, 1fr)); grid-template-areas: "code name name act" "f1 f2 f3 f4"; row-gap: 6px; }
   .ick-wk-r.has-off { grid-template-areas: "code name name act" "f1 f2 f3 f4" "off off off off"; }
+  .ick-wk-r.has-who { grid-template-areas: "code name name act" "who who who who" "f1 f2 f3 f4"; }
+  .ick-wk-r.has-who.has-off { grid-template-areas: "code name name act" "who who who who" "f1 f2 f3 f4" "off off off off"; }
+  .ick-wk-r > .ick-wk-who { grid-area: who; padding-left: 0; }
+  .ick-wk-r.has-who > .c-off { grid-area: off; }
   .ick-wk-r > .c-off { grid-area: off; }
   .ick-wk-r > .c-off input { width: 100%; max-width: 14em; flex: 1 1 8em; }
-  .ick-wk-who { white-space: normal; overflow-wrap: anywhere; }
   .ick-wk-r.head { display: none; }
   .ick-wk-lab { display: block; font-size: 11px; color: var(--muted); margin-bottom: 1px; }
   .ick-wk-r > .c-code { grid-area: code; } .ick-wk-r > .c-name { grid-area: name; } .ick-wk-r > .c-act { grid-area: act; padding-top: 16px; }
