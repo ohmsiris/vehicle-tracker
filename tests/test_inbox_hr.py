@@ -280,7 +280,7 @@ def test_what_is_there_now_for_each_example(read):
     assert tu["now"].startswith("ลาออกแล้ว วันสุดท้าย 02/11/2569 — ในกระดาษ 02/06/2569 ไม่ตรงกัน") and tu["block"] is None
     assert tu["dest"] == "พนักงาน · นายตู่ (SB-FR101) · แก้วันสุดท้ายเป็น 02/06/2569"
     ek = v["p2:l2:loan"]
-    assert ek["now"] == "เงินกู้ที่ผ่อนอยู่: เงินกู้ทั่วไป 10,000.00 ผ่อน 2,500.00/เดือน เริ่ม 12/2569 (กู้ 21/11/2569) — มีแล้ว (ยอดเดียวกัน ไม่บันทึกซ้ำ)"
+    assert ek["now"] == "เงินกู้ที่ผ่อนอยู่: เงินกู้ทั่วไป 10,000.00 ผ่อน 2,500.00/เดือน เริ่มหัก เงินเดือนออก 01/01/2570 (กู้ 21/11/2569) — มีแล้ว (ยอดเดียวกัน กู้ 21/11/2569 ไม่บันทึกซ้ำ)"
     assert ek["block"] == "มีเงินกู้นี้แล้ว" and ek["employee"]["code"] == "SB-PD032"
     out = inbox.get(FID, True, "ok")["hr"]
     assert out["pending"] == 8 and out["read"] and not out["can_read"] and "พนักงานขับรถหน้าโรง" in out["options"]["positions"]
@@ -311,7 +311,7 @@ def test_a_loan_memo_is_recorded_once(db, read):
     assert len(new) == 1 and (new[0]["amount"], new[0]["repay_mode"], new[0]["repay_amount"], new[0]["first_month"]) == (5000.0, "monthly_fixed", 1000.0, "2026-12-01")
     assert new[0]["memo_ref"] == "เอกสาร 341.pdf หน้า 14"
     it = items_of(db)["p14:loan:SB-FR024"]
-    assert it["status"] == "applied" and it["result"] == "นายโชอู (SB-FR024) · เงินกู้ 5,000.00 ผ่อน 1,000.00/เดือน เริ่ม 12/2569" and it["applied_by"] == "เจ้าของ"
+    assert it["status"] == "applied" and it["result"] == "นายโชอู (SB-FR024) · เงินกู้ 5,000.00 ผ่อน 1,000.00/เดือน เริ่มหัก เงินเดือนออก 01/01/2570" and it["applied_by"] == "เจ้าของ"
     with pytest.raises(inbox.InboxError, match="บันทึกซ้ำไม่ได้"):
         inbox_hr.apply(FID, "p14:loan:SB-FR024", {})
     assert len([ln for ln in db.t["employee_loans"] if ln["employee_id"] == uid(1)]) == 1
@@ -328,6 +328,66 @@ def test_eks_loan_is_already_there_and_is_never_a_second_one(db, read):
     assert items_of(db)["p2:l2:loan"]["status"] == "dismissed" and db.t["hr_suggestions"][0]["status"] == "dismissed"
     inbox_hr.reopen(FID, "p2:l2:loan")
     assert items_of(db)["p2:l2:loan"]["status"] == "pending" and db.t["hr_suggestions"] == []
+
+
+# สอาด SB-FR002 (owner, 28 Dec 2026): an old 5,000 with 1,000 left, a new 5,000 on 25/12 -- "it should be able to add on top of it"
+def _second_loan(db, pv, **old):
+    """เอก borrowed 10,000 long before the paper's 19/11 line of the same amount."""
+    db.t["employee_loans"][0].update({"loan_date": "2026-08-20", "first_month": "2026-09-01", **old})
+    items = inbox_hr.build_items([a for a in ANSWER if a["line_key"] == "p2:l2"], inbox_hr.sources(pv), PEOPLE)
+    file_row(db, {**pv, "hr_items": items})
+
+
+def test_a_new_loan_of_the_same_amount_goes_on_top_of_an_older_one(db, pv):
+    _second_loan(db, pv)
+    ek = hr_view()["p2:l2:loan"]
+    assert ek["block"] is None and ek["now"] == "เงินกู้ที่ผ่อนอยู่: เงินกู้ทั่วไป 10,000.00 ผ่อน 2,500.00/เดือน เริ่มหัก เงินเดือนออก 01/10/2569 (กู้ 20/08/2569)"
+    assert ek["notes"] == [{"text": "มีเงินกู้ยอดเดียวกันอยู่แล้ว (กู้ 20/08/2569) — รายการนี้กู้ 19/11/2569 คนละครั้ง · บันทึก = เพิ่มเป็นเงินกู้ใหม่อีกรายการ",
+                            "warn": True}]
+    inbox_hr.apply(FID, "p2:l2:loan", {})
+    mine = sorted((ln["loan_date"], ln["amount"], ln["status"]) for ln in db.t["employee_loans"] if ln["employee_id"] == uid(8))
+    assert mine == [("2026-08-20", 10000, "active"), ("2026-11-19", 10000.0, "active")]
+    with pytest.raises(inbox.InboxError, match="บันทึกซ้ำไม่ได้"):
+        inbox_hr.apply(FID, "p2:l2:loan", {})
+
+
+def test_the_same_paper_dropped_again_is_still_never_a_second_loan(db, pv):
+    _second_loan(db, pv)
+    inbox_hr.apply(FID, "p2:l2:loan", {})
+    again = inbox_hr.build_items([a for a in ANSWER if a["line_key"] == "p2:l2"], inbox_hr.sources(pv), PEOPLE)   # the same file, read afresh
+    file_row(db, {**pv, "hr_items": again})
+    ek = hr_view()["p2:l2:loan"]
+    assert ek["block"] == "มีเงินกู้นี้แล้ว" and ek["now"].endswith("— มีแล้ว (ยอดเดียวกัน กู้ 19/11/2569 ไม่บันทึกซ้ำ)") and not ek["notes"]
+    with pytest.raises(inbox.InboxError, match="มีเงินกู้นี้แล้ว"):
+        inbox_hr.apply(FID, "p2:l2:loan", {})
+    assert len(db.t["employee_loans"]) == 2
+
+
+def test_which_loan_in_the_system_is_this_one():
+    old = {"amount": 5000, "loan_date": "2026-09-10"}
+    assert not inbox_hr.same_loan(old, 5000, "2026-12-25")                       # สอาด: months apart -> another loan
+    assert inbox_hr.same_loan({"amount": 10000, "loan_date": "2026-11-21"}, 10000, "2026-11-19")   # the memo and its petty-cash line
+    assert inbox_hr.same_loan(old, 5000.5, "2026-09-25") and not inbox_hr.same_loan(old, 5000, "2026-09-26")   # 15 days, either way round
+    assert inbox_hr.same_loan({"amount": 5000, "loan_date": "2026-12-25"}, 5000, "2026-12-10")
+    assert not inbox_hr.same_loan(old, 4000, "2026-09-10") and not inbox_hr.same_loan(old, None, "2026-09-10")
+    assert inbox_hr.same_loan(old, 5000, None) and inbox_hr.same_loan({"amount": 5000, "loan_date": None}, 5000, "2026-12-25")   # no date: the same
+
+
+def test_a_loan_already_paid_off_is_not_recorded_again_but_a_cancelled_one_can_be(db, pv):
+    _second_loan(db, pv, loan_date="2026-11-21", status="closed")            # the same loan, paid back in one go
+    ek = hr_view()["p2:l2:loan"]
+    assert ek["block"] == "มีเงินกู้นี้แล้ว" and ek["now"] == "ยังไม่มีเงินกู้ที่ผ่อนอยู่ — มีแล้ว (ยอดเดียวกัน กู้ 21/11/2569 จ่ายครบแล้ว ไม่บันทึกซ้ำ)"
+    db.t["employee_loans"][0]["status"] = "cancelled"                         # entered wrongly and cancelled: the paper's loan is not there
+    ek = hr_view()["p2:l2:loan"]
+    assert ek["block"] is None and ek["now"] == "ยังไม่มีเงินกู้ที่ผ่อนอยู่" and not ek["notes"]
+
+
+def test_a_paid_off_loan_is_never_the_one_a_terms_memo_changes(db, pv):
+    db.t["employee_loans"][0]["status"] = "closed"
+    items = inbox_hr.build_items([ai_item(page=14, kind="loan_terms", employee_code="SB-PD032", repay_amount=1000, first_month="2026-12-01")],
+                                 inbox_hr.sources(pv), PEOPLE)
+    file_row(db, {**pv, "hr_items": items})
+    assert hr_view()["p14:loan_terms:SB-PD032"]["block"] == "ไม่พบเงินกู้ที่ยังผ่อนอยู่"
 
 
 def test_warnings_get_their_level_and_the_fine(db, read):

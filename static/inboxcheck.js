@@ -2070,11 +2070,13 @@ function ickHrEl(it) {
   }
   // what the paper itself writes about a choice (หัก 1/1/70, คืนสะสม 1/2/2570) and what was read unsure: amber = look before บันทึก
   const notes = (it.notes || []).map((n) => el("div", { class: `ick-hr-note small ${n.warn ? "warn-text" : "ok-text"}`, text: n.text }));
+  // a loan's first month as the owner reads it (16 Dec 2026: the payout day, never the pay month) -- follows the month box as it is typed
+  const pay = it.kind === "loan" || it.kind === "loan_terms" ? el("div", { class: "ick-hr-note small", "data-hr-pay": it.id }) : null;
   const now = el("div", { class: "ick-hr-now small" }, el("span", { class: "muted", text: "ในระบบตอนนี้: " }), it.now || "—");
   const save = el("button", { class: "btn small primary", type: "button", "data-hr-save": it.id, text: busy ? "กำลังบันทึก…" : "บันทึก", onclick: () => ickHrApply(it) });
   const skip = el("button", { class: "btn small", type: "button", text: "ไม่บันทึก", disabled: busy, onclick: () => ickHrAct(it, "dismiss") });
   const why = el("span", { class: "ick-hr-why small", "data-hr-why": it.id });
-  fill(box, head, dest, who, it.mismatch ? el("div", { class: "warn-text small", text: it.mismatch }) : null, fields, ...notes, now,
+  fill(box, head, dest, who, it.mismatch ? el("div", { class: "warn-text small", text: it.mismatch }) : null, fields, pay, ...notes, now,
     el("div", { class: "ick-hr-act" }, save, skip, why), ickHrNote(ickHr.msgs[it.id]));
   ickHrButtons(it, box);
   return box;
@@ -2088,6 +2090,8 @@ function ickHrButtons(it, root) {
   const blocked = ickHrBlocked(it);
   if (save) { save.disabled = blocked || ickHr.busy === it.id; save.title = blocked ? it.block : ""; }
   if (why) why.textContent = blocked ? it.block : ickHrEdited(it) ? "แก้แล้ว — กดบันทึกเพื่อใช้ค่าที่แก้" : "";
+  const pay = scope.querySelector("[data-hr-pay]"), month = ickHrValue(it, "first_month");
+  if (pay) pay.textContent = /^\d{4}-\d{2}$/.test(month) ? `หักครั้งแรก: เงินเดือนออก ${lnPayDay(month)}` : "";      // lnPayDay: loans.js
 }
 
 // บันทึก is off while the item cannot be recorded as it stands: nobody picked, a question only the owner can answer (hard: the same
