@@ -118,6 +118,17 @@ select, input[type=text], input[type=number], input[type=date], input[type=month
   transition: border-color .15s, box-shadow .15s;
 }
 input[type=number] { font-variant-numeric: tabular-nums; }
+/* A dropdown is as tall as a text box of the same padding (owner, 28 Dec 2026: "misalignment"). The browser ignores line-height on a
+   <select>, so with the same padding it came out about 3 px shorter than the text box beside it: its least height is the text box's
+   own sum -- the 1.6 line, the padding above and below (--sel-pad, 9px here) and the border. A place that gives its boxes another
+   padding says so in --sel-pad; a dropdown that stands with buttons, not text boxes, or has a fixed height, keeps the size it had. */
+select { min-height: calc(1.6em + 2 * var(--sel-pad, 9px) + 2px); }
+table.lines select, .ti-f select, .ti-addrow select { --sel-pad: 7px; }
+.acx-rv-line select, .ti-editrow select, .ick-r select, .ick-hr-f select { --sel-pad: 5px; }
+.tst-bill select, .ick-wk select, .ick-adv.edit select { --sel-pad: 4px; }
+.dash-filters select, .pl-truck select, .mcl-tools select, .mpp-export select, .evfiles-head select, .ty-job-row select, .ty-removal select, .odo-bar select,
+.acx-bar select, .pw-tools select, .fm-month select, select.ti-month, select.cs-sel, select.mcx-year,
+.mfields select, .cf-ltable select, .ti-editbox select, .pw-rule-f select { min-height: 0; }
 select:hover, input:hover:not([type=checkbox]), textarea:hover { border-color: #bfbbb0; }
 select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 textarea { min-height: 64px; resize: vertical; }
@@ -649,6 +660,9 @@ a.trucklink { text-decoration: none; cursor: pointer; }
 a.truckplate.trucklink { color: var(--text); }
 a.trucklink:hover, a.trucklink:focus-visible { text-decoration: underline; }
 .adddate { display: grid; gap: 4px; }
+/* labelled fields in one row start on one line: a field with no date caption under it (เวลา) was centred against the taller date
+   fields and sat about 12 px lower (seen 28 Dec 2026 while evening out the dropdowns) */
+.addextra > .adddate { align-self: flex-start; }
 .adddate label { margin: 0; font-size: 13px; color: var(--muted); }
 .adddate input { width: auto; }
 
@@ -3381,8 +3395,6 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-r.head { font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line-strong); padding: 4px 0; }
 .ick-r.head > .c-dest { color: var(--accent); }
 .ick-r input, .ick-r select { width: 100%; min-width: 0; font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--text); }
-/* a dropdown as tall as the text boxes beside it (the browser draws it about 3 px shorter; owner, 28 Dec 2026: "misalignment") */
-.ick-r select, .ick-hr-f select { min-height: calc(1.6em + 12px); }
 .ick-r input:focus, .ick-r select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .ick-r .c-amt input { text-align: right; font-variant-numeric: tabular-nums; }
 .ick-r .dtf { min-width: 0; }
@@ -3519,7 +3531,7 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ick-wk-lab { display: none; }
 .ick-wk input, .ick-wk select { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line-strong);
   border-radius: 6px; background: var(--surface); color: var(--text); }
-.ick-wk select { padding: 4px 3px; min-height: calc(1.6em + 10px); }
+.ick-wk select { padding: 4px 3px; }
 .ick-wk input.num { text-align: right; font-variant-numeric: tabular-nums; }
 .ick-wk input.code { text-transform: uppercase; }
 .ick-wk input.off { font-variant-numeric: tabular-nums; }
