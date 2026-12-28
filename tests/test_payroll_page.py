@@ -499,3 +499,18 @@ def test_the_export_buttons_are_all_off_while_one_runs_and_back_after(tmp_path):
     })()""", {}, tmp_path)
     assert got["during"] == [[True, "กำลังเตรียมไฟล์…"], [True, "ยังส่งออกไม่ได้ — เคลียร์ 9 รายการก่อน"]]
     assert got["after"] == [[False, "ดาวน์โหลด Excel พนักงานขับรถ"], [True, "ยังส่งออกไม่ได้ — เคลียร์ 9 รายการก่อน"]]
+
+
+def test_the_rule_form_keeps_every_box_on_one_line_and_one_height():
+    """Owner, 28 Dec 2026 ("misalignment", แก้กติกาคิดเงินของคนนี้): ได้เบี้ยขยัน was pinned to the bottom of its row, so it dropped under
+    the boxes whenever a neighbour had a hint under it, and the dropdowns were about 3 px shorter than the text boxes (the browser
+    draws them so). A tick box sits on the boxes' line under an empty label line, and the form's boxes share one height."""
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    rule = lambda sel: css.split("\n" + sel + " {", 1)[1].split("}", 1)[0]   # noqa: E731 -- the rule that starts a line with this selector
+    tick = rule(".pw-rule-c")
+    assert "align-self" not in tick and "grid-template-rows: auto 40px" in tick and "align-items: center" in tick
+    assert 'content: "\\00a0"' in rule(".pw-rule-c::before")                 # the empty label line over the tick box
+    assert "height: 40px" in rule('.pw-rule-f input[type="text"], .pw-rule-f select')
+    # ตรวจเอกสาร: a dropdown as tall as the text boxes of its row (their padding + the 1.6 line)
+    assert "min-height: calc(1.6em + 12px)" in rule(".ick-r select, .ick-hr-f select")
+    assert "min-height: calc(1.6em + 10px)" in rule(".ick-wk select")
