@@ -71,12 +71,23 @@ function ibxStatusText(f) {
   if (f.status === "needs_choice") return ibxChoiceLabel(f);
   if (f.status === "needs_ai") return f.pages ? `อ่านด้วย AI ได้ (${f.pages} หน้า)` : "อ่านด้วย AI ได้";
   if (f.status === "ai_running" && f.progress && f.progress.total) return `AI กำลังอ่าน... (${f.progress.done}/${f.progress.total} หน้า)`;
+  const ps = ibxPapersState(f);
+  if (ps) return ps.label;
   return (IBX_STATUS[f.status] || [f.status_label || f.status])[0];
 }
 
+// a file of staff papers / time sheets (app/inbox.papers_state; owner, 28 Dec 2026): "รอบันทึก 2 เรื่อง" while a card waits,
+// "บันทึกแล้ว" once every one is dealt with -- instead of "เก็บไว้ ไม่ลงบัญชี"
+const ibxPapersState = (f) => (f && f.status === "stored" && f.papers_state && f.papers_state.label ? f.papers_state : null);
+
+function ibxTone(f) {
+  if (ibxSuperseded(f)) return "";
+  const ps = ibxPapersState(f);
+  return ps ? (ps.tone || "") : (IBX_STATUS[f.status] || ["", ""])[1];
+}
+
 function ibxBadge(f) {
-  const tone = ibxSuperseded(f) ? "" : (IBX_STATUS[f.status] || ["", ""])[1];
-  return el("span", { class: `badge ${tone}`.trim(), text: ibxStatusText(f) });
+  return el("span", { class: `badge ${ibxTone(f)}`.trim(), text: ibxStatusText(f) });
 }
 
 // the last company months (the 26th starts the next one, as acxMonths), newest first -- for a month the file did not name
@@ -118,7 +129,7 @@ function ibxPollReport(running, files) {
     else if (f.status === "failed") out.push({ text: `${n}: AI อ่านไม่สำเร็จ — ${f.error || "ไม่ทราบสาเหตุ"}`, bad: true });
     else if (f.status === "needs_choice") out.push({ text: `${n}: AI อ่านเสร็จแล้ว — ${ibxChoiceLabel(f)} ก่อนลงบัญชี` });
     else if (f.status === "read") out.push({ text: `${n}: AI อ่านเสร็จแล้ว — เปิดดูก่อนลงบัญชี` });
-    else if (f.status === "stored") out.push({ text: `${n}: AI อ่านเสร็จแล้ว — เก็บไว้ ไม่ลงบัญชี` });
+    else if (f.status === "stored") out.push({ text: `${n}: AI อ่านเสร็จแล้ว — ${ibxPapersState(f) ? `${ibxPapersState(f).label} (เปิด ตรวจเอกสาร)` : "เก็บไว้ ไม่ลงบัญชี"}` });
     else if (f.status === "needs_ai") out.push({ text: `${n}: AI ยังอ่านไม่เสร็จ — กดอ่านด้วย AI อีกครั้ง`, bad: true });
     else out.push({ text: `${n}: ${ibxStatusText(f)}` });
   }

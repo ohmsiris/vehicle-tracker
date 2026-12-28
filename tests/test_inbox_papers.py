@@ -293,3 +293,30 @@ def test_the_savings_dropdown_is_one_list_over_the_two_fields(tmp_path):
     assert got == {"options": ["", "pay:2026-12", "pay:2027-01", "paid", "withheld"], "label": "คืนในงวด ม.ค. 2570 · จ่าย 01/02/2570",
                    "now": "pay:2027-01", "none": "", "back": {"refund": "pay", "refund_month": "2026-12"},
                    "off": {"refund": "withheld", "refund_month": ""}, "same": None, "changed": {"refund": "paid", "refund_month": ""}}
+
+
+# ------------------------------------------------------------------ the list's label (owner, 28 Dec 2026)
+def test_the_label_of_a_papers_file_says_what_still_waits_and_then_that_it_is_recorded(read):
+    """Owner, 28 Dec 2026, on "เก็บไว้ ไม่ลงบัญชี" beside a scan whose every card he had recorded: "if its like this id say
+    something like บันทึกแล้ว would be better". Never "recorded" while a card still waits."""
+    row = inbox.get(FID, True, "ok")
+    assert row["papers_state"] == {"label": "รอบันทึก 2 เรื่อง", "tone": "warn"} and row["status"] == "stored"
+    inbox_hr.dismiss(FID, "p2:resign:SB-FR029", "owner")
+    assert inbox.get(FID, True, "ok")["papers_state"] == {"label": "รอบันทึก 1 เรื่อง", "tone": "warn"}
+    inbox_hr.apply(FID, "p1:warning:SB-FR086", {}, "owner")
+    assert inbox.get(FID, True, "ok")["papers_state"] == {"label": "บันทึกแล้ว", "tone": "ok"}
+
+
+def test_the_label_of_other_stored_files_stays():
+    slip = {"n": 1, "page_kind": "memo", "title": "ใบลงเวลา – พนักงานฝ่ายผลิต"}
+    papers = {"papers": True, "store_only": True}
+    assert inbox.papers_state({"store_only": True}) is None                                         # any other stored file
+    assert inbox.papers_state({**papers, "hr_items": []}) is None                                    # nothing to record in it
+    assert inbox.papers_state({**papers, "hr_items": [{"status": "dismissed"}]}) == {"label": "ตรวจแล้ว ไม่บันทึก", "tone": ""}
+    assert inbox.papers_state({**papers, "ai_pages": [slip]}) == {"label": "รอส่งใบลงเวลา", "tone": "warn"}
+    assert inbox.papers_state({**papers, "ai_pages": [slip], "slips_sent": {"sheet_id": 5}}) == {"label": "ส่งใบลงเวลาแล้ว", "tone": "ok"}
+    both = {**papers, "ai_pages": [slip], "hr_items": [{"status": "applied"}, {"status": "pending"}]}
+    assert inbox.papers_state(both) == {"label": "รอบันทึก 1 เรื่อง", "tone": "warn"}
+    assert inbox.papers_state({**both, "hr_items": [{"status": "applied"}]}) == {"label": "รอส่งใบลงเวลา", "tone": "warn"}
+    assert inbox.papers_state({**both, "hr_items": [{"status": "applied"}], "slips_sent": {"sheet_id": 5}}) == {"label": "บันทึกแล้ว", "tone": "ok"}
+    assert inbox.row_view({"id": "x", "status": "stored", "preview": {**papers, "acc_docs_batch": {"batch": "b"}}})["papers_state"] is None

@@ -336,3 +336,16 @@ def test_the_checks_card_shows_thai_numbers_only(tmp_path):
     for bad in ("[object Object]", "in_by_source", "account", "source_id", "entry_id", "1100", "pea:1"):
         assert bad not in got, bad
     assert "วันที่" in got and "ที่มา" in got and "5 ต.ค. 2569" in got
+
+
+def test_a_papers_file_shows_its_own_label_and_colour(tmp_path):
+    """Owner, 28 Dec 2026: a scan of staff papers whose cards are all recorded says บันทึกแล้ว, not เก็บไว้ ไม่ลงบัญชี."""
+    got = run("""(() => {
+      const f = (ps, more) => ({ status: "stored", papers: true, papers_state: ps, ...more });
+      return [ibxStatusText(f({ label: "บันทึกแล้ว", tone: "ok" })), ibxTone(f({ label: "บันทึกแล้ว", tone: "ok" })),
+              ibxStatusText(f({ label: "รอบันทึก 2 เรื่อง", tone: "warn" })), ibxTone(f({ label: "รอบันทึก 2 เรื่อง", tone: "warn" })),
+              ibxStatusText(f(null)), ibxTone(f(null)),
+              ibxStatusText(f({ label: "บันทึกแล้ว", tone: "ok" }, { status: "ai_running" })),
+              ibxStatusText({ status: "read", papers_state: { label: "บันทึกแล้ว", tone: "ok" } }), ibxTone({ status: "booked" })];
+    })()""", tmp_path)
+    assert got == ["บันทึกแล้ว", "ok", "รอบันทึก 2 เรื่อง", "warn", "เก็บไว้ ไม่ลงบัญชี", "", "AI กำลังอ่าน...", "อ่านแล้ว รอลงบัญชี", "ok"]

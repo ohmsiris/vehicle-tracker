@@ -390,6 +390,29 @@ def is_papers(preview: dict) -> bool:
     return bool(preview.get("papers")) and bool(preview.get("store_only")) and not preview.get("acc_docs_batch")
 
 
+def papers_state(preview: dict) -> Optional[dict]:
+    """The list's label of a file of papers ({"label", "tone"}; owner, 28 Dec 2026, on "เก็บไว้ ไม่ลงบัญชี" beside a scan whose every
+    card he had recorded: "if its like this id say something like บันทึกแล้ว would be better"): what still waits first -- staff matters
+    not yet recorded or turned down, ผลิต slips not yet handed to the ใบลงเวลา page -- and only then that it is done. None: not such a
+    file, or nothing in it to record (the status's own words stay)."""
+    if not is_papers(preview):
+        return None
+    items = [it for it in preview.get("hr_items") or [] if isinstance(it, dict)]
+    waiting = sum(1 for it in items if it.get("status") == "pending")
+    if waiting:
+        return {"label": f"รอบันทึก {waiting} เรื่อง", "tone": "warn"}
+    slips = _optional("inbox_slips")
+    has_slips = bool(slips.slip_pages(preview)) if slips is not None else False
+    sent = isinstance(preview.get("slips_sent"), dict) and bool(preview["slips_sent"].get("sheet_id"))
+    if has_slips and not sent:
+        return {"label": "รอส่งใบลงเวลา", "tone": "warn"}
+    if any(it.get("status") == "applied" for it in items):
+        return {"label": "บันทึกแล้ว", "tone": "ok"}
+    if has_slips:
+        return {"label": "ส่งใบลงเวลาแล้ว", "tone": "ok"}
+    return {"label": "ตรวจแล้ว ไม่บันทึก", "tone": ""} if items else None
+
+
 def row_view(row: dict, running: Optional[set] = None) -> dict:
     """One dropped file as the list shows it (the full preview stays on the server until the owner opens it)."""
     p = base_preview(row)
@@ -411,6 +434,7 @@ def row_view(row: dict, running: Optional[set] = None) -> dict:
             "check": checkable(p),                         # an AI-read expense paper: opened on ตรวจเอกสารก่อนลงบัญชี (28 Nov 2026)
             # staff papers on their own (27 Dec 2026): the list says how many of their matters still wait to be recorded
             "papers": is_papers(p), "hr_pending": sum(1 for it in p.get("hr_items") or [] if isinstance(it, dict) and it.get("status") == "pending"),
+            "papers_state": papers_state(p) if status == "stored" else None,
             "pending": ({"status": pend.get("status"), "status_label": STATUS_LABEL.get(pend.get("status"), pend.get("status")),
                          "message": PENDING_MSG.get(pend.get("status"), ""), "note": (pend["preview"].get("note") or "")} if pend else None),
             "conflicts": ((pend["preview"] if pend else p).get("conflicts") or []),
