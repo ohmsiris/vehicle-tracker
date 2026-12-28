@@ -1260,7 +1260,10 @@ def read_state(read: Optional[dict], now: Optional[float] = None) -> Optional[di
         began = _ts(read.get("beat") or read.get("at"))
         if began and (now or time.time()) - began.timestamp() > READ_STALE_SECONDS:
             state, error = "error", "การอ่านค้าง — กด “อ่านใหม่”"
+    running = state == "reading"                        # done / total: the pages of the read that runs now (28 Dec 2026), else 0
     return {"state": state, "error": error, "at": read.get("at"), "usage": read.get("usage") or add_usage(),
+            "done": min(int(read.get("done") or 0), len(read.get("todo") or [])) if running else 0,
+            "total": len(read.get("todo") or []) if running else 0,
             "todo": read.get("todo") or [], "pages": [{"n": p.get("n"), "error": p.get("error"), "slips": p.get("slips"), "page": p.get("page")}
                                                       for p in read.get("pages") or []]}
 
@@ -1516,15 +1519,20 @@ def _settle(sheet: dict) -> None:
         _sb().update("timeslip_slips", {"id": f"eq.{sid}"}, {**values, "updated_at": _now()})
 
 
+_BEAT_LOCK = threading.Lock()                          # two pages are read at a time: each one's beat is counted
+
+
 def _beat(sheet_id: int, token: Optional[str]) -> None:
     """One page of a read done: the read is alive (read_state counts READ_STALE_SECONDS from here). Only this read's own, still
     "reading"; never fails the read."""
     try:
-        read = dict(_sheet(sheet_id).get("read") or {})
-        if read.get("state") != "reading" or (token is not None and read.get("at") != token):
-            return
-        read["beat"] = _now()
-        _sb().update("timeslip_sheets", {"id": f"eq.{int(sheet_id)}"}, {"read": read})
+        with _BEAT_LOCK:
+            read = dict(_sheet(sheet_id).get("read") or {})
+            if read.get("state") != "reading" or (token is not None and read.get("at") != token):
+                return
+            read["beat"] = _now()
+            read["done"] = int(read.get("done") or 0) + 1   # the card says "กำลังอ่าน 3 จาก 15 หน้า" (owner, 28 Dec 2026)
+            _sb().update("timeslip_sheets", {"id": f"eq.{int(sheet_id)}"}, {"read": read})
     except Exception:                                   # noqa: BLE001 -- a missed beat only shortens the time before "ค้าง"
         logger.exception("timeslip: the beat of the read of sheet %s", sheet_id)
 

@@ -812,3 +812,27 @@ def test_slip_image_is_cut_out_and_upright(db, monkeypatch):
     db.files[(db.PRIVATE_BUCKET, "timeslip/1/x/1.jpg")] = page_image(1000, 2000)
     w, h = Image.open(BytesIO(ts.slip_image(5))).size
     assert w > h                                                                           # a sideways strip turned
+
+
+def test_a_running_read_says_how_many_pages_it_has_got_through(db, monkeypatch):
+    """Owner, 28 Dec 2026, sent from the drop box to a card that said "0 จาก 29 คน" and nothing else while 15 pages were being read:
+    the read counts its pages as they come in, so the card can say "กำลังอ่าน 1 จาก 2 หน้า"."""
+    sid = ts.month_view(MONTH, TODAY)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [raw])
+    ts.add_scan(sid, [("a.jpg", b"a"), ("b.jpg", b"b")], "เมย์", start_thread=False)
+    token = db.t["timeslip_sheets"][0]["read"]["at"]
+    seen = []
+
+    def slow(data):
+        st = ts.read_state(db.t["timeslip_sheets"][0]["read"])
+        seen.append((st["done"], st["total"]))
+        return reads({b"a": [(rd(GOOD), rd(GOOD))], b"b": [(rd(GOOD, code_printed="FR025"), rd(GOOD, code_printed="FR025"))]})(data)
+    monkeypatch.setattr(ts, "read_image", slow)
+    monkeypatch.setattr(ts, "ThreadPoolExecutor", lambda max_workers: _Serial())
+    ts.run_read(sid, [1, 2], token=token)
+    assert seen == [(0, 2), (1, 2)]
+    done = ts.sheet_view(sid)["read"]
+    assert done["state"] == "done" and (done["done"], done["total"]) == (0, 0)          # nothing is running any more
+    ts.add_scan(sid, [("c.jpg", b"c")], "เมย์", start_thread=False)                     # a second read counts its own pages only
+    again = ts.read_state(db.t["timeslip_sheets"][0]["read"])
+    assert (again["state"], again["done"], again["total"]) == ("reading", 0, 1)
