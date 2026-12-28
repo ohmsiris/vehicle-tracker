@@ -18,7 +18,7 @@ from app import payroll as pw
 from tests.test_advance_row_edits import FID
 from tests.test_inbox import _client, db, fake_reader, readers  # noqa: F401 -- db / readers: the engine's in-memory inbox_files
 from tests.test_inbox_ai import VEH
-from tests.test_inbox_check_page import NODE, run
+from tests.test_inbox_check_page import NODE, STATIC, run
 from tests.test_payroll import MONTH, TODAY, one, rate, rule, src
 from tests.test_payroll_kk_forfeit import kk, kk_file, kk_page, trip_page
 
@@ -119,6 +119,29 @@ def test_the_header_and_every_row_share_one_column_template(data, tmp_path):
         assert g["offCls"] == [kind == "trip"] * len(g["offCls"]), n
     assert got["grid"]["trip"][-1][0] == got["grid"]["table"][-1][0] == "act"
     assert len(got["grid"]["trip"]) == len(got["grid"]["table"]) == 7 and all(c[0] != "off" for k in ("trip", "table") for c in got["grid"][k])
+
+
+def test_the_matched_name_is_a_line_of_its_own_never_inside_the_code_cell(data, tmp_path):
+    """Owner, 28 Dec 2026 ("a lot of misalignments"): "= SB-KK061 ชื่อในทะเบียน" hung out of the 92 px รหัส cell, so a name that took two
+    lines was printed over it. It is a child of the row (a grid line across it, app.css .ick-wk-who), and the row says it has one."""
+    got = run("(() => {" + STAND_IN + """
+      const out = {};
+      for (const n of [7, 15]) {
+        const rows = find(ickWorkEl({ n, image: true }), (x) => cls(x).split(" ").includes("ick-wk-r")).slice(1);
+        const isWho = (k) => cls(k).split(" ").includes("ick-wk-who");
+        out[n] = rows.map((r) => ({ own: r.kids.filter(isWho).length, deep: find(r, isWho).length, has: cls(r).split(" ").includes("has-who"),
+          inCode: find(r.kids.find((k) => cls(k).includes("c-code")), isWho).length, text: words(r.kids.find(isWho)).trim() }));
+      }
+      return out;
+    })()""", data, tmp_path)
+    rows = got["7"] + got["15"]
+    assert rows and any(r["own"] for r in rows)
+    for r in rows:
+        assert r["inCode"] == 0 and r["deep"] == r["own"] <= 1
+        assert r["has"] == bool(r["own"])
+        assert not r["own"] or r["text"].startswith("= SB-")
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    assert ".ick-wk-r > .ick-wk-who { grid-column: 1 / -1;" in css and "white-space: nowrap" not in css.split(".ick-wk-r > .ick-wk-who")[1].split("}")[0]
 
 
 def test_the_mismatch_note_offers_both_ways_and_the_other_pages_editor(data, tmp_path):

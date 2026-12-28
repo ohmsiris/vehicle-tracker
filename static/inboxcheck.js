@@ -1411,10 +1411,11 @@ function ickWorkRowEl(pg, wp, v0) {
   }
   // the staff code the pay page matched the row to ("016" on a แก่งคอย sheet = SB-KK016), until the code is retyped
   // with the registered name (owner, 29 Nov 2026: "can i know who this person is like proper name the read is bad"): always shown once
-  // matched, so a badly read name can be checked against who will really be paid
+  // matched, so a badly read name can be checked against who will really be paid. A line of its own under รหัส + ชื่อ (owner, 28 Dec
+  // 2026, "a lot of misalignments": it hung out of the รหัส cell, so a name on two lines was printed over it)
   const known = v.code ? (((ick.f || {}).work_names || {})[v.code] || "") : "";
   const who = v.code && (known || v.code !== ickWorkNorm("code", v.v.code))
-    ? el("span", { class: "ick-wk-who small muted", text: `= ${v.code}${known ? ` ${known}` : " (ไม่พบในรายชื่อพนักงาน)"}` }) : null;
+    ? el("div", { class: "ick-wk-who small muted", role: "cell", text: `= ${v.code}${known ? ` ${known}` : " (ไม่พบในรายชื่อพนักงาน)"}` }) : null;
   const flagText = el("span", {});
   const flag = !v.added ? el("span", { class: "ick-flag" }, flagText) : null;
   // ถูกแล้ว on every row the reader gave, in the row's own last column (owner, 29 Nov 2026: it was off-screen, the row scrolled sideways)
@@ -1423,7 +1424,7 @@ function ickWorkRowEl(pg, wp, v0) {
     "aria-label": v.state === "deleted" ? "เอาแถวนี้คืน" : "ลบแถวนี้" });
   del.disabled = !ickRowsEd();
   const cell = (f, ...kids) => el("div", { class: `c c-${f}${ICK_WORK_NUMS.includes(f) ? " num" : ""}`, role: "cell" }, ...kids);
-  const cells = { code: cell("code", lab("code"), code, who),
+  const cells = { code: cell("code", lab("code"), code),
     name: cell("name", lab("name"), name || el("span", { class: "ick-wk-name", text: v.v.name || "–" }), flag) };
   ICK_WORK_COLS[kind].forEach(([f], i) => { cells[f] = cell(f, lab(f), boxes[f]); cells[f].className += ` f${i + 1}`; });
   // วันหยุด: a line of its own under the figures, its label beside the box (ickWorkOffShown says when it is drawn)
@@ -1438,13 +1439,13 @@ function ickWorkRowEl(pg, wp, v0) {
   }
   const cross = ickWorkCrossEl(pg, wp, () => v, () => ickRefresh());
   const row = el("div", { class: `ick-wk-r${offBox ? " has-off" : ""}`, style: ickWorkTemplate(kind), role: "row", "data-work-key": `${pg.n}:${v.key}` },
-    cells.code, cells.name, ...ICK_WORK_COLS[kind].map(([f]) => cells[f]), cell("act", okBtn, del), cells.off || null, cross.box);
+    cells.code, cells.name, ...ICK_WORK_COLS[kind].map(([f]) => cells[f]), cell("act", okBtn, del), who, cells.off || null, cross.box);
   const paint = () => {
     const unsure = v.unsure && !v.chg.size && v.state !== "deleted";
     const savedOk = !!((((((ick.saved || {}).work || {})[pg.n] || {}).edits || {})[v.key] || {}).ok);
-    row.className = ["ick-wk-r", offBox ? "has-off" : "", v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
-    for (const f of ICK_WORK_FIELDS) if (cells[f]) cells[f].classList.toggle("chg", v.state !== "new" && v.chg.has(f));
     if (who) who.hidden = v.chg.has("code");
+    row.className = ["ick-wk-r", offBox ? "has-off" : "", who && !who.hidden ? "has-who" : "", v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
+    for (const f of ICK_WORK_FIELDS) if (cells[f]) cells[f].classList.toggle("chg", v.state !== "new" && v.chg.has(f));
     if (flag) {
       flag.hidden = !(unsure || v.ok) || v.state === "deleted";
       flagText.className = v.ok ? "ok-text" : "warn-text";
