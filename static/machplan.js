@@ -308,7 +308,9 @@ async function renderMachinePlan(m) {
     el("div", { class: "pl-groupinfo" },
       el("div", { class: "muted small", text: "โปรแกรมของเครื่องนี้" }),
       el("strong", { text: `${plan.program.code} · ${plan.program.label}` }),
-      el("div", { class: "muted small", text: `${plan.jobs.length} งาน · ตารางแบ่งรอบละ ${plan.program.step_months} เดือน` })),
+      el("div", { class: "muted small", text: `${plan.jobs.length} งาน · ${plan.chart && plan.chart.round
+        ? `รอบละ ${plan.chart.round.hours ? `${Number(plan.chart.round.hours).toLocaleString("en-US")} ชม.` : `${plan.chart.round.months} เดือน`} (${plan.chart.round.name})`
+        : `ตารางแบ่งรอบละ ${plan.program.step_months} เดือน`}` })),
     el("a", { class: "muted small", href: "#settings/machines", text: "เปลี่ยนโปรแกรม / แก้รอบงาน ได้ที่ ตั้งค่า › รอบงานเครื่องจักร" }));
   fill($("mdChart"), machineChart(plan.chart));
   fill($("mdPlanList"), ...plan.jobs.map((j) => machinePlanRow(j, m)), ...(plan.on_demand || []).map((j) => onDemandRow(j, m)));
@@ -317,8 +319,12 @@ async function renderMachinePlan(m) {
 
 function machineChart(c) {
   if (!c || !c.rows.length) return el("p", { class: "muted", text: "โปรแกรมนี้ยังไม่มีงาน — เปิดงานได้ที่ ตั้งค่า › รอบงานเครื่องจักร" });
+  // like the trucks' km: under each round, the hour-meter figure it comes at -- or, with no meter figure yet, the running hours until it
+  const meter = (col) => (col.hours !== null && col.hours !== undefined ? `${col.hours_estimated ? "≈ " : ""}${Number(col.hours).toLocaleString("en-US")} ชม.`
+    : col.n === 0 ? (c.round && c.round.hours ? "ไม่ทราบมิเตอร์" : "") : col.plus_hours ? `+${Number(col.plus_hours).toLocaleString("en-US")} ชม.` : col.plus_hours === 0 ? "ถึงกำหนดแล้ว" : "");
   const heads = c.columns.map((col) => el("th", { class: `pl-ch${col.n === 0 ? " latest" : ""}` },
-    el("div", { class: "pl-ch-label", text: col.label }), el("div", { class: "pl-ch-date small", text: col.n === 0 ? beDate(col.date) : `ถึง ${beDate(col.date)}` })));
+    el("div", { class: "pl-ch-label", text: col.label }), el("div", { class: "pl-ch-date small", text: beDate(col.date) }),
+    el("div", { class: "pl-ch-km small", text: meter(col) })));
   const body = c.rows.map((r) => el("tr", { class: r.state === "late" || r.state === "never" ? "overdue" : r.state },
     el("th", { class: "pl-rowh", scope: "row" }, el("div", { class: "pl-rowname", text: r.name }),
       el("div", { class: "muted small", text: [jobIntervalText(r), r.level !== "ทำเอง" ? r.level : null].filter(Boolean).join(" · ") })),
@@ -333,8 +339,16 @@ function machineChart(c) {
       el("table", { class: "pl-chart" },
         el("thead", {}, el("tr", {}, el("th", { class: "pl-rowh", text: "งาน" }), el("th", { class: "pl-ch", text: "ทำล่าสุด" }), ...heads)),
         el("tbody", {}, ...body))),
-    mpLegend([["pl-done", "✓", "ทำแล้วในรอบล่าสุด"], ["pl-due", "●", "ถึงกำหนดในรอบนั้น"], ["pl-over", "●", "เลยกำหนด"], ["pl-over", "✕", "ไม่เคยทำ"], ["pl-unk", "?", "ไม่มีบันทึก"]],
-      `แต่ละรอบห่างกัน ${c.step_months} เดือน · งานที่เลยกำหนดหรือไม่มีบันทึก นับรอบถัดไปจากวันนี้ (เหมือนทำวันนี้)`));
+    mpLegend([["pl-done", "✓", "ทำแล้วตั้งแต่ครั้งล่าสุด"], ["pl-due", "●", "ทำในรอบนั้น"], ["pl-over", "●", "เลยกำหนด ทำพร้อมรอบนั้น"], ["pl-over", "✕", "ไม่เคยทำ"], ["pl-unk", "?", "ไม่มีบันทึก"]],
+      machineRoundText(c)));
+}
+
+// what one round of the chart is: an oil change, so many running hours (about so many months at this machine's pace)
+function machineRoundText(c) {
+  const r = c.round;
+  if (!r) return `แต่ละรอบห่างกัน ${c.step_months} เดือน`;
+  const every = r.hours ? `ทุก ${Number(r.hours).toLocaleString("en-US")} ชม. ≈ ${r.months} เดือน` : `ทุก ${r.months} เดือน`;
+  return `แต่ละรอบ = ${r.name} 1 ครั้ง (${every}) · งานที่ครบกำหนดระหว่างรอบ รอทำพร้อมรอบถัดไป`;
 }
 
 function machinePlanRow(j, m) {
@@ -367,49 +381,79 @@ function renderMachineMeter(res, m) {
     el("div", { class: "muted small", text: r.source === "มิเตอร์" ? `เดินเฉลี่ย ${r.per_day.toFixed(1)} ชม./วัน ≈ ${Math.round(r.per_day * 30.4375).toLocaleString()} ชม./เดือน (จากมิเตอร์ ${r.readings} ครั้ง ย้อนหลัง ${r.span_days} วัน) — ระบบเอาอัตรานี้แปลงชั่วโมงเป็นเดือนให้ทุกงาน`
       : `สมมติเดิน ${r.assumed} ≈ ${Math.round(r.per_day * 30.4375).toLocaleString()} ชม./เดือน — ใส่มิเตอร์ 2 ครั้งห่างกันตั้งแต่ 1 สัปดาห์ ระบบจะคำนวณจากมิเตอร์เอง แล้วแปลงชั่วโมงเป็นเดือนให้ (แก้ที่สมมติได้ที่ “แก้ไข”)` }),
     ...res.readings.map((rd) => el("div", { class: "rdrow small" },
-      el("span", { text: `${beDate(rd.read_on)} · ${Number(rd.hours).toLocaleString()} ชม.${rd.notes ? ` · ${rd.notes}` : ""}` }),
-      el("button", { class: "linkbtn", type: "button", text: "ลบ", onclick: async () => {
+      el("span", { text: `${beDate(rd.read_on)} · ${Number(rd.hours).toLocaleString()} ชม.${rd.notes ? ` · ${rd.notes}` : ""}${rd.from_visit ? " · จากงานซ่อมบำรุงวันนั้น" : ""}` }),
+      rd.from_visit ? el("button", { class: "linkbtn", type: "button", text: "ดู / แก้ไข", onclick: () => openVisit({ machine_id: m.id, event_date: rd.read_on }) })
+      : el("button", { class: "linkbtn", type: "button", text: "ลบ", onclick: async () => {
         if (!confirm("ลบการอ่านมิเตอร์นี้ใช่ไหม?")) return;
         try { await api(`/api/machine-readings/${rd.id}`, { method: "DELETE" }); } catch (err) { showErr("mdError", err.message); return; }
         await renderMachinePlan(m);
       } }))));
 }
 
-// ---- "+ บันทึกว่าทำแล้ว": tick the jobs done on one day (one report each)
+// ---- a service visit: the jobs done on one machine on one day are ONE event (owner, 29 Dec 2026: "more like car maintenance") --
+// one date, one hour-meter figure, who, and the jobs ticked. "+ บันทึกว่าทำแล้ว" makes one; a click on one in the history opens it here again.
 // `plan`: the machine's plan when it is opened from the เครื่องจักร list (a row's button or one of its tags); the machine's own page passes none
-function openJobsDone(m, preset = [], plan = null) {
-  plan = plan || (mpn.plan && mpn.plan.plan);
+// `visit`: the visit being edited (machinery.py visit_of), none for a new one
+function openJobsDone(m, preset = [], plan = null, visit = null) {
+  plan = plan || (mpn.plan && mpn.plan.machine && mpn.plan.machine.id === m.id ? mpn.plan.plan : null);
   if (!plan) return;
   mpn.jdMachine = m;
+  mpn.jdVisit = visit;
   const jobs = plan.chart ? plan.chart.rows : plan.jobs;
   const where = (j) => (j.state === "late" || j.state === "soon" ? mcDays(j.days_left) : j.state === "never" ? "ไม่เคยทำ" : j.state === "none" ? "ไม่มีบันทึก" : "");
-  const d = mpn.jd = { done_date: todayISO(), job_keys: new Set(preset), performed_by: "", cost: "", hours_at: "", notes: "" };
-  $("jdTitle").textContent = `บันทึกว่าทำแล้ว — ${m.name}`;
+  const blank = (v) => (v === null || v === undefined ? "" : v);
+  const d = mpn.jd = visit
+    ? { done_date: String(visit.event_date).slice(0, 10), job_keys: new Set(visit.job_keys), performed_by: visit.performed_by || "", cost: blank(visit.cost), hours_at: blank(visit.hours_at), notes: visit.notes || "" }
+    : { done_date: todayISO(), job_keys: new Set(preset), performed_by: "", cost: "", hours_at: "", notes: "" };
+  $("jdTitle").textContent = `${visit ? "แก้ไขงานซ่อมบำรุง" : "บันทึกว่าทำแล้ว"} — ${m.name}`;
   const pick = (j, tag) => el("label", { class: "pl-pick" },
     el("input", { type: "checkbox", checked: d.job_keys.has(j.key), onchange: (e) => { if (e.target.checked) d.job_keys.add(j.key); else d.job_keys.delete(j.key); } }),
     el("span", {}, j.name, tag ? el("span", { class: "muted small", text: ` (${tag})` }) : null));
-  const picks = [...jobs.map((j) => pick(j, where(j))), ...(plan.on_demand || []).map((j) => pick(j, "ทำเมื่อจำเป็น"))];     // no due date: ticked when done
+  const listed = new Set([...jobs, ...(plan.on_demand || [])].map((j) => j.key));
+  const picks = [...jobs.map((j) => pick(j, visit ? "" : where(j))), ...(plan.on_demand || []).map((j) => pick(j, "ทำเมื่อจำเป็น")),     // no due date: ticked when done
+    ...(visit ? visit.jobs.filter((j) => !listed.has(j.job_key)).map((j) => pick({ key: j.job_key, name: j.summary }, "ไม่อยู่ในโปรแกรมตอนนี้")) : [])];
   fill($("jdBody"),
-    el("p", { class: "muted small", text: "ติ๊กงานที่ทำในวันเดียวกัน — ระบบนับรอบใหม่ของแต่ละงานจากวันที่นี้ และเก็บลง “ประวัติซ่อมบำรุง” ด้วย" }),
+    el("p", { class: "muted small", text: visit ? "งานที่ทำกับเครื่องนี้ในวันเดียวกัน คือรายการเดียว — แก้วันที่ มิเตอร์ ผู้ทำ หรือติ๊กงานเพิ่ม / เอาออกได้ที่นี่"
+      : "ติ๊กงานที่ทำในวันเดียวกัน — เก็บเป็นรายการเดียวใน “ประวัติซ่อมบำรุง” และระบบนับรอบใหม่ของแต่ละงานจากวันที่นี้" }),
     el("div", { class: "pl-picks" }, ...picks),
     el("div", { class: "mfields" },
       mfield(d, "done_date", "วันที่ทำ", { type: "date", caption: true }),
-      mechanicPick(d, "performed_by", "ผู้ทำ")),
-    el("details", { class: "mdetails" }, el("summary", { text: "เพิ่มรายละเอียด (ค่าใช้จ่าย มิเตอร์ หมายเหตุ) — ไม่บังคับ" }),
-      el("div", { class: "mfields" },
-        mfield(d, "cost", "ค่าใช้จ่ายรวม (฿)", { type: "number" }),
-        mfield(d, "hours_at", "มิเตอร์ตอนทำ (ชม.)", { type: "number" }),
-        mfield(d, "notes", "หมายเหตุ", { wide: true, maxlength: 500 }))),
+      mfield(d, "hours_at", "มิเตอร์ชั่วโมงตอนทำ (ชม.)", { type: "number" }),
+      mechanicPick(d, "performed_by", "ผู้ทำ"),
+      mfield(d, "cost", "ค่าใช้จ่ายรวม (฿)", { type: "number" }),
+      mfield(d, "notes", "หมายเหตุ", { wide: true, maxlength: 500 })),
+    visit && visit.hours_mixed ? el("p", { class: "muted small", text: "งานของวันนี้เคยใส่มิเตอร์ไว้ไม่เท่ากัน — บันทึกแล้วทุกงานใช้ตัวเลขในช่องนี้" }) : null,
     el("p", { class: "muted small" }, "เครื่องเสียจริง / มีบิลซ่อม? ใช้ปุ่ม “บันทึกบิลซ่อม (เสียจริง)” ในหน้าเครื่อง"));
   showErr("jdError", "");
   $("jdDialog").showModal();
 }
 
-async function saveJobsDone() {
-  const d = mpn.jd, m = mpn.jdMachine || mc.current;
+// a visit from the history (or from the meter list, by its day): read whole from the server, with the machine's plan for the tick list
+async function openVisit(e) {
+  const m = machineById(e.machine_id);
+  const errBox = mpn.tab === "log" && !$("machineryView").hidden ? "mlError" : "mdError";
   if (!m) return;
   try {
-    await api(`/api/machines/${m.id}/jobs-done`, jsonOpts("POST", { ...d, job_keys: [...d.job_keys] }));
+    const day = String(e.event_date).slice(0, 10);
+    const [visit, res] = await Promise.all([api(`/api/machines/${m.id}/visits/${day}`), api(`/api/machines/${m.id}/plan`)]);
+    if (!res.ready) return;
+    openJobsDone(m, [], res.plan, visit);
+  } catch (err) {
+    showErr(errBox, `เปิดรายการไม่สำเร็จ: ${err.message}`);
+  }
+}
+
+async function saveJobsDone() {
+  const d = mpn.jd, m = mpn.jdMachine || mc.current, visit = mpn.jdVisit;
+  if (!m) return;
+  const body = { ...d, job_keys: [...d.job_keys] };
+  if (visit) {
+    const gone = visit.jobs.filter((j) => !d.job_keys.has(j.job_key)).map((j) => j.summary);
+    if (gone.length && d.job_keys.size && !confirm(`เอางานนี้ออกจากรายการใช่ไหม? บันทึกของงานจะถูกลบ และรอบของงานจะนับจากครั้งก่อนหน้า\n\n${gone.join("\n")}`)) return;
+  }
+  try {
+    if (visit) await api(`/api/machines/${m.id}/visits/${String(visit.event_date).slice(0, 10)}`, jsonOpts("PUT", body));
+    else await api(`/api/machines/${m.id}/jobs-done`, jsonOpts("POST", body));
   } catch (err) {
     showErr("jdError", err.message);
     return;
@@ -571,10 +615,11 @@ function programCard(p) {
     el("div", { class: "mpprog-head" },
       el("strong", { class: "mpprog-code", text: p.code }),
       el("label", { class: "jr-f grow" }, el("span", { class: "muted small", text: "ชื่อโปรแกรม" }), label),
-      el("label", { class: "jr-f" }, el("span", { class: "muted small", text: "ตารางรอบละ (เดือน)" }), step),
+      // the chart's rounds are the oil changes now (29 Dec 2026); the months step is only for a program with no timed job, so it is kept but not shown
+      el("label", { class: "jr-f", hidden: true }, el("span", { class: "muted small", text: "ตารางรอบละ (เดือน)" }), step),
       el("span", { class: "badge", text: `${p.machines} เครื่อง` }),
       p.builtin ? el("span", { class: "badge shop", text: "ตั้งต้น" }) : null),
-    el("p", { class: "muted small", text: "ติ๊ก = เครื่องในโปรแกรมนี้ได้งานนั้น · ใส่เดือน และ/หรือ ชั่วโมง (อย่างไหนถึงก่อน) · ‘ไม่ต้องทำ’ = ไม่ขึ้นในแผน" }),
+    el("p", { class: "muted small", text: "ติ๊ก = เครื่องในโปรแกรมนี้ได้งานนั้น · ใส่เดือน และ/หรือ ชั่วโมง (อย่างไหนถึงก่อน) · ‘ไม่ต้องทำ’ = ไม่ขึ้นในแผน · ตารางในหน้าเครื่องแบ่งรอบตามการถ่ายน้ำมันคอมเพรสเซอร์" }),
     ...rows.map((r) => r.row),
     el("div", { class: "pl-set-actions" }, save, reset, del, msg));
 }

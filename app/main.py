@@ -1983,6 +1983,20 @@ def api_machine_jobs_done(machine_id: str, body: dict = Body(...), x_app_token: 
     return _machinery_call(machine_plan.jobs_done, machine_id, body)
 
 
+@app.get("/api/machines/{machine_id}/visits/{day}")
+def api_machine_visit(machine_id: str, day: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """One service visit: the planned jobs done on this machine that day, as one event."""
+    _check_token(x_app_token, token)
+    return _machinery_call(machine_plan.get_visit, machine_id, day)
+
+
+@app.put("/api/machines/{machine_id}/visits/{day}")
+def api_save_machine_visit(machine_id: str, day: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Edit a visit as one event: its date, hour-meter figure, who, cost, notes and which jobs were done."""
+    _check_token(x_app_token, token)
+    return _machinery_call(machine_plan.save_visit, machine_id, day, body)
+
+
 @app.get("/api/machine-programs")
 def api_machine_programs(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)

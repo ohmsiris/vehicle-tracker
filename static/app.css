@@ -4931,3 +4931,12 @@ main:has(#machineryView:not([hidden])) { max-width: 1840px; }
   .mcx-m > .btn { justify-self: start; }
   .mcx-tools { width: 100%; }
 }
+
+/* a service visit in the machine history (owner, 29 Dec 2026): one entry a machine and day -- the hour meter beside the name, the jobs as tags */
+.vs-meter { font-size: 13px; font-weight: 650; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 1px 9px; white-space: nowrap; }
+.vs-meter.none { font-weight: 400; color: var(--muted); border-style: dashed; }
+.vs-jobs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 3px; }
+.vs-job { font-size: 13.5px; font-weight: 550; background: var(--ok-soft); color: var(--ok); border-radius: 20px; padding: 2px 11px; }
+/* a machine's own page: wide enough for the whole plan table (the last oil change + 8 rounds) on a 1920 screen */
+main:has(#machineView:not([hidden])) { max-width: 1560px; }
+@media (min-width: 2300px) { main:has(#machineView:not([hidden])) { max-width: 1900px; } }
