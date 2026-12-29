@@ -615,12 +615,32 @@ async function atApproveRest(p, days) {
   atAfter(p, null, false);
 }
 
-// a day he worked with no scans, added by hand (a full or a half day): the month read again
+// One person as the server read him again, alone (the answer to a day added by hand): his days, counts, money taken and LINE check
+// are replaced in place -- the same object, so the grid's row and the panel still hold him. His truck days (atTruckRefresh) and his
+// ใบลงเวลา are not in the answer and stay. false when the answer is not him. Pure.
+function atTakePerson(p, got) {
+  if (!p || !got || got.employee_id !== p.employee_id || !Array.isArray(got.days)) return false;
+  p.days = got.days;
+  p.counts = got.counts || p.counts;
+  p.deduct = got.deduct || 0;
+  if (got.line) p.line = got.line; else delete p.line;
+  return true;
+}
+
+// A day he worked with no scans, added by hand (a full day, a half, a ควบกะ). The save answers with him alone, read again
+// (app/attendance.py set_review, with_person), and the page takes that: the whole month is NOT read again (owner, 29 Dec 2026: "why
+// เพิ่ม เต็มวัน button is so slow" -- that read is about 40 reads of the database, 3 to 4 seconds a press). Somebody whose ใบลงเวลา
+// is laid on the month is still read whole (the slips are compared over everyone), and so is an answer with nobody in it.
 async function atAddManual(p, day, decision) {
   if (!day) return showErr("atError", "เลือกวันที่ก่อน");
   showErr("atError", "");
   try {
-    await api("/api/attendance/review", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employee_id: p.employee_id, work_date: day, decision, manual: true }) });
+    const r = await api("/api/attendance/review", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ employee_id: p.employee_id, work_date: day, decision, manual: true, with_person: true }) });
+    if (!p.slip && atTakePerson(p, r && r.person)) {
+      if (p.truck) await atTruckRefresh(p);                                                // his เด็กรถ / plant split follows the new day
+      return atAfter(p, day, false);
+    }
     await atLoad(at.data.month);
     renderAttendance();
   } catch (err) { if (err.status === 423) showHrLock(); else showErr("atError", err.message); }

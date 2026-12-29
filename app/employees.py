@@ -381,9 +381,10 @@ _probe = {"at": 0.0, "ok": False}
 
 
 def has_v21() -> bool:
-    """True once schema_v21.sql has been run (probed, cached 30 s)."""
+    """True once schema_v21.sql has been run (probed; a yes is kept for good -- a schema file is never taken back, and the question is
+    a read of the database before every answer --, a no is asked again after 30 s)."""
     now = time.time()
-    if now - _probe["at"] < 30:
+    if _probe["ok"] or now - _probe["at"] < 30:
         return _probe["ok"]
     try:
         supabase.select("employees", {"select": "id,prefix,gender", "limit": "1"})

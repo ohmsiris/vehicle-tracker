@@ -269,15 +269,19 @@ def _missing_table(exc: Exception) -> bool:
 LOAD_SELECTS = {"line_people": "user_id,employee_id,counts", "line_messages": "user_id,event_at,received_at,source_type,event_type"}   # the same as payroll.SELECTS (its test)
 
 
-def load(start: date, end: date) -> dict[str, list[dict]]:
+def load(start: date, end: date, only: Optional[str] = None) -> dict[str, list[dict]]:
     """{employee id: sessions} for the posts from the day before `start` to two days after `end` (a ดึก of the last day ends the next
-    morning). {} when the table is not there yet (schema_v110.sql not run): the timetable is then exactly as before."""
+    morning). {} when the table is not there yet (schema_v110.sql not run): the timetable is then exactly as before.
+    only (an employee id): that person's accounts and posts alone -- one person read again never waits for everyone's posts (about
+    7,000 rows a month, seven reads; owner, 29 Dec 2026: "why เพิ่ม เต็มวัน button is so slow")."""
     try:
         people = supabase.select_all("line_people", {"select": LOAD_SELECTS["line_people"], "order": "user_id.asc"})
     except supabase.SupabaseError as exc:
         if _missing_table(exc):
             return {}
         raise
+    if only is not None:
+        people = [p for p in people if p.get("employee_id") == only]
     if not any(p.get("employee_id") and p.get("counts", True) for p in people):
         return {}
     lo = datetime.combine(start - timedelta(days=1), datetime.min.time(), BANGKOK).isoformat()

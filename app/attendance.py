@@ -505,17 +505,19 @@ def join_lone(shifts: list[dict]) -> list[dict]:
 
 
 def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datetime]], reviews: list[dict],
-                line: Optional[dict[str, list[dict]]] = None) -> dict:
+                line: Optional[dict[str, list[dict]]] = None, loaded_to: Optional[datetime] = None) -> dict:
     """The review screen's data: per person the days of the pay month, each with its shifts, flag, suggestion and the decision so far.
 
     line ({employee id: LINE sessions}, app/line_shift.py load; a key per mapped person): a mapped person's scans inside a real session
     are one shift (line_shift.read_scans), and every day from LINE_SINCE gets d["line"] {status, shift} and the person p["line"] {counts,
-    days, mismatch}. Nobody in it, or a month before LINE_SINCE = exactly the result without it (owner, 3 Dec 2026)."""
+    days, mismatch}. Nobody in it, or a month before LINE_SINCE = exactly the result without it (owner, 3 Dec 2026).
+    loaded_to: the last scan loaded of EVERYONE, given when `punches` is one person's alone (load_person) -- his own last scan is not
+    where the file ends."""
     from app import line_shift
     start, end = month_range(month)
     line = line or {}
     # the LINE check stops at the last scan loaded: a later day has no scans because the file is not in yet, not because nobody scanned
-    loaded_to = max((max(v) for v in punches.values() if v), default=None) if line else None
+    loaded_to = (loaded_to or max((max(v) for v in punches.values() if v), default=None)) if line else None
     by_key = {(r["employee_id"], str(r["work_date"])[:10]): r for r in reviews}
     people, skipped_hq = [], 0
     for eid in sorted(set(punches) | {r["employee_id"] for r in reviews}):
@@ -695,8 +697,10 @@ _probe = {"at": 0.0, "ok": False}
 
 
 def has_v26() -> bool:
+    """A yes is kept for good (a schema file is never taken back; asking is three reads of the database before a decision is saved --
+    owner, 29 Dec 2026: the buttons were slow), a no is asked again after 30 s. has_v27 the same."""
     now = time.time()
-    if now - _probe["at"] < 30:
+    if _probe["ok"] or now - _probe["at"] < 30:
         return _probe["ok"]
     try:
         for table in ("attendance_punches", "attendance_reviews", "attendance_uploads"):
@@ -714,7 +718,7 @@ _probe27 = {"at": 0.0, "ok": False}
 
 def has_v27() -> bool:
     now = time.time()
-    if now - _probe27["at"] < 30:
+    if _probe27["ok"] or now - _probe27["at"] < 30:
         return _probe27["ok"]
     try:
         supabase.select("employees", {"select": "shift_start,shift_end", "limit": "1"})
@@ -777,6 +781,30 @@ def _load_month(month: str) -> dict:
     return build_month(month, emps, punches, reviews, line)
 
 
+def load_person(eid: str, month: str, more_cols: str = "") -> tuple[Optional[dict], Optional[dict]]:
+    """(one person's month exactly as _load_month's build gives him, his employee row), read for him alone: his scans, his decisions,
+    his own LINE posts and the time of the last scan of anyone (where the LINE check stops) -- five or six small reads in place of the
+    whole month's forty. For the answer to a day added by hand (set_review) and the truck days of one person (app/attendance_truck.py).
+    (None, row or None) when he has no day in the month."""
+    start, end = month_range(month)
+    window = {"and": f"(punched_at.gte.{start - timedelta(days=USUAL_DAYS)}T00:00:00,punched_at.lt.{end + timedelta(days=3)}T00:00:00)"}   # as _load_month
+    cols = _EMP_COLS + more_cols + (",shift_start,shift_end" if has_v27() else "")
+    from app import line_shift
+    rows, last, reviews, emps, line = supabase.parallel(
+        lambda: supabase.select_all("attendance_punches", {"select": "employee_id,punched_at", "employee_id": f"eq.{eid}", **window, "order": "punched_at.asc"}),
+        lambda: supabase.select("attendance_punches", {"select": "punched_at", **window, "order": "punched_at.desc", "limit": "1"}),
+        lambda: supabase.select_all("attendance_reviews", {"select": "*", "employee_id": f"eq.{eid}", "work_date": f"gte.{start}", "and": f"(work_date.lte.{end})",
+                                                           "order": "work_date.asc"}),
+        lambda: supabase.select("employees", {"select": cols, "id": f"eq.{eid}", "limit": "1"}),
+        lambda: line_shift.load(start, end, only=eid))       # read around his LINE sessions, exactly as the timetable does
+    if not emps:
+        return None, None
+    stamps = [datetime.fromisoformat(str(r["punched_at"])[:19]) for r in rows]
+    loaded_to = max((datetime.fromisoformat(str(r["punched_at"])[:19]) for r in last), default=None)
+    got = build_month(month, {eid: emps[0]}, {eid: stamps}, reviews, line, loaded_to)["people"]
+    return (got[0] if got else None), emps[0]
+
+
 def default_month() -> str:
     latest = supabase.select("attendance_punches", {"select": "punched_at", "order": "punched_at.desc", "limit": "1"})
     if latest:
@@ -813,7 +841,19 @@ def set_review(data: dict) -> dict:
         return {"review": None}
     row = {**values, "decided_at": datetime.now(employees.BANGKOK).isoformat()}
     supabase.insert("attendance_reviews", [row], on_conflict="employee_id,work_date")
-    return {"review": review_card(row)}
+    out = {"review": review_card(row)}
+    if values.get("manual") and data.get("with_person"):
+        # a day added by hand (the page asks: with_person): the answer carries him, read again alone, and the page takes that in place
+        # of reading the whole month (owner, 29 Dec 2026: "why เพิ่ม เต็มวัน button is so slow" -- about 40 reads, 3 to 4 seconds a
+        # press). The decision is saved whatever happens here: with no person in the answer the page reads the month itself, as before.
+        try:
+            person, _ = load_person(emp["id"], pay_month_of(date.fromisoformat(values["work_date"])))
+            if person:
+                person.pop("edge_starts", None)                 # the truck days' own (app/attendance_truck.py): never sent
+                out["person"] = person
+        except Exception:                                       # noqa: BLE001 -- the page's own read is the fallback
+            logger.exception("attendance: the person after a day added by hand")
+    return out
 
 
 def apply_suggestions(month: str, branch: str = "") -> dict:

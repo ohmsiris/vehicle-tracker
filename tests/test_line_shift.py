@@ -232,6 +232,36 @@ def test_only_the_shift_leaders_group_is_shift_evidence(monkeypatch):
     assert "group_id" not in asked["line_messages"]
 
 
+def test_one_persons_posts_are_read_alone_and_nobody_elses(monkeypatch):
+    """One person read again after a day added by hand (app/attendance.py load_person; owner, 29 Dec 2026: the button was slow): only
+    the posts of his own LINE accounts are asked for, and for somebody who is not mapped none at all."""
+    from app import line_media, supabase
+    asked = []
+
+    def select_all(table, params, **kw):
+        asked.append((table, params))
+        return [{"user_id": "Ua", "employee_id": E1, "counts": True}, {"user_id": "Ub", "employee_id": E2, "counts": True},
+                {"user_id": "Uc", "employee_id": E1, "counts": True}] if table == "line_people" else []
+    monkeypatch.setattr(supabase, "select_all", select_all)
+    monkeypatch.setattr(line_media, "main_group", lambda: None)
+    assert ls.load(date(2026, 12, 1), date(2026, 12, 25), only=E1) == {E1: []}
+    assert [params["user_id"] for table, params in asked if table == "line_messages"] == ["in.(Ua,Uc)"]
+    del asked[:]
+    assert ls.load(date(2026, 12, 1), date(2026, 12, 25), only="33333333-3333-3333-3333-333333333333") == {}
+    assert [table for table, _ in asked] == ["line_people"]
+    assert set(ls.load(date(2026, 12, 1), date(2026, 12, 25))) == {E1, E2}                      # the timetable: everyone, as before
+
+
+def test_a_person_read_alone_stops_at_the_last_scan_of_everyone():
+    """The LINE check stops at the last scan loaded -- of anyone. Read alone, he is told that time (loaded_to): his own last scan is
+    not the end of the file."""
+    line = {E1: ls.sessions(SWAP_POSTS)}
+    later = {E2: [dt("2026-12-06", "07:00"), dt("2026-12-06", "16:00")]}
+    whole = month_of(SWAP[:12], line, others=later)
+    alone = at.build_month("2026-12", {E1: night_worker()}, {E1: SWAP[:12]}, [], line, loaded_to=dt("2026-12-06", "16:00"))["people"][0]
+    assert alone == whole and [x["date"] for x in alone["line"]["days"]] != [x["date"] for x in month_of(SWAP[:12], line)["line"]["days"]]
+
+
 def test_the_people_list_counts_posts_in_the_shift_leaders_group_only(monkeypatch):
     from app import line_media, supabase
     msg = lambda uid, st, gid=None: {"user_id": uid, "display_name": uid, "source_type": st, "group_id": gid, "received_at": "2026-12-26T06:00:00Z"}  # noqa: E731
