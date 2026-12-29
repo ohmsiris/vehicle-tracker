@@ -86,6 +86,19 @@ def test_what_stops_the_file_is_said_by_name_and_never_a_number():
     assert pb.status(odd, ACCOUNTS, SETUP, [], TODAY)["unknown"] == ["SB-n คน n"]
 
 
+def test_a_note_is_only_for_what_is_new_since_the_last_file():
+    sent = {str(p["id"]): {"account_mark": pb.mark(ACCOUNTS[p["id"]]["account"]), "name": p["name"]} for p in pb.bank_people(answer())}
+    said = lambda accounts, before: [pb.status(answer(), accounts, SETUP, [], TODAY, before)[k] for k in ("shared", "unnamed", "moved")]
+    assert said(ACCOUNTS, sent) == [[], [], []]                                       # the same as last time: nothing to say
+    assert [len(x) for x in said(ACCOUNTS, {})] == [1, 1, 0]                          # nothing sent yet: both notes
+    assert [len(x) for x in said(ACCOUNTS, {k: v for k, v in sent.items() if k != "d1"})] == [1, 0, 0]       # one of the two is new
+    moved = {**ACCOUNTS, "k1": {"account": A2, "holder": "MR. TEST"}}                 # an account changed to one another person has
+    shared, unnamed, changed = said(moved, sent)
+    assert [x["who"] for x in shared] == [["SB-f2 คน f2", "SB-k1 คน k1"]] and unnamed == [] and changed == ["SB-k1 คน k1"]
+    assert said(ACCOUNTS, {**sent, "f2": {**sent["f2"], "name": "ชื่อเดิม"}})[1] == ["SB-f2 คน f2"]
+    assert A1 not in json.dumps(sent)
+
+
 def test_a_total_that_is_not_the_pages_makes_no_file():
     a = answer()
     a["forms"]["kk"]["totals"]["pay"]["bank"]["net"] += 1
@@ -125,12 +138,26 @@ FP = "fp-fac-fp-drv-fp-kk"
 def test_the_export_checks_the_date_and_the_figures_he_saw(live):
     data, name = pb.export("2026-12", "2026-12-30", FP, "เจ้าของ", TODAY)
     assert name == "0010000test30122026.xls" and len(pb.read(data)["rows"]) == 4
-    assert live == [("pay_bank_files", [{"month": "2026-12", "pay_date": "2026-12-30", "people": 4, "total": 19000.5, "fingerprint": FP, "made_by": "เจ้าของ"}])]
+    assert live[0] == ("pay_bank_files", [{"month": "2026-12", "pay_date": "2026-12-30", "people": 4, "total": 19000.5, "fingerprint": FP, "made_by": "เจ้าของ"}])
+    assert live[1][0] == "pay_bank_sent" and {r["employee_id"]: r["account_mark"] for r in live[1][1]} == {i: pb.mark(ACCOUNTS[i]["account"]) for i in ACCOUNTS}
+    assert len(live) == 2 and A1 not in json.dumps(live, default=str)
     with pytest.raises(pw.PayrollConflict):
         pb.export("2026-12", "2026-12-30", "old", "", TODAY)
     for bad in ("2026-12-29", "2027-06-01", "", None):
         with pytest.raises(pb.BankError, match="วันที่โอน"):
             pb.export("2026-12", bad, FP, "", TODAY)
+
+
+def test_the_file_never_waits_for_the_notes(live, monkeypatch):
+    first = pb.export("2026-12", "2026-12-30", FP, "", TODAY)[0]
+    def broken(table, *a, **kw):
+        if table == "pay_bank_sent":
+            raise supabase.SupabaseError("down")
+        return []
+    monkeypatch.setattr(supabase, "insert", broken)
+    assert pb.read(pb.export("2026-12", "2026-12-30", FP, "", TODAY)[0]) == pb.read(first)
+    monkeypatch.setattr(supabase, "select_all", broken)
+    assert pb._sent() == {} and pb.look("2026-12", TODAY)["shared"]
 
 
 def test_an_upload_writes_only_on_save_and_never_over_an_account(live):
@@ -162,8 +189,8 @@ def test_only_the_owner(monkeypatch):
 
 
 def test_the_schema_file():
-    sql = (ROOT / "schema_v151.sql").read_text(encoding="utf-8")
-    for t in ("pay_bank_setup", "pay_bank_files"):
+    sql = "".join((ROOT / f"schema_v{n}.sql").read_text(encoding="utf-8") for n in (151, 153))
+    for t in ("pay_bank_setup", "pay_bank_files", "pay_bank_sent"):
         assert f"alter table {t} enable row level security" in sql
 
 
@@ -182,3 +209,8 @@ def test_the_cards_words(tmp_path):
     assert (first["stops"], first["tone"], first["unnamed"], first["first"], first["ok"]) == ([], "", [], ["SB-k1 คน k1"], False)
     ready = see(pb.status(answer(), ACCOUNTS, SETUP, [], TODAY))
     assert ready["ok"] and ready["unnamed"] == ["SB-f2 คน f2"] and len(ready["notes"]) == len(first["notes"]) == 1
+    sent = {i: {"account_mark": pb.mark(a["account"]), "name": f"คน {i}"} for i, a in ACCOUNTS.items()}
+    quiet = see(pb.status(answer(), ACCOUNTS, SETUP, made, TODAY, sent))
+    assert quiet["ok"] and quiet["notes"] == quiet["unnamed"] == []
+    sent["k1"]["account_mark"] = "x"
+    assert see(pb.status(answer(), ACCOUNTS, SETUP, made, TODAY, sent))["notes"] == ["SB-k1 คน k1 — เลขบัญชีเปลี่ยนจากไฟล์ครั้งก่อน"]

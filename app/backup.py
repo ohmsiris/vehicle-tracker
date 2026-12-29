@@ -155,6 +155,7 @@ TABLES: dict[str, str] = {
     "pay_closing_archive": "id.asc",                       # a form's exported figures as they were, kept when it is exported again
     "pay_bank_setup": "id.asc",                            # the fixed parts of the bank's transfer file (schema_v151, owner 29 Dec 2026)
     "pay_bank_files": "id.asc",                            # each transfer file made: month, date, people, total
+    "pay_bank_sent": "employee_id.asc",                    # each person's account (a fingerprint) and name in the last file (schema_v153)
     "line_messages": "id.asc",                             # the LINE group chat, stored silently (schema_v107, owner 1 Dec 2026)
     "line_settings": "key.asc",                            # the LINE photos' 7-day clean-up: off switch, last run (schema_v127, owner 18 Dec 2026)
     "elec_settings": "key.asc",                            # the morning AMR robot: off switch, last run, gaps (schema_v131, owner 21 Dec 2026)

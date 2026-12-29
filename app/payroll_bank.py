@@ -13,12 +13,17 @@ Rules:
   * its people are the pay page's own โอนธนาคาร people: held, cash and 0.00 are out, and the total must equal the page's or no file;
   * someone without a full account stops it, by name;
   * the name is the account's name as the bank's file has it, titles too: the bank may check it, so it is not tidied beyond its spaces;
-  * uploading a file fills only accounts that are empty. One that differs is said by name and never written over.
+  * uploading a file fills only accounts that are empty. One that differs is said by name and never written over;
+  * a note is only for what is NEW since the last file made (owner, 29 Dec 2026: "why are these still here", "that will be an unnecessary
+    button"): two people newly on one account, an own name used for the first time, an account that changed. Making the file is what
+    clears them: it keeps, a person, the account's fingerprint and the name (pay_bank_sent, schema_v153.sql). Notes never touch the file.
 No answer here carries an account number; only the file does.
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import logging
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -27,6 +32,7 @@ from typing import Optional
 from app import payroll as pw
 from app import payroll_export as px
 
+logger = logging.getLogger(__name__)
 XLS = "application/vnd.ms-excel"
 SHEET = "Sheet1"
 FORM_ORDER = ("fac", "drv", "kk")                  # the order of the bank's own file, each by employee number
@@ -161,8 +167,14 @@ def first_date(month: str, today: date) -> date:
     return max(date(y, m, 1), today)
 
 
-def status(answer: dict, accounts: dict, setup: Optional[dict], files: list[dict], today: date) -> dict:
-    """What the card says, and what export() checks: ok, or everything that stops the file. No account number in it."""
+def mark(account) -> str:
+    """An account as a fingerprint, to tell later that it is the same one without keeping the number again."""
+    return hashlib.sha256(digits(account).encode()).hexdigest()
+
+
+def status(answer: dict, accounts: dict, setup: Optional[dict], files: list[dict], today: date, sent: Optional[dict] = None) -> dict:
+    """What the card says, and what export() checks: ok, or everything that stops the file. No account number in it.
+    sent = {employee id: {account_mark, name}} as the last file made had him: what is still so is not said again."""
     month = answer["month"]
     exp = answer["export"]
     if any(exp[f]["hq"] for f in FORM_ORDER):
@@ -171,14 +183,18 @@ def status(answer: dict, accounts: dict, setup: Optional[dict], files: list[dict
     waits = [{"label": exp[f]["label"], "n": exp[f]["n"]} for f in FORM_ORDER if not exp[f]["ok"]]
     acc = lambda p: (accounts.get(str(p["id"])) or {})
     missing = [{"id": str(p["id"]), "who": who(p)} for p in people if not good(digits(acc(p).get("account")))]
+    before = lambda p: (sent or {}).get(str(p["id"])) or {}
+    same = lambda p: before(p).get("account_mark") == mark(acc(p).get("account"))
     by_account: dict = {}
     for p in people:
         a = digits(acc(p).get("account"))
         if good(a):
             by_account.setdefault(a, []).append(p)
     shared = [{"who": [who(p) for p in ps], "holder": next((acc(p)["holder"] for p in ps if acc(p).get("holder")), "")}
-              for ps in by_account.values() if len(ps) > 1]
-    unnamed = [who(p) for p in people if good(digits(acc(p).get("account"))) and not acc(p).get("holder")]
+              for ps in by_account.values() if len(ps) > 1 and not all(same(p) for p in ps)]
+    unnamed = [who(p) for p in people if good(digits(acc(p).get("account"))) and not acc(p).get("holder")
+               and not (same(p) and before(p).get("name") == squeeze(p.get("name")))]
+    moved = [who(p) for p in people if good(digits(acc(p).get("account"))) and before(p) and not same(p)]
     unknown = [who(p) for p in answer.get("people") or [] if p.get("money") and not p.get("hold") and p["money"]["paid_by"] not in ("bank", "cash")
                and abs((p["money"]["net"] or {}).get("value") or 0) >= 0.005]
     total = page_total(answer)
@@ -186,7 +202,7 @@ def status(answer: dict, accounts: dict, setup: Optional[dict], files: list[dict
     made = [{"at_th": pw.dmy_hm(f.get("made_at")), "by": f.get("made_by") or "", "people": f["people"], "total": float(f["total"]),
              "pay_date": str(f["pay_date"]), "changed": f.get("fingerprint") != fp} for f in files]
     return {"show": True, "month": month, "ok": bool(setup and people and not waits and not missing), "setup": bool(setup), "waits": waits,
-            "missing": missing, "shared": shared, "unnamed": unnamed, "unknown": unknown, "people": len(people), "total": float(total),
+            "missing": missing, "shared": shared, "unnamed": unnamed, "moved": moved, "unknown": unknown, "people": len(people), "total": float(total),
             "fingerprint": fp, "date": first_date(month, today).isoformat(), "made": made}
 
 
@@ -260,6 +276,27 @@ def _files(month: str) -> list[dict]:
     return supabase.select("pay_bank_files", {"select": "pay_date,people,total,fingerprint,made_by,made_at", "month": f"eq.{month}", "order": "id.desc", "limit": "5"})
 
 
+def _sent() -> dict:
+    """{employee id: {account_mark, name}}. Not readable = nothing is known, so every note shows; the file itself never waits for it."""
+    from app import supabase
+    try:
+        rows = supabase.select_all("pay_bank_sent", {"select": "employee_id,account_mark,name", "order": "employee_id.asc"})
+    except supabase.SupabaseError as exc:
+        logger.warning("bank file: what was sent before could not be read (%s)", type(exc).__name__)
+        return {}
+    return {str(r["employee_id"]): r for r in rows}
+
+
+def _keep_sent(answer: dict, accounts: dict) -> None:
+    from app import supabase
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        supabase.insert("pay_bank_sent", [{"employee_id": str(p["id"]), "account_mark": mark(accounts[str(p["id"])]["account"]), "name": squeeze(p.get("name")),
+                                           "month": answer["month"], "sent_at": now} for p in bank_people(answer)], on_conflict="employee_id")
+    except supabase.SupabaseError as exc:                         # the file is made and right: its notes only stay a while longer
+        logger.warning("bank file: what was sent could not be kept (%s)", type(exc).__name__)
+
+
 def _answer(month, today: date, fresh: bool) -> dict:
     answer = pw.load(pw.parse_month(month), today, fresh=fresh)
     if not answer.get("ready"):
@@ -270,7 +307,7 @@ def _answer(month, today: date, fresh: bool) -> dict:
 def look(month, today: date) -> dict:
     """GET /api/payroll/bank (the owner only)."""
     answer = _answer(month, today, False)
-    return _tables(lambda: status(answer, px.bank_rows(), _setup(), _files(answer["month"]), today))
+    return _tables(lambda: status(answer, px.bank_rows(), _setup(), _files(answer["month"]), today, _sent()))
 
 
 def upload(data: bytes, file_name: str, save: bool, by: str) -> dict:
@@ -331,4 +368,5 @@ def export(month, day, fingerprint, by: str, today: date) -> tuple[bytes, str]:
         raise BankError("ไฟล์ที่ทำอ่านกลับไม่ตรง — ยังไม่ดาวน์โหลด")
     supabase.insert("pay_bank_files", [{"month": answer["month"], "pay_date": on.isoformat(), "people": len(rows), "total": float(sum(r["baht"] for r in rows)),
                                         "fingerprint": st["fingerprint"], "made_by": by or ""}])
+    _keep_sent(answer, accounts)
     return data, f"{setup.get('file_start') or 'bank-transfer-'}{on.strftime('%d%m%Y')}.xls"
