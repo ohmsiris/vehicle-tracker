@@ -198,3 +198,16 @@ def test_a_late_answer_never_paints_over_another_tab(tmp_path):
     assert "fcPaintSettings(); } catch (e) { fail(e); }" in src
     paint_tasks = src[src.index("function fcPaintTasks() {"):src.index("// one item: its row")]
     assert "fcSettingsCard" not in paint_tasks and 'href: "#settings/clean"' in paint_tasks
+
+
+@node
+def test_the_photo_sorter_line_in_settings(tmp_path):
+    """ตั้งค่า: what the AI คัดรูป line says (owner 29 Dec 2026), and the two things a taken-off photo can be."""
+    got = run("""[fcSortText({ ready: false }), fcSortText({ ready: true, key: false }),
+      fcSortText({ ready: true, key: true, on: true, month: { looked: 120, taken_off: 14 } }), fcSortText({ ready: true, key: true }), FC_SORTED]""",
+              {}, tmp_path)
+    assert "schema_v144.sql" in got[0] and "ANTHROPIC_API_KEY" in got[1]
+    assert got[2] == "เดือนนี้ดูแล้ว 120 รูป · เอาออก 14 รูป" and got[3] == "เดือนนี้ดูแล้ว 0 รูป · เอาออก 0 รูป"
+    assert got[4] == {"ice": "รูปน้ำแข็ง", "sheet": "รูปเอกสาร"}
+    js = (STATIC / "fohclean.js").read_text(encoding="utf-8")
+    assert "p.sorted_out" in js and 'jsonOpts("PUT", { photo_sort: e.target.checked })' in js

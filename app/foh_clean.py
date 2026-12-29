@@ -19,9 +19,11 @@ How a post becomes a record (pure functions, unit-tested in tests/test_foh_clean
   * month_grid(): the owner's month grid (and, for_print, the A4 sheet's marks: only confirmed records and owner ticks count there).
 
 Statuses of a record: pending (รอตรวจ; no_photo = แจ้งไม่มีรูป) -> confirmed / rejected by the owner only; void (caption unsent while
-pending); dismissed (not a cleaning post). Nothing is ever confirmed automatically. Phase 1 uses no AI.
+pending); dismissed (not a cleaning post). Nothing is ever confirmed automatically. The matching and the attaching use no AI; since
+29 Dec 2026 app/foh_clean_ai.py looks at the attached photos of a waiting record and unticks the ice / loading-sheet ones (one off
+switch, the owner still confirms every record).
 
-Tables: schema_v117.sql (foh_clean_tasks, foh_clean_task_rules, foh_clean, foh_clean_photos, foh_clean_misses, foh_clean_settings, view
+Tables: schema_v117.sql, and schema_v144.sql for the sorter's columns on foh_clean_photos (foh_clean_tasks, foh_clean_task_rules, foh_clean, foh_clean_photos, foh_clean_misses, foh_clean_settings, view
 foh_clean_last). The parked foh_* tables of schema_v88 (the November phone page) are not used.
 """
 import logging
@@ -948,13 +950,21 @@ def settings_view() -> dict:
     if not has_v117():
         return {"ready": False, "message": NEEDS_V117}
     s = settings()
+    from app import foh_clean_ai
     return {"ready": True, "count_from": s["count_from"].isoformat() if s["count_from"] else None, "group_id": s["group_id"],
-            "scan": scan_state()}
+            "scan": scan_state(), "photo_sort": foh_clean_ai.view()}
 
 
 def set_settings(data: dict, who: str = OWNER) -> dict:
-    """PUT /api/foh-clean/settings {"count_from": "YYYY-MM-DD"}: only เริ่มนับ is changed here (group_id is seeded by schema_v117)."""
+    """PUT /api/foh-clean/settings {"count_from": "YYYY-MM-DD"} or {"photo_sort": true / false}: เริ่มนับ, or the photo sorter's one
+    off switch (app/foh_clean_ai.py). group_id is seeded by schema_v117 and never changed here."""
     _require()
+    if "photo_sort" in (data or {}) and "count_from" not in data:
+        if not isinstance(data["photo_sort"], bool):
+            raise FohCleanError("ค่าไม่ถูกต้อง")
+        from app import foh_clean_ai
+        foh_clean_ai.set_switch(data["photo_sort"])
+        return settings_view()
     d = as_day((data or {}).get("count_from"))
     if not d or d < LINE_SINCE:
         raise FohCleanError(f"วันเริ่มนับไม่ถูกต้อง (ตั้งแต่ {dmy(LINE_SINCE)})")
@@ -1224,6 +1234,9 @@ def _run(since) -> None:
     try:
         _job_state.update(since=str(since) if since else None, started_at=now_bkk().isoformat(timespec="seconds"), error=None)
         _job_state["result"] = scan(since)
+        if _job_state["result"].get("ready") and not _job_state["result"].get("skipped"):
+            from app import foh_clean_ai
+            _job_state["result"].update(foh_clean_ai.after_scan())  # the photo sorter (and a trial when one is asked for); never raises
     except Exception as exc:                                        # noqa: BLE001 -- the next run tries again
         logger.exception("foh_clean scan failed")
         _job_state["error"] = str(exc)[:300]
@@ -1320,7 +1333,10 @@ def _record_out(r: dict, photos: list[dict], media: dict, emps: dict, idx: dict)
         m = media.get(p["line_row_id"], {})
         shown.append({"line_row_id": p["line_row_id"], "kind": p.get("kind") or m.get("message_type") or "image", "arrived": bool(m.get("media_path")),
                       "gone": m.get("media_cleanup") == "gone", "at": iso_bkk(to_bkk(m.get("event_at"))) if m.get("event_at") else None, "attached_by": p.get("attached_by") or "auto",
-                      "detached": bool(p.get("detached")), "unsent": bool(p.get("unsent"))})
+                      "detached": bool(p.get("detached")), "unsent": bool(p.get("unsent")),
+                      # unticked by the photo sorter (app/foh_clean_ai.py): 'ice' / 'sheet'; '' once the owner ticks it back
+                      "sorted_out": p.get("ai_kind") if p.get("detached") and not p.get("unsent") and (p.get("attached_by") or "auto") == "auto"
+                      and p.get("ai_kind") in ("ice", "sheet") else ""})
     live = [p for p in shown if not p["detached"]]
     waiting_file = any(not p["arrived"] for p in live)
     tick = (r.get("status") == "pending" and bool(task) and not r.get("no_photo") and not r.get("area_unknown") and not waiting_file
