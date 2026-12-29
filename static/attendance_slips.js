@@ -446,12 +446,48 @@ function atsSlipView(x) {
   const fig = el("figure", { class: "ats-photo" }, el("p", { class: "muted small", text: "กำลังโหลดรูป…" }));
   atsImage(x.id).then((u) => fig.replaceChildren(el("img", { src: u, alt: `ใบลงเวลา ${x.code || ""}` })))
     .catch(() => fig.replaceChildren(el("p", { class: "muted small", text: "โหลดรูปไม่ได้" })));
-  return el("div", { class: "ats-slipview" }, fig, el("div", { class: "ats-check" }, atsSlipTools(x), atsDays(x), atsSums(x)), atsAsk(x));
+  return el("div", { class: "ats-slipview" }, fig,
+    el("div", { class: "ats-check" }, atsSlipTools(x), x.marks && x.marks.on ? atsMarks(x) : atsDays(x), atsSums(x)), atsAsk(x));
+}
+
+// a slip marked on the DATE NUMBERS, no times (the mechanic's, the route driver's; owner, 29 Dec 2026: "they mark it there. on the date
+// ... is there a tick or smth that will make my life easier"): each date as it now stands -- his pick on this screen, else what is
+// saved, else what the read proposes (timeslip.marks_view) -- counted beside the สรุป box. Pure.
+function atsMarksOf(m, picks) {
+  const days = (m.days || []).map((d) => ({ ...d, now: (picks || {})[d.day] || d.mark || d.proposed || "work" }));
+  const count = days.filter((d) => d.now === "work").length, off = days.length - count;
+  const box = m.box == null ? "ช่องสรุปในใบว่างหรืออ่านไม่ได้" : `ช่องสรุปในใบ ${m.box} วัน — ${m.box === count ? "ตรงกัน" : "ไม่ตรง"}`;
+  return { days, count, off, same: m.box == null ? null : m.box === count, words: `มา ${count} วัน · หยุด ${off} วัน · ${box}`,
+    ready: !m.confirmed || Object.keys(picks || {}).length > 0, send: Object.fromEntries(days.map((d) => [d.day, d.now])) };
+}
+
+// one button a date: a press turns มา into หยุด and back; nothing is saved (and nothing counts) until ยืนยันวันตามนี้
+function atsMarks(x) {
+  const m = x.marks, picks = ats_.marks && ats_.marks.id === x.id ? ats_.marks.picks : {};
+  const v = atsMarksOf(m, picks), gone = ["twin", "replaced"].includes(x.state);
+  const set = (next) => () => { ats_.marks = { id: x.id, picks: next }; atsDraw(); };
+  const chips = v.days.map((d) => el("button", { class: `ats-mark ${d.now}${d.mark && !picks[d.day] ? " saved" : ""}`, type: "button", disabled: gone || ats_.busy,
+    "aria-pressed": String(d.now === "work"), title: d.why || (d.now === "work" ? "กดเพื่อเปลี่ยนเป็น หยุด" : "กดเพื่อเปลี่ยนเป็น มา"),
+    onclick: set({ ...picks, [d.day]: d.now === "work" ? "off" : "work" }) },
+    el("strong", { text: String(d.day) }), el("span", { text: d.now === "work" ? "มา" : "หยุด" })));
+  return el("div", { class: "ats-marksbox" },
+    el("p", { class: "small", text: "ใบนี้ขีดที่ตัวเลขวันที่ ไม่มีเวลา — เทียบกับรูป กดวันที่ที่ไม่ตรงเพื่อสลับ มา / หยุด แล้วกดยืนยัน" }),
+    el("div", { class: "ats-marks" }, ...chips),
+    el("div", { class: "ats-row small" },
+      el("strong", { class: v.same === false ? "warn-text" : v.same ? "ats-okline" : "", text: v.words }),
+      el("span", { class: "atgrow" }),
+      gone ? null : el("button", { class: "btn small", type: "button", disabled: ats_.busy, onclick: set(Object.fromEntries(v.days.map((d) => [d.day, "work"]))), text: "มาทุกวัน" }),
+      gone || !Object.keys(picks).length ? null : el("button", { class: "btn small", type: "button", disabled: ats_.busy, onclick: set({}), text: "ยกเลิกที่กด" }),
+      gone ? null : v.ready
+        ? el("button", { class: "btn small primary", type: "button", disabled: ats_.busy, onclick: () => atsFix(x, { marks: v.send }), text: "ยืนยันวันตามนี้" })
+        : el("span", { class: "muted", text: "ยืนยันวันแล้ว — กดวันที่เมื่อจะแก้" })));
 }
 
 // beside the rows: the cells to look at, each with what was read as buttons (one press instead of typing), then ตรวจใบนี้แล้ว
 function atsAsk(x) {
-  const gone = ["twin", "replaced"].includes(x.state), asks = gone ? [] : atsAskList(x), unread = (x.days || []).filter((d) => d.status === "unread").length;
+  // a slip marked on the dates, not confirmed yet: its dates are confirmed together (atsMarks), no cell is asked one by one
+  const marksTodo = !!(x.marks && x.marks.on && !x.marks.confirmed);
+  const gone = ["twin", "replaced"].includes(x.state), asks = gone || marksTodo ? [] : atsAskList(x), unread = (x.days || []).filter((d) => d.status === "unread").length;
   const MAX = 12, side = el("div", { class: `ats-ask${asks.length || unread ? "" : " calm"}` });
   if (asks.length) {
     side.append(el("h4", { text: `ช่องที่ต้องตรวจ ${asks.length} ช่อง` }), ...asks.slice(0, MAX).map((a) => el("div", { class: "ats-askrow" },
@@ -568,7 +604,10 @@ function atsSums(x) {
       : el("input", { type: "text", value: v.value || "", class: "ats-in", onchange: (e) => atsFix(x, { sum: k, value: e.target.value.trim() }) }));
   });
   const rem = ((x.sum || {}).remark || {}).value;
-  return el("div", { class: "ats-row small ats-sums" }, ...parts, rem ? el("span", { class: "muted", text: `หมายเหตุสรุป: ${rem}` }) : null);
+  // "30 + เบี้ยขยัน." in the days box: said as written -- the pay page decides เบี้ยขยัน by the group's rule and compares the summary
+  const bonus = ((x.sum || {}).bonus || {}).value ? el("span", { class: "badge", title: "หน้าคำนวณเงินเดือนตัดสินเบี้ยขยันตามกติกาของกลุ่ม และเทียบกับบันทึกการทำงาน",
+    text: "ช่องสรุปเขียน เบี้ยขยัน" }) : null;
+  return el("div", { class: "ats-row small ats-sums" }, ...parts, bonus, rem ? el("span", { class: "muted", text: `หมายเหตุสรุป: ${rem}` }) : null);
 }
 
 async function atsFix(x, body) {
@@ -583,6 +622,7 @@ async function atsFix(x, body) {
     if (next) { ats_.open = next; ats_.edit = null; ats_.allDays = false; }
     const list = ats_.sheet.slips, i = list.findIndex((y) => y.id === x.id);
     if (i >= 0) list[i] = got;
+    if (body.marks) ats_.marks = null;               // saved: the buttons show what is stored now
     // the person, a clash or a check moves the roll call / the other slips / what the timetable gets: read the sheet again
     reload = "employee_id" in body || body.keep || body.drop || body.release || body.checked || x.state === "checked";
   } catch (err) {

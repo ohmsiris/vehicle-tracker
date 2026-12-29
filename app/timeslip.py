@@ -235,11 +235,21 @@ def norm_ot(text) -> tuple[str, bool]:
 def norm_count(text) -> tuple[str, bool]:
     """A figure of the สรุป box ("26", "26 วัน", "40 ชม.") -> its whole number, clean; blank is clean."""
     raw = digits(text).strip()
-    t = re.sub(r"\s*(วัน|ชม\.?|ชั่วโมง)$", "", unticked(raw)).strip()
+    t = _BONUS_WORD.sub("", unticked(raw)).strip()         # "30 + เบี้ยขยัน.": the days, and a word beside them (bonus_word)
+    t = re.sub(r"\s*(วัน|ชม\.?|ชั่วโมง)$", "", t).strip()
     if not t or _DASH.match(t):
         return "", True
     m = re.fullmatch(r"(\d{1,3})(?:[.:]0+)?", t)
     return (str(int(m.group(1))), True) if m else (raw, False)
+
+
+_BONUS_WORD = re.compile(r"\s*\+?\s*เบี้ย\s*ขยัน\s*\.?\s*$")
+
+
+def bonus_word(text) -> bool:
+    """เบี้ยขยัน written in the สรุป box beside the days ("30 + เบี้ยขยัน."): shown on the slip as written. Information only -- the pay
+    page decides เบี้ยขยัน by its own rule and compares the month-end summary's word."""
+    return bool(re.search(r"เบี้ย\s*ขยัน", str(text or ""))) and not re.search(r"ไม่\s*ได้|ไม่มี|งด", str(text or ""))
 
 
 def norm(field: str, text) -> tuple[str, bool]:
@@ -520,6 +530,11 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str) -> dict:
         cells = {f: {"value": "", "sure": True, "why": None, "a": None, "b": None, "edited": True} for f in FIELDS}
         return {"day": day, "date": when.isoformat() if when else None, "status": "blank", "cells": cells, "remark_class": "none",
                 "open": [], "edited": True}
+    if mine.get("mark") in MARKS:                    # a slip marked on the date numbers, the day confirmed by him: มา (marked) / หยุด
+        cells = {f: {"value": "", "sure": True, "why": None, "a": None, "b": None, "edited": True} for f in FIELDS}
+        off = mine["mark"] == "off"
+        return {"day": day, "date": when.isoformat() if when else None, "status": "off" if off else "marked", "cells": cells,
+                "remark_class": "off" if off else "none", "open": [], "edited": True, "mark": mine["mark"]}
     cells = {}
     for f in TIME_FIELDS + ("ot",):
         na, oka = norm(f, (a or {}).get(f))
@@ -612,7 +627,47 @@ def sum_view(slip: dict) -> dict:
         nb, okb = norm_count((s.get("b") or {}).get(f))
         out[f] = {"value": na or nb, "sure": oka and okb and na == nb}
     out["remark"] = {"value": (s.get("a") or {}).get("remark_box") or (s.get("b") or {}).get("remark_box") or "", "sure": True}
+    out["bonus"] = {"value": any(bonus_word((s.get(r) or {}).get(k)) for r in ("a", "b") for k in ("total_days", "remark_box")), "sure": True}
     return out
+
+
+MARKS = ("work", "off")
+MARKS_TODO = "ใบนี้ขีดที่ตัวเลขวันที่ — ยืนยันวันมา / หยุด"
+
+
+def marks_view(slip: dict, days: list[dict]) -> dict:
+    """A slip filled by MARKS ON THE DATE NUMBERS and no times (owner, 29 Dec 2026, on the mechanic's and the route driver's slips:
+    "they mark it there. on the date ... is there a tick or smth that will make my life easier") -> {on, confirmed, days [{day, date,
+    mark (his: work | off | None), proposed, why}], count (มา), off, box (the สรุป box's days, None when not read), same}. on: no time
+    or OT anywhere on it, and something says it was filled (a days figure, a row marked off, a mark of his). proposed: หยุด for a date
+    a read saw marked off (circled / crossed out), มา for the rest -- only a proposal: until he confirms every date the slip is not
+    ready (problems) and counts nothing."""
+    edits = slip.get("edits") or {}
+    raw = {int(r["day"]): r for r in slip.get("rows") or [] if str(r.get("day", "")).isdigit()}
+
+    def timed(d):
+        cells = d.get("cells") or {}
+        return any(str((cells.get(f) or {}).get(k) or "").strip() not in ("", "–") for f in TIME_FIELDS + ("ot",) for k in ("value", "a", "b"))
+
+    def read_off(day):
+        r = raw.get(day) or {}
+        return any(bool((r.get(k) or {}).get("off")) or (r.get(k) or {}).get("remark_class") == "off" for k in ("a", "b"))
+    dated = [d for d in days if d.get("date")]
+    box = sum_view(slip)["total_days"]
+    box_n = int(box["value"]) if box["sure"] and str(box["value"]).isdigit() else None
+    mine = {d["day"]: d.get("mark") for d in dated}
+    on = bool(dated) and not any(timed(d) for d in dated) and (bool(box_n) or any(mine.values()) or any(read_off(d["day"]) for d in dated))
+    if not on:
+        return {"on": False, "confirmed": False, "days": [], "count": 0, "off": 0, "box": box_n, "same": None}
+    out = []
+    for d in dated:
+        off = read_off(d["day"])
+        out.append({"day": d["day"], "date": d["date"], "mark": mine[d["day"]], "proposed": "off" if off else "work",
+                    "why": "ในรูปวงหรือขีดหยุดไว้" if off else ""})
+    now = [x["mark"] or x["proposed"] for x in out]
+    count = now.count("work")
+    return {"on": True, "confirmed": all(x["mark"] or f"{x['day']}.blank" in edits for x in out), "days": out, "count": count,
+            "off": now.count("off"), "box": box_n, "same": None if box_n is None else box_n == count}
 
 
 def retake_needed(rows: list[dict], unread: set, month: str) -> bool:
@@ -793,6 +848,10 @@ def problems(slip: dict, days: list[dict]) -> list[str]:
     unread = sum(1 for d in days if d["status"] == "unread")
     if unread:
         out.append(f"อ่านไม่ได้ {unread} วัน")
+    marks = marks_view(slip, days)
+    if marks["on"] and not marks["confirmed"]:
+        out.append(MARKS_TODO)                        # its odd cells (a circle read as a remark) go with the marks: not asked one by one
+        return out
     cells = sum(len(d["open"]) for d in days if d["status"] != "unread")
     if cells:
         out.append(f"ช่องที่ต้องตรวจ {cells} ช่อง")
@@ -810,7 +869,7 @@ def public_slip(slip: dict, month: str, people: dict) -> dict:
             "code_read": slip.get("code_read"), "name_read": slip.get("name_read"), "period_text": slip.get("period_text"),
             "variant": slip.get("variant"), "why": s.get("why"), "held": s.get("held"), "retake": retake_now(slip, days),
             "twin_of": s.get("twin_of"), "uniform": bool(slip.get("uniform")), "problems": todo,
-            "checkable": slip.get("state") == "read" and not todo, "sum": sum_view(slip), "days": days,
+            "checkable": slip.get("state") == "read" and not todo, "sum": sum_view(slip), "days": days, "marks": marks_view(slip, days),
             "updated_by": slip.get("updated_by"), "updated_at": slip.get("updated_at")}
 
 
@@ -1658,6 +1717,7 @@ def slip_changes(slip: dict, body: dict, month: str, employees: list[dict], bran
     """PATCH body -> the columns to write (pure). One change at a time:
       {day, field, value}   her value for a cell (checked like the paper's: a time, whole OT hours, a remark class)
       {day, field, ok:true} ตรงกับรูป: the value shown is right (refused when it is not a clean value)
+      {marks: {day: work|off}} a slip marked on the date numbers: มา / หยุด of each date given (marks_view), all at once
       {day, blank:true}     nothing is written on that day (a bad photo's row she read herself)
       {day, rest:true}      the cells of that day she has not typed are blank (a bad photo's row: what she typed is all there is)
       {sum, value}          a figure of the สรุป box
@@ -1670,6 +1730,25 @@ def slip_changes(slip: dict, body: dict, month: str, employees: list[dict], bran
     body = body or {}
     edits = dict(slip.get("edits") or {})
     s = dict(slip.get("summary") or {})
+    if "marks" in body:                               # {marks: {day: work | off}}: his มา / หยุด of a slip marked on the date numbers
+        marks = body["marks"]
+        if not isinstance(marks, dict) or not marks:
+            raise TimeslipError("ไม่มีวันที่ให้บันทึก")
+        if not marks_view(slip, slip_days(slip, month))["on"]:
+            raise TimeslipError("ใบนี้มีเวลาในตาราง — แก้ที่ช่องเวลา")
+        for k, v in marks.items():
+            try:
+                day = int(k)
+            except (TypeError, ValueError):
+                raise TimeslipError("วันที่ไม่ถูกต้อง")
+            if day not in DAY_ORDER or row_date(day, month) is None:
+                raise TimeslipError("วันที่นี้ไม่มีในรอบ")
+            if v not in MARKS:
+                raise TimeslipError("แต่ละวันเป็น มา หรือ หยุด")
+            for old_key in [x for x in edits if x.split(".", 1)[0] == str(day)]:
+                edits.pop(old_key)
+            edits[f"{day}.mark"] = v
+        return {"edits": edits}
     if "day" in body:
         try:
             day = int(body["day"])

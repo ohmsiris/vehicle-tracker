@@ -1612,6 +1612,8 @@ def slip_records(source: Optional[dict]) -> dict:
         for r in s.get("rows") or []:
             d = _d(r.get("date"))
             worth = float(bool(r.get("d_in") or r.get("d_out"))) + float(bool(r.get("n_in") or r.get("n_out")))
+            if r.get("status") == "marked":           # a slip marked on the date numbers, the day confirmed มา (timeslip.marks_view)
+                worth = 1.0
             if d and worth:
                 dates.append((d, worth))
             ot_rows += r["ot"] if isinstance(r.get("ot"), int) and not isinstance(r.get("ot"), bool) else 0
