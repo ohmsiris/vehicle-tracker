@@ -338,8 +338,9 @@ function atsNextWait(order, id) {
 // a row's few words: what the slip needs (the group says the rest), or what a checked one came to
 function atsRowNote(o) {
   const x = o.x, sum = x.sum || {};
-  if (o.g === "done") return [`${(sum.total_days || {}).value || "—"} วัน`, (sum.total_ot_box || {}).value ? `OT ${(sum.total_ot_box || {}).value}` : ""].filter(Boolean).join(" · ");
-  if (o.g === "ready") return "ไม่มีอะไรค้าง";
+  const red = (x.flags || []).length ? `สีแดง ${x.flags.length} รายการ` : "";
+  if (o.g === "done") return [`${(sum.total_days || {}).value || "—"} วัน`, (sum.total_ot_box || {}).value ? `OT ${(sum.total_ot_box || {}).value}` : "", red].filter(Boolean).join(" · ");
+  if (o.g === "ready") return red || "ไม่มีอะไรค้าง";
   if (o.g === "gone") return ATS_STATE[x.state] || "";
   return (x.problems || []).join(" · ").replace(/^ไม่รู้ว่าเป็นใคร: /, "").replace(/ช่องที่ต้องตรวจ /, "");
 }
@@ -382,7 +383,7 @@ function atsWork(sh) {
         return el("button", { class: `ats-rowbtn${on ? " on" : ""}`, type: "button", "aria-current": on ? "true" : null, title: note || null,
           onclick: () => { ats_.open = x.id; ats_.edit = null; ats_.allDays = false; atsDraw(); } },
           el("strong", { text: x.code || (x.code_read ? `${x.code_read} ?` : "?") }), el("span", { class: "ats-rowname", text: x.name || x.name_read || "" }),
-          el("span", { class: "ats-rownote muted small", text: note }), el("span", { class: "muted small nowrap", text: `หน้า ${x.page}` }));
+          el("span", { class: `ats-rownote small ${(x.flags || []).length ? "bad-text" : "muted"}`, text: note }), el("span", { class: "muted small nowrap", text: `หน้า ${x.page}` }));
       }));
   }
   if (all.some((x) => atsGroupOf(x) === "gone")) {
@@ -402,6 +403,7 @@ function atsDetail(cur, order) {
       el("span", { class: `badge${x.state === "checked" ? " ok" : (x.problems || []).length ? " warn" : ""}`, text: ATS_STATE[x.state] || x.state }),
       el("span", { class: "muted small nowrap", text: `หน้า ${x.page} ใบที่ ${x.pos + 1}` }),
       (x.problems || []).length ? el("span", { class: "small warn-text", text: x.problems.join(" · ") }) : null,
+      (x.flags || []).length ? el("span", { class: "badge urgent", title: x.flags.join("\n"), text: `สีแดง ${x.flags.length} รายการ` }) : null,
       el("span", { class: "atgrow" }),
       el("button", { class: "btn small", type: "button", disabled: i <= 0, onclick: i > 0 ? go(order[i - 1].x.id) : null, text: "‹ ใบก่อนหน้า" }),
       el("button", { class: "btn small", type: "button", disabled: !next, onclick: next ? go(next) : null, text: "ใบถัดไปที่รอตรวจ ›" })),
@@ -488,7 +490,16 @@ function atsAsk(x) {
   // a slip marked on the dates, not confirmed yet: its dates are confirmed together (atsMarks), no cell is asked one by one
   const marksTodo = !!(x.marks && x.marks.on && !x.marks.confirmed);
   const gone = ["twin", "replaced"].includes(x.state), asks = gone || marksTodo ? [] : atsAskList(x), unread = (x.days || []).filter((d) => d.status === "unread").length;
-  const MAX = 12, side = el("div", { class: `ats-ask${asks.length || unread ? "" : " calm"}` });
+  const flags = gone ? [] : x.flags || [];
+  const MAX = 12, side = el("div", { class: `ats-ask${asks.length || unread || flags.length ? "" : " calm"}` });
+  // RED (owner, 29 Dec 2026: "the OT should be checked as well if it doesnt match show red"): a row whose OT does not follow from its
+  // hours, a total that is not the สรุป box's -- said before the slip is checked and for as long as it stands, on a checked slip too.
+  // Nothing is corrected for him and the slip can still be checked: he asks the person, then corrects the cell or the box.
+  if (flags.length) {
+    side.append(el("div", { class: "ats-red" }, el("h4", { text: `สีแดง ${flags.length} รายการ — ชั่วโมงกับ OT หรือยอดรวมไม่ลงกัน` }),
+      el("ul", {}, ...flags.map((t) => el("li", { text: t }))),
+      el("p", { class: "small", text: "ตัวเลขในใบไม่ถูกแก้ให้ — ถามพนักงานแล้วแก้ช่องที่ผิด หรือแก้ช่องสรุป (เงินเดือนใช้ช่องสรุป)" })));
+  }
   if (asks.length) {
     side.append(el("h4", { text: `ช่องที่ต้องตรวจ ${asks.length} ช่อง` }), ...asks.slice(0, MAX).map((a) => el("div", { class: "ats-askrow" },
       el("div", {}, el("strong", { text: `วันที่ ${a.day} · ${a.label}` }), el("span", { class: "muted small", text: ` ${a.why}` })),
@@ -503,7 +514,8 @@ function atsAsk(x) {
   }
   if (unread) side.append(el("p", { class: "small warn-text", text: `อ่านไม่ได้ ${unread} วัน (แถวสีเทา) — พิมพ์ตามรูป หรือกด ว่าง ของวันนั้น หรือส่งรูปใหม่` }));
   if (x.checkable) {
-    side.append(el("p", { class: "small", text: "ไม่มีช่องค้าง — เทียบกับรูปแล้วกด" }), el("button", { class: "btn primary", type: "button", disabled: ats_.busy,
+    side.append(el("p", { class: "small", text: flags.length ? `ไม่มีช่องค้าง แต่ยังมีสีแดง ${flags.length} รายการ — กดตรวจได้ สีแดงจะยังแสดงอยู่` : "ไม่มีช่องค้าง — เทียบกับรูปแล้วกด" }),
+      el("button", { class: "btn primary", type: "button", disabled: ats_.busy,
       onclick: () => atsFix(x, { checked: true }), text: "ตรวจใบนี้แล้ว" }));
   } else if (x.state === "checked") {
     side.append(el("p", { class: "small ats-okline", text: "ตรวจแล้ว — กดช่องในตารางเมื่อจะแก้ (ใบจะกลับไปรอตรวจ)" }));
@@ -561,25 +573,34 @@ function atsDays(x) {
   const table = el("table", { class: "ats-days" },
     el("thead", {}, el("tr", {}, el("th", { text: "วันที่" }), el("th", { colspan: "2", text: b1 }), el("th", { colspan: "2", text: b2 }),
       el("th", { text: "OT" }), el("th", { text: "หมายเหตุ" }), el("th", { text: "" }))),
-    el("tbody", {}, ...rows.map((d) => el("tr", { class: d.status === "unread" ? "unread" : d.open.length ? "open" : "" },
+    el("tbody", {}, ...rows.flatMap((d) => [el("tr", { class: d.status === "unread" ? "unread" : d.open.length ? "open" : "" },
       el("td", { class: "nowrap", text: String(d.day) }),
       ...["d_in", "d_out", "n_in", "n_out", "ot", "remark"].map((f) => atsCell(x, d, f)),
       el("td", { class: "nowrap" }, d.status === "unread" || d.open.length ? el("button", { class: "btn small", type: "button", title: "วันนี้ไม่ได้เขียนอะไร",
         onclick: () => atsFix(x, { day: d.day, blank: true }), text: "ว่าง" }) : null,
         d.edited && d.open.length ? el("button", { class: "btn small", type: "button", title: "ช่องที่ยังไม่ได้ใส่ของวันนี้ว่างในรูป",
-          onclick: () => atsFix(x, { day: d.day, rest: true }), text: "ที่เหลือว่าง" }) : null)))));
+          onclick: () => atsFix(x, { day: d.day, rest: true }), text: "ที่เหลือว่าง" }) : null)),
+      // the row's OT does not follow from its hours: said under the row, in red
+      atsOtBad(d) ? el("tr", { class: "ats-badrow" }, el("td", {}), el("td", { colspan: "7", text: d.ot_check.words })) : null].filter(Boolean))));
   return el("div", { class: "ats-daywrap" }, table, rows.length < x.days.length
     ? el("button", { class: "linkbtn small", type: "button", onclick: () => { ats_.allDays = true; atsDraw(); }, text: `แสดงทุกวัน (ว่าง ${x.days.length - rows.length} วัน)` }) : null);
 }
 
 // a cell: unsure ones open (type, or ✓ = what is shown matches the photo); a sure one -- read the same twice, or hers -- opens on a click,
 // so her own typo, or a value both reads got wrong the same way, can be put right
+const atsOtBad = (d) => !!(d.ot_check && d.ot_check.ok === false);
+
 function atsCell(x, d, f) {
   const c = (d.cells || {})[f] || { value: "", sure: true };
   const key = `${x.id}:${d.day}:${f}`, editing = ats_.edit === key;
   if (c.sure && !editing) {
-    if (["twin", "replaced"].includes(x.state)) return el("td", { class: c.edited ? "edited" : "", text: c.value || "" });
-    return el("td", { class: c.edited ? "edited" : "" }, el("button", { class: "linkbtn ats-edit", type: "button", title: "แก้ช่องนี้",
+    // bad: this row's OT against its hours (ot_check). settled: the two reads differed here and only this reading fits the row's hours
+    const bad = f === "ot" && atsOtBad(d);
+    const cls = [c.edited ? "edited" : "", bad ? "bad" : "", c.settled ? "settled" : ""].filter(Boolean).join(" ");
+    const read = (v) => (v === "" || v == null ? "ว่าง" : v);
+    const title = bad ? d.ot_check.words : c.settled ? `อ่านสองครั้งได้ ${read(c.a)} / ${read(c.b)} — ใช้ค่าที่ชั่วโมงกับ OT ลงกัน · กดเพื่อแก้` : "แก้ช่องนี้";
+    if (["twin", "replaced"].includes(x.state)) return el("td", { class: cls, title: bad || c.settled ? title : null, text: c.value || "" });
+    return el("td", { class: cls }, el("button", { class: "linkbtn ats-edit", type: "button", title,
       "aria-label": `แก้ วันที่ ${d.day} ${f}`, onclick: () => { ats_.edit = key; atsDraw(); }, text: c.value || "·" }));
   }
   const reads = [c.a, c.b].map((v) => (v === "" || v == null ? "ว่าง" : v)).join(" / ");
@@ -597,17 +618,52 @@ function atsCell(x, d, f) {
       onclick: () => atsFix(x, { day: d.day, field: f, ok: true }), text: "✓" }) : null);
 }
 
+// The rows added up beside the สรุป box (owner, 29 Dec 2026: "this note should check if the total matches ... if it doesnt match show
+// red"): [{ text, tone: ok | bad | muted }] from the server's count (timeslip.totals_view). A slip of marks says its days in the marks
+// box. Pure.
+function atsTotalsOf(x) {
+  const t = x.totals;
+  if (!t) return [];
+  const n = (v) => String(Math.round(v * 100) / 100);
+  const line = (label, mine, box, ok, from) => (box == null
+    ? { text: `${label} ${n(mine)} · ช่องสรุปว่างหรืออ่านไม่ได้`, tone: "muted" }
+    : { text: `${label} ${n(mine)} · ${from} ${n(box)} — ${ok ? "ตรงกัน" : `ไม่ตรง (ต่าง ${n(Math.abs(mine - box))})`}`, tone: ok ? "ok" : "bad" });
+  const out = [];
+  if (!t.marks) out.push(line("วันทำงาน: นับจากตาราง", t.days, t.box_days, t.days_ok, "ช่องสรุป"));
+  out.push(line("OT: รวมจากตาราง", t.ot, t.box_ot, t.ot_ok, t.ot_from === "row" ? "แถวรวม" : "ช่องสรุป"));
+  if (t.open) out.push({ text: `ยังมี ${t.open} ช่องที่ยังไม่ได้ยืนยัน — ยอดอาจเปลี่ยน`, tone: "muted" });
+  return out;
+}
+
+// the สรุป box as written -- a figure not read clearly is typed, a clear one opens on a click (pay takes the box: a row he corrects is
+// followed here by hand) -- then the rows' own totals against it
 function atsSums(x) {
+  const gone = ["twin", "replaced"].includes(x.state);
   const parts = ATS_SUMS.map(([k, label]) => {
     const v = (x.sum || {})[k] || { value: "", sure: true };
-    return el("label", { class: v.sure ? "" : "unsure" }, `${label} `, v.sure ? el("strong", { text: v.value || "—" })
-      : el("input", { type: "text", value: v.value || "", class: "ats-in", onchange: (e) => atsFix(x, { sum: k, value: e.target.value.trim() }) }));
+    const key = `${x.id}:sum:${k}`, editing = ats_.edit === key;
+    if (v.sure && (gone || !editing)) {
+      return el("label", {}, `${label} `, gone ? el("strong", { text: v.value || "—" })
+        : el("button", { class: "linkbtn ats-edit", type: "button", title: "แก้ตัวเลขในช่องสรุป", "aria-label": `แก้ ${label}`,
+          onclick: () => { ats_.edit = key; atsDraw(); }, text: v.value || "—" }));
+    }
+    const input = el("input", { type: "text", value: v.value || "", class: "ats-in", "aria-label": label,
+      onchange: (e) => { ats_.edit = null; atsFix(x, { sum: k, value: e.target.value.trim() }); },
+      onkeydown: (e) => { if (e.key === "Escape" && editing) { ats_.edit = null; atsDraw(); } } });
+    if (editing) setTimeout(() => input.focus(), 0);
+    return el("label", { class: v.sure ? "" : "unsure" }, `${label} `, input);
   });
-  const rem = ((x.sum || {}).remark || {}).value;
+  // a note both reads saw in the box (SB-KK055: "ไปเป็นเด็กรถ CP ... 200 บาท") is said plainly; one read's alone (a signature) stays small
+  const remark = (x.sum || {}).remark || {}, rem = remark.value;
   // "30 + เบี้ยขยัน." in the days box: said as written -- the pay page decides เบี้ยขยัน by the group's rule and compares the summary
   const bonus = ((x.sum || {}).bonus || {}).value ? el("span", { class: "badge", title: "หน้าคำนวณเงินเดือนตัดสินเบี้ยขยันตามกติกาของกลุ่ม และเทียบกับบันทึกการทำงาน",
     text: "ช่องสรุปเขียน เบี้ยขยัน" }) : null;
-  return el("div", { class: "ats-row small ats-sums" }, ...parts, bonus, rem ? el("span", { class: "muted", text: `หมายเหตุสรุป: ${rem}` }) : null);
+  const tone = { ok: "ats-okline", bad: "bad-text", muted: "muted" };
+  return el("div", { class: "ats-sumbox" },
+    el("div", { class: "ats-row small ats-sums" }, ...parts, bonus, rem && !remark.both ? el("span", { class: "muted", text: `หมายเหตุสรุป: ${rem}` }) : null),
+    rem && remark.both ? el("p", { class: "small ats-boxnote" }, el("strong", { text: `หมายเหตุในช่องสรุป: ${rem}` }),
+      el("span", { text: " — ใบลงเวลาจ่ายเฉพาะวันและ OT · เงินตามหมายเหตุนี้ดูที่หน้าคำนวณเงินเดือน" })) : null,
+    gone ? null : el("div", { class: "ats-totals small" }, ...atsTotalsOf(x).map((l) => el("span", { class: tone[l.tone], text: l.text }))));
 }
 
 async function atsFix(x, body) {

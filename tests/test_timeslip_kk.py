@@ -267,3 +267,161 @@ def test_the_days_box_with_the_bonus_word_is_the_days_plus_the_word(db, monkeypa
     assert s["sum"]["total_days"] == {"value": "30", "sure": True} and s["sum"]["bonus"] == {"value": True, "sure": True}
     assert (s["marks"]["count"], s["marks"]["box"], s["marks"]["same"]) == (30, 30, True)
     assert ts.sum_view({"summary": {"a": {"total_days": "18"}, "b": {"total_days": "18"}}})["bonus"] == {"value": False, "sure": True}
+
+
+# --------------------------------------------------------------------------------------------- the hours against the OT (แก่งคอย: 9 hours a day)
+def kk_day(a, b=None, edits=None):
+    """One day of a แก่งคอย slip as the page gets it (the slip carries its site's hours: timeslip._slips stamps them)."""
+    slip = {"rows": [{"day": 1, "a": a, "b": a if b is None else b}], "summary": {}, "edits": edits or {}, "_day_minutes": 540}
+    return next(d for d in ts.slip_days(slip, MONTH) if d["day"] == 1)
+
+
+def test_a_rows_ot_is_checked_against_its_hours():
+    """Owner, 29 Dec 2026: "the OT should be checked as well if it doesnt match show red". แก่งคอย: 9 hours are the day, the rest OT
+    (08:00-20:00 = 3). A row whose cells are all clear and do not add up is a real mismatch on the paper: flagged, never corrected."""
+    from tests.test_timeslip import row
+    ok = kk_day(row("08:00", "20:00", ot="3"))
+    assert ok["ot_check"] == {"ok": True, "expect": 3, "ot": 3, "words": ""} and ok["open"] == []
+    bad = kk_day(row("08:00", "17:00", ot="3"))                                              # SB-KK0xx 13/12: 9 hours, OT 3 written
+    assert bad["ot_check"] == {"ok": False, "expect": 0, "ot": 3, "words": "08:00–17:00 = 9 ชม. ควรได้ OT 0 แต่เขียน 3"}
+    assert bad["open"] == [] and bad["cells"]["ot"]["value"] == "3"                          # the paper's figure stays; it is only said
+    assert kk_day(row(n_in="20:00", n_out="08:00", ot="3"))["ot_check"]["ok"] is True         # a night crosses midnight
+    assert kk_day(row("08:00", "20:00"))["ot_check"]["words"] == "08:00–20:00 = 12 ชม. ควรได้ OT 3 แต่ไม่ได้เขียน"
+    assert kk_day(row("16:00", "01:00"))["ot_check"]["ok"] is True                           # 9 hours, no OT
+    assert kk_day(row("08:00", "17:30", ot="1"))["ot_check"]["ok"] is True                   # half an hour over: 0 or 1 both pass
+    # 2 แรง: both shifts on one date, no OT -- and a short second pair is the OT itself (08-17 then 21-23 = OT 2)
+    assert kk_day(row("08:00", "17:00", "17:00", "08:00", remark="2 แรง", cls="double_shift"))["ot_check"]["ok"] is True
+    assert kk_day(row("08:00", "17:00", "21:00", "23:00", ot="2"))["ot_check"]["ok"] is True
+    assert kk_day(row("08:00", "17:00", "21:00", "23:00", ot="3"))["ot_check"]["ok"] is False
+    # no verdict: a day off, one time alone, a cell still open, 2 แรง with OT written (no rule known), a site with no rule (สระบุรี)
+    assert kk_day(row(off=True))["ot_check"] is None and kk_day(row("08:00", "", ot="3"))["ot_check"] is None
+    assert kk_day(row("08:00", "17:00", "17:00", "08:00", ot="3"))["ot_check"] is None
+    assert kk_day(row("08:00", "20:00", ot="3", crossed=["ot"]))["ot_check"] is None
+    plain = {"rows": [{"day": 1, "a": row("08:00", "17:00", ot="3"), "b": row("08:00", "17:00", ot="3")}], "summary": {}, "edits": {}}
+    assert next(d for d in ts.slip_days(plain, MONTH) if d["day"] == 1).get("ot_check") is None
+
+
+def test_a_cell_the_two_reads_disagree_on_is_settled_by_the_rows_own_arithmetic():
+    """Owner, 29 Dec 2026, on 08:00-18:00 with OT 1 shown for checking: "you should know better by subtracting the hour to cross check
+    with ot?". When one cell of the row is unclear and only one of its readings fits the rest, that one is taken and not asked."""
+    from tests.test_timeslip import row
+    d = kk_day(row("08:00", "18:00", ot="1"), row("08:00", "16:00", ot="1"))                  # 18 or 16: only 18:00 gives OT 1
+    assert d["open"] == [] and d["cells"]["d_out"]["value"] == "18:00" and d["cells"]["d_out"]["settled"] is True
+    assert d["ot_check"]["ok"] is True
+    d = kk_day(row("08:00", "20:00", ot="3"), row("08:00", "20:00", ot="8"))                  # the OT read 3 and 8
+    assert d["open"] == [] and d["cells"]["ot"]["value"] == "3" and d["cells"]["ot"]["settled"] is True
+    d = kk_day(row("08:00", "18:00", ot="1", unsure=["d_out"]))                               # both read 18:00, one was not sure: it fits
+    assert d["open"] == [] and d["cells"]["d_out"]["settled"] is True
+    d = kk_day(row("08:00", "20:00", ot="3"), row("08:00", "", ot="3"))                       # one read missed the cell
+    assert d["open"] == [] and d["cells"]["d_out"]["value"] == "20:00"
+    # not settled: neither reading fits, both fit, two cells with two ways that fit, a struck-through value (the red pen is not
+    # overruled), no rule
+    assert kk_day(row("08:00", "19:00", ot="1"), row("08:00", "16:00", ot="1"))["open"] == ["d_out"]
+    assert kk_day(row("08:00", "17:30", ot="1"), row("08:00", "18:00", ot="1"))["open"] == ["d_out"]
+    assert kk_day(row("08:00", "18:00", ot="1"), row("07:00", "17:00", ot="1"))["open"] == ["d_in", "d_out"]
+    assert kk_day(row("08:00", "18:00", ot="1"), row("07:00", "16:00", ot="1"))["open"] == []      # two cells, one way: 08:00-18:00
+    assert kk_day(row("08:00", "18:00", ot="1", crossed=["d_out"]), row("08:00", "16:00", ot="1"))["open"] == ["d_out"]
+    plain = {"rows": [{"day": 1, "a": row("08:00", "18:00", ot="1"), "b": row("08:00", "16:00", ot="1")}], "summary": {}, "edits": {}}
+    assert next(d for d in ts.slip_days(plain, MONTH) if d["day"] == 1)["open"] == ["d_out"]
+    # his own value is never second-guessed
+    assert kk_day(row("08:00", "18:00", ot="1"), row("08:00", "16:00", ot="1"), {"1.d_out": "16:00"})["cells"]["d_out"]["value"] == "16:00"
+
+
+def test_the_rows_are_added_up_beside_the_box(db, monkeypatch):
+    """Owner, 29 Dec 2026, on "จำนวนวันทำงาน 31 OT แถวรวม — OT ในสรุป 78": "this note should check if the total matches"."""
+    from tests.test_timeslip import row
+    sid = ts.month_view(MONTH, TODAY, KK)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [b"p1"])
+    ts.add_scan(sid, [("x.pdf", b"%PDF-1")], "เจ้าของ", start_thread=False)
+    rows = {26: row("08:00", "20:00", ot="3"), 27: row("08:00", "17:00", ot="3"), 1: row("08:00", "17:00", "17:00", "08:00"),
+            2: row("08:00", "17:00", "21:00", "23:00", ot="2"), 3: row(n_in="20:00", n_out="08:00", ot="3")}
+    a = hand("060", "สวรินทร์", total_days="6", total_ot_box="11")
+    a["rows"] = rows
+    b = {**a, "rows": {**rows, 3: row(n_in="19:00", n_out="07:00", ot="3")}}                    # two cells the reads disagree on
+    monkeypatch.setattr(ts, "read_image", reads({b"p1": [(a, b)]}))
+    ts.run_read(sid, [1])
+    (s,) = ts.sheet_view(sid)["slips"]
+    assert s["days"][1]["ot_check"]["ok"] is False                                           # the site's rule reached the stored slip
+    t = s["totals"]
+    assert (t["days"], t["box_days"], t["days_ok"]) == (6, 6, True)                          # 2 แรง = 2; the short second pair is OT, not a shift
+    assert (t["ot"], t["box_ot"], t["ot_ok"], t["open"]) == (11, 11, True, 2)
+    assert s["flags"] == ["วันที่ 27: 08:00–17:00 = 9 ชม. ควรได้ OT 0 แต่เขียน 3"]
+    ts.update_slip(s["id"], {"day": 3, "field": "n_in", "value": "20:00"}, "เจ้าของ")
+    ts.update_slip(s["id"], {"day": 3, "field": "n_out", "value": "08:00"}, "เจ้าของ")
+    ts.update_slip(s["id"], {"sum": "total_ot_box", "value": "14"}, "เจ้าของ")
+    again = ts.sheet_view(sid)["slips"][0]
+    assert again["totals"]["ot_ok"] is False and again["totals"]["open"] == 0
+    assert again["flags"] == ["วันที่ 27: 08:00–17:00 = 9 ชม. ควรได้ OT 0 แต่เขียน 3", "OT รวมจากตาราง 11 ชม. แต่ช่องสรุปเขียน 14"]
+    assert again["checkable"]                                                                # red is said, it does not hold the slip
+    ts.update_slip(s["id"], {"checked": True}, "เจ้าของ")
+    from app import payroll
+    w = payroll.slip_records({"got": ts.slips_for(MONTH, KK)})["by_code"]["SB-KK060"]
+    assert w["counted"] == 6                                                                 # the pay page counts the same way
+
+
+def test_with_no_box_figure_the_ot_is_held_against_the_papers_total_row():
+    """The pay page takes the สรุป box's OT, else the รวม row's (payroll.slip_records): the page compares with the one pay will use."""
+    from tests.test_timeslip import row
+    r = row("08:00", "20:00", ot="3")
+    box = {"total_days": "1", "total_ot_row": "4", "total_ot_box": ""}
+    slip = {"rows": [{"day": 1, "a": r, "b": r}], "summary": {"a": box, "b": box}, "edits": {}, "_day_minutes": 540}
+    t = ts.totals_view(slip, ts.slip_days(slip, MONTH))
+    assert (t["ot"], t["box_ot"], t["ot_from"], t["ot_ok"]) == (3, 4, "row", False)
+    assert ts.flags_of(slip, ts.slip_days(slip, MONTH)) == ["OT รวมจากตาราง 3 ชม. แต่แถวรวมเขียน 4"]
+    slip["edits"] = {"sum.total_ot_box": "3"}
+    t = ts.totals_view(slip, ts.slip_days(slip, MONTH))
+    assert (t["box_ot"], t["ot_from"], t["ot_ok"]) == (3, "box", True)
+
+
+def test_a_day_under_nine_hours_is_flagged_and_never_settled_by_the_arithmetic():
+    """SB-KK058, 06/12/2026: 08:00-14:00 counted as a day. Six hours "fit" OT 0 like any short day would: no proof of the time."""
+    from tests.test_timeslip import row
+    d = kk_day(row("08:00", "14:00"))
+    assert d["ot_check"]["ok"] is False and d["ot_check"]["words"] == "08:00–14:00 = 6 ชม. ไม่ถึง 9 ชม. ของหนึ่งวัน"
+    assert kk_day(row("08:00", "16:45"))["ot_check"]["ok"] is True                       # a quarter of an hour is not a short day
+    assert kk_day(row("08:00", "14:00", unsure=("d_out",)))["open"] == ["d_out"]
+
+
+def test_two_unclear_cells_are_settled_only_when_one_reading_of_the_row_fits():
+    from tests.test_timeslip import row
+    d = kk_day(row(n_in="16:00", n_out="01:00", unsure=("n_in", "n_out")))               # SB-KK050 16/12: both reads the same, not sure
+    assert d["open"] == [] and d["cells"]["n_in"]["settled"] and d["cells"]["n_out"]["settled"]
+    # SB-KK037 14/12: 08:04 and 08:00 both give OT 3 -- two readings fit, he looks
+    assert kk_day(row(n_in="20:00", n_out="08:04", ot="3"), row(n_in="20:00", n_out="08:00", ot="3"))["open"] == ["n_out"]
+    assert kk_day(row("08:00", "20:00", ot="3", unsure=("d_in", "d_out", "ot")))["open"] == ["d_in", "d_out", "ot"]   # three: not guessed
+
+
+def test_two_full_shifts_on_one_date_are_2_raeng_whatever_the_remark_was_read_as():
+    """Owner, 29 Dec 2026: "2 แรง mark will it know?" -- the reads gave "2 แกร", "2 เวร", "2 แถว", "2 เที่ยว", "2กะ" for it: the two
+    full shifts on the row say it, so the remark is not asked. A remark a read took for leave or absence is still asked."""
+    from tests.test_timeslip import row
+    two = ("08:00", "17:00", "17:00", "08:00")
+    d = kk_day(row(*two, remark="2 แกร", cls="other"), row(*two, remark="2 แรง", cls="double_shift"))
+    assert d["remark_class"] == "double_shift" and d["open"] == [] and d["cells"]["remark"]["settled"]
+    assert kk_day(row(*two, remark="2 แถว", cls="other", unsure=("remark",)))["open"] == []
+    assert kk_day(row(*two, remark="ลา", cls="leave"), row(*two, remark="2 แรง", cls="double_shift"))["open"] == ["remark"]
+    assert kk_day(row("08:00", "17:00", remark="2 แกร", cls="other", unsure=("remark",)))["open"] == ["remark"]      # one shift: asked
+
+
+def test_a_note_both_reads_saw_in_the_box_is_marked_as_one():
+    box = {"total_days": "28", "total_ot_row": "", "total_ot_box": "61", "remark_box": "ไปเป็นเด็กรถ CP 4 เที่ยว 200 บาท"}
+    slip = {"id": 1, "rows": [], "summary": {"a": box, "b": {**box, "remark_box": "ไปเป็นเด็กรถ CP 4 เที่ยว 200 บาท."}}, "edits": {}}
+    assert ts.sum_view(slip)["remark"] == {"value": "ไปเป็นเด็กรถ CP 4 เที่ยว 200 บาท", "sure": True, "both": True}
+    slip["summary"]["a"] = {**box, "remark_box": ""}
+    assert ts.sum_view(slip)["remark"]["both"] is False                                       # a signature one read took for a note
+    assert ts.plain_slip({**slip, "summary": {"a": box, "b": box}}, MONTH, {})["summary"]["remark_both"] is True
+
+
+def test_a_box_figure_the_two_reads_disagree_on_is_asked_where_pay_takes_the_box():
+    """SB-KK055, Dec 2026: the days box says 28 with a struck-out 27 beside it; one read took each. แก่งคอย is paid the box, so the
+    slip is not checked until he types the figure (สระบุรี's box is information only: not asked there)."""
+    from tests.test_timeslip import row
+    r = row("08:00", "17:00")
+    a = {"total_days": "28", "total_ot_row": "", "total_ot_box": "61"}
+    slip = {"id": 1, "state": "read", "employee_id": "e1", "match": "code", "variant": "shift12", "rows": [{"day": 1, "a": r, "b": r}],
+            "summary": {"a": a, "b": {**a, "total_days": "27"}}, "edits": {}, "_day_minutes": 540, "_box_pays": True}
+    days = ts.slip_days(slip, MONTH)
+    assert ts.BOX_TODO in ts.problems(slip, days)
+    assert ts.BOX_TODO not in ts.problems({**slip, "_box_pays": False}, days)
+    assert ts.BOX_TODO not in ts.problems({**slip, "edits": {"sum.total_days": "28"}}, days)
+    assert ts.site(KK).get("box_pays") is True and not ts.site(ts.BRANCH).get("box_pays")

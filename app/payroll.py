@@ -1614,6 +1614,8 @@ def slip_records(source: Optional[dict]) -> dict:
             worth = float(bool(r.get("d_in") or r.get("d_out"))) + float(bool(r.get("n_in") or r.get("n_out")))
             if r.get("status") == "marked":           # a slip marked on the date numbers, the day confirmed มา (timeslip.marks_view)
                 worth = 1.0
+            if isinstance(r.get("worth"), (int, float)) and not isinstance(r.get("worth"), bool):
+                worth = float(r["worth"])             # as the ใบลงเวลา page counts it (timeslip.row_worth: a short second pair is OT time)
             if d and worth:
                 dates.append((d, worth))
             ot_rows += r["ot"] if isinstance(r.get("ot"), int) and not isinstance(r.get("ot"), bool) else 0
@@ -1626,8 +1628,29 @@ def slip_records(source: Optional[dict]) -> dict:
             "ot": box_ot if box_ot is not None else row_ot if row_ot is not None else ot_rows, "trip": None, "note": "", "unsure": False,
             "file": SLIP_PAPER, "short": SLIP_PAPER, "page": s.get("page"), "file_id": None, "clash": "", "blank": False, "edited": False,
             "off": None, "src": "slip", "slip_id": s.get("slip_id"), "pos": s.get("pos"), "counted": counted, "ot_rows": ot_rows,
-            "box_days": box_days, "box_ot": box_ot, "row_ot": row_ot, "dates": dates}
+            "box_days": box_days, "box_ot": box_ot, "row_ot": row_ot, "dates": dates,
+            "box_note": str(box.get("remark") or "").strip() if box.get("remark_both") else ""}
     return out
+
+
+_BAHT = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*บาท")
+
+
+def slip_note_line(note: str, trip) -> Optional[tuple]:
+    """A note written in a ผลิต slip's สรุป box (SB-KK055, Dec 2026: "ไปเป็นเด็กรถ CP ... 4 เที่ยว 200 บาท") beside the summary's
+    ค่าเที่ยว: the slip pays days and OT only, so money the note names reaches pay through the summary, once -- (words, amber); amber
+    when the note names baht and the summary's ค่าเที่ยว is none of its figures. None: no note. Pure."""
+    if not note:
+        return None
+    said = f"หมายเหตุในใบลงเวลา: {note}"
+    sums = [float(x.replace(",", "")) for x in _BAHT.findall(note)]
+    if not sums:
+        return said, False
+    if not trip:
+        return f"{said} — บันทึกการทำงานไม่มีค่าเที่ยว — ตรวจกระดาษ", True
+    if any(abs(x - trip) < 0.005 for x in sums):
+        return f"{said} — บันทึกการทำงานมีค่าเที่ยว {trip:,.2f} ตรงกับในหมายเหตุ (จ่ายครั้งเดียว ตามบันทึกการทำงาน)", False
+    return f"{said} — บันทึกการทำงานมีค่าเที่ยว {trip:,.2f} ไม่ตรงกับในหมายเหตุ — ตรวจกระดาษ", True
 
 
 def kk_slip_row(table: Optional[dict], slip: dict) -> dict:
@@ -1660,6 +1683,9 @@ def kk_slip_row(table: Optional[dict], slip: dict) -> dict:
         w["extra"].append(("ไม่มีในบันทึกการทำงาน" if table is None else "บันทึกการทำงานมีชื่อแต่ไม่ได้เขียนตัวเลข", False))
     elif not w["cross"]:
         w["extra"].append((f"ตรงกับบันทึกการทำงาน ({_where(base)})", False))
+    noted = slip_note_line(slip.get("box_note") or "", w["trip"])
+    if noted:
+        w["extra"].append(noted)
     w["refs"] = [dict(SLIP_GO), *_refs((table, "บันทึกการทำงาน"))]
     return w
 

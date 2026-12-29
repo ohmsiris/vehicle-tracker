@@ -415,7 +415,7 @@ def test_plain_slip_never_gives_an_unsure_value():
     assert p["code"] == "SB-FR024" and p["variant"] == "shift12" and len(p["rows"]) == 30 and p["rows"] is p["days"]
     by = {d["date"]: d for d in p["rows"]}
     assert by["2026-12-01"] == {"date": "2026-12-01", "day": 1, "status": "written", "d_in": "07:00", "d_out": "19:00", "n_in": "", "n_out": "",
-                                "ot": 2, "remark": "", "remark_class": "none", "marked_off": False, "sure": {f: True for f in ts.FIELDS}, "unsure": []}
+                                "ot": 2, "remark": "", "remark_class": "none", "marked_off": False, "sure": {f: True for f in ts.FIELDS}, "unsure": [], "worth": 1.0}
     # not sure: kept as read and flagged -- never passed off as blank
     assert by["2026-12-02"]["d_in"] == "07:00" and by["2026-12-02"]["sure"]["d_in"] is False and by["2026-12-02"]["unsure"] == ["d_in"]
     assert by["2026-12-02"]["remark_class"] == "forgot_scan" and by["2026-12-02"]["remark"] == "ลืมสแกน"
@@ -426,7 +426,7 @@ def test_plain_slip_never_gives_an_unsure_value():
     gone = ts.plain_slip({**s, "rows": [], "summary": {"unread_days": [4]}}, MONTH, {})
     d4 = next(d for d in gone["rows"] if d["day"] == 4)
     assert d4["status"] == "unread" and d4["d_in"] == "?" and d4["sure"]["d_in"] is False
-    assert p["summary"] == {"total_days": 26, "total_ot": None, "total_ot_row": None, "remark": ""}
+    assert p["summary"] == {"total_days": 26, "total_ot": None, "total_ot_row": None, "remark": "", "remark_both": False}
 
 
 # --------------------------------------------------------------------------------------------- the bookkeeper's fixes (pure)
@@ -876,3 +876,12 @@ def test_a_row_one_read_did_not_give_stays_unread_until_it_is_typed_and_then_the
         ts.update_slip(got["id"], {"day": 2, "field": field, "value": value}, "เจ้าของ")
     done = ts.sheet_view(sid)["slips"][0]
     assert done["problems"] == [] and done["retake"] is False and done["checkable"]     # typed from the photo: nothing left to retake
+
+
+def test_the_2_raeng_mark_is_a_double_shift_however_a_read_classed_it():
+    """Owner, 29 Dec 2026: "2 แรง mark will it know?" -- the plant's word for both shifts on one date. The word decides its class, so
+    two reads that both saw "2 แรง" agree and the cell is not asked."""
+    v = one(row("08:00", "17:00", "17:00", "08:00", remark="2 แรง", cls="other"), row("08:00", "17:00", "17:00", "08:00", remark="2แรง", cls="double_shift"))
+    assert v["remark_class"] == "double_shift" and v["open"] == [] and v["cells"]["remark"]["value"] == "2 แรง"
+    assert one(row(remark="๒ แรง", cls="none"), row(remark="สองแรง", cls="other"))["remark_class"] == "double_shift"
+    assert "2 แรง" in ts.RULES
