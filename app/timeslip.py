@@ -568,6 +568,15 @@ def _flagged(read: Optional[dict], field: str) -> bool:
 
 
 _TWO_SHIFTS = re.compile(r"(2|สอง)\s*แรง")
+_TWO_LIKE = re.compile(r"(2|สอง)\s*\S{1,6}|ควบ\s*(กะ)?|ต่อ\s*กะ")
+
+
+def _two_word(cls: str, text: str) -> bool:
+    """A remark that says no more than "two shifts": nothing written, or the two-shift word however a read spelled it ("2 แรง" came
+    back as "2 แกร", "2 เวร", "2 แถว", "2กะ", "ต่อกะ"). Leave, absence, a note about other work are NOT: they stay and are asked."""
+    if text:                                         # the word decides ("2 เที่ยว" was classed truck for a written 2 แรง)
+        return bool(_TWO_LIKE.fullmatch(digits(text).strip()))
+    return cls in ("none", "other", "double_shift", "swap_shift")
 
 
 def _remark_of(read: Optional[dict]) -> tuple[str, str]:
@@ -664,13 +673,6 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str, day_minutes: Opt
         rc = ca
         why = None if ca == cb and not _flagged(a, "remark") and not _flagged(b, "remark") else "อ่านหมายเหตุสองครั้งไม่ตรงกัน"
         cells["remark"] = {"value": ta or tb, "sure": why is None, "why": why, "a": ta, "b": tb, "edited": False}
-        # two full shifts on the date, every time clear: the row itself says "2 แรง" (owner, 29 Dec 2026: "2 แรง mark will it know?")
-        # -- its remark, read as "2 แกร" / "2 เวร" / "2 แถว", is not asked. One a read took for leave, absence ... still is.
-        plain = ("none", "other", "double_shift", "swap_shift")
-        if (why and day_minutes and not unread and None not in lens and min(lens) >= day_minutes and ca in plain and cb in plain
-                and all(cells[f]["sure"] for f in TIME_FIELDS) and not any("remark" in ((r or {}).get("crossed") or []) for r in (a, b))):
-            rc = "double_shift"
-            cells["remark"].update(sure=True, why=None, settled=True)
     if when is None:
         for c in cells.values():
             if not c["edited"]:
@@ -701,7 +703,28 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str, day_minutes: Opt
         status = "written"
     out = {"day": day, "date": when.isoformat() if when else None, "status": status, "cells": cells, "remark_class": rc,
            "open": [f for f in FIELDS if not cells[f]["sure"]], "edited": bool(mine)}
-    if day_minutes:                                  # the OT against the hours: judged only once every cell of it is clear
+    if day_minutes:
+        # At a site with the hours rule the หมายเหตุ column is the day's STATE, taken from the times (owner, 29 Dec 2026: "you trying
+        # to read it makes it so that the field is almost never correct ... could you write so i know you know its 2 shifts" / "its
+        # either they didnt come they came or they worked two shifts"): off | came | two ("2 แรง": two full shifts, every time
+        # clear) | "". The handwriting there is not asked -- except on a row with times that only one read calls a day off (the
+        # day's count hangs on it). hint: another note a read saw, or one that says more than the times do: look at the photo.
+        real = [v for v in times if v not in ("", "–")]
+        if status == "written" and not real and not cells["ot"]["value"] and (ca == "off" or cb == "off" or "หยุด" in f"{ta}{tb}"):
+            status, rc = "off", "off"
+            out.update(status=status, remark_class=rc)
+        double = bool(status == "written" and None not in lens and min(lens) >= day_minutes and all(cells[f]["sure"] for f in TIME_FIELDS))
+        rem = cells["remark"]
+        clash = bool(real) and (ca == "off") != (cb == "off")
+        if not rem["sure"] and not rem["edited"] and rem["why"] == "อ่านหมายเหตุสองครั้งไม่ตรงกัน" and not clash:
+            rem.update(sure=True, why=None)
+            out["open"] = [f for f in FIELDS if not cells[f]["sure"]]
+        state = "off" if status == "off" else "two" if double else "came" if status == "written" and real else ""
+        said = [str(rem["value"] or "")] if rem["edited"] else [ta, tb]
+        odd = [t for t, c in zip(said, (rc, rc) if rem["edited"] else (ca, cb))
+               if t and not (state == "two" and _two_word(c, t)) and not (state == "off" and "หยุด" in t)]
+        out.update(double=double, state=state, hint=odd[0] if odd else "")
+        # the OT against the hours: judged only once every cell of it is clear
         clear = status == "written" and all(cells[f]["sure"] for f in TIME_FIELDS + ("ot",))
         out["ot_check"] = ot_verdict({f: cells[f]["value"] for f in TIME_FIELDS + ("ot",)}, day_minutes) if clear else None
     return out
