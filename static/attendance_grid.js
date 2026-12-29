@@ -537,9 +537,34 @@ function atSlipFacts(s) {
     s.rec && s.key && atSlipCan() ? el("span", { class: "badge slipsug", text: `ใบลงเวลาเสนอ: ${s.rec.label}` }) : null);
 }
 
+// his own page (ข้อมูลพนักงาน, การทำงาน, ค่าจ้าง) from his name in the panel (owner, 29 Dec 2026: "need this button to allow me to click
+// into that employees page"): the hash, or null for a sign-in that may not open employee pages -- they hold pay. Pure.
+function atEmpHref(p, staff, mayOpen) {
+  const id = String((p && p.employee_id) || "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+  return staff && !mayOpen(`employee=${id}`) ? null : `#employee=${id}`;
+}
+// where the page stands now, kept for the way back: the month, the branch, the cell or person picked, the half shown and the scroll
+function atLeaveNote() {
+  const wrap = $("atGrid").querySelector(".atgridwrap");
+  return { hash: location.hash, month: at.data.month, branch: at.branch, sel: at.sel ? { ...at.sel } : null, anchor: at.anchor, span: at.span,
+    y: window.scrollY, gx: wrap ? wrap.scrollLeft : 0, gy: wrap ? wrap.scrollTop : 0 };
+}
+// is this visit the way back from his page? The same address and the same month as when the page was left. Pure.
+const atBackFits = (back, hash, month) => !!back && back.hash === hash && back.month === month;
+function atWhoName(p) {
+  const staff = typeof isStaff === "function" && isStaff();
+  const href = atEmpHref(p, staff, typeof staffMayOpen === "function" ? staffMayOpen : () => false);
+  if (!href) return el("span", { text: p.name });
+  return el("a", { class: "atp-who atp-emp", href, title: "เปิดหน้าพนักงานของคนนี้", text: p.name, onclick: () => {
+    at.back = atLeaveNote();
+    if (typeof empCameFrom === "function") empCameFrom(p.employee_id, at.back.hash, "เวลาทำงาน");
+  } });
+}
+
 function atWhoPanel(p) {
   const openDays = atBulkOpen(p);
-  const head = atPanelHead(p, el("span", { text: p.name }), ` ${p.code} · ${p.position || "—"} · ${p.branch || "—"}${p.truck ? ` · ${atRates(p)}` : ""}`);
+  const head = atPanelHead(p, atWhoName(p), ` ${p.code} · ${p.position || "—"} · ${p.branch || "—"}${p.truck ? ` · ${atRates(p)}` : ""}`);
   // his card in the list -- shown there even if the list's filters would leave him out now (his last waiting day just decided: review,
   // 29 Nov 2026), until a filter changes
   const list = el("button", { class: "btn small", type: "button", onclick: () => { at.view = "list"; at.also = p.employee_id; at.open.add(p.employee_id); renderAttendance(); atScrollCard(p.employee_id); },

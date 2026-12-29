@@ -22,7 +22,8 @@ const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo:
   // only: the one person of a #attendance/<month>/emp=<id> visit (onlyName: { id, name }, said when he has no day in a month);
   // also: the person "ดูแบบรายการของคนนี้" opened, kept in the list whatever its filters say, until they change; calmUntil: the panel's
   // buttons wait until then after it moved on by itself (atCalm); panelH: the room kept under the grid (atReserve); narrow: atNarrow
-  view: "grid", span: null, anchor: "", sel: null, rowIds: null, only: null, onlyName: null, also: null, calmUntil: 0, panelH: 0, narrow: false,
+  // back: where the page stood when a person's own page was opened from his name (atLeaveNote), put back on the way back, once
+  view: "grid", span: null, anchor: "", sel: null, rowIds: null, only: null, onlyName: null, also: null, calmUntil: 0, panelH: 0, narrow: false, back: null,
   // the top of the page (static/attendance_top.js; owner, 29 Dec 2026): branch -- the ONE branch the whole page shows (null: not chosen
   // yet, the old สาขา filter's value is followed); tab: scan | slips | files; lineOpen: the LINE ไม่ตรง list unfolded
   branch: null, tab: "scan", lineOpen: false };
@@ -162,7 +163,10 @@ async function openAttendance(sub = "") {
     return;
   }
   const p = want.emp ? at.data.people.find((x) => x.employee_id === want.emp) : null;
-  if (typeof atPickBranch === "function") atPickBranch(p ? p.branch : slipsOf);   // his branch, the slips' branch, else the one last shown
+  // back from a person's own page (his name in the panel, atWhoName): the page as it was left -- once, and only for that same address
+  const left = at.back, back = typeof atBackFits === "function" && atBackFits(left, typeof location === "object" ? location.hash : "", at.data.month) ? left : null;
+  at.back = null;
+  if (typeof atPickBranch === "function") atPickBranch(back ? back.branch : p ? p.branch : slipsOf);   // his branch, the slips' branch, else the one last shown
   atFillFilters();
   if (p) at.onlyName = { id: p.employee_id, name: p.name };      // said if another month has no day of his
   if (p) {                                        // his first waiting cell, the panel open on it (or on him, when nothing waits)
@@ -170,7 +174,14 @@ async function openAttendance(sub = "") {
     at.sel = first ? { eid: p.employee_id, date: first } : { eid: p.employee_id, who: true };
     if (first) at.anchor = first;
   }
+  if (back) Object.assign(at, { tab: "scan", sel: back.sel, anchor: back.anchor, span: back.span || at.span });
   renderAttendance();
+  if (back) {                                     // the same rows under the same panel: the page and the table scrolled as they were
+    const wrap = $("atGrid").querySelector(".atgridwrap");
+    if (wrap) { wrap.scrollLeft = back.gx; wrap.scrollTop = back.gy; }
+    window.scrollTo(0, back.y);
+    return;
+  }
   // the bar over the grid at the top, under the top bar (its scroll-margin-top, app.css): the halves and the dates row both in view
   if (p) { $("atGridTools").scrollIntoView({ block: "start" }); atRevealSel(); }
 }
