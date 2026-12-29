@@ -820,25 +820,25 @@ def api_edit_loan(loan_id: str, body: dict = Body(...), x_app_token: str = Heade
 @app.post("/api/loans/{loan_id}/entries")
 def api_loan_entry(loan_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)
-    return _hr_call(x_hr_pin, loans.add_entry, loan_id, body)
+    return _hr_call(x_hr_pin, loans.add_entry, loan_id, body, _who(x_app_token or token))
 
 
 @app.delete("/api/loans/{loan_id}/entries/{entry_id}")
 def api_loan_entry_delete(loan_id: str, entry_id: str, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)
-    return _hr_call(x_hr_pin, loans.delete_entry, loan_id, entry_id)
+    return _hr_call(x_hr_pin, loans.delete_entry, loan_id, entry_id, _who(x_app_token or token))
 
 
 @app.post("/api/loans/{loan_id}/cancel")
 def api_loan_cancel(loan_id: str, body: dict = Body(default={}), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)
-    return _hr_call(x_hr_pin, loans.cancel_loan, loan_id, body)
+    return _hr_call(x_hr_pin, loans.cancel_loan, loan_id, body, _who(x_app_token or token))
 
 
 @app.delete("/api/loans/{loan_id}")
 def api_loan_delete(loan_id: str, x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)
-    _hr_call(x_hr_pin, loans.delete_loan, loan_id)
+    _hr_call(x_hr_pin, loans.delete_loan, loan_id, _who(x_app_token or token))
     return {"ok": True}
 
 

@@ -97,6 +97,7 @@ TABLES: dict[str, str] = {
     "inbox_files": "uploaded_at.asc",
     "employee_loans": "id.asc",
     "employee_loan_entries": "id.asc",
+    "employee_loan_removals": "id.asc",    # schema_v145: the lasting line of every loan taken off the books
     "employee_documents": "id.asc",
     "employee_rates": "id.asc",
     "attendance_punches": "id.asc",

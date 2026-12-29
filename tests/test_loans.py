@@ -155,7 +155,9 @@ class Fake:
     def __init__(self):
         self.t = {"employees": [{"id": EMP, "code": "SB-PD033", "prefix": "นาย", "full_name": "ประเสริฐศักดิ์ แสงเพ็ง", "branch": "สระบุรี", "status": "active"}],
                   "employee_loans": [], "employee_loan_entries": [], "employee_documents": [], "employee_rates": [], "attendance_punches": [], "attendance_reviews": [],
-                  "pay_closing_lines": []}                     # ปิดงวด (schema_v99): its lines hold an employee too
+                  "pay_closing_lines": [],                     # ปิดงวด (schema_v99): its lines hold an employee too
+                  "employee_loan_removals": []}                # schema_v145: the lasting line of every loan taken off the books
+        self.fail = None                                       # a table whose next update / delete does not get through
 
     def _eq(self, rows, params):
         eq = {k: v[3:] for k, v in (params or {}).items() if isinstance(v, str) and v.startswith("eq.")}
@@ -169,18 +171,25 @@ class Fake:
     def insert(self, table, rows, **kw):
         out = []
         for r in rows:
-            row = {"id": str(uuid.uuid4()), "status": "active", "method": "salary", "created_at": "x", **r}
+            row = {"id": len(self.t[table]) + 1 if table == "employee_loan_removals" else str(uuid.uuid4()), "status": "active", "method": "salary", "created_at": "x", **r}
             self.t[table].append(row)
             out.append(dict(row))
         return out
 
+    def _maybe_fail(self, table):
+        if self.fail == table:
+            self.fail = None
+            raise ln.supabase.SupabaseError("HTTP 500 no answer")
+
     def update(self, table, match, values):
+        self._maybe_fail(table)
         rows = self._eq(self.t[table], match)
         for r in rows:
             r.update(values)
         return rows
 
     def delete(self, table, match):
+        self._maybe_fail(table)
         for r in self._eq(self.t[table], match):
             self.t[table].remove(r)
 
@@ -279,3 +288,104 @@ def test_an_unpaid_month_carries_over_as_overdue(db):
     ln.create_loan(form(first_month="2026-09"))
     m = ln.month_deductions("2026-11")
     assert m["rows"][0]["overdue_before"] == 4000.0 and m["total_overdue"] == 4000.0
+
+
+# ------------------------------------------------------------------ a loan taken off the books leaves a line that stays (owner, 29 Dec 2026)
+def lines(db_or_rows):
+    return [(r["how"], r["amount"], r["removed_by"]) for r in db_or_rows]
+
+
+def test_cancelling_a_loan_leaves_a_line_with_the_person_the_amount_and_who_did_it(db):
+    lid = ln.create_loan(form(amount=5000))["id"]
+    ln.add_entry(lid, {"kind": "repay", "amount": 1000})
+    ln.cancel_loan(lid, {"note": "เจ้าของยกให้"}, "เจ้าของ")
+    (r,) = ln.list_loans()["removals"]
+    assert (r["how"], r["how_label"], r["amount"], r["removed_by"], r["note"]) == ("cancel", "ยกเลิกเงินกู้", 4000.0, "เจ้าของ", "เจ้าของยกให้")
+    assert (r["code"], r["employee"], r["loan_amount"], r["repaid"], r["day"], r["loan_id"]) == ("SB-PD033", "ประเสริฐศักดิ์ แสงเพ็ง", 5000.0, 1000.0, "2026-10-26", lid)
+    assert (r["balance_before"], r["balance_after"], r["loan_gone"]) == (4000.0, 0.0, False)
+    assert ln.get_loan(lid)["removals"] == [r]                 # on the loan's own page too
+
+
+def test_a_deleted_loan_is_gone_but_its_line_stays(db):
+    lid = ln.create_loan(form(amount=5000))["id"]
+    ln.delete_loan(lid, "สมหญิง")
+    out = ln.list_loans()
+    assert out["loans"] == [] and lines(out["removals"]) == [("delete", 5000.0, "สมหญิง")]
+    assert out["removals"][0]["loan_gone"] is True and out["removals"][0]["how_label"] == "ลบเงินกู้"
+
+
+def test_writing_a_balance_down_is_a_line_and_writing_it_all_off_says_so(db):
+    lid = ln.create_loan(form(amount=26000))["id"]
+    ln.add_entry(lid, {"kind": "repay", "amount": 4000}, "เจ้าของ")                        # a repayment is no removal
+    ln.add_entry(lid, {"kind": "adjust", "amount": 500}, "เจ้าของ")                        # nor is a balance put UP
+    ln.add_entry(lid, {"kind": "adjust", "amount": -2500, "note": "ลดให้"}, "เจ้าของ")
+    card = ln.add_entry(lid, {"kind": "adjust", "amount": "-20,000", "note": "ยกหนี้ที่เหลือ"}, "เจ้าของ")
+    assert card["status"] == "closed" and card["balance"] == 0
+    newest, older = ln.list_loans()["removals"]                # newest first
+    assert (older["how"], older["amount"], older["balance_before"], older["balance_after"], older["note"]) == ("reduce", 2500.0, 22500.0, 20000.0, "ลดให้")
+    assert (newest["how"], newest["how_label"], newest["amount"], newest["balance_after"], newest["repaid"]) == ("writeoff", "ยกหนี้ที่เหลือทั้งหมด", 20000.0, 0.0, 4000.0)
+
+
+def test_deleting_an_entry_that_changes_what_is_owed_is_a_line_too(db):
+    lid = ln.create_loan(form(amount=5000))["id"]
+    card = ln.add_entry(lid, {"kind": "add", "amount": 1000})
+    card = ln.add_entry(lid, {"kind": "adjust", "amount": -2000}, "เจ้าของ")
+    card = ln.add_entry(lid, {"kind": "repay", "amount": 500})
+    added, cut, repay = (e["id"] for e in card["entries"])
+    ln.delete_entry(lid, repay, "เจ้าของ")                      # a repayment taken back: he owes more, nothing was removed
+    assert lines(ln.list_loans()["removals"]) == [("reduce", 2000.0, "เจ้าของ")]
+    ln.delete_entry(lid, added, "สมหญิง")                       # the 1,000 borrowed on top disappears: 4,000 -> 3,000
+    card = ln.delete_entry(lid, cut, "สมหญิง")                  # the write-down itself deleted: the 2,000 is owed again, and the page says so
+    assert card["balance"] == 5000.0
+    back, gone, _ = ln.list_loans()["removals"]
+    assert (gone["how"], gone["amount"], gone["balance_before"], gone["balance_after"]) == ("unadd", 1000.0, 4000.0, 3000.0)
+    assert (back["how"], back["amount"], back["balance_before"], back["balance_after"], back["removed_by"]) == ("restore", 2000.0, 3000.0, 5000.0, "สมหญิง")
+
+
+def test_the_lines_of_one_person_are_only_theirs(db):
+    other = "22222222-2222-2222-2222-222222222222"
+    db.t["employees"].append({"id": other, "code": "SB-FR002", "prefix": "นาง", "full_name": "สอาด ใจดี", "branch": "สระบุรี", "status": "active"})
+    a = ln.create_loan(form(amount=5000))["id"]
+    b = ln.create_loan(form(amount=800, employee_id=other, repay_amount=800))["id"]
+    ln.cancel_loan(a, {}, "เจ้าของ")
+    ln.delete_loan(b, "เจ้าของ")
+    assert [r["code"] for r in ln.list_loans()["removals"]] == ["SB-FR002", "SB-PD033"]
+    assert [r["code"] for r in ln.list_loans(other)["removals"]] == ["SB-FR002"]
+    assert [r["code"] for r in ln.get_loan(a)["removals"]] == ["SB-PD033"]
+
+
+def test_no_line_no_removal(db, monkeypatch):
+    """Before schema_v145.sql is run the line cannot be written: the loan is then left as it is, never removed without a trace."""
+    lid = ln.create_loan(form(amount=5000))["id"]
+
+    def no_table(table, rows, **kw):
+        raise ln.supabase.SupabaseError("HTTP 404 PGRST205 Could not find the table 'public.employee_loan_removals'")
+    insert = db.insert
+    monkeypatch.setattr(ln.supabase, "insert", lambda table, rows, **kw: no_table(table, rows) if table == "employee_loan_removals" else insert(table, rows, **kw))
+    for act in (lambda: ln.cancel_loan(lid, {}, "เจ้าของ"), lambda: ln.delete_loan(lid, "เจ้าของ"), lambda: ln.add_entry(lid, {"kind": "adjust", "amount": -100}, "เจ้าของ")):
+        with pytest.raises(ln.InvalidLoan, match="schema_v145"):
+            act()
+    card = ln.get_loan(lid)
+    assert card["status"] == "active" and card["balance"] == 5000.0 and card["entries"] == []
+    ln.add_entry(lid, {"kind": "repay", "amount": 100})        # what removes nothing still works
+
+
+def test_a_removal_that_did_not_go_through_leaves_no_line(db):
+    lid = ln.create_loan(form(amount=5000))["id"]
+    db.fail = "employee_loans"
+    with pytest.raises(ln.supabase.SupabaseError):
+        ln.cancel_loan(lid, {"note": "x"}, "เจ้าของ")
+    assert ln.list_loans()["removals"] == [] and ln.get_loan(lid)["status"] == "active"
+
+
+def test_the_page_still_opens_before_the_table_is_there(db, monkeypatch):
+    ln.create_loan(form())
+    select = db.select
+
+    def sel(table, params=None):
+        if table == "employee_loan_removals":
+            raise ln.supabase.SupabaseError("HTTP 404 PGRST205")
+        return select(table, params)
+    monkeypatch.setattr(ln.supabase, "select_all", sel)
+    out = ln.list_loans()
+    assert out["removals"] == [] and len(out["loans"]) == 1

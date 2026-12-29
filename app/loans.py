@@ -8,7 +8,13 @@ principal + adds + adjusts - repayments. The plan is turned into a month-by-mont
 oldest month first, so every month is paid / part-paid / due / future and what is overdue is known. Money is worked in whole satang (integers).
 
 Pure rules (clean_loan, build_schedule, summarize ...) are unit-tested; the database calls are thin. Needs schema_v23.sql.
+
+A loan taken off the books leaves a line that stays (employee_loan_removals, schema_v145.sql; owner, 29 Dec 2026: "whenever a loan is
+removed, it writes on the page that a loan has been removed"): ยกเลิก, ลบ, a balance written down (ปรับยอด below zero), and an entry
+deleted that changes what is owed. The line is written BEFORE the change and holds the person, the amounts and who did it as they were,
+so it outlives the loan; without it nothing is removed. Nothing reads these lines but the เงินกู้ pages: no balance, no pay figure.
 """
+import logging
 import math
 import re
 import time
@@ -34,6 +40,14 @@ MAX_AMOUNT = 1_000_000
 MAX_ROWS = 120
 NEEDS_V23 = "ยังใช้เงินกู้ไม่ได้ — ต้องรันไฟล์ schema_v23.sql ใน Supabase ก่อน"
 MONTH_RE = re.compile(r"^(\d{4})-(\d{2})(?:-\d{2})?$")
+REMOVALS = "employee_loan_removals"                    # schema_v145.sql
+# how a debt left the books, as the page says it. restore is the one line that is no removal: a write-down deleted, the debt is back
+REMOVED = {"cancel": "ยกเลิกเงินกู้", "delete": "ลบเงินกู้", "writeoff": "ยกหนี้ที่เหลือทั้งหมด", "reduce": "ลดยอดหนี้", "unadd": "ลบรายการที่เพิ่มยอด",
+           "restore": "ลบรายการลดยอด (หนี้กลับมา)"}
+NEEDS_V145 = "ยังลบ / ยกเลิก / ลดยอดเงินกู้ไม่ได้ — ต้องรันไฟล์ schema_v145.sql ใน Supabase ก่อน (ที่เก็บประวัติการลบเงินกู้)"
+NO_TABLE = ("PGRST205", "42P01", "HTTP 404")           # what PostgREST says when a table is not there
+
+logger = logging.getLogger(__name__)
 
 employees.REFERENCED_BY.append(("employee_loans", "employee_id"))       # an employee with a loan can only be "ลาออก", never deleted
 
@@ -331,7 +345,8 @@ def list_loans(employee_id: str = "") -> dict:
     today = employees.today_th()
     who, entries = _who(), _entries_by_loan()
     cards = [_card(l, entries.get(l["id"], []), who, today) for l in _all_loans() if not employee_id or l["employee_id"] == employee_id]
-    return {"ready": True, "loans": cards, "totals": _totals(cards), "month": this_month(today)}
+    return {"ready": True, "loans": cards, "totals": _totals(cards), "month": this_month(today),
+            "removals": removals(employee_id=employee_id, live={c["id"] for c in cards})}
 
 
 def _get(loan_id: str) -> dict:
@@ -356,7 +371,57 @@ def get_loan(loan_id: str) -> dict:
     card = _card(loan, entries, _who(), employees.today_th())
     card["entries"] = [{"id": e["id"], "entry_date": e["entry_date"], "kind": e["kind"], "amount": float(e["amount"]), "method": e["method"], "method_label": METHODS.get(e["method"], ""),
                         "pay_month": str(e.get("pay_month") or "")[:7], "note": e.get("note") or ""} for e in entries]
+    card["removals"] = removals(loan_id=loan["id"], live={loan["id"]})
     return card
+
+
+# ------------------------------------------------------------------ what was taken off the books (the lines that stay)
+def removals(employee_id: str = "", loan_id: str = "", live: Optional[set] = None) -> list[dict]:
+    """The lines of every debt taken off the books, newest first -- everyone's, one person's or one loan's. live = the loan ids still
+    in the table (loan_gone: the line's loan was deleted, so it opens nothing). No table yet (schema_v145.sql not run) = none."""
+    params = {"select": "*", "order": "removed_at.desc,id.desc"}
+    if employee_id:
+        params["employee_id"] = f"eq.{employee_id}"
+    if loan_id:
+        params["loan_id"] = f"eq.{loan_id}"
+    try:
+        rows = supabase.select_all(REMOVALS, params)
+    except supabase.SupabaseError as exc:
+        if any(x in str(exc) for x in NO_TABLE):
+            return []
+        raise
+    rows.sort(key=lambda r: (str(r.get("removed_at") or ""), r.get("id") or 0), reverse=True)
+    num = lambda v: round(float(v or 0), 2)
+    return [{"id": r["id"], "loan_id": r.get("loan_id"), "loan_gone": live is not None and r.get("loan_id") not in live, "employee_id": r.get("employee_id"),
+             "code": r.get("code") or "", "employee": r.get("employee") or "?", "kind_label": KINDS.get(r.get("loan_kind"), r.get("loan_kind") or ""),
+             "loan_amount": num(r.get("loan_amount")), "loan_date": r.get("loan_date"), "how": r["how"], "how_label": REMOVED.get(r["how"], r["how"]),
+             "amount": num(r.get("amount")), "balance_before": num(r.get("balance_before")), "balance_after": num(r.get("balance_after")),
+             "repaid": num(r.get("repaid")), "note": r.get("note") or "", "removed_by": r.get("removed_by") or "", "day": r.get("day"),
+             "removed_at": r.get("removed_at")} for r in rows]
+
+
+def _removed(loan: dict, how: str, amount_c: int, summary: dict, after_c: int, note, by: str, act):
+    """Write the line, then do the change (act). No line (the table is not there) = no change; a change that does not go through takes
+    its line back, so the page never says a loan was removed that is still owed."""
+    e = _who().get(loan["employee_id"]) or {}
+    values = {"loan_id": loan["id"], "employee_id": loan["employee_id"], "code": e.get("code") or "", "employee": e.get("full_name") or "?",
+              "loan_kind": loan.get("kind"), "loan_amount": baht(cents(loan["amount"])), "loan_date": loan.get("loan_date"), "how": how,
+              "amount": baht(amount_c), "balance_before": summary["balance"], "balance_after": baht(max(after_c, 0)), "repaid": summary["repaid"],
+              "note": _text(note, 300) or None, "removed_by": _text(by, 100), "day": employees.today_th().isoformat()}
+    try:
+        line = supabase.insert(REMOVALS, [values])[0]
+    except supabase.SupabaseError as exc:
+        if any(x in str(exc) for x in NO_TABLE):
+            raise InvalidLoan(NEEDS_V145)
+        raise
+    try:
+        return act()
+    except Exception:
+        try:
+            supabase.delete(REMOVALS, {"id": f"eq.{line['id']}"})
+        except supabase.SupabaseError:
+            logger.exception("loan %s: the %s did not go through and its line %s could not be taken back", loan["id"], how, line.get("id"))
+        raise
 
 
 def _refresh_status(loan: dict) -> None:
@@ -401,49 +466,65 @@ def edit_loan(loan_id: str, data: dict) -> dict:
     return get_loan(loan["id"])
 
 
-def add_entry(loan_id: str, data: dict) -> dict:
+def add_entry(loan_id: str, data: dict, by: str = "") -> dict:
     _require()
     loan = _get(loan_id)
     entries = _entries_of(loan["id"])
-    values = clean_entry(data, loan=loan, summary=summarize(loan, entries, employees.today_th()), today=employees.today_th())
-    supabase.insert("employee_loan_entries", [{"loan_id": loan["id"], **values}])
+    s = summarize(loan, entries, employees.today_th())
+    values = clean_entry(data, loan=loan, summary=s, today=employees.today_th())
+    save = lambda: supabase.insert("employee_loan_entries", [{"loan_id": loan["id"], **values}])
+    if values["kind"] == "adjust" and values["amount"] < 0:      # a balance written down: all of it = ยกหนี้, part of it = ลดยอด
+        after = cents(s["balance"]) + cents(values["amount"])
+        _removed(loan, "writeoff" if after <= 0 else "reduce", -cents(values["amount"]), s, after, values["note"], by, save)
+    else:
+        save()
     _refresh_status(_get(loan["id"]))
     return get_loan(loan["id"])
 
 
-def delete_entry(loan_id: str, entry_id: str) -> dict:
+def delete_entry(loan_id: str, entry_id: str, by: str = "") -> dict:
     _require()
     loan = _get(loan_id)
     try:
         eid = str(uuid.UUID(str(entry_id)))
     except ValueError:
         raise employees.NotFound()
-    if not supabase.select("employee_loan_entries", {"select": "id", "id": f"eq.{eid}", "loan_id": f"eq.{loan['id']}", "limit": "1"}):
+    rows = supabase.select("employee_loan_entries", {"select": "id,kind,amount,note", "id": f"eq.{eid}", "loan_id": f"eq.{loan['id']}", "limit": "1"})
+    if not rows:
         raise employees.NotFound()
-    supabase.delete("employee_loan_entries", {"id": f"eq.{eid}"})
+    entry, drop = rows[0], lambda: supabase.delete("employee_loan_entries", {"id": f"eq.{eid}"})
+    c = cents(entry["amount"])
+    if entry["kind"] == "repay" or loan["status"] == "cancelled":   # a repayment taken back removes nothing; a cancelled loan is off already
+        drop()
+    else:                                                           # กู้เพิ่ม / a balance put up, deleted: owed less. A write-down deleted: owed again
+        s = summarize(loan, _entries_of(loan["id"]), employees.today_th())
+        _removed(loan, "unadd" if c > 0 else "restore", abs(c), s, cents(s["balance"]) - c, entry.get("note"), by, drop)
     _refresh_status(_get(loan["id"]))
     return get_loan(loan["id"])
 
 
-def cancel_loan(loan_id: str, data: dict) -> dict:
+def cancel_loan(loan_id: str, data: dict, by: str = "") -> dict:
     """Written off / entered wrongly: kept in the history as ยกเลิก, no longer counted."""
     _require()
     loan = _get(loan_id)
     if loan["status"] == "cancelled":
         raise InvalidLoan("ยกเลิกไปแล้ว")
     note = _text(data.get("note"), 300)
-    supabase.update("employee_loans", {"id": f"eq.{loan['id']}"}, {"status": "cancelled", "closed_date": employees.today_th().isoformat(),
-                                                                    "notes": " · ".join(x for x in (loan.get("notes"), f"ยกเลิก: {note}" if note else "ยกเลิก") if x)[:500]})
+    s = summarize(loan, _entries_of(loan["id"]), employees.today_th())
+    _removed(loan, "cancel", cents(s["balance"]), s, 0, note, by, lambda: supabase.update("employee_loans", {"id": f"eq.{loan['id']}"}, {
+        "status": "cancelled", "closed_date": employees.today_th().isoformat(),
+        "notes": " · ".join(x for x in (loan.get("notes"), f"ยกเลิก: {note}" if note else "ยกเลิก") if x)[:500]}))
     return get_loan(loan["id"])
 
 
-def delete_loan(loan_id: str) -> None:
-    """Only a loan with nothing recorded against it (entered by mistake)."""
+def delete_loan(loan_id: str, by: str = "") -> None:
+    """Only a loan with nothing recorded against it (entered by mistake). The loan goes; its line stays (removals)."""
     _require()
     loan = _get(loan_id)
     if _entries_of(loan["id"]):
         raise InvalidLoan("ลบไม่ได้ — มีรายการคืน/ปรับยอดแล้ว ใช้ “ยกเลิก” แทน")
-    supabase.delete("employee_loans", {"id": f"eq.{loan['id']}"})
+    s = summarize(loan, [], employees.today_th())
+    _removed(loan, "delete", cents(s["balance"]), s, 0, loan.get("reason"), by, lambda: supabase.delete("employee_loans", {"id": f"eq.{loan['id']}"}))
 
 
 def month_deductions(month: str = "") -> dict:

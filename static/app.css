@@ -1533,6 +1533,7 @@ a.hm-tile:hover { border-color: var(--accent); box-shadow: var(--shadow-md); }
 dialog.lndialog { max-width: 720px; width: calc(100vw - 32px); }
 .lnentry { display: grid; gap: 10px; }
 .lntable td, .lntable th { white-space: nowrap; }
+.lntable td.lnnote { white-space: normal; min-width: 260px; }      /* a removal's note is a sentence: it wraps, the money columns do not */
 
 /* ---- เอกสารพนักงาน: the form beside the A4 paper (Angsana New 16, title 22, letterhead 16) */
 .docgrid { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 16px; align-items: start; }
