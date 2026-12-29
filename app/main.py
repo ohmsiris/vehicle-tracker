@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import users
-from app import accounting, attendance, calendar_plan, dashboard, machine_reports, tyre_store, documents, employees, events, fleet, history, home, loans, rates, logbook, logsource, machine_mechanics, machine_plan, machinery, mgr, mgr_jobs, purchasing, repair_followup, repair_requests, service_plan, shops, stock, stock_suggest, summarize, supabase, truck_parts, tyres
+from app import accounting, attendance, calendar_plan, dashboard, machine_reports, tyre_store, documents, employees, events, fleet, history, home, loans, rates, logbook, logsource, machine_mechanics, machine_plan, machinery, mgr, mgr_jobs, purchasing, repair_followup, repair_requests, service_plan, shops, stock, stock_suggest, summarize, supabase, truck_km, truck_parts, tyres
 from app.purchase_extraction import read_bill as read_purchase_bill
 from app.batch import build_draft
 from app.categorize import MAX_ITEMS, categorize
@@ -2938,6 +2938,27 @@ def api_plan_odometer_sheet(x_app_token: str = Header(default=""), token: str = 
     """จดเลขไมล์: every truck with its latest odometer and the figure it should read about now."""
     _check_token(x_app_token, token)
     return _plan_call(service_plan.odometer_sheet)
+
+
+@app.get("/api/plan/odometer-pending")
+def api_plan_odometer_pending(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """จดเลขไมล์: the odometers read from fuel bill photos, waiting for a person to confirm them (app/truck_km.py)."""
+    _check_token(x_app_token, token)
+    return _plan_call(truck_km.pending)
+
+
+@app.post("/api/plan/odometer-pending")
+def api_plan_odometer_confirm(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """One truck's month confirmed: {vehicle_id, month, readings: [{id, km}]}; a blank km = misread, not used."""
+    _check_token(x_app_token, token)
+    return _plan_call(truck_km.confirm, body)
+
+
+@app.get("/api/plan/truck-km/{vehicle_id}")
+def api_plan_truck_km(vehicle_id: str, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The truck page's กม. และน้ำมัน รายเดือน: km, litres and km per litre by pay month."""
+    _check_token(x_app_token, token)
+    return _plan_call(truck_km.truck_months, vehicle_id)
 
 
 @app.post("/api/plan/readings/bulk")

@@ -513,7 +513,7 @@ function truckPlanNodes(d) {
         : el("button", { class: "btn small danger", type: "button", text: "ลบ", onclick: () => deleteReading(r) })))) : null;
   const simBanner = d.simulated ? el("div", { class: "edit-banner", text: `กำลังดูล่วงหน้า ณ ${beDate(d.as_of)} (จำลองเฉยๆ ไม่ได้บันทึกอะไร) — เลื่อนแถบที่หน้า “แผนซ่อมบำรุง” กลับมาวันนี้เพื่อเลิกจำลอง` }) : null;
   const anomaly = d.odometer_anomaly ? el("div", { class: "warnings" }, el("strong", { text: "ข้อมูลไมล์ผิดปกติ" }), el("p", { class: "small", text: `${d.odometer_anomaly.text} — ค่าประมาณของรถคันนี้อาจไม่แม่น ตรวจเลขไมล์และบิลที่ขาดไป` })) : null;
-  return [head, simBanner, groupBar, anomaly, el("p", { class: "muted small", text: `ระยะทางต่อวัน: ${plKmPerDay(d.km_per_day)}${odo}` }), planCalc(d), planChart(d), tyreBox(), history, readings];      // ยาง (tyres.js) sits under the table
+  return [head, simBanner, groupBar, anomaly, el("p", { class: "muted small", text: `ระยะทางต่อวัน: ${plKmPerDay(d.km_per_day)}${odo}` }), planCalc(d), planChart(d), truckKmBox(d.vehicle.id), tyreBox(), history, readings];      // ยาง (tyres.js) sits under the table
 }
 
 async function plSetOdometerBroken(id, on, box) {
