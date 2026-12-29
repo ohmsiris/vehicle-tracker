@@ -81,7 +81,11 @@ def test_the_period_holds_only_a_month_that_clearly_differs():
     assert ts.period_problem("", "", "", MONTH) is None and ts.period_problem("??", "ธ ค", "", MONTH) is None
     assert ts.period_problem("11", "12", "2026", MONTH) is None
     assert "ต.ค." in ts.period_problem("ก.ย.", "ต.ค.", "2569", MONTH)
-    assert "2568" in ts.period_problem("พ.ย.", "ธ.ค.", "2568", MONTH)
+    assert "2569" in ts.period_problem("พ.ย.", "ธ.ค.", "2569", "2027-12")                 # last year's slip on this year's sheet: held
+    # a year from before there were any slips (the first were handed out for ธ.ค. 2569) is a 9 read as a 7, or written wrong -- never
+    # another period's slip (owner, 29 Dec 2026, on a slip held for "พ.ศ. 2567": "the number 7 and 9 are similar this is this year's")
+    assert ts.period_problem("พ.ย.", "ธ.ค.", "2567", MONTH) is None and ts.period_problem("พ.ย.", "ธ.ค.", "2568", MONTH) is None
+    assert ts.period_problem("พ.ย.", "ธ.ค.", "2519", MONTH) is None and "2570" in ts.period_problem("พ.ย.", "ธ.ค.", "2570", MONTH)
     assert ts.period_problem("ธ.ค.", "ม.ค.", "2570", "2027-01") is None and ts.period_problem("ธ.ค.", "ม.ค.", "2569", "2027-01") is None
     assert ts.month_num("Dec") == 12 and ts.month_num("ธค") == 12 and ts.year_num("2569") == 2026 and ts.year_num("๒๕๖๙") == 2026
     assert ts.period_label(MONTH) == "รอบ 26 พฤศจิกายน ถึง 25 ธันวาคม พ.ศ. 2569"
@@ -604,7 +608,7 @@ def test_her_fixes_survive_a_reread_and_a_retake_replaces_the_slip(db, monkeypat
     sid = ts.month_view(MONTH, TODAY)["id"]
     monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [raw])
     ts.add_scan(sid, [("blurred.jpg", b"blur")], "เมย์", start_thread=False)
-    bad = rd(GOOD, quality="blurry", unread_days=[1, 2])
+    bad = rd({d: GOOD[d] for d in (26, 27)}, quality="blurry", unread_days=[1, 2])    # the blurred part: its rows were not seen
     monkeypatch.setattr(ts, "read_image", reads({b"blur": [(bad, rd(GOOD))]}))
     ts.run_read(sid, [1])
     old = ts.sheet_view(sid)["slips"][0]
@@ -836,3 +840,39 @@ def test_a_running_read_says_how_many_pages_it_has_got_through(db, monkeypatch):
     ts.add_scan(sid, [("c.jpg", b"c")], "เมย์", start_thread=False)                     # a second read counts its own pages only
     again = ts.read_state(db.t["timeslip_sheets"][0]["read"])
     assert (again["state"], again["done"], again["total"]) == ("reading", 0, 1)
+
+
+# --------------------------------------------------------------------------------------------- a part called unreadable that was read
+def test_rows_both_reads_saw_the_same_are_not_unread_though_the_part_was_called_cut_off(db, monkeypatch):
+    """Owner, 29 Dec 2026, on SB-KK013's slip: 14 rows stood grey as "อ่านไม่ได้" with the right values already in them, and the slip
+    said "รูปไมชัด — ถ่ายใหม่" for good ("now i cant clear the yellows"). The top part's read had called itself cut off, yet it and the
+    whole-slip read gave those rows the same: two reads that agree are sure, as everywhere else. Only a row a read did not give is
+    unread, and ถ่ายใหม่ goes once nothing is."""
+    sid = ts.month_view(MONTH, TODAY)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [raw])
+    ts.add_scan(sid, [("a.jpg", b"a")], "เมย์", start_thread=False)
+    cut = rd(GOOD, quality="cut_off", unread_days=[26, 27, 1, 2])                       # called cut off, but every row is there
+    monkeypatch.setattr(ts, "read_image", reads({b"a": [(cut, rd(GOOD))]}))
+    ts.run_read(sid, [1])
+    got = ts.sheet_view(sid)["slips"][0]
+    assert [d["status"] for d in got["days"] if d["day"] in (26, 27, 1, 2)] == ["written"] * 4
+    assert got["problems"] == [] and got["retake"] is False and got["checkable"] and ts.sheet_view(sid)["roll"]["retake"] == []
+    ts.update_slip(got["id"], {"checked": True}, "เจ้าของ")
+    assert ts.sheet_view(sid)["slips"][0]["state"] == "checked"
+
+
+def test_a_row_one_read_did_not_give_stays_unread_until_it_is_typed_and_then_the_slip_can_be_checked(db, monkeypatch):
+    sid = ts.month_view(MONTH, TODAY)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [raw])
+    ts.add_scan(sid, [("a.jpg", b"a")], "เมย์", start_thread=False)
+    cut = rd({d: GOOD[d] for d in (26, 27, 1)}, quality="cut_off", unread_days=[1, 2])  # row 2 was not seen by this read
+    monkeypatch.setattr(ts, "read_image", reads({b"a": [(cut, rd(GOOD))]}))
+    ts.run_read(sid, [1])
+    got = ts.sheet_view(sid)["slips"][0]
+    by = {d["day"]: d["status"] for d in got["days"]}
+    assert by[1] == "written" and by[2] == "unread"
+    assert got["retake"] is True and got["problems"] == ["รูปไม่ชัด — ถ่ายใหม่", "อ่านไม่ได้ 1 วัน"]
+    for field, value in (("d_in", "07:00"), ("d_out", "19:00"), ("n_in", ""), ("n_out", ""), ("ot", ""), ("remark", "")):
+        ts.update_slip(got["id"], {"day": 2, "field": field, "value": value}, "เจ้าของ")
+    done = ts.sheet_view(sid)["slips"][0]
+    assert done["problems"] == [] and done["retake"] is False and done["checkable"]     # typed from the photo: nothing left to retake

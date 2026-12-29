@@ -315,7 +315,9 @@ def period_problem(from_text, to_text, year_text, month: str) -> Optional[str]:
         return f"ใบนี้เขียนเดือน {TH_ABBR[tm]} (ถึงวันที่ 25) — ไม่ใช่งวด {label(month)}"
     if fm is not None and fm not in (start.month, end.month):
         return f"ใบนี้เขียนเดือน {TH_ABBR[fm]} (วันที่ 26) — ไม่ใช่งวด {label(month)}"
-    if y is not None and y not in (start.year, end.year):
+    # a year from before any slip existed is a digit read or written wrong (a 9 like a 7), never another period's slip: not held
+    # (owner, 29 Dec 2026, on "พ.ศ. 2567": "the number 7 and 9 are similar this is this year's")
+    if y is not None and y not in (start.year, end.year) and y >= int(FIRST_MONTH[:4]):
         return f"ใบนี้เขียนปี พ.ศ. {y + 543} — ไม่ใช่งวด {label(month)}"
     return None
 
@@ -509,6 +511,9 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str) -> dict:
     value wins (edits "<day>.<field>"). A day of a part that was not read (a bad photo) is unread until she types it: never blank."""
     day = int(row["day"])
     a, b = row.get("a"), row.get("b")
+    # a day of a part called unreadable that BOTH reads gave all the same is read, like any other row (owner, 29 Dec 2026: 14 such rows
+    # of SB-KK013 stood grey with the right values in them); only a row a read did not give is unread
+    unread = unread and (a is None or b is None)
     when = row_date(day, month)
     mine = {k.split(".", 1)[1]: v for k, v in (edits or {}).items() if k.split(".", 1)[0] == str(day)}
     if mine.get("blank"):
@@ -751,6 +756,24 @@ def resolve(slips: list[dict], month: str) -> list[tuple[int, dict]]:
 
 
 # --------------------------------------------------------------------------------------------- the slips as the page and the checks get them (pure)
+def retake_now(slip: dict, days: list[dict]) -> bool:
+    """รูปไม่ชัด — ถ่ายใหม่, as the slip stands now: the read asked for it (summary.retake) AND a day is still unread, or the two reads
+    still differ on many cells (retake_needed's share) with some of them open. Once every unread row is typed and every open cell
+    settled there is nothing a new photo would add, and the slip can be checked (owner, 29 Dec 2026: "now i cant clear the yellows")."""
+    if not (slip.get("summary") or {}).get("retake"):
+        return False
+    if any(d["status"] == "unread" for d in days):
+        return True
+    total = bad = 0
+    for d in days:
+        for f in TIME_FIELDS + ("ot",):
+            c = (d.get("cells") or {}).get(f) or {}
+            if c.get("a") or c.get("b"):
+                total += 1
+                bad += c.get("a") != c.get("b")
+    return total >= 4 and bad / total > RETAKE_SHARE and any(d["open"] for d in days)
+
+
 def problems(slip: dict, days: list[dict]) -> list[str]:
     """What the bookkeeper still has to do on a slip (Thai, short); [] = ready to be checked."""
     out = []
@@ -765,7 +788,7 @@ def problems(slip: dict, days: list[dict]) -> list[str]:
         out.append(s.get("why") or "จับคู่จากชื่อเท่านั้น — ยืนยันคน")
     if slip.get("state") == "clash":
         out.append("มีใบของคนนี้สองใบที่ไม่ตรงกัน — เลือกใบที่ถูก")
-    if s.get("retake"):
+    if retake_now(slip, days):
         out.append("รูปไม่ชัด — ถ่ายใหม่")
     unread = sum(1 for d in days if d["status"] == "unread")
     if unread:
@@ -785,7 +808,7 @@ def public_slip(slip: dict, month: str, people: dict) -> dict:
     return {"id": slip["id"], "page": slip.get("page"), "pos": slip.get("pos"), "box": slip.get("box"), "state": slip.get("state"),
             "match": slip.get("match"), "employee_id": slip.get("employee_id"), "code": p.get("code"), "name": p.get("name"),
             "code_read": slip.get("code_read"), "name_read": slip.get("name_read"), "period_text": slip.get("period_text"),
-            "variant": slip.get("variant"), "why": s.get("why"), "held": s.get("held"), "retake": bool(s.get("retake")),
+            "variant": slip.get("variant"), "why": s.get("why"), "held": s.get("held"), "retake": retake_now(slip, days),
             "twin_of": s.get("twin_of"), "uniform": bool(slip.get("uniform")), "problems": todo,
             "checkable": slip.get("state") == "read" and not todo, "sum": sum_view(slip), "days": days,
             "updated_by": slip.get("updated_by"), "updated_at": slip.get("updated_at")}
