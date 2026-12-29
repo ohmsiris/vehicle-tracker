@@ -449,7 +449,8 @@ def row_view(row: dict, running: Optional[set] = None) -> dict:
 
 def files_by_feed(rows: list[dict], branch: str = "") -> dict:
     """{feed: [{id, file_name, status, booked}]} -- the checklist says which dropped file(s) each row came from. A file counts for a
-    feed through its batches (their branch must match when one branch is shown); booked = that batch is booked by this file."""
+    feed through its batches (their branch must match when one branch is shown); booked = that batch is booked by this file.
+    A booked batch that says which days it covers ("lo", "hi": inbox_r_fuel's Bangchak stations) adds "spans": {batch key: [lo, hi]}."""
     out: dict = {}
     for r in rows:
         if r.get("status") in ("failed", "ai_running", "needs_ai", "stored"):     # stored includes a file a newer one replaced
@@ -467,7 +468,10 @@ def files_by_feed(rows: list[dict], branch: str = "") -> dict:
             if hit:
                 hit["booked"] = hit["booked"] or booked
             else:
-                lst.append({"id": r["id"], "file_name": r.get("file_name"), "status": r.get("status"), "booked": booked})
+                hit = {"id": r["id"], "file_name": r.get("file_name"), "status": r.get("status"), "booked": booked}
+                lst.append(hit)
+            if booked and b.get("lo") and b.get("hi"):       # the days a booked batch covers (a Bangchak station's fills): half a month?
+                hit.setdefault("spans", {})[b["key"]] = [b["lo"], b["hi"]]
     return out
 
 

@@ -98,27 +98,38 @@ function renderAccounts() {
   const periodKey = `${d.month}-${half || 0}`;
   const feeds = el("div", { class: "card acx-feeds" },
     el("h3", { text: `What's needed this period · สิ่งที่ต้องใส่งวดนี้ (${beDate(d.start)} – ${beDate(d.end)})` }),
-    el("p", { class: "muted small", text: "ขึ้นเครื่องหมายถูกเองเมื่อลงบัญชีแล้ว (จากไฟล์ในกล่องรับไฟล์ด้านบน หรือที่ใส่เอง) · กดชื่อไฟล์เพื่อดูว่าลงอะไรไป" }),
+    el("p", { class: "muted small", text: "ขึ้นเครื่องหมายถูกเองเมื่อลงบัญชีครบ (จากไฟล์ในกล่องรับไฟล์ด้านบน หรือที่ใส่เอง) · กดชื่อไฟล์เพื่อดูว่าลงอะไรไป" }),
     ...d.feeds.map((f) => {
       const icon = f.state === "auto" || f.state === "done" ? "✓" : f.state === "none" ? "–" : f.state === "received" ? "•" : f.state === "partial" ? "!" : "○";
       const myFiles = f.from !== "program" ? (d.files || []).filter((x) => x.feed === f.key && (!half || Number(x.period.slice(-1)) === Number(half))) : [];
       const drops = f.dropped || [];
       const waiting = drops.filter((x) => !x.booked).length;
+      // a row of several papers (PT + each Bangchak station, both branches' papers, the three pay sheets): ticked only when all are in
+      const some = f.state === "partial" && f.parts ? f.parts : null;
+      const have = some ? some.filter((x) => x.state === "done") : [];
+      const lack = some ? some.filter((x) => x.state !== "done") : [];
       return el("div", { class: `acx-feed ${f.state}` },
         el("span", { class: "acx-feed-icon", text: icon }),
         el("div", {}, el("strong", { text: f.en }), el("span", { class: "muted small", text: ` · ${f.th} · ${ACX_FROM[f.from]}` }),
-          el("div", { class: "small muted", text: f.state === "auto" || f.state === "partial" ? `อยู่ในโปรแกรมแล้ว · ${f.entries} รายการ · ${fmtMoney(f.total)} ฿${f.note ? ` · ${f.note}` : ""}`
+          el("div", { class: "small muted", text: some ? `ยังไม่ครบ${f.entries ? ` · ${f.entries} รายการ · ${fmtMoney(f.total)} ฿` : ""}${have.length ? ` · มีแล้ว: ${have.map((x) => x.label).join(", ")}` : ""}`
+            : f.state === "auto" || f.state === "partial" ? `อยู่ในโปรแกรมแล้ว · ${f.entries} รายการ · ${fmtMoney(f.total)} ฿${f.note ? ` · ${f.note}` : ""}`
             : f.state === "done" ? `ลงบัญชีแล้ว${f.entries ? ` · ${f.entries} รายการ · ${fmtMoney(f.total)} ฿` : ""}${waiting ? ` · อีก ${waiting} ไฟล์ยังไม่ได้ลงบัญชี` : ""}`
             : f.state === "none" ? "ไม่มีในงวดนี้"
             : f.state === "pending" ? (f.note || "ยังไม่ได้ลง")
             : f.state === "received" ? (drops.length ? "ได้รับไฟล์แล้ว · ยังไม่ได้ลงบัญชี (กด ลงบัญชี ที่กล่องรับไฟล์ด้านบน)" : "ได้รับไฟล์แล้ว · ยังไม่ได้ลงตัวเลข") : "ยังไม่ได้ใส่ — โยนไฟล์ลงกล่องด้านบน" }),
+          lack.length ? el("div", { class: "small acx-lack", text: `ยังขาด: ${lack.map((x) => (x.note ? `${x.label} (${x.note})` : x.label)).join(" · ")}` }) : null,
           f.cash_fuel ? el("div", { class: "small muted", text: `น้ำมันเงินสดที่พนักงานบัญชีติ๊กแล้ว ${f.cash_fuel.entries} รายการ · ${fmtMoney(f.cash_fuel.total)} ฿ — ลงให้อัตโนมัติ ไม่ใช่เอกสารเบิก` }) : null,
           drops.length ? el("div", { class: "acx-files" }, ...drops.map((x) => el("button", { class: `linkbtn small acx-src${x.booked ? "" : " waiting"}`, type: "button",
             title: x.booked ? "ลงบัญชีจากไฟล์นี้" : "ไฟล์นี้ยังไม่ได้ลงบัญชี", text: `${x.booked ? "จากไฟล์" : "รอลงบัญชี"}: ${x.file_name}`, onclick: () => ibxPreview(x.id) }))) : null,
           myFiles.length ? el("div", { class: "acx-files" }, ...myFiles.map(acxFileChip)) : null),
         f.from !== "program" ? el("div", { class: "acx-feed-actions" },
           el("button", { class: "btn small", type: "button", text: "+ ใส่", onclick: () => acxAddDialog({ feed: f.key, account: f.account }) }),
-          el("button", { class: "btn small", type: "button", text: f.state === "none" ? "ยกเลิก" : "ไม่มีงวดนี้",
+          // some papers in: "ไม่มีงวดนี้" has nothing to say, the owner may say the rest does not exist this period (ครบแล้ว, undone by ยกเลิก)
+          some ? el("button", { class: "btn small", type: "button", text: "ครบแล้ว", title: "ส่วนที่ยังขาดไม่มีในงวดนี้ — ให้ขึ้นเครื่องหมายถูก",
+            onclick: () => acxMark(f.key, periodKey, "done") })
+          : f.mark === "done" && f.parts ? el("button", { class: "btn small", type: "button", text: "ยกเลิก", title: "ยกเลิกที่กด ครบแล้ว",
+            onclick: () => acxMark(f.key, periodKey, "") })
+          : el("button", { class: "btn small", type: "button", text: f.state === "none" ? "ยกเลิก" : "ไม่มีงวดนี้",
             onclick: () => acxMark(f.key, periodKey, f.state === "none" ? "" : "none") }))
           : f.key === "route_sales" && f.rebook && !isStaff() ? el("div", { class: "acx-feed-actions" },
             el("button", { class: "btn small", type: "button", text: "ลงยอดใหม่", title: "คำนวณยอดขายสายรถของเดือนนี้ใหม่จากยอดขายรายวัน (หลังแก้ยอดย้อนหลัง)",

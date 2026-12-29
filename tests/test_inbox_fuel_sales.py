@@ -175,6 +175,7 @@ def test_bangchak_month_from_rows_station_in_key(db):
     assert p["conflicts"] == [] and p["month"] == "2026-10"
     b = p["batches"][0]
     assert b["key"] == "fuel:bangchak:2026-10:NM" and b["file_total"] == 6000 and b["rows_total"] == 6000
+    assert (b["lo"], b["hi"]) == ("2026-09-25", "2026-10-25")              # the days the station's fills cover, for the checklist
     # row 3 was filled in 2ฒฉ 3733 for route 25: it is route 25's fuel (84-2051) -- the route, not the truck filled (owner, 28 Nov 2026)
     assert sorted(e["source_id"] for e in b["entries"]) == ["fuel:bangchak:2026-10:NM:842051"]
     assert [(x["date"], x["route"], x["filled_plate"], x["amount"]) for x in p["swaps"]] == [("2026-10-25", "25", "2ฒฉ 3733", 3000)]
