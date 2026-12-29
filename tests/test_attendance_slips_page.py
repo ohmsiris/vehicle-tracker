@@ -311,3 +311,19 @@ def test_the_papers_own_total_row_is_not_taken_for_the_rows_sum(tmp_path):
       return [rows({ value: "", sure: true }).length, text(atsSums(x({ value: "", sure: true }))).includes("แถวรวม"), rows({ value: "60", sure: true })[2]];
     })()""", tmp_path)
     assert got == [2, False, ["ats-sumrow paper", "ในใบเขียนที่แถวรวม: OT 60 แก้ (60)"]]
+
+
+def test_the_remark_column_shows_the_days_state_not_the_handwriting(tmp_path):
+    """Owner, 29 Dec 2026: "could you write so i know you know its 2 shifts" / "its either they didnt come they came or they worked
+    two shifts"."""
+    got = run("""(() => {
+      const cell = (value, more) => ({ value, sure: true, why: null, a: value, b: value, edited: false, ...more });
+      const day = (state, hint) => ({ day: 1, date: "2026-12-01", status: state === "off" ? "off" : "written", open: [], state, hint, double: state === "two",
+        cells: { d_in: cell("08:00"), d_out: cell("17:00"), n_in: cell(""), n_out: cell(""), ot: cell(""), remark: cell("ต่อกะ") } });
+      const x = { id: 5, state: "checked", variant: "shift12" };
+      const show = (d) => text(atsCell(x, d, "remark")).replace(/\\s+/g, " ").trim();
+      const find = (n, ok) => (n && typeof n === "object" ? (ok(n) ? [n] : []).concat(...(n.kids || []).map((k) => find(k, ok))) : []);
+      return [show(day("two", "")), show(day("came", "")), show(day("off", "")), show(day("", "")), show(day("came", "(เริ่มวันแรก)")),
+              find(atsCell(x, day("two", ""), "remark"), (n) => n.tag === "input" || n.tag === "select").length];
+    })()""", tmp_path)
+    assert got == ["2 แรง · นับ 2 วัน", "มา", "หยุด", "·", "มา มีหมายเหตุ ดูรูป", 0]

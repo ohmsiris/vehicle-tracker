@@ -391,18 +391,6 @@ def test_two_unclear_cells_are_settled_only_when_one_reading_of_the_row_fits():
     assert kk_day(row("08:00", "20:00", ot="3", unsure=("d_in", "d_out", "ot")))["open"] == ["d_in", "d_out", "ot"]   # three: not guessed
 
 
-def test_two_full_shifts_on_one_date_are_2_raeng_whatever_the_remark_was_read_as():
-    """Owner, 29 Dec 2026: "2 แรง mark will it know?" -- the reads gave "2 แกร", "2 เวร", "2 แถว", "2 เที่ยว", "2กะ" for it: the two
-    full shifts on the row say it, so the remark is not asked. A remark a read took for leave or absence is still asked."""
-    from tests.test_timeslip import row
-    two = ("08:00", "17:00", "17:00", "08:00")
-    d = kk_day(row(*two, remark="2 แกร", cls="other"), row(*two, remark="2 แรง", cls="double_shift"))
-    assert d["remark_class"] == "double_shift" and d["open"] == [] and d["cells"]["remark"]["settled"]
-    assert kk_day(row(*two, remark="2 แถว", cls="other", unsure=("remark",)))["open"] == []
-    assert kk_day(row(*two, remark="ลา", cls="leave"), row(*two, remark="2 แรง", cls="double_shift"))["open"] == ["remark"]
-    assert kk_day(row("08:00", "17:00", remark="2 แกร", cls="other", unsure=("remark",)))["open"] == ["remark"]      # one shift: asked
-
-
 def test_a_note_both_reads_saw_in_the_box_is_marked_as_one():
     box = {"total_days": "28", "total_ot_row": "", "total_ot_box": "61", "remark_box": "ไปเป็นเด็กรถ CP 4 เที่ยว 200 บาท"}
     slip = {"id": 1, "rows": [], "summary": {"a": box, "b": {**box, "remark_box": "ไปเป็นเด็กรถ CP 4 เที่ยว 200 บาท."}}, "edits": {}}
@@ -445,3 +433,28 @@ def test_a_day_he_types_times_into_counts_though_the_paper_marks_it_off():
     slip = {"rows": [{"day": 1, "a": dash, "b": dash}], "summary": {}, "edits": {"1.d_in": "08:00", "1.d_out": "17:00"}, "_day_minutes": 540}
     assert ts.totals_view(slip, ts.slip_days(slip, MONTH))["days"] == 1
     assert kk_day(dash)["status"] == "off"                                                # untouched: still a day off
+
+
+def test_the_remark_column_is_one_of_three_states_taken_from_the_times():
+    """Owner, 29 Dec 2026, on SB-KK037 01/12 showing "ต่อกะ" where the paper says 2 แรง: "you trying to read it makes it so that the
+    field is almost never correct ... could you write so i know you know its 2 shifts" / "its either they didnt come they came or
+    they worked two shifts". At แก่งคอย the day says its own state (off | came | two) from the times; the handwriting in หมายเหตุ is
+    never asked. Another note a read saw (เริ่มวันแรก) is only a quiet hint to look at the photo."""
+    from tests.test_timeslip import row
+    two = ("08:00", "17:00", "17:00", "08:00")
+    d = kk_day(row(*two, remark="ต่อกะ", cls="double_shift"), row(*two, remark="2กะ", cls="other"))
+    assert (d["state"], d["double"], d["open"], d["hint"]) == ("two", True, [], "")
+    assert kk_day(row(*two, remark="2 แถว", cls="other", unsure=("remark",)))["open"] == []
+    assert [kk_day(row(*two, remark=t, cls=c))["hint"] for t, c in (("ควบ", "double_shift"), ("ควบกะ", "other"), ("2 เที่ยว", "truck"))] == ["", "", ""]
+    d = kk_day(row("08:00", "20:00", ot="3", remark="(เริ่มวันแรก)", cls="other", unsure=("remark",)))
+    assert (d["state"], d["open"], d["hint"]) == ("came", [], "(เริ่มวันแรก)")
+    assert (kk_day(row("08:00", "17:00", "21:00", "23:00", ot="2"))["state"], kk_day(row("08:00", "17:00", "21:00", "23:00", ot="2"))["double"]) == ("came", False)
+    d = kk_day(row(remark="หยุด", cls="off"), row(remark="หยุด หยุด", cls="other", off=True))
+    assert (d["state"], d["status"], d["open"], d["hint"]) == ("off", "off", [], "")
+    assert kk_day(row("08:00", "17:00", remark="2 แรง", cls="double_shift"))["hint"] == "2 แรง"        # says two shifts, the times show one
+    assert kk_day(row())["state"] == ""
+    # a row with times that one read calls a day off: the day's count hangs on it -- still asked
+    assert kk_day(row("08:00", "17:00", off=True), row("08:00", "17:00"))["open"] == ["remark"]
+    plain = {"rows": [{"day": 1, "a": row(*two, remark="ลา", cls="leave"), "b": row(*two, remark="2 แรง", cls="double_shift")}], "summary": {}, "edits": {}}
+    d = next(x for x in ts.slip_days(plain, MONTH) if x["day"] == 1)
+    assert d.get("state") is None and d["open"] == ["remark"]                                    # สระบุรี: the remark is used, asked as before

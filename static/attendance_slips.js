@@ -590,9 +590,21 @@ function atsDays(x) {
 // so her own typo, or a value both reads got wrong the same way, can be put right
 const atsOtBad = (d) => !!(d.ot_check && d.ot_check.ok === false);
 
+const ATS_DAY_STATE = { off: "หยุด", came: "มา", two: "2 แรง · นับ 2 วัน" };
+
 function atsCell(x, d, f) {
   const c = (d.cells || {})[f] || { value: "", sure: true };
   const key = `${x.id}:${d.day}:${f}`, editing = ats_.edit === key;
+  // แก่งคอย: the หมายเหตุ column is the day's state, taken from the times -- หยุด, มา, or 2 แรง (two full shifts = 2 days) -- not
+  // the handwriting (owner, 29 Dec 2026: "you trying to read it makes it so that the field is almost never correct ... could you
+  // write so i know you know its 2 shifts" / "its either they didnt come they came or they worked two shifts"). Nothing to confirm;
+  // another note a read saw is a quiet "look at the photo".
+  if (f === "remark" && d.state != null && c.sure) {
+    return el("td", { class: "nowrap ats-state" },
+      d.state === "two" ? el("span", { class: "badge ok", title: "IceBox นับจากเวลา: สองกะเต็มในวันเดียว = 2 วัน", text: ATS_DAY_STATE.two })
+        : el("span", { class: "muted", text: ATS_DAY_STATE[d.state] || "·" }),
+      d.hint ? el("span", { class: "small ats-hint", title: `ในใบมีหมายเหตุ: ${d.hint}`, text: " มีหมายเหตุ ดูรูป" }) : null);
+  }
   if (c.sure && !editing) {
     // bad: this row's OT against its hours (ot_check). settled: the two reads differed here and only this reading fits the row's hours
     const bad = f === "ot" && atsOtBad(d);

@@ -1864,6 +1864,8 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .atslips .bad-text { color: var(--bad); font-weight: 650; }
 .ats-days td.bad { background: var(--bad-soft); }
 .ats-days td.bad .ats-edit { color: var(--bad); font-weight: 700; }
+.ats-days .ats-state .badge { font-size: .78rem; white-space: nowrap; }
+.ats-days .ats-hint { color: var(--warn); }
 .ats-days td.settled .ats-edit { text-decoration: underline dotted; text-underline-offset: 3px; }
 .ats-days tr.ats-badrow td { border-top: 0; padding: 1px 6px 3px; text-align: left; color: var(--bad); font-size: .82rem; font-weight: 600; background: var(--bad-soft); }
 .ats-days tr.ats-badrow td:first-child { background: none; border-color: transparent var(--line) transparent transparent; }
