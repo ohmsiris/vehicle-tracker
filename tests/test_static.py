@@ -24,3 +24,11 @@ def test_a_select_s_empty_choice_is_never_also_one_of_its_choices():
     blanks = re.findall(r'blank:\s*"([^"]*)"', (STATIC / "machinery.js").read_text(encoding="utf-8"))
     assert blanks
     assert [b for b in blanks if b in choices] == []
+
+
+def test_no_two_elements_of_the_page_share_an_id():
+    """$("rtFrom") gives the FIRST element of that id: the Routes page's month list took the place of + ปรับค่าจ้าง's start date, so the
+    date typed there was never read and every new wage was saved as starting today (owner, 29 Dec 2026, SB-PD004: "it said เริ่ม now but it
+    didnt change the month")."""
+    ids = Counter(re.findall(r'\sid="([^"]+)"', (STATIC / "index.html").read_text(encoding="utf-8")))
+    assert [i for i, c in ids.items() if c > 1] == []
