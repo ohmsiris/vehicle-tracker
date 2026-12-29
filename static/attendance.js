@@ -145,6 +145,7 @@ async function openAttendance(sub = "") {
   const slipsOf = atSlipsBranch(sub);
   if (slipsOf && typeof atsWant === "function") atsWant(slipsOf);   // that branch's ใบลงเวลา (attendance_slips.js), on its tab
   at.tab = slipsOf ? "slips" : want.emp ? "scan" : at.tab === "files" ? "scan" : at.tab;   // a plain visit: the step he was on
+  if (slipsOf || want.emp) at.tabHold = true;                       // a link to a step: the page does not choose another (atAutoTab)
   if (slipsOf) at.branch = slipsOf;
   at.rowIds = null; at.anchor = ""; at.sel = null; at.also = null;  // a visit opens on the half with waiting cells (atRenderGrid)
   at.only = want.emp;
@@ -178,7 +179,7 @@ async function openAttendance(sub = "") {
     at.sel = first ? { eid: p.employee_id, date: first } : { eid: p.employee_id, who: true };
     if (first) at.anchor = first;
   }
-  if (back) Object.assign(at, { tab: "scan", sel: back.sel, anchor: back.anchor, span: back.span || at.span });
+  if (back) Object.assign(at, { tab: "scan", tabHold: true, sel: back.sel, anchor: back.anchor, span: back.span || at.span });
   renderAttendance();
   if (back) {                                     // the same rows under the same panel: the page and the table scrolled as they were
     const wrap = $("atGrid").querySelector(".atgridwrap");
