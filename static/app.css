@@ -1775,6 +1775,8 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .atgrid .atg-sum { position: sticky; right: 0; z-index: 2; background: var(--surface); border-left: 1px solid var(--line-strong); padding: 4px 8px; line-height: 1.35;
   font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .atgrid .atg-sum span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.atgrid .atg-sum span.atg-days { white-space: normal; }      /* "21 วัน (ควบกะ 2)": the bracket goes under the days where the column is narrow */
+.atgrid .atg-sum .atg-days b { display: inline-block; font-weight: inherit; white-space: nowrap; }
 .atgrid thead .atg-sum { z-index: 5; background: var(--surface-2); }
 .atg-d span { display: block; font-size: 11px; font-weight: 500; color: var(--muted); line-height: 1.2; }
 .atg-d b { display: block; font-size: 14px; line-height: 1.25; color: var(--text); font-variant-numeric: tabular-nums; }

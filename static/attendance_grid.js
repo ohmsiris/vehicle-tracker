@@ -245,10 +245,16 @@ const atRates = (p) => (p.truck ? (p.rate1 ? `${atNum(p.rate1)}/${atNum(p.truck.
 // the รวม column: the whole month, whatever page is shown
 function atSumLines(p) {
   const c = p.counts, t = p.truck;
-  const lines = t ? [`โรงงาน ${atNum(t.plant)}`, `เด็กรถ ${atNum(t.truck)}`] : [`${c.days} วัน`, `${atHM(c.minutes)} ชม.`];
-  if (!t && c.double) lines.push(`ควบกะ ${c.double}`);          // the days counted twice are not in "วัน": said beside it (owner, 29 Dec 2026)
+  const lines = t ? [`โรงงาน ${atNum(t.plant)}`, `เด็กรถ ${atNum(t.truck)}`] : [atDaysText(p), `${atHM(c.minutes)} ชม.`];        // "21 วัน (ควบกะ 2)": the ควบกะ days counted twice
   if (p.deduct) lines.push(`หัก ${atMoney(p.deduct)} ฿`);
   return lines;
+}
+
+// one line of the รวม column; "21 วัน (ควบกะ 2)" breaks before its bracket where the column is narrow, never inside a part and never cut off
+function atSumHtml(x) {
+  const m = /^(.+ วัน) (\(.+\))$/.exec(x);
+  if (m) return `<span class="atg-days"><b>${atEsc(m[1])}</b> <b>${atEsc(m[2])}</b></span>`;
+  return `<span${x.startsWith("หัก ") ? ' class="t-warn"' : ""}>${atEsc(x)}</span>`;
 }
 
 function atCellHtml(p, d, date, opt) {
@@ -271,7 +277,7 @@ function atRowHtml(p, dates, opt) {
     + `<strong>${atEsc(p.name)}</strong><span class="atg-sub">${atEsc(p.code)}${rates ? ` · ${atEsc(rates)}` : ""}</span>`
     + `${waits ? `<span class="atg-open">ค้าง ${waits}</span>` : ""}</button></th>`
     + dates.map((date) => atCellHtml(p, m[date] || null, date, opt)).join("")
-    + (opt.phone ? "" : `<td class="atg-sum">${atSumLines(p).map((x) => `<span${x.startsWith("หัก ") ? ' class="t-warn"' : ""}>${atEsc(x)}</span>`).join("")}</td>`)
+    + (opt.phone ? "" : `<td class="atg-sum">${atSumLines(p).map(atSumHtml).join("")}</td>`)
     + "</tr>";
 }
 
