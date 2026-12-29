@@ -255,7 +255,7 @@ def test_the_truck_box_stays_for_the_owners_own_split_and_a_refund_waits_for_a_g
 
 def test_the_refund_cell_has_its_buttons_and_the_rule_form_its_new_boxes():
     js = (STATIC / "payroll.js").read_text(encoding="utf-8")
-    for needle in ('"คืนในงวดนี้"', '"คืนแล้ว"', 'btn("ยกเลิก", null)', 'c.key === "refund" ? pwRefundEl(p) : null', 'num("savings_amount", "หักสะสม (บาท/เดือน)"',
+    for needle in ('"คืนในงวดนี้"', '"คืนแล้ว"', 'btn("ยกเลิก", null)', 'c.key === "refund" ? pwRefundEl(p) : c.key === "days" ? pwNoWorkEl(p) : null', 'num("savings_amount", "หักสะสม (บาท/เดือน)"',
                    'num("savings_cap", "หักสะสมจนครบ (บาท)"', 'name: "truck_days"', '"ไม่มีวันออกรถ"', "วันออกรถ (${pwN(r.rate2)}) งวดนี้"):
         assert needle in js, needle
 

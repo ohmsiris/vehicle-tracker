@@ -1102,7 +1102,7 @@ function pwDetail(p, cols) {
       const cut = c.key === "days" ? pwCutLine(x) : null, note = cut ? cut.note : x.note;
       return [el("div", { class: `pw-note ${xs}` }, el("dt", {}, pwMark(xs), ` ${c.label || c.key}`),
         el("dd", {}, text ? el("b", { class: "pw-v", text }) : null, text && note ? " · " : null, note || (text ? null : el("span", { class: "muted", text: PW_MARK[xs][2] })),
-          pwGoEl(p, c.key), c.key === "refund" ? pwRefundEl(p) : null)),
+          pwGoEl(p, c.key), c.key === "refund" ? pwRefundEl(p) : c.key === "days" ? pwNoWorkEl(p) : null)),
         // his ตรวจสแกน decisions on a แก่งคอย slip's days: a line of its own, with the way to that table
         cut ? el("div", { class: "pw-note pw-cut" }, el("dt", { text: cut.label }),
           el("dd", {}, el("b", { class: "pw-v", text: cut.value }), " · ", cut.text, pwCutGo(p))) : null];
@@ -1190,6 +1190,31 @@ function pwRefundEl(p) {
   return el("div", { class: "pw-refund" },
     said ? el("span", { class: "muted small", text: said }) : null,
     ...(said ? [btn("ยกเลิก", null)] : [btn("คืนในงวดนี้", "pay", "primary"), btn("คืนแล้ว", "paid"), why, btn("ไม่คืน", "withheld")]), msg);
+}
+
+// ไม่ได้ทำงานเลยงวดนี้ (owner, 29 Dec 2026: "if someone didnt work a single day all month just have a button for me to click saying they didnt
+// work"): under วันทำงาน, only for someone no source gives a single day of work once the period is over (the server says so:
+// person.no_work.can); pressed, the cell's note says when and ยกเลิก takes it back. The owner only.
+const PW_NO_WORK = "ไม่ได้ทำงานเลยงวดนี้";
+function pwNoWorkEl(p) {
+  const month = (pw_.data || {}).month || "", w = p.no_work || {};
+  if (!pwCanEdit() || !p.id || !PW_MONTH_RE.test(month) || !(w.can || w.on)) return null;
+  const msg = el("span", { class: "small pw-rule-msg", role: "status" });
+  const btn = el("button", { class: "btn small", type: "button", text: w.on ? "ยกเลิก" : PW_NO_WORK, onclick: async () => {
+    btn.disabled = true;
+    fill(msg, "กำลังบันทึก…");
+    try {
+      await api(`/api/payroll/rules/${p.id}`, jsonOpts("PATCH", { no_work: { month, on: !w.on } }));
+    } catch (err) {
+      btn.disabled = false;
+      fill(msg, el("span", { class: "warn-text", text: `บันทึกไม่สำเร็จ: ${err.message}` }));
+      return;
+    }
+    pw_.people.add(p.id);
+    pw_.focus = p.id;
+    await pwLoad(month, true);
+  } });
+  return el("div", { class: "pw-refund" }, btn, msg);
 }
 
 // the วันออกรถ box: anyone with a second rate whose days no driver splits (a เด็กรถ whose driver's days do split his needs none). A
