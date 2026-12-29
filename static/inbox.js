@@ -13,7 +13,10 @@
 
 // busy: file ids with a request running (every action button of that file is disabled until it answers -- a double click on
 // ลงบัญชี once booked a file twice); running: id -> file name of the AI reads being polled (reported one by one when they end).
-const ibx = { files: [], checks: null, aiReady: false, msgs: [], poll: null, seq: 0, open: new Set(), busy: new Set(), running: new Map() };
+// openPts: file ids whose จุดที่ควรตรวจ are unfolded in the list; openChecks: the checks whose rows are open (both survive a repaint).
+// month: the month ibx.files was read for; listing: the read of the list under way (an action's buttons wait for it).
+const ibx = { files: [], checks: null, aiReady: false, msgs: [], poll: null, seq: 0, open: new Set(), busy: new Set(), running: new Map(),
+  openPts: new Set(), openChecks: new Set(), clearing: new Set(), month: null, listing: null };
 const IBX_STATUS = {
   read: ["อ่านแล้ว รอลงบัญชี", "warn"], booked: ["ลงบัญชีแล้ว", "ok"], needs_choice: ["ต้องเลือก", "urgent"],
   stored: ["เก็บไว้ ไม่ลงบัญชี", ""], needs_ai: ["อ่านด้วย AI ได้", "shop"], ai_running: ["AI กำลังอ่าน...", "shop"], failed: ["อ่านไม่สำเร็จ", "urgent"],
@@ -168,12 +171,23 @@ async function ibxRun(id, work) {
   const btns = typeof document !== "undefined" ? [...document.querySelectorAll("[data-ibx-file]")].filter((b) => b.dataset.ibxFile === id) : [];
   const was = btns.map((b) => b.disabled);
   btns.forEach((b) => { b.disabled = true; });
+  ibxPaintList();
   try { await work(); }
   finally {
     ibx.busy.delete(id);
     btns.forEach((b, i) => { b.disabled = was[i]; });
+    ibxPaintList();
   }
   return true;
+}
+
+// after something was done to a file: what happened is said at once, then the page is read again in its place (accounts.js loadAccounts).
+// Awaited inside ibxRun, so the file's buttons stay off until its row says what it is now.
+async function ibxReload() {
+  ibxPaintMsgs();
+  ibx.listing = null;
+  const all = loadAccounts();
+  if (ibx.listing) await ibx.listing; else await all;
 }
 
 // a few page-only styles (ibx- prefix), added once
@@ -223,25 +237,34 @@ function ibxChecksCard() {
 async function ibxLoad() {
   const seq = ++ibx.seq;
   const month = $("acxMonth").value, branch = $("acxBranch").value;
-  const [list, checks] = await Promise.all([
-    api(`/api/accounts/inbox?month=${encodeURIComponent(month)}`).catch((e) => ({ error: e.message })),
-    api(`/api/accounts/checks?month=${encodeURIComponent(month)}&branch=${encodeURIComponent(branch)}`).catch((e) => ({ error: e.message }))]);
-  if (seq !== ibx.seq) return;
-  if (list.error) { ibx.files = null; ibx.listError = list.error; } else { ibx.files = list.files; ibx.aiReady = !!list.ai_ready; ibx.listError = ""; }
-  ibx.checks = checks;
-  ibxPaintList();
-  ibxPaintChecks();
-  if ((ibx.files || []).some((f) => f.status === "ai_running")) ibxPollStart();
+  const stale = () => seq !== ibx.seq || $("acxMonth").value !== month || $("acxBranch").value !== branch;
+  const failed = (e) => ({ error: e.message });
+  const list = ibx.listing = api(`/api/accounts/inbox?month=${encodeURIComponent(month)}`).catch(failed).then((r) => {
+    if (stale()) return;
+    if (r.error) { if (ibx.month !== month) ibx.files = null; ibx.listError = r.error; }        // a refresh that failed keeps the list, and says so
+    else { ibx.files = r.files; ibx.aiReady = !!r.ai_ready; ibx.listError = ""; }
+    ibx.month = month;
+    ibxPaintList();
+    if ((ibx.files || []).some((f) => f.status === "ai_running")) ibxPollStart();
+  });
+  const checks = api(`/api/accounts/checks?month=${encodeURIComponent(month)}&branch=${encodeURIComponent(branch)}`).catch(failed).then((r) => {
+    if (stale()) return;
+    ibx.checks = r;
+    ibxPaintChecks();
+  });
+  await Promise.all([list, checks]);
 }
 
 // ---------------------------------------------------------------- the list of dropped files
 function ibxPaintList() {
   const box = $("ibxList");
   if (!box) return;
-  if (ibx.files == null) { fill(box, el("p", { class: "error", text: `โหลดรายการไฟล์ไม่สำเร็จ: ${ibx.listError}` })); return; }
-  if (!ibx.files.length) { fill(box, el("p", { class: "muted small", text: "ยังไม่มีไฟล์ — โยนไฟล์ลงกล่องด้านบน" })); return; }
   const month = $("acxMonth").value;
-  fill(box, ...ibx.files.map((f) => ibxRow(f, month)));
+  if (ibx.month && ibx.month !== month) return;              // the files of another month: this one's are on their way
+  const err = ibx.listError ? el("p", { class: "error", text: `โหลดรายการไฟล์ไม่สำเร็จ: ${ibx.listError}` }) : null;
+  if (ibx.files == null) { fill(box, err); return; }
+  if (!ibx.files.length) { fill(box, err, el("p", { class: "muted small", text: "ยังไม่มีไฟล์ — โยนไฟล์ลงกล่องด้านบน" })); return; }
+  fill(box, err, ...ibx.files.map((f) => ibxRow(f, month)));
 }
 
 function ibxRow(f, month) {
@@ -292,11 +315,52 @@ function ibxRow(f, month) {
       f.pending ? el("div", { class: "small warn-text", text: `อ่านใหม่แล้ว ${f.pending.message || "ต้องเลือกก่อน"} — รายการเดิมยังอยู่ในบัญชี` }) : null,
       sup ? el("div", { class: "small muted", text: supNote })
         : f.error ? el("div", { class: "small warn-text", text: f.error }) : null,
-      f.flags ? el("div", { class: "small warn-text", text: `มีจุดที่ควรตรวจ ${f.flags} จุด — เปิดดูรายการ` }) : null,
-      busy ? el("div", { class: "small muted", text: "กำลังทำรายการ… รอสักครู่" }) : null),
+      ibxPointsRow(f)),
     el("div", { class: "ibx-num" }, ibxBadge(f), sums,
       f.status === "booked" && f.booked_total != null ? el("div", { class: "small muted", text: `ลงบัญชี ${fmtMoney(f.booked_total)} ฿${f.booked_at ? ` · ${ibxWhen(f.booked_at)}` : ""}` }) : null),
-    el("div", { class: "ibx-actions" }, ...acts));
+    el("div", { class: "ibx-actions" }, ...acts, busy ? el("span", { class: "small muted", text: "กำลังทำรายการ… รอสักครู่" }) : null));
+}
+
+// ---------------------------------------------------------------- จุดที่ควรตรวจ (app/inbox_points.py; owner, 29 Dec 2026: "is there a
+// way for me to clear the require checking points"). One list on three places: the file's row, the dialog, the check page. ตรวจแล้ว keeps
+// who and when, stays readable, and changes nothing booked; เอากลับมา puts the point back.
+function ibxPointsRow(f) {
+  const p = f.points, n = f.flags || 0;
+  if (!p) return n ? el("div", { class: "small warn-text", text: `มีจุดที่ควรตรวจ ${n} จุด — เปิดดูรายการ` }) : null;
+  if (!n && !p.cleared.length) return null;
+  const open = ibx.openPts.has(f.id);
+  const head = el("button", { class: `linkbtn small ibx-ptog${n ? " warn-text" : " muted"}`, type: "button", "aria-expanded": String(open),
+    text: `${open ? "▾" : "▸"} ${n ? `มีจุดที่ควรตรวจ ${n} จุด` : `ตรวจครบแล้ว ${p.cleared.length} จุด`}`,
+    onclick: () => { if (open) ibx.openPts.delete(f.id); else ibx.openPts.add(f.id); ibxPaintList(); } });
+  return el("div", {}, head, open ? ibxPointsEl(f, ibxPaintList) : null);
+}
+
+// redraw: called once the answer is in f (and in the list's own copy of the file)
+function ibxPointsEl(f, redraw) {
+  const p = f.points || { open: [], cleared: [], info: [] };
+  const busy = ibx.clearing.has(f.id);
+  const act = (text, ids, clear, cls = "btn small") => el("button", { class: cls, type: "button", text, disabled: busy, onclick: () => ibxClearPoints(f, ids, clear, redraw) });
+  const words = (x) => el("span", { class: "ibx-pt-text" }, x.text,
+    f.check && x.page ? el("a", { class: "ibx-pt-go", href: `#accounts-in/check=${f.id}/page=${x.page}`, text: `ไปหน้า ${x.page}` }) : null);
+  return el("div", { class: "ibx-pts small" },
+    ...p.open.map((x) => el("div", { class: "ibx-pt" }, words(x), act("ตรวจแล้ว", [x.id], true))),
+    p.open.length > 1 ? el("div", { class: "ibx-pt all" }, el("span", {}), act(`ตรวจแล้วทั้งหมด (${p.open.length})`, p.open.map((x) => x.id), true)) : null,
+    ...p.cleared.map((x) => el("div", { class: "ibx-pt done" },
+      el("span", { class: "ibx-pt-text" }, `✓ ${x.text}`, el("span", { class: "ibx-pt-by", text: `ตรวจแล้ว ${ibxWhen(x.at)}${x.by ? ` (${x.by})` : ""}` })),
+      act("เอากลับมา", [x.id], false, "linkbtn small"))),
+    ...p.info.map((t) => el("div", { class: "ibx-pt info muted", text: t })));
+}
+
+async function ibxClearPoints(f, ids, clear, redraw) {
+  if (ibx.clearing.has(f.id)) return;
+  ibx.clearing.add(f.id);
+  redraw();
+  try {
+    const r = await api(`/api/accounts/inbox/${f.id}/points`, jsonOpts("POST", { ids, clear }));
+    for (const x of [f, (ibx.files || []).find((y) => y.id === f.id)]) if (x) { x.flags = r.flags; x.points = r.points; }
+  } catch (err) { alert(err.message); }
+  ibx.clearing.delete(f.id);
+  redraw();
 }
 
 function ibxSay(text, bad = false) {
@@ -331,7 +395,7 @@ async function ibxUpload(list) {
   }
   ibx.msgs = msgs;
   if (!total) { ibxPaintMsgs(); return; }
-  await loadAccounts();                       // the checklist below changes too ("received")
+  await ibxReload();                          // the checklist below changes too ("received")
 }
 
 // re-books that could not be done (another file of the chain was busy, needs a choice or failed): the owner must know, or a cost may be counted twice
@@ -343,16 +407,15 @@ async function ibxBook(f) {
   const sup = ibxSuperseded(f);
   if (sup && !confirm(`${f.file_name} ถูกแทนที่ด้วย ${sup.by || "ไฟล์ที่ส่งทีหลัง"} แล้ว\n`
     + `ถ้าลงบัญชีไฟล์นี้อีกครั้ง รายการจากไฟล์นี้จะกลับไปแทนของ${sup.by ? ` ${sup.by}` : "ไฟล์นั้น"} ในบัญชี\nลงบัญชีไฟล์นี้อีกครั้งไหม?`)) return;
-  const ran = await ibxRun(f.id, async () => {
+  await ibxRun(f.id, async () => {
     try {
       const r = await api(`/api/accounts/inbox/${f.id}/book`, { method: "POST" });
       ibx.msgs = [{ text: `${f.file_name}: ลงบัญชีแล้ว ${fmtMoney(r.booked_total || 0)} ฿${r.rebooked ? ` · ลงใหม่ ${ibxInt(r.rebooked)} ไฟล์ที่เกี่ยวข้องให้ด้วย` : ""}` }, ...ibxRebookFailed(r)];
     } catch (err) { ibx.msgs = [{ text: `${f.file_name}: ${err.message}`, bad: true }]; }
+    const dlg = $("ibxDialog");
+    if (dlg && dlg.open) dlg.close();
+    await ibxReload();
   });
-  if (!ran) return;
-  const dlg = $("ibxDialog");
-  if (dlg && dlg.open) dlg.close();
-  await loadAccounts();
 }
 
 async function ibxReread(f) {
@@ -361,30 +424,31 @@ async function ibxReread(f) {
 ${warn}
 
 อ่านใหม่ไหม?`)) return;
-  const ran = await ibxRun(f.id, async () => {
+  await ibxRun(f.id, async () => {
     try {
       const r = await api(`/api/accounts/inbox/${f.id}/reread`, { method: "POST" }) || {};
       const waiting = r.pending && r.pending.status;            // the booking stays; the new read waits for an answer
       ibx.msgs = [{ text: `${f.file_name}: อ่านใหม่แล้ว — ${waiting ? (r.pending.message || "ต้องเลือกก่อน ของเดิมยังอยู่ในบัญชี") : (r.message || ibxStatusText(r))}`, bad: !!waiting }, ...ibxRebookFailed(r)];
     } catch (err) { ibx.msgs = [{ text: `${f.file_name}: ${err.message}`, bad: true }]; }
+    await ibxReload();
   });
-  if (ran) await loadAccounts();
 }
 
 async function ibxDelete(f) {
   const warn = ibxDeleteWarning(f);
   if (!confirm(`ลบไฟล์ ${f.file_name}?${warn.length ? `\n\n${warn.join("\n\n")}` : ""}`)) return;
-  const ran = await ibxRun(f.id, async () => {
+  await ibxRun(f.id, async () => {
     try {
       const r = await api(`/api/accounts/inbox/${f.id}`, { method: "DELETE" }) || {};
+      if (ibx.files) ibx.files = ibx.files.filter((x) => x.id !== f.id);        // gone from the list at once
+      ibxPaintList();
       ibx.msgs = [{ text: `ลบ ${f.file_name} แล้ว${r.rebooked ? ` · ลงใหม่ ${ibxInt(r.rebooked)} ไฟล์ที่เกี่ยวข้องให้ด้วย` : ""}` }, ...ibxRebookFailed(r)];
     }
     catch (err) { ibx.msgs = [{ text: `${f.file_name}: ${err.message}`, bad: true }]; }
+    const dlg = $("ibxDialog");
+    if (dlg && dlg.open) dlg.close();
+    await ibxReload();
   });
-  if (!ran) return;
-  const dlg = $("ibxDialog");
-  if (dlg && dlg.open) dlg.close();
-  await loadAccounts();
 }
 
 // ---------------------------------------------------------------- อ่านด้วย AI (phase 2): ask first, then poll every 3 s
@@ -411,7 +475,10 @@ function ibxPollStart() {
       return;
     }
     let r;
-    try { r = await api(`/api/accounts/inbox?month=${encodeURIComponent($("acxMonth").value)}`); } catch (_) { return; }
+    const month = $("acxMonth").value, seq = ibx.seq;
+    try { r = await api(`/api/accounts/inbox?month=${encodeURIComponent(month)}`); } catch (_) { return; }
+    if ($("acxMonth").value !== month || ibx.seq !== seq) return;       // the month was changed, or a newer read is under way
+    ibx.month = month;
     ibx.files = r.files || [];
     ibx.aiReady = !!r.ai_ready;
     for (const f of ibx.files) if (f.status === "ai_running") ibx.running.set(f.id, f.file_name);
@@ -491,7 +558,10 @@ async function ibxPreview(id) {
     });
     if (ran && ok) { await ibxPreview(f.id); loadAccounts(); }
   } }) : null;
-  const flags = (p.flags || []).length ? el("ul", { class: "ibx-flags small" }, ...p.flags.map((x) => el("li", { text: x }))) : null;
+  const pts = f.points || { open: [], cleared: [], info: [] };
+  const flags = pts.open.length + pts.cleared.length + pts.info.length ? el("div", { class: "ibx-flags" }) : null;
+  const paintFlags = () => fill(flags, ibxPointsEl(f, () => { paintFlags(); ibxPaintList(); }));
+  if (flags) paintFlags();
   // บางจาก: fills by another driver or in another truck -- not a mistake; each one listed with where it was booked and whether it is a
   // stand-in's fill (คนขับแทน: off nobody's commission, still the route's for the accounts -- owner, 28 Nov 2026)
   const sw = p.swaps || [];
@@ -621,7 +691,9 @@ function ibxCheck(k) {
   const nums = list.length ? el("div", { class: "ibx-nums small" },
     ...list.map((n) => el("span", { class: "ibx-n" }, `${n.label} `, el("b", { text: n.text })))) : null;
   const rows = Array.isArray(k.rows) ? k.rows : [];
-  const body = rows.length ? el("details", { class: "ibx-check-rows" }, el("summary", { class: "small", text: `ดูรายการ (${ibxInt(rows.length)})` }), ibxTable(rows)) : null;
+  const name = k.key || k.title || "";                       // opened stays open when the checks are read again
+  const body = rows.length ? el("details", { class: "ibx-check-rows", open: ibx.openChecks.has(name),
+    ontoggle: (e) => { if (e.target.open) ibx.openChecks.add(name); else ibx.openChecks.delete(name); } }, el("summary", { class: "small", text: `ดูรายการ (${ibxInt(rows.length)})` }), ibxTable(rows)) : null;
   return el("div", { class: `ibx-check ${tone}` },
     el("span", { class: "ibx-dot", "aria-hidden": "true" }),
     el("div", {}, el("strong", { text: k.title || "การตรวจ" }), k.summary ? el("div", { class: "small", text: k.summary }) : null, nums, body));
