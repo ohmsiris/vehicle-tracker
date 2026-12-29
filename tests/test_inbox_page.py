@@ -349,3 +349,62 @@ def test_a_papers_file_shows_its_own_label_and_colour(tmp_path):
               ibxStatusText({ status: "read", papers_state: { label: "บันทึกแล้ว", tone: "ok" } }), ibxTone({ status: "booked" })];
     })()""", tmp_path)
     assert got == ["บันทึกแล้ว", "ok", "รอบันทึก 2 เรื่อง", "warn", "เก็บไว้ ไม่ลงบัญชี", "", "AI กำลังอ่าน...", "อ่านแล้ว รอลงบัญชี", "ok"]
+
+
+# ------------------------------------------------------------------ the page stays in place, จุดที่ควรตรวจ (owner, 29 Dec 2026)
+ACCOUNTS = (STATIC / "accounts.js").read_text(encoding="utf-8")
+
+
+def load_accounts():
+    """accounts.js loadAccounts on its own (the drawing is stubbed)."""
+    start = ACCOUNTS.index("async function loadAccounts()")
+    return ACCOUNTS[start:ACCOUNTS.index("\n}\n", start) + 3].replace("async function loadAccounts()", "loadAccounts = async function ()")
+
+
+def test_a_refresh_keeps_the_page_and_another_month_clears_it(tmp_path):
+    got = run("""(async () => {
+      globalThis.URLSearchParams = class { constructor(o) { this.o = o; } toString() { return JSON.stringify(this.o); } };
+      globalThis.acx = { mode: "in" }; globalThis.showErr = (id, t) => { shown = t; }; let shown = null;
+      body.append(el("div", { id: "acxBody" }), el("select", { id: "acxHalf", value: "" }));
+      let fail = false;
+      api = async (path) => { calls.push(path); if (fail) throw new Error("ล่ม"); return path.includes("/inbox") ? { files: [] } : { checks: [] }; };
+      globalThis.renderAccounts = () => fill($("acxBody"), el("p", { text: "ตัวเลข " + $("acxMonth").value }));
+      """ + load_accounts() + """
+      const text = () => $("acxBody").textContent, out = [];
+      let p = loadAccounts(); out.push(text()); await p; out.push(text());          // first: loading, then the page
+      p = loadAccounts(); out.push(text()); await p; out.push(text());              // again (a file dropped): never cleared
+      fail = true; await loadAccounts(); out.push(text(), shown.includes("ล่ม")); fail = false;      // a refresh that fails keeps it, and says so
+      $("acxMonth").value = "2026-12"; p = loadAccounts(); out.push(text()); await p; out.push(text());
+      return out;
+    })()""", tmp_path, dom=True)
+    assert got == ["กำลังคำนวณ…", "ตัวเลข 2026-11", "ตัวเลข 2026-11", "ตัวเลข 2026-11", "ตัวเลข 2026-11", True, "กำลังคำนวณ…", "ตัวเลข 2026-12"]
+
+
+def test_the_files_of_another_month_are_never_drawn_under_the_new_one(tmp_path):
+    got = run("""(async () => {
+      fill(list, el("p", { text: "กำลังโหลด…" }));
+      ibx.files = """ + FILES + """; ibx.month = "2026-10";
+      ibxPaintList(); const before = list.textContent;
+      let answer; api = (path) => path.includes("/inbox") ? new Promise((r) => { answer = r; }) : Promise.resolve({});
+      const p = ibxLoad(); $("acxMonth").value = "2026-12"; answer({ files: ibx.files }); await p;       // November's answer, December chosen
+      return [before, list.textContent];
+    })()""", tmp_path, dom=True)
+    assert got == ["กำลังโหลด…", "กำลังโหลด…"]
+
+
+def test_points_are_cleared_from_the_row_and_stay_readable(tmp_path):
+    got = run("""(async () => {
+      const f = { id: "p1", file_name: "358.pdf", status: "booked", month: "2026-11", batches: [{}], check: true, flags: 2, points: { info: ["มีแล้ว"], cleared: [],
+        open: [{ id: "a", text: "ต่าง 3.00", page: 1 }, { id: "b", text: "อ่านไม่ชัด 1 บรรทัด", page: 2 }] } };
+      ibx.files = [f]; ibxPaintList();
+      const press = async (t) => { const b = btns(list).find((x) => x.textContent.includes(t)); await b.on.click(); };
+      const out = [list.textContent.includes("มีจุดที่ควรตรวจ 2 จุด"), list.textContent.includes("ต่าง 3.00")];
+      await press("มีจุดที่ควรตรวจ"); out.push(list.textContent.includes("ต่าง 3.00"), list.textContent.includes("มีแล้ว"));
+      const sent = [];
+      api = async (path, o) => { sent.push([path, JSON.parse(o.body)]);
+        return { flags: 0, points: { open: [], info: [], cleared: f.points.open.map((x) => ({ ...x, by: "โอม", at: "2026-11-25T10:00:00Z" })) } }; };
+      await press("ตรวจแล้วทั้งหมด (2)");
+      out.push(sent, list.textContent.includes("ตรวจครบแล้ว 2 จุด"), list.textContent.includes("✓ ต่าง 3.00"), list.textContent.includes("(โอม)"));
+      return out;
+    })()""", tmp_path, dom=True)
+    assert got == [True, False, True, True, [["/api/accounts/inbox/p1/points", {"ids": ["a", "b"], "clear": True}]], True, True, True]

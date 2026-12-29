@@ -1574,7 +1574,7 @@ def api_inbox_list(month: str = "", x_app_token: str = Header(default=""), token
     """The month's dropped files plus everything not booked yet (any month), newest first."""
     from app import inbox
     _check_token(x_app_token, token)
-    return _inbox_call(inbox.list_files, month)
+    return _inbox_call(inbox.list_files, month, _sees_pay(x_app_token or token))
 
 
 @app.get("/api/accounts/inbox/{file_id}")
@@ -1623,6 +1623,14 @@ def api_inbox_edits(file_id: str, body: dict = Body(...), x_app_token: str = Hea
     _check_token(x_app_token, token)
     return _inbox_call(inbox.save_edits, file_id, body.get("line_edits"), _sees_pay(x_app_token or token), str(body.get("version") or ""),
                        _hr_access(x_app_token or token, x_hr_pin))
+
+
+@app.post("/api/accounts/inbox/{file_id}/points")
+def api_inbox_points(file_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """จุดที่ควรตรวจ: ตรวจแล้ว ({"ids": [...], "clear": true}) or เอากลับมา (false). Only a mark with who and when; nothing booked changes."""
+    from app import inbox
+    _check_token(x_app_token, token)
+    return _inbox_call(inbox.clear_points, file_id, body.get("ids"), body.get("clear") is not False, _who(x_app_token or token), _sees_pay(x_app_token or token))
 
 
 @app.post("/api/accounts/inbox/{file_id}/slips/send")

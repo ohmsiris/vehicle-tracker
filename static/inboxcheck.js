@@ -176,6 +176,10 @@ function ickPages(f) {
   const imgs = p.ai_images || {};
   const reads = new Map((p.ai_pages || []).filter((x) => x && typeof x === "object").map((x) => [x.n, x]));
   const pairs = p.advance_pairs || {};
+  // the bookkeeper's checked amount of a fuel line that is on the cash-fuel page already ({line key: baht}; app/acc_docs.page_totals "books")
+  const books = {};
+  for (const x of (p.acc_docs_batch || {}).pages || []) for (const ln of x.lines || []) { const o = (ln && ln[5]) || {}; if (o.key && o.cf_amount) books[o.key] = Number(o.cf_amount); }
+  const todo = f && f.points ? new Set((f.points.open || []).flatMap((x) => x.pages || [])) : null;        // pages with something left to check
   const ns = [...new Set([...kinds.keys(), ...checks.keys(), ...rows.map((r) => r.page)])].filter((n) => n != null).sort((a, b) => a - b);
   return ns.map((n) => {
     const c = checks.get(n) || {}, k = kinds.get(n) || {};
@@ -186,7 +190,7 @@ function ickPages(f) {
       written: c.written_total ?? null, read_total: c.read_total ?? null, status: c.status || null, summary: c.summary || null,
       person: c.person || null, rows: rs, image: !!(imgs[String(n)] || imgs[n]),
       money: ICK_MONEY.has(kind) || rs.some((r) => ICK_LINE.has(r.dest_kind)), canAdd: ICK_ADDABLE.has(k.kind),
-      warn: c.status === "mismatch" || rs.some((r) => r.flag),
+      warn: todo ? todo.has(n) : c.status === "mismatch" || rs.some((r) => r.flag), books,
       // an advance list: its per-person table as read (rows null = read before the reader returned it) and which booked line each row is
       adv: (k.kind || kind) === "advance" ? ickAdvOf(reads.get(n), pairs[String(n)]) : null,
     };
@@ -623,7 +627,7 @@ function ickLinesOf(pg, draft, saved) {
     const noAmt = (x) => { if (!table || !x) return x; const { amount, delete: _d, ...rest } = x; return rest; };
     const e = noAmt((d.edits || {})[r.key] || {});
     const [chg, un] = fieldsOf(base, e, noAmt((s.edits || {})[r.key]));
-    out.push({ key: r.key, row: r, base, v: ickOverlay(base, e), added: false, flag: !!r.flag, chg, unapplied: un,
+    out.push({ key: r.key, row: r, base, v: ickOverlay(base, e), added: false, flag: !!r.flag && r.dest_kind !== "cashfuel", chg, unapplied: un,
       state: e.delete ? "deleted" : r.dest_kind === "deleted" ? "book" : r.dest_kind });
   }
   const blank = { date: "", text: "", amount: "", account: "7900", vehicle_id: "" };
@@ -733,7 +737,7 @@ function ickMayLeave(h) {
 async function openInboxCheck(id, page = null) {
   showView("inboxCheck");
   ickWire();
-  if (ick.id !== id) { ick.page = null; ick.stripX = 0; ick.msg = null; ick.saved = ick.draft = null; ick.autoAcc = ick.manualAcc = null; ickHr.drafts = {}; ickHr.msgs = {}; ick.workOpen = new Set(); ick.offOn = new Set(); }
+  if (ick.id !== id) { ick.page = null; ick.stripX = 0; ick.msg = null; ick.saved = ick.draft = null; ick.autoAcc = ick.manualAcc = null; ickHr.drafts = {}; ickHr.msgs = {}; ick.workOpen = new Set(); ick.offOn = new Set(); ick.flagsOpen = false; }
   if (Number.isInteger(page) && page > 0) ick.page = page;          // a page asked for by the link (ickRender falls back to the first)
   ick.id = id;
   const seq = ++ick.seq;
@@ -953,8 +957,6 @@ function ickTop(f) {
   const conflicts = (f.conflicts || []).length ? el("div", { class: "ick-note warn" },
     el("strong", { text: "ยังมีเรื่องที่ต้องเลือกก่อนลงบัญชี: " }), (f.conflicts || []).map((c) => c.message || IBX_CONFLICT[c.key] || "ต้องเลือก").join(" · "), " ",
     el("button", { class: "btn small primary", type: "button", text: ibxChoiceLabel(f), onclick: ickChoose })) : null;
-  const flags = (p.flags || []).length ? el("details", { class: "ick-flags" }, el("summary", { text: `หมายเหตุจากการอ่าน (${p.flags.length})` }),
-    el("ul", { class: "small" }, ...p.flags.map((x) => el("li", { text: x })))) : null;
   return el("div", { class: "ick-top" },
     el("div", { class: "ick-bar" }, back, el("h2", { text: f.file_name || "ไฟล์" }),
       papers ? el("span", { class: "badge ick-papers", text: ickPapersBadge(f) }) : ibxBadge(f),
@@ -966,13 +968,35 @@ function ickTop(f) {
     f.pending ? el("div", { class: "ick-note warn", text: `อ่านใหม่แล้ว ${f.pending.message || "ต้องเลือกก่อน"} — รายการเดิมยังอยู่ในบัญชี · เลือกก่อนแล้วค่อยแก้รายการ` }) : null,
     sup ? el("div", { class: "ick-note warn", text: `ไฟล์นี้ถูกแทนที่ด้วย ${sup.by || "ไฟล์ที่ส่งทีหลัง"} — รายการของไฟล์นั้นอยู่ในบัญชีแทน` })
       : f.error ? el("div", { class: "ick-note warn", text: f.error }) : null,
-    conflicts, flags, papers ? ickWorkWithEl(f) : null);
+    conflicts, ickFlagsEl(f), papers ? ickWorkWithEl(f) : null);
+}
+
+// หมายเหตุจากการอ่าน: the same จุดที่ควรตรวจ as in กล่องรับไฟล์ (inbox.js ibxPointsEl), counted and cleared here too. Only this box and the
+// strip's dots are drawn again after a press: nothing typed on the page and not saved yet is touched.
+function ickFlagsEl(f) {
+  const p = f.points;
+  if (!p || !(p.open.length + p.cleared.length + p.info.length)) return null;
+  const box = el("details", { class: `ick-flags${p.open.length ? "" : " quiet"}`, open: !!ick.flagsOpen, ontoggle: (e) => { ick.flagsOpen = e.target.open; } },
+    el("summary", { text: `หมายเหตุจากการอ่าน — ${p.open.length ? `ต้องตรวจ ${p.open.length} จุด` : "ไม่มีจุดที่ต้องตรวจ"}` }),
+    ibxPointsEl(f, () => {
+      if (ick.f !== f) return;
+      const old = document.querySelector("#inboxCheckView .ick-flags"), fresh = ickFlagsEl(f);
+      if (old && fresh) old.replaceWith(fresh);
+      const strip = document.querySelector("#inboxCheckView .ick-strip");
+      if (strip) { ick.stripX = strip.scrollLeft; strip.replaceWith(ickStrip(ickPages(f))); ickStripRestore(); }
+    }));
+  // ไปหน้า N turns the page here, keeping the fixes not saved yet (as the pay watch's links do)
+  if (box.querySelectorAll) for (const a of box.querySelectorAll("a.ibx-pt-go")) {
+    const to = ickSameFilePage(a.getAttribute("href"), f.id);
+    if (to !== null) a.addEventListener("click", (e) => { e.preventDefault(); ickGoPage(to); });
+  }
+  return box;
 }
 
 function ickStrip(pages) {
   const chip = (key, label, sub, warn, hrN) => el("button", { class: "ick-chip", type: "button", "aria-pressed": String(ick.page === key),
     onclick: (e) => { const nav = e.currentTarget.closest(".ick-strip"); if (nav) ick.stripX = nav.scrollLeft; ick.page = key; ickRender(); window.scrollTo(0, 0); } },
-    el("span", { text: label }), sub ? el("small", { text: sub }) : null, warn ? el("span", { class: "ick-dot", title: "ยอดไม่ตรง หรือมีบรรทัดอ่านไม่ชัด" }) : null,
+    el("span", { text: label }), sub ? el("small", { text: sub }) : null, warn ? el("span", { class: "ick-dot", title: "มีจุดที่ควรตรวจ" }) : null,
     hrN ? el("span", { class: "ick-hrn", title: `เรื่องพนักงานรอบันทึก ${hrN} รายการ`, text: String(hrN) }) : null);
   const allHr = ickHrItems(ick.f).filter((it) => it.status === "pending").length;
   const nav = el("nav", { class: "ick-strip", "aria-label": "หน้าในไฟล์" },
@@ -1108,13 +1132,17 @@ function ickAdvRowEl(pg, v0, end) {
   for (const f of ICK_ROW_NUMS) nums[f] = inp(f, { inputmode: "decimal", "aria-label": f === "amount" ? "ยอดเบิก" : ICK_ADV_COLS.find((c) => c[0] === f)[1], class: "num" });
   const used = el("span", { class: "ick-adv-used small", hidden: true });
   const bookBtn = !ro && !end && v.unpaired ? el("button", { class: "linkbtn small", type: "button" }) : null;
+  // a blank ยอดเบิก on the list = this person took nothing: said quietly in the box itself, never "ยังไม่ลงบัญชี" (owner, 29 Dec 2026:
+  // "is it they didnt เบิก"). The signed end-of-month copy's ยอดเบิก is not used, so nothing is said there.
+  const none = (x) => { const t = ickRowNorm("amount", x); return t === "" || t === 0; };
+  if (!end && !v.added && none(v.v.amount)) { nums.amount.value = ""; nums.amount.setAttribute("placeholder", "ไม่ได้เบิก"); }
   const flagText = el("span", {});
   const okBtn = !ro && !v.added ? el("button", { class: "linkbtn small ick-okbtn", type: "button" }) : null;
   const flag = !v.added ? el("span", { class: "ick-flag" }, flagText, okBtn) : null;
   const del = el("button", { class: "linkbtn small", type: "button", text: v.state === "deleted" ? "เอาคืน" : "ลบ",
     "aria-label": v.state === "deleted" ? "เอาแถวนี้คืน" : "ลบแถวนี้" });
   del.disabled = !ickRowsEd();
-  const cells = { code: el("td", {}, code), name: el("td", {}, name || el("span", { text: v.v.name || "–" }), flag),
+  const cells = { code: el("td", {}, code), name: el("td", {}, name || el("span", { class: "ick-adv-name", text: v.v.name || "–" }), flag),
     amount: el("td", { class: "num" }, nums.amount, used, bookBtn) };
   for (const [f] of ICK_ADV_COLS) cells[f] = el("td", { class: "num" }, nums[f]);
   const row = el("tr", { "data-adv-key": `${pg.n}:${v.key}` }, cells.code, cells.name, cells.amount, ...ICK_ADV_COLS.map(([f]) => cells[f]), el("td", {}, del));
@@ -1125,22 +1153,30 @@ function ickAdvRowEl(pg, v0, end) {
     row.className = [v.state === "row" ? "" : v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
     for (const f of [...ICK_ROW_FIELDS, "name"]) if (cells[f]) cells[f].classList.toggle("chg", v.state !== "new" && v.chg.has(f));
     if (flag) {
-      flag.hidden = !unsure;
-      flagText.className = v.ok ? "ok-text" : "warn-text";
-      flagText.textContent = v.ok ? "ถูกแล้ว (รอบันทึก) " : "อ่านไม่ชัด ";
-      if (okBtn) okBtn.textContent = v.ok ? "ยกเลิก" : "ถูกแล้ว";
+      const typed = v.unsure && v.chg.size > 0 && v.state !== "deleted";        // the note stays while a figure is typed: the row does not jump
+      flag.hidden = !unsure && !typed;
+      flagText.className = v.ok || typed ? "ok-text" : "warn-text";
+      flagText.textContent = typed ? "แก้แล้ว (รอบันทึก)" : v.ok ? "✓ ถูกแล้ว " : "อ่านไม่ชัด ";      // short: the name's column is narrow
+      if (okBtn) { okBtn.hidden = typed; okBtn.textContent = v.ok ? "ยกเลิก" : "ถูกแล้ว"; }
     }
     // what the books use for this person while nobody fixed the row: its line as read (mid-month only: the signed copy books nothing)
     const shown = ickRowAmt(v.v.amount);
     const differs = !end && !v.added && !v.unpaired && v.state !== "deleted" && v.line != null && !v.edited && !v.chg.size && !v.ok && !v.total
       && Math.abs(v.line - (Number.isFinite(shown) ? shown : 0)) >= 0.005;
     // a row no booked line is (its code and name match none): nothing of it is booked until ลงยอดนี้ or a typed ยอดเบิก (review)
-    const loose = !end && !v.added && v.unpaired && v.state !== "deleted" && !v.booked;
-    used.hidden = !differs && !loose;
+    const blank = none(v.v.amount);
+    const loose = !end && !v.added && v.unpaired && v.state !== "deleted" && !v.booked && !blank;
+    // blank on the list, but not surely "took nothing": the figure was not readable, or the เบิกกลางเดือน page has one for him
+    const sheet = blank && !end && !v.added && !v.total && !differs && v.state !== "deleted"
+      ? Number(((ick.f || {}).sheet_advances || {})[String(v.v.code || "").trim().toUpperCase()]) || 0 : 0;
+    const dim = blank && !end && !v.added && !v.total && !differs && !sheet && v.unsure && !v.ok && !v.edited && !v.chg.size && v.state !== "deleted";
+    used.hidden = !differs && !loose && !sheet && !dim;
     used.className = "ick-adv-used small warn-text";
-    used.textContent = differs ? `ลงบัญชีอยู่ ${fmtMoney(v.line)}` : loose ? "ยังไม่ลงบัญชี " : "";
+    used.textContent = differs ? `ลงบัญชีอยู่ ${fmtMoney(v.line)}` : loose ? "ยังไม่ลงบัญชี " : sheet ? `เบิกกลางเดือนมี ${fmtMoney(sheet)}` : dim ? "ยอดอ่านไม่ชัด" : "";
     used.title = differs ? "ยอดที่อ่านจากบรรทัดของหน้า (ลงบัญชีและใช้ในหน้าคำนวณเงินเดือนอยู่) ไม่ตรงกับแถวนี้ — แก้ยอด หรือกด ถูกแล้ว ให้ใช้ยอดในแถวนี้"
-      : loose ? "แถวนี้ไม่ตรงกับบรรทัดที่อ่านได้ (รหัส / ชื่อไม่ตรง) — ถ้ายอดของคนนี้อยู่ใน บรรทัดที่ไม่ตรงกับแถวใด ด้านล่าง ลบบรรทัดนั้น แล้วกด ลงยอดนี้" : "";
+      : loose ? "แถวนี้ไม่ตรงกับบรรทัดที่อ่านได้ (รหัส / ชื่อไม่ตรง) — ถ้ายอดของคนนี้อยู่ใน บรรทัดที่ไม่ตรงกับแถวใด ด้านล่าง ลบบรรทัดนั้น แล้วกด ลงยอดนี้"
+        : sheet ? "ในกระดาษไม่มียอดเบิกของคนนี้ แต่หน้าเบิกกลางเดือนมี — หน้าคำนวณเงินเดือนใช้ยอดในหน้าเบิกกลางเดือน ดูว่าอันไหนถูก"
+          : dim ? "อ่านช่องยอดเบิกไม่ชัด — ดูกับรูป ถ้าว่างจริงกด ถูกแล้ว ถ้ามียอดให้พิมพ์" : "";
     if (bookBtn) {
       const undo = v.booked && !v.bookedSaved && ickRowEq("amount", v.v.amount, v.base.amount);
       bookBtn.hidden = v.state === "deleted" || (v.booked && !undo) || (!v.booked && !(Number.isFinite(shown) && shown > 0));
@@ -1440,20 +1476,24 @@ function ickWorkRowEl(pg, wp, v0) {
   const cross = ickWorkCrossEl(pg, wp, () => v, () => ickRefresh());
   const row = el("div", { class: `ick-wk-r${offBox ? " has-off" : ""}`, style: ickWorkTemplate(kind), role: "row", "data-work-key": `${pg.n}:${v.key}` },
     cells.code, cells.name, ...ICK_WORK_COLS[kind].map(([f]) => cells[f]), cell("act", okBtn, del), who, cells.off || null, cross.box);
+  const savedOk = !!((((((ick.saved || {}).work || {})[pg.n] || {}).edits || {})[v.key] || {}).ok);
+  const noted = !!flag && v.state !== "deleted" && (v.unsure || savedOk);      // has a note's line under the name; none is added or taken away by a press
   const paint = () => {
     const unsure = v.unsure && !v.chg.size && v.state !== "deleted";
-    const savedOk = !!((((((ick.saved || {}).work || {})[pg.n] || {}).edits || {})[v.key] || {}).ok);
     if (who) who.hidden = v.chg.has("code");
     row.className = ["ick-wk-r", offBox ? "has-off" : "", who && !who.hidden ? "has-who" : "", v.state, v.edited ? "edited" : "", unsure && !v.ok ? "unsure" : ""].filter(Boolean).join(" ");
     for (const f of ICK_WORK_FIELDS) if (cells[f]) cells[f].classList.toggle("chg", v.state !== "new" && v.chg.has(f));
     if (flag) {
-      flag.hidden = !(unsure || v.ok) || v.state === "deleted";
-      flagText.className = v.ok ? "ok-text" : "warn-text";
-      flagText.textContent = v.ok ? (savedOk ? "ตรวจกับรูปแล้ว" : "ถูกแล้ว (รอบันทึก)") : v.derived ? "ทำจากคำอธิบายหน้า" : "อ่านไม่ชัด";
+      flag.hidden = !noted;
+      flagText.className = v.ok || !unsure ? "ok-text" : "warn-text";
+      flagText.textContent = v.chg.size ? "แก้แล้ว (รอบันทึก)" : v.ok ? (savedOk ? "ตรวจกับรูปแล้ว" : "ถูกแล้ว (รอบันทึก)")
+        : !unsure ? "\u00a0" : v.derived ? "ทำจากคำอธิบายหน้า" : "อ่านไม่ชัด";
     }
-    if (okBtn) {
-      okBtn.textContent = v.ok ? "ยกเลิกถูกแล้ว" : "ถูกแล้ว";
-      okBtn.title = v.ok ? "เอาถูกแล้วออก" : "ดูกับรูปแล้ว แถวนี้ถูกต้อง";
+    if (okBtn) {                                     // pressed = green with a tick; the same words, so the column never wraps to a second line
+      okBtn.textContent = "ถูกแล้ว";
+      okBtn.classList.toggle("on", v.ok);
+      okBtn.ariaPressed = String(!!v.ok);
+      okBtn.title = v.ok ? "ดูกับรูปแล้ว ถูกต้อง — กดอีกครั้งเพื่อเอาออก" : "ดูกับรูปแล้ว แถวนี้ถูกต้อง";
     }
   };
   const on = (f, input, ev = "input") => input && input.addEventListener(ev, () => {
@@ -1552,22 +1592,41 @@ function ickTable(pg) {
   return box;
 }
 
+// a list's title without what changes from page to page (its month, หน้าที่ 2, (ต่อ), spaces) -- as app/acc_docs._list_name
+const ickListName = (t) => String(t || "").replace(/เดือน\s*[ก-๙.]+\s*\d{2,4}|\(?หน้า(?:ที่)?\s*\d+(?:\s*\/\s*\d+)?\)?|\(ต่อ\)/g, "").replace(/\s+/g, "");
+
+// the page's lines with the bookkeeper's own amount for the fuel that is on น้ำมันเงินสด already (a misread figure is not a gap)
+const ickBooksOf = (pg, l) => (l.state === "cashfuel" && !l.chg.has("amount") && (pg.books || {})[l.key]) || null;
+function ickBooksSum(pg, lines) {
+  return Math.round(lines.reduce((t, l) => { const h = ickBooksOf(pg, l); return h == null ? t : t + h - (Number.isFinite(ickNum(l.v.amount)) ? ickNum(l.v.amount) : 0); }, ickPageSum(lines)) * 100) / 100;
+}
+
 function ickPaintTotal(pg, box) {
   const target = box || document.querySelector(`#inboxCheckView [data-total="${pg.n}"]`);
   if (!target) return;
   const a = ickPageSum(ickLinesOf(pg, ick.draft)), b = pg.written;
   if (b == null) { fill(target, el("span", { class: "muted", text: `รวมบรรทัด ${fmtMoney(a)} ฿ · ไม่มียอดบนกระดาษ (ยอดรวมอาจเขียนไว้ที่หน้าถัดไป)` })); return; }
   // a list over two pages has one total, written under its last page, for the whole list (owner, 29 Nov 2026)
-  let before = 0;
-  const all = ickPages(ick.f);
-  for (let i = all.findIndex((x) => x.n === pg.n) - 1; i >= 0; i--) {
-    const q = all[i];
-    if (q.kind !== pg.kind || q.title !== pg.title || q.written != null) break;
-    before += ickPageSum(ickLinesOf(q, ick.draft));
-  }
-  const ok = Math.abs(a - b) < 0.5, run = !ok && before > 0 && Math.abs(a + before - b) < 0.5;
-  fill(target, el("span", { class: ok || run ? "ok-text" : "warn-text",
+  // -- or its total so far is carried forward: a later page's total then covers the pages before it, theirs written or not (29 Dec 2026).
+  // The same rule as the server's (app/acc_docs.page_totals): right only when it adds up; as read first, then with the amounts the
+  // bookkeeper has checked on น้ำมันเงินสด for the fuel lines that are there already.
+  const all = ickPages(ick.f), at = all.findIndex((x) => x.n === pg.n);
+  const carried = (sum) => {
+    let t = 0;
+    for (let i = at - 1; i >= 0; i--) {
+      const q = all[i];
+      if (q.kind !== pg.kind || ickListName(q.title) !== ickListName(pg.title)) break;
+      t += sum(q);
+      if (t > 0 && Math.abs(t + sum(pg) - b) < 0.5) return t;
+    }
+    return 0;
+  };
+  const asRead = (q) => ickPageSum(ickLinesOf(q, ick.draft)), hers = (q) => ickBooksSum(q, ickLinesOf(q, ick.draft));
+  const ok = Math.abs(a - b) < 0.5, before = ok ? 0 : carried(asRead), run = before > 0;
+  const c = hers(pg), withHers = !ok && !run && Math.abs(a - c) >= 0.005 && (Math.abs(c - b) < 0.5 || carried(hers) > 0);
+  fill(target, el("span", { class: ok || run || withHers ? "ok-text" : "warn-text",
     text: ok ? `✓ รวมบรรทัด ${fmtMoney(a)} = บนกระดาษ ${fmtMoney(b)} ฿`
+      : withHers ? `✓ ตรงกับบนกระดาษ ${fmtMoney(b)} ฿ เมื่อใช้ยอดในน้ำมันเงินสด (อ่านจากรูปได้ ${fmtMoney(a)})`
       : run ? `✓ รวมบรรทัด ${fmtMoney(a)} + หน้าก่อน ${fmtMoney(before)} = บนกระดาษ ${fmtMoney(b)} ฿ (ยอดรวมทั้งใบ)`
         : `รวมบรรทัด ${fmtMoney(a)} · บนกระดาษ ${fmtMoney(b)} · ต่าง ${fmtMoney(Math.abs(a - b))} ฿` }));
 }
@@ -1618,12 +1677,13 @@ function ickLineEl(pg, l0) {
   const okBtn = l.flag && !ro && !l.added ? el("button", { class: "linkbtn small ick-okbtn", type: "button" }) : null;
   const flagText = l.flag ? el("span", {}) : null;
   const flag = l.flag ? el("span", { class: "ick-flag" }, flagText, okBtn) : null;
+  // the note stays under the box whatever is pressed or typed, only its words change: the row keeps its height (owner, 29 Dec 2026)
   const paintFlag = () => {
     if (!flag) return;
-    const ok = okNow();
-    flagText.className = ok ? "ok-text" : "warn-text";
-    flagText.textContent = ok ? "ถูกแล้ว (รอบันทึก) " : "อ่านไม่ชัด ";
-    if (okBtn) okBtn.textContent = ok ? "ยกเลิก" : "ถูกแล้ว";
+    const typed = ickChanged(l).size > 0, ok = okNow();
+    flagText.className = typed || ok ? "ok-text" : "warn-text";
+    flagText.textContent = typed ? "แก้แล้ว (รอบันทึก)" : ok ? "ถูกแล้ว (รอบันทึก) " : "อ่านไม่ชัด ";
+    if (okBtn) { okBtn.hidden = typed; okBtn.textContent = ok ? "ยกเลิก" : "ถูกแล้ว"; }
   };
   if (okBtn) okBtn.onclick = () => { ickSetOk(l.key, !okNow()); paintFlag(); ickRefresh(); };
   const accNote = el("span", { class: "ick-accnote muted small", hidden: true });
@@ -1643,7 +1703,7 @@ function ickLineEl(pg, l0) {
     const [k, t] = ickDest(l, ick.f.accounts, ick.f.vehicles);
     dest.className = `ick-dest ${k}`;
     dest.textContent = t;
-    if (flag) { flag.hidden = ch.size > 0; paintFlag(); }
+    paintFlag();
   };
   const on = (f, input, read) => {
     const go = () => {
@@ -1772,7 +1832,7 @@ function ickRefresh() {
       if (!pg.money && !pg.canAdd) continue;
       for (const l of ickLinesOf(pg, ick.draft)) {
         const a = Number.isFinite(ickNum(l.v.amount)) ? ickNum(l.v.amount) : 0;
-        if (l.state === "book" || l.state === "new") rows += a; else if (l.state === "cashfuel") cf += a;      // a copy is in neither: the file's total counts the list once
+        if (l.state === "book" || l.state === "new") rows += a; else if (l.state === "cashfuel") cf += ickBooksOf(pg, l) ?? a;      // a copy is in neither: the file's total counts the list once
       }
     }
     rows = Math.round(rows * 100) / 100; cf = Math.round(cf * 100) / 100;

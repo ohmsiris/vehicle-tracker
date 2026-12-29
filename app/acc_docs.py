@@ -46,6 +46,76 @@ def line_date(dm: str, month: str) -> date:
     return date(y - 1 if m > mm + 1 else y, m, d)
 
 
+def _list_name(title: Optional[str]) -> str:
+    """A list's title without what changes from one of its pages to the next: its month, "หน้าที่ 2", "(หน้า 2/2)", "(ต่อ)", spaces."""
+    t = re.sub(r"เดือน\s*[ก-๙.]+\s*\d{2,4}|\(?หน้า(?:ที่)?\s*\d+(?:\s*/\s*\d+)?\)?|\(ต่อ\)", "", title or "")
+    return re.sub(r"\s+", "", t)
+
+
+def page_totals(pages: list[dict]) -> dict:
+    """Each money page's lines against the total written on it: {page: {"page", "kind", "title", "feed", "written", "read", "books",
+    "status" ok / mismatch, "with", "books_used"}}. Pure; nothing about what is booked.
+
+    A list over several pages may carry its total FORWARD: the total under a later page is the whole list's so far, whether the pages
+    before it have a total of their own or not (owner, 29 Nov 2026: 93,000 + 39,000 = the 132,000 under page 7; 29 Dec 2026: 84,000
+    under page 7, then 138,000 under page 8 whose own lines are 54,000). Such a page is right only when it adds up exactly; "with" =
+    the earlier pages its total covers, whose own totals are then subtotals (cover_gaps never counts them twice).
+
+    books: the lines with the bookkeeper's checked amount (opt["cf_amount"], น้ำมันเงินสด) where hers wins over a misread one. A page that
+    is right only with her amounts is ok and says so ("books_used")."""
+    out: dict = {}
+    lists: list[dict] = []                                      # {"kind", "name", "pages": [the page records so far]}
+    for p in pages:
+        lines = p.get("lines") or []
+        read = round(sum(round(float(ln[2]), 2) for ln in lines), 2)
+        books = round(sum(round(float((ln[5] or {}).get("cf_amount") or ln[2]), 2) for ln in lines), 2)
+        w = p.get("written_total")
+        rec = {"page": p["page"], "kind": p["kind"], "title": p.get("title"), "feed": p.get("feed"), "written": None if w is None else float(w),
+               "read": read, "books": books, "status": "ok", "with": [], "books_used": False}
+        name = _list_name(p.get("title"))
+        same = lambda a, b: a == b or (len(min(a, b, key=len)) >= 8 and (a.startswith(b) or b.startswith(a)))      # noqa: E731
+        lst = next((x for x in reversed(lists) if x["kind"] == p["kind"] and same(x["name"], name)), None)
+        if lst is None:
+            lst = {"kind": p["kind"], "name": name, "pages": []}
+            lists.append(lst)
+        if w is not None and abs(read - w) >= 0.5:
+            rec["status"] = "mismatch"
+            for field in ("read", "books"):                     # as read first; her amounts only when the paper does not add up as read
+                before, n = 0.0, None
+                if abs(rec[field] - w) < 0.5:
+                    n = 0
+                else:
+                    for i, q in enumerate(reversed(lst["pages"]), 1):
+                        before = round(before + q[field], 2)
+                        if abs(before + rec[field] - w) < 0.5:
+                            n = i
+                            break
+                if n is not None:
+                    rec.update(status="ok", books_used=field == "books", **{"with": [q["page"] for q in lst["pages"][len(lst["pages"]) - n:]]})
+                    break
+        lst["pages"].append(rec)
+        out[p["page"]] = rec
+    return out
+
+
+def cover_gaps(batch: dict, checked: dict) -> list[dict]:
+    """The cover's parts that are not the pages of that kind: [{"page" (the cover's), "kind", "how", "pages", "cover"}]. how "wrote":
+    the totals written on the pages do not add up to the part; "read": they do, but a page's lines do not. A subtotal carried into a
+    later page's total is counted once."""
+    carried = {n for r in checked.values() for n in r["with"]}
+    out = []
+    for c in batch.get("covers") or []:
+        for kind, want in (c.get("parts") or {}).items():
+            mine = [r for r in checked.values() if r["feed"] == c.get("feed") and r["kind"] == kind]
+            wrote = round(sum(r["written"] or 0 for r in mine if r["page"] not in carried), 2)
+            read, books = (round(sum(r[f] for r in mine), 2) for f in ("read", "books"))
+            if abs(wrote - want) >= 0.5:
+                out.append({"page": c["page"], "kind": kind, "how": "wrote", "pages": wrote, "cover": float(want)})
+            elif abs(read - want) >= 0.5 and abs(books - want) >= 0.5:
+                out.append({"page": c["page"], "kind": kind, "how": "read", "pages": read, "cover": float(want)})
+    return out
+
+
 def build(batch: dict, vehicles: list[dict]) -> dict:
     """The rows to write for one batch: {docs: [...], entries: [...], problems: [...]}. Each entry carries `doc_page` to link it
     to its doc after insert. A page whose lines do not add up to its written total is a 'mismatch' (kept, flagged)."""
@@ -72,7 +142,7 @@ def build(batch: dict, vehicles: list[dict]) -> dict:
                 "page": p["page"], "kind": kind, "title": p.get("title"), "written_total": p.get("written_total"),
                 "note": p.get("note"), "summary": p.get("summary"), "person": p.get("person"), **extra}
 
-    carry: dict = {}                     # (kind, title) -> what the list's earlier pages without a total of their own add up to
+    checked = page_totals(batch["pages"])
     for p in batch["pages"]:
         if p["kind"] not in ("expense", "fuel", "advance"):
             raise BadBatch(f"page {p['page']}: kind {p['kind']}")
@@ -102,30 +172,21 @@ def build(batch: dict, vehicles: list[dict]) -> dict:
                             "lines": [{"account": account, "debit": amount, "credit": 0.0, "branch": line_branch, "vehicle_id": (v or {}).get("id"), "memo": opt.get("note")},
                                       {"account": credit, "debit": 0.0, "credit": amount, "branch": line_branch, "vehicle_id": None, "memo": None}]})
         total = round(total, 2)
-        status = "ok" if p.get("written_total") is None or abs(total - p["written_total"]) < 0.5 else "mismatch"
-        # a list that runs over two pages has its total written once, on its last page, for the whole list (owner, 29 Nov 2026: แก่งคอย's
-        # เบิกกลางเดือน -- 93,000 on page 6 + 39,000 on page 7 = the 132,000 written under page 7)
-        key = (p["kind"], p.get("title"))
-        before = carry.get(key, 0.0)
-        if status == "mismatch" and before and abs(before + total - p["written_total"]) < 0.5:
-            status = "ok"
-        carry[key] = round(before + total, 2) if p.get("written_total") is None else 0.0
+        status = checked[p["page"]]["status"]
         if status == "mismatch":
             problems.append(f"หน้า {p['page']} ({p['title']}): อ่านได้ {total:,.0f} เขียนไว้ {p['written_total']:,.0f}")
         docs.append(doc(p, p["kind"], read_total=total, status=status, date_from=min(dates).isoformat(), date_to=max(dates).isoformat()))
 
+    gaps = cover_gaps(batch, checked)
     for c in batch.get("covers", []):
         parts = c.get("parts", {})
         status = "ok" if abs(sum(parts.values()) - c["written_total"]) < 0.5 else "mismatch"
-        # each part must equal the pages of that kind in the same feed
-        for kind, want in parts.items():
-            got = sum(d["read_total"] for d in docs if d["feed"] == c["feed"] and d["kind"] == kind)
-            wrote = sum(d["written_total"] or 0 for d in docs if d["feed"] == c["feed"] and d["kind"] == kind)
-            if abs(wrote - want) >= 0.5:
+        for g in (g for g in gaps if g["page"] == c["page"]):       # each part must equal the pages of that kind in the same feed
+            if g["how"] == "wrote":
                 status = "mismatch"
-                problems.append(f"ปก {c['title']}: {kind} หน้าต่างๆ เขียนรวม {wrote:,.0f} ปกเขียน {want:,.0f}")
-            elif abs(got - want) >= 0.5:
-                problems.append(f"ปก {c['title']}: {kind} อ่านได้ {got:,.0f} ปกเขียน {want:,.0f} (มีหน้าที่อ่านไม่ตรง)")
+                problems.append(f"ปก {c['title']}: {g['kind']} หน้าต่างๆ เขียนรวม {g['pages']:,.0f} ปกเขียน {g['cover']:,.0f}")
+            else:
+                problems.append(f"ปก {c['title']}: {g['kind']} อ่านได้ {g['pages']:,.0f} ปกเขียน {g['cover']:,.0f} (มีหน้าที่อ่านไม่ตรง)")
         docs.append(doc(c, "cover", read_total=round(sum(parts.values()), 2), status=status, date_from=c["from"], date_to=c["to"],
                         summary=json.dumps(parts, ensure_ascii=False)))
 

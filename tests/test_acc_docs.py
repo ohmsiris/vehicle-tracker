@@ -75,3 +75,17 @@ def test_a_fixed_line_is_rebooked_as_cash_with_the_trucks_branch():
             assert False, bad
         except ad.BadBatch:
             pass
+
+
+def test_a_total_carried_forward_is_right_only_when_it_adds_up():
+    """Owner's paper of 29 Dec 2026: 84,000 under page 7, 138,000 under page 8 whose own lines are 54,000."""
+    pg = lambda n, total, *amounts, title="รายการเบิกกลางเดือน เดือน ธันวาคม 2569", **opt: {       # noqa: E731
+        "page": n, "kind": "advance", "title": title, "written_total": total, "feed": "f", "lines": [("10/12", "x", a, "1500", "", opt) for a in amounts]}
+    got = ad.page_totals([pg(7, 84000, 84000), pg(8, 138000, 54000, title="รายการเบิกกลางเดือน")])
+    assert [(r["status"], r["with"]) for r in got.values()] == [("ok", []), ("ok", [7])]
+    cover = {"covers": [{"page": 1, "feed": "f", "parts": {"advance": 138000}}]}
+    assert ad.cover_gaps(cover, got) == []                               # the subtotal is not counted twice
+    assert ad.page_totals([pg(7, 84000, 84000), pg(8, 138100, 54000, title="รายการเบิกกลางเดือน")])[8]["status"] == "mismatch"
+    assert ad.page_totals([pg(7, 84000, 84000), pg(8, 138000, 54000, title="อีกรายการหนึ่ง")])[8]["status"] == "mismatch"      # another list
+    hers = ad.page_totals([pg(5, 900, 700, cf_amount=900)])[5]            # misread 700; the bookkeeper's page has 900
+    assert (hers["status"], hers["books_used"], hers["read"]) == ("ok", True, 700)

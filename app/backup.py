@@ -95,6 +95,7 @@ TABLES: dict[str, str] = {
     "employees": "id.asc",
     "employee_role_changes": "id.asc",
     "inbox_files": "uploaded_at.asc",
+    "inbox_point_clears": "id.asc",       # schema_v146: the points to check the owner has cleared, who and when
     "employee_loans": "id.asc",
     "employee_loan_entries": "id.asc",
     "employee_loan_removals": "id.asc",    # schema_v145: the lasting line of every loan taken off the books

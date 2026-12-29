@@ -166,3 +166,25 @@ def test_an_advance_row_is_a_table_row_under_its_column_names(tmp_path):
     assert got["after"] == ["deleted", "unsure", "new"]
     assert all("row" not in c.split() for c in got["rows"] + got["after"])
     assert got["head"] == [["รหัส", ""], ["ชื่อ", ""], ["ยอดเบิก", "num"], ["ส่วนกลาง", "num"], ["ความผิด", "num"], ["อุปกรณ์", "num"], ["", ""]]
+
+
+def test_a_blank_advance_says_took_nothing_and_amber_only_when_there_is_something_to_check(tmp_path):
+    """Owner, 29 Dec 2026: "ยังไม่ลงบัญชี is confusing is it they didnt เบิก"."""
+    got = run("""(() => {
+      const node = (tag, props, kids) => ({ tag, className: props.class || "", props: { ...props }, kids, hidden: !!props.hidden, value: props.value, textContent: props.text || "",
+        classList: { toggle() {} }, addEventListener() {}, append() {}, setAttribute(k, v) { this.props[k] = v; } });
+      globalThis.el = (tag, props = {}, ...kids) => node(tag, props, kids.filter((k) => k != null));
+      globalThis.fill = (n, ...kids) => { n.kids = kids; return n; };
+      globalThis.fmtMoney = (n) => Number(n).toFixed(2);
+      ick.editable = true; ick.f = { id: "x", preview: { half: "mid" }, sheet_advances: { "SB-PD053": 1500 } }; ick.saved = ickEmpty(); ick.draft = ickEmpty();
+      const rows = [{ code: "SB-FR037", name: "ก", amount: null }, { code: "SB-PD049", name: "ข", amount: "", unsure: true }, { code: "SB-PD053", name: "ค", amount: "-" },
+                    { code: "SB-FR099", name: "ง", amount: 3000 }, { code: "SB-FR001", name: "จ", amount: 3000 }];
+      const pg = { n: 1, image: null, adv: { rows, pair: { line: [null, null, null, null, 3000], rest: 0, rest_lines: [] } } };
+      const find = (n, ok) => (ok(n) ? [n] : []).concat((n.kids || []).flatMap((k) => (k && k.tag ? find(k, ok) : [])));
+      const card = ickAdvEl(pg);
+      return find(card, (n) => n.tag === "tr" && n.props["data-adv-key"]).map((r) => {
+        const used = find(r, (n) => /ick-adv-used/.test(n.className))[0], amt = find(r, (n) => n.props["aria-label"] === "ยอดเบิก")[0];
+        return [amt.value, amt.props.placeholder || "", used.hidden ? "" : used.textContent.trim()];
+      });
+    })()""", {}, tmp_path)
+    assert got == [["", "ไม่ได้เบิก", ""], ["", "ไม่ได้เบิก", "ยอดอ่านไม่ชัด"], ["", "ไม่ได้เบิก", "เบิกกลางเดือนมี 1500.00"], ["3000", "", "ยังไม่ลงบัญชี"], ["3000", "", ""]]
