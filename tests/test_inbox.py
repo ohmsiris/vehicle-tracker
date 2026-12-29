@@ -77,7 +77,14 @@ class FakeDB:
                 return False
         return True
 
+    clears = ()                                  # inbox_point_clears (schema_v146): [{"file_id", "key", "cleared_by", "cleared_at"}]
+    sheets = ()                                  # advance_sheets / advance_rows of the เบิกกลางเดือน page
+    sheet_rows = ()
+
     def select(self, table, params=None):
+        other = {"inbox_point_clears": self.clears, "advance_sheets": self.sheets, "advance_rows": self.sheet_rows}
+        if table in other:
+            return [dict(r) for r in other[table] if self._match(r, {k: v for k, v in (params or {}).items() if k != "amount"})]
         assert table == "inbox_files"
         rows = [dict(r) for r in self.rows.values() if self._match(r, params or {})]
         rows.sort(key=lambda r: r["_t"], reverse="desc" in (params or {}).get("order", ""))
@@ -87,6 +94,11 @@ class FakeDB:
         return self.select(table, params)
 
     def insert(self, table, rows, **kw):
+        if table == "inbox_point_clears":
+            assert kw == {"on_conflict": "file_id,key", "ignore_duplicates": True}
+            have = {(r["file_id"], r["key"]) for r in self.clears}
+            self.clears = [*self.clears, *({**r, "cleared_at": "2026-12-29T15:00:00+00:00"} for r in rows if (r["file_id"], r["key"]) not in have)]
+            return []
         out = []
         for r in rows:
             if any(x["sha256"] == r["sha256"] for x in self.rows.values()):
@@ -107,6 +119,9 @@ class FakeDB:
 
     def delete(self, table, match):
         self.calls.append(("delete", table, match))
+        if table == "inbox_point_clears":
+            self.clears = [r for r in self.clears if not self._match(r, match)]
+            return
         for k in [k for k, r in self.rows.items() if self._match(r, match)]:
             del self.rows[k]
 

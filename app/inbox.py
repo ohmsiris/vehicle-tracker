@@ -50,7 +50,7 @@ from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from app import inbox_common as ic
-from app import supabase
+from app import inbox_points, supabase
 
 logger = logging.getLogger("vehicle_tracker.inbox")
 
@@ -413,9 +413,11 @@ def papers_state(preview: dict) -> Optional[dict]:
     return {"label": "ตรวจแล้ว ไม่บันทึก", "tone": ""} if items else None
 
 
-def row_view(row: dict, running: Optional[set] = None) -> dict:
-    """One dropped file as the list shows it (the full preview stays on the server until the owner opens it)."""
+def row_view(row: dict, running: Optional[set] = None, cleared: Optional[dict] = None, see_pay: bool = True) -> dict:
+    """One dropped file as the list shows it (the full preview stays on the server until the owner opens it). cleared: the points to
+    check already cleared on it (inbox_points.clears); a payroll file's points in words only for who may see pay."""
     p = base_preview(row)
+    points = inbox_points.build(p, cleared)
     pend = pending_of(row)
     batches = p.get("batches") or []
     status, error = row.get("status"), row.get("error")
@@ -438,7 +440,8 @@ def row_view(row: dict, running: Optional[set] = None) -> dict:
             "pending": ({"status": pend.get("status"), "status_label": STATUS_LABEL.get(pend.get("status"), pend.get("status")),
                          "message": PENDING_MSG.get(pend.get("status"), ""), "note": (pend["preview"].get("note") or "")} if pend else None),
             "conflicts": ((pend["preview"] if pend else p).get("conflicts") or []),
-            "choices": (pend.get("choices") if pend else None) or row.get("choices") or {}, "flags": len(p.get("flags") or []),
+            "choices": (pend.get("choices") if pend else None) or row.get("choices") or {}, "flags": len(points["open"]),
+            "points": inbox_points.shown(points) if see_pay or not _is_payroll(row) else None,
             "mime_type": row.get("mime_type"), "byte_size": row.get("byte_size"),
             "batches": [{"key": b.get("key"), "feed": b.get("feed"), "branch": b.get("branch"), "month": b.get("month"), "title": b.get("title"),
                          "file_total": _num(b.get("file_total")), "rows_total": _num(b.get("rows_total")), "rows": len(b.get("rows") or []),
@@ -633,7 +636,8 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
     if not see_pay and _is_payroll(row):
         preview = hide_pay(preview)
     pend = pending_of({"preview": preview})
-    out = {**row_view(row, _running_ids()), "preview": base_preview({"preview": preview}),
+    out = {**row_view(row, _running_ids(), inbox_points.clears([row["id"]]).get(str(row["id"])), see_pay),
+           "preview": inbox_points.with_checks(base_preview({"preview": preview})),
            "pending_preview": pend["preview"] if pend else None, "roles": ic.ROLES}
     if any(r.get("pick") for b in out["preview"].get("batches") or [] for r in b.get("rows") or []):
         try:                                           # the category pick list of a cheque run's "not known" rows (25 Dec 2026)
@@ -648,6 +652,7 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
             out["truck_accounts"] = list(ai.TRUCK_ACCOUNTS)
             out["vehicles"] = [{k: v.get(k) for k in ("id", "vehicle_number", "plate_number", "branch")} for v in ai._vehicles()]
         out["edits_version"] = edits_version(out["preview"])
+        out["sheet_advances"] = _sheet_advances(out["preview"], row) if see_pay else {}
         out["can_edit_rows"] = bool(see_pay)        # the per-person tables are pay data (review, 29 Nov 2026): save_edits refuses them
         # the work rows of the summary and the drivers' trip sheets as the pay page reads them (owner, 29 Nov 2026) -- worked out here,
         # nothing written: the rows as read, the staff code each is, the other paper's figures for the same person
@@ -714,6 +719,33 @@ def _work_pages(pw, out: dict, row: dict) -> bool:
     out["work_pages"] = pages
     out["work_names"] = work_names(pages)
     return bool(pages)
+
+
+def _sheet_advances(preview: dict, row: dict) -> dict:
+    """{staff code: baht} on the เบิกกลางเดือน page for a mid-month paper's month and branch -- a person whose cell on the paper is
+    blank is "ไม่ได้เบิก" only when that page says nothing for him either (owner, 29 Dec 2026). {} when there is none or it fails."""
+    if preview.get("half") == "end" or not any((c or {}).get("kind") == "advance" for c in preview.get("page_checks") or []):
+        return {}
+    try:
+        sheets = supabase.select_all("advance_sheets", {"select": "id", "month": f"eq.{row.get('month')}", "branch": f"eq.{preview.get('branch')}", "order": "id.asc"})
+        rows = supabase.select_all("advance_rows", {"select": "code,amount", "sheet_id": f"in.({','.join(str(s['id']) for s in sheets)})",
+                                                    "amount": "gt.0", "order": "id.asc"}) if sheets else []
+    except supabase.SupabaseError:
+        logger.exception("inbox: the month's advance sheets")
+        return {}
+    return {str(r["code"]).strip().upper(): float(r["amount"]) for r in rows if r.get("code")}
+
+
+def clear_points(file_id: str, ids, clear: bool = True, who: str = "", see_pay: bool = True) -> dict:
+    """ตรวจแล้ว / เอากลับมา on จุดที่ควรตรวจ (owner, 29 Dec 2026): marked on the file with who and when; the preview, the books and the
+    pay page are untouched. -> {"flags": how many are left, "points"}."""
+    if not isinstance(ids, list) or not ids or len(ids) > 500:
+        raise InboxError("เลือกจุดที่ตรวจแล้วก่อน")
+    row = _get(file_id)
+    if not see_pay and _is_payroll(row):
+        raise Forbidden(PAY_HIDDEN)
+    points = inbox_points.set_cleared(row["id"], base_preview(row), ids, clear, who)
+    return {"id": row["id"], "flags": len(points["open"]), "points": inbox_points.shown(points)}
 
 
 def edits_version(preview: dict) -> str:
@@ -1166,7 +1198,7 @@ def remove(file_id: str) -> dict:
     return {"rebooked": n, "rebook_failed": failed}
 
 
-def list_files(month: str = "") -> dict:
+def list_files(month: str = "", see_pay: bool = True) -> dict:
     """The month's files plus everything not booked yet (any month), newest first."""
     import re
     if month and not re.fullmatch(r"\d{4}-\d{2}", month):
@@ -1175,7 +1207,9 @@ def list_files(month: str = "") -> dict:
     if month:
         params["or"] = f"(month.eq.{month},status.neq.booked)"
     running = _running_ids()
-    files = [row_view(r, running) for r in supabase.select_all(TABLE, params)]
+    rows = supabase.select_all(TABLE, params)
+    cleared = inbox_points.clears([r["id"] for r in rows if base_preview(r).get("flags") or base_preview(r).get("acc_docs_batch")])
+    files = [row_view(r, running, cleared.get(str(r["id"])), see_pay) for r in rows]
     for v in files:
         if v["status"] == "ai_running":
             v["progress"] = progress_of(v["id"])

@@ -68,14 +68,19 @@ async function openAccounts(mode = "out") {
 
 async function loadAccounts() {
   const seq = acx.seq = (acx.seq || 0) + 1;                  // a slower, older load must not draw over a newer one
-  if (acx.mode === "out" && acx.view === "unit") { await loadUnitCost(seq); return; }    // unitcost.js
+  if (acx.mode === "out" && acx.view === "unit") { acx.drawn = null; await loadUnitCost(seq); return; }    // unitcost.js
   const yearView = $("acxMonth").value === "year";
   $("acxHalf").hidden = yearView;
   const q = new URLSearchParams({ month: $("acxMonth").value, half: $("acxHalf").value, branch: $("acxBranch").value });
-  fill($("acxBody"), el("p", { class: "muted", text: "กำลังคำนวณ…" }));
+  // the same month / half / branch again (a file dropped, booked, deleted, a cell marked): what is on the page stays, and the new
+  // figures go into its place when they are here (owner, 29 Dec 2026: "why does everytime i put something in the page collapses and
+  // expands again"). Another month or branch is cleared at once: its old figures never stand under the new name.
+  const key = JSON.stringify([acx.mode, q.toString()]), keep = acx.drawn === key;
+  if (!keep) { acx.drawn = null; fill($("acxBody"), el("p", { class: "muted", text: "กำลังคำนวณ…" })); }
+  else if (acx.mode === "in") ibxLoad();                     // the list does not wait for the report
   try {
     const yq = `/api/accounts/year?branch=${encodeURIComponent($("acxBranch").value)}`;
-    if (yearView) { const y = await api(yq); if (seq !== acx.seq) return; acx.year = y; acx.yearBranch = $("acxBranch").value; renderYear(); return; }
+    if (yearView) { const y = await api(yq); if (seq !== acx.seq) return; acx.year = y; acx.yearBranch = $("acxBranch").value; renderYear(); acx.drawn = key; showErr("acxError", ""); return; }
     const [rep, yr] = await Promise.all([api(`/api/accounts/report?${q}`),
       acx.mode === "out" && acx.yearBranch !== $("acxBranch").value ? api(yq).catch(() => null) : Promise.resolve(acx.year)]);
     if (seq !== acx.seq) return;
@@ -83,11 +88,14 @@ async function loadAccounts() {
     if (yr) { acx.year = yr; acx.yearBranch = $("acxBranch").value; }
   } catch (err) {
     if (seq !== acx.seq) return;
-    fill($("acxBody"), null);
-    showErr("acxError", `โหลดไม่สำเร็จ: ${err.message}`);
+    if (!keep) fill($("acxBody"), null);
+    showErr("acxError", keep ? `โหลดตัวเลขใหม่ไม่สำเร็จ (ที่เห็นอยู่เป็นของก่อนหน้านี้): ${err.message}` : `โหลดไม่สำเร็จ: ${err.message}`);
     return;
   }
+  showErr("acxError", "");
   renderAccounts();
+  acx.drawn = key;
+  if (acx.mode === "in" && !keep) ibxLoad();
 }
 
 const acxMoney = (n) => (n < 0 ? `(${fmtMoney(Math.abs(n))})` : fmtMoney(n));
@@ -163,8 +171,14 @@ function renderAccounts() {
   const toRoutes = el("p", { class: "muted small" }, "กำไรต่อคัน / น้ำมันต่อคัน: ", el("a", { href: "#routes", text: "หน้ารถสาย" }), " · ภาพรวมทั้งปี: เลือก \"ทั้งปี\" ที่ช่องเดือน");
   acx.rev = p.revenue;
   if (acx.mode === "in") {                                   // the drop box first (inbox.js), then the board it fills
-    fill($("acxBody"), ibxDropCard(), ibxListCard(), toOut, d.board ? acxBoard(d) : feeds, ibxChecksCard(), acxDocs(d.docs || []), acxFuel(d.fuel));
-    ibxLoad();
+    // the drop box, the list and the checks are built once per month and filled by inbox.js; a refresh changes only the rest
+    if (!acx.drawn || !$("acxBoardBox")) {
+      const slot = (id) => el("div", { id, class: "acx-slot" });
+      fill($("acxBody"), ibxDropCard(), ibxListCard(), toOut, slot("acxBoardBox"), ibxChecksCard(), slot("acxDocsBox"), slot("acxFuelBox"));
+    }
+    fill($("acxBoardBox"), d.board ? acxBoard(d) : feeds);
+    fill($("acxDocsBox"), acxDocs(d.docs || []));
+    fill($("acxFuelBox"), acxFuel(d.fuel));
   }
   else fill($("acxBody"), summary, toIn, toElec, toRoutes, tree);
 }
