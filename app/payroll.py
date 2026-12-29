@@ -283,7 +283,8 @@ SELECTS = {
     # เบิกกลางเดือน (schema_v112.sql, owner 7 Dec 2026): the sheets of the month and who is on them, with the amount (and whether it is
     # still to be checked) only
     "advance_sheets": "id,branch,form,status,confirmed_by,confirmed_at",
-    "advance_rows": "sheet_id,employee_id,code,name,amount,unsure",
+    "advance_rows": "id,sheet_id,employee_id,code,name,amount,unsure,paper_ok",
+    "advance_rows_v112": "id,sheet_id,employee_id,code,name,amount,unsure",              # before schema_v148.sql (ได้รับจริง)
 }
 
 
@@ -2154,13 +2155,13 @@ SHEET_LABEL = "หน้าเบิกกลางเดือน"
 
 def sheet_amounts(heads: Optional[list[dict]], rows: Optional[list[dict]]) -> dict:
     """{form: {id, status, by, at, amounts {employee id: amount or None}, check (employee ids whose row is still to check: unsure, or an
-    amount no one could have typed), people (drawing), total}} from the sheets' rows. Pure. A row whose person was deleted (no
+    amount no one could have typed), rows {employee id: (row id, paper_ok)}, people (drawing), total}} from the sheets' rows. Pure. A row whose person was deleted (no
     employee id) is nobody's cell, but its amount is still in the sheet's total."""
     out: dict = {}
     for h in heads or []:
         if h.get("form") in SHEET_FORMS:
             out[h["form"]] = {"id": h.get("id"), "status": h.get("status"), "by": h.get("confirmed_by") or "", "at": h.get("confirmed_at"),
-                              "amounts": {}, "check": set(), "people": 0, "total": 0.0}
+                              "amounts": {}, "check": set(), "rows": {}, "people": 0, "total": 0.0}
     by_id = {s["id"]: s for s in out.values()}
     for r in rows or []:
         s = by_id.get(r.get("sheet_id"))
@@ -2170,12 +2171,22 @@ def sheet_amounts(heads: Optional[list[dict]], rows: Optional[list[dict]]) -> di
         amount = round(amount, 2) if amount else None              # 0 or nothing: not drawing
         if r.get("employee_id"):
             s["amounts"][r["employee_id"]] = amount
+            s["rows"][r["employee_id"]] = (r.get("id"), r.get("paper_ok"))
             if r.get("unsure") or (amount and (amount > 50000 or amount != int(amount))):
                 s["check"].add(r["employee_id"])
         if amount:
             s["people"] += 1
             s["total"] = round(s["total"] + amount, 2)
     return out
+
+
+def paper_ok_on(ok, amount: float, paper: float) -> Optional[date]:
+    """The day the owner said this amount was really paid although the paper says `paper` (advance_rows.paper_ok, schema_v148.sql), or None:
+    never said, or said about other figures (owner, 29 Dec 2026, SB-PD053)."""
+    if not isinstance(ok, dict) or ok.get("amount") is None or ok.get("paper") is None:
+        return None
+    same = abs(_f(ok["amount"]) - amount) <= 0.005 and abs(_f(ok["paper"]) - paper) <= 0.005
+    return _d(ok.get("on")) if same else None
 
 
 def box_amount(p: dict, adv: dict) -> Optional[tuple[float, str]]:
@@ -2225,18 +2236,25 @@ def sheet_cell(p: dict, ctx: dict, prev: Optional[dict], form: str) -> tuple[Opt
     f, s = hit
     amount = s["amounts"][p["id"]] or 0.0
     notes = [f"{SHEET_SAID} ({SHEET_FORMS[f]})" + ("" if amount else " — ไม่ได้เบิก")]
-    state = "ok"
+    state, paper = "ok", None
     if p["id"] in s.get("check", ()):                               # read unclear, or an amount no one could have typed: not green
         state = "carry"
         notes.append(f"ยอดนี้ยังต้องตรวจ (อ่านไม่ชัด หรือยอดใช้ไม่ได้) — แก้ใน{SHEET_LABEL}")
     box = box_amount(p, ctx["advance"])
     if box is not None and abs(box[0] - amount) > 0.005:          # the drop box's paper says otherwise: checked, never counted twice
-        state = "carry"
-        notes.append(f"ใบเบิกในกล่องรับไฟล์ ({box[1]}) เขียน {money(box[0]) if box[0] else 'ไม่ได้เบิก'} ไม่ตรงกัน — ต้องตรวจ")
+        wrote = f"ใบเบิกในกล่องรับไฟล์ ({box[1]}) เขียน {money(box[0]) if box[0] else 'ไม่ได้เบิก'}"
+        row, said_ok = (s.get("rows") or {}).get(p["id"]) or (None, None)
+        on = paper_ok_on(said_ok, amount, box[0])
+        paper = {"row": row, "amount": amount, "paper": box[0], "ok": bool(on)} if row else None
+        if on:                                                    # his own word on these two figures: settled until one of them changes
+            notes.append(f"{wrote} · เจ้าของยืนยันว่ายอดนี้ถูก {dmy(on)}")
+        else:
+            state = "carry"
+            notes.append(f"{wrote} ไม่ตรงกัน — ต้องตรวจ")
     was, said = before_words(prev, ctx["month"])
     if was is not None and was != amount:
         notes.append(said)
-    return cell(state, amount, money(amount), " · ".join(notes)), ""
+    return {**cell(state, amount, money(amount), " · ".join(notes)), **({"paper": paper} if paper else {})}, ""
 
 
 def sheet_source(sheets: Optional[dict]) -> str:
@@ -5001,8 +5019,13 @@ def advance_sheets(month: str):
         heads = supabase.select_all("advance_sheets", {"select": SELECTS["advance_sheets"], "month": f"eq.{month}",
                                                        "branch": f"in.({','.join(dict.fromkeys(SHEET_BRANCHES.values()))})", "order": "id.asc"})
         heads = [h for h in heads or [] if h.get("form") in SHEET_FORMS and h.get("branch") == SHEET_BRANCHES[h["form"]] and counts_for_pay(h)]
-        rows = supabase.select_all("advance_rows", {"select": SELECTS["advance_rows"], "sheet_id": f"in.({','.join(str(h['id']) for h in heads)})",
-                                                    "order": "sheet_id.asc,id.asc"}) if heads else []
+        ask = {"sheet_id": f"in.({','.join(str(h['id']) for h in heads)})", "order": "sheet_id.asc,id.asc"}
+        try:
+            rows = supabase.select_all("advance_rows", {"select": SELECTS["advance_rows"], **ask}) if heads else []
+        except supabase.SupabaseError as exc:
+            if not any(x in str(exc) for x in NO_COLUMN):
+                raise
+            rows = supabase.select_all("advance_rows", {"select": SELECTS["advance_rows_v112"], **ask})
     except supabase.SupabaseError as exc:
         if any(x in str(exc) for x in NO_TABLE):
             return ABSENT

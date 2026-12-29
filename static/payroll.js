@@ -1102,7 +1102,7 @@ function pwDetail(p, cols) {
       const cut = c.key === "days" ? pwCutLine(x) : null, note = cut ? cut.note : x.note;
       return [el("div", { class: `pw-note ${xs}` }, el("dt", {}, pwMark(xs), ` ${c.label || c.key}`),
         el("dd", {}, text ? el("b", { class: "pw-v", text }) : null, text && note ? " · " : null, note || (text ? null : el("span", { class: "muted", text: PW_MARK[xs][2] })),
-          pwGoEl(p, c.key), c.key === "refund" ? pwRefundEl(p) : c.key === "days" ? pwNoWorkEl(p) : null)),
+          pwGoEl(p, c.key), c.key === "refund" ? pwRefundEl(p) : c.key === "days" ? pwNoWorkEl(p) : c.key === "advance" ? pwPaperEl(p) : null)),
         // his ตรวจสแกน decisions on a แก่งคอย slip's days: a line of its own, with the way to that table
         cut ? el("div", { class: "pw-note pw-cut" }, el("dt", { text: cut.label }),
           el("dd", {}, el("b", { class: "pw-v", text: cut.value }), " · ", cut.text, pwCutGo(p))) : null];
@@ -1205,6 +1205,29 @@ function pwNoWorkEl(p) {
     fill(msg, "กำลังบันทึก…");
     try {
       await api(`/api/payroll/rules/${p.id}`, jsonOpts("PATCH", { no_work: { month, on: !w.on } }));
+    } catch (err) {
+      btn.disabled = false;
+      fill(msg, el("span", { class: "warn-text", text: `บันทึกไม่สำเร็จ: ${err.message}` }));
+      return;
+    }
+    pw_.people.add(p.id);
+    pw_.focus = p.id;
+    await pwLoad(month, true);
+  } });
+  return el("div", { class: "pw-refund" }, btn, msg);
+}
+
+// ได้รับจริง (owner, 29 Dec 2026, SB-PD053: he drew 1,500.00 that the signed paper does not have): under เบิกล่วงหน้า, only when หน้าเบิกกลางเดือน
+// and the drop box's paper write different amounts. One press settles these two figures; either one changing asks again. The owner only.
+function pwPaperEl(p) {
+  const month = (pw_.data || {}).month || "", w = ((p.cells || {}).advance || {}).paper;
+  if (!pwCanEdit() || !w || !w.row) return null;
+  const msg = el("span", { class: "small pw-rule-msg", role: "status" });
+  const btn = el("button", { class: "btn small", type: "button", text: w.ok ? "ยกเลิก" : w.amount ? `ได้รับจริง ${pwBaht(w.amount)}` : "ไม่ได้เบิกจริง", onclick: async () => {
+    btn.disabled = true;
+    fill(msg, "กำลังบันทึก…");
+    try {
+      await api(`/api/advances/rows/${w.row}`, jsonOpts("PATCH", { paper_ok: w.ok ? null : { amount: w.amount, paper: w.paper } }));
     } catch (err) {
       btn.disabled = false;
       fill(msg, el("span", { class: "warn-text", text: `บันทึกไม่สำเร็จ: ${err.message}` }));
