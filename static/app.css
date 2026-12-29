@@ -1867,9 +1867,18 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .ats-days td.settled .ats-edit { text-decoration: underline dotted; text-underline-offset: 3px; }
 .ats-days tr.ats-badrow td { border-top: 0; padding: 1px 6px 3px; text-align: left; color: var(--bad); font-size: .82rem; font-weight: 600; background: var(--bad-soft); }
 .ats-days tr.ats-badrow td:first-child { background: none; border-color: transparent var(--line) transparent transparent; }
-.ats-sumbox { display: grid; gap: 4px; }
+.ats-sumbox { display: grid; gap: 6px; margin-top: 8px; }
+.ats-sumbox p { margin: 0; }
+/* one line a figure of the สรุป box: the rows' sum, the box, the verdict -- and the way to set the box, on the same line */
+.ats-sumrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.ats-sumrow .ats-sumtext { font-weight: 650; flex: 1 1 260px; }
+.ats-sumrow.ok { border-color: var(--ok); } .ats-sumrow.ok .ats-sumtext { color: var(--ok); }
+.ats-sumrow.bad { border-color: var(--bad); background: var(--bad-soft); } .ats-sumrow.bad .ats-sumtext { color: var(--bad); }
+.ats-sumrow.warn { border-color: var(--flag-line); background: var(--warn-soft); }
+.ats-sumrow.paper { border-style: dashed; background: none; } .ats-sumrow.paper .ats-sumtext { font-weight: 500; color: var(--muted); }
+.ats-sumrow .ats-in { display: inline-block; width: 5.2em; min-height: 0; padding: 3px 8px; }
+.ats-sumrow .btn.small { min-width: 3em; font-variant-numeric: tabular-nums; background: var(--surface); }
 .ats-boxnote { margin: 0; padding: 6px 10px; border: 1px solid var(--flag-line); background: var(--flag-bg); border-radius: var(--radius-sm); }
-.ats-totals { display: flex; flex-wrap: wrap; gap: 2px 18px; }
 .ats-red { border: 1px solid var(--bad); background: var(--bad-soft); border-radius: var(--radius-sm); padding: 8px 10px; margin-bottom: 8px; }
 .atslips .ats-red h4 { color: var(--bad); margin: 0 0 4px; }
 .ats-red ul { margin: 0; padding-left: 18px; }

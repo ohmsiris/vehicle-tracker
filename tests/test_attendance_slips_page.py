@@ -227,14 +227,34 @@ def test_the_totals_line_compares_the_rows_with_the_box(tmp_path):
               atsTotalsOf({ totals: t({ days: 30.5, days_ok: false, box_ot: null, ot_ok: null }) }), atsTotalsOf({}),
               atsTotalsOf({ totals: t({ marks: true, marks_confirmed: false, days: 18, box_days: 18, ot: 0, box_ot: null, ot_ok: null }) })];
     })()""", tmp_path)
+    days_ok = {"key": "total_days", "text": "วันทำงาน: นับจากตาราง 31 · ช่องสรุป 31 — ตรงกัน", "tone": "ok"}
     assert got == [
-        [{"text": "วันทำงาน: นับจากตาราง 31 · ช่องสรุป 31 — ตรงกัน", "tone": "ok"}, {"text": "OT: รวมจากตาราง 78 · ช่องสรุป 78 — ตรงกัน", "tone": "ok"}],
-        [{"text": "วันทำงาน: นับจากตาราง 31 · ช่องสรุป 31 — ตรงกัน", "tone": "ok"}, {"text": "OT: รวมจากตาราง 75 · ช่องสรุป 78 — ไม่ตรง (ต่าง 3)", "tone": "bad"},
-         {"text": "ยังมี 1 ช่องที่ยังไม่ได้ยืนยัน — ยอดอาจเปลี่ยน", "tone": "muted"}],
-        [{"text": "วันทำงาน: นับจากตาราง 30.5 · ช่องสรุป 31 — ไม่ตรง (ต่าง 0.5)", "tone": "bad"}, {"text": "OT: รวมจากตาราง 78 · ช่องสรุปว่างหรืออ่านไม่ได้", "tone": "muted"}],
+        [days_ok, {"key": "total_ot_box", "text": "OT: รวมจากตาราง 78 · ช่องสรุป 78 — ตรงกัน", "tone": "ok"}],
+        [days_ok, {"key": "total_ot_box", "text": "OT: รวมจากตาราง 75 · ช่องสรุป 78 — ไม่ตรง (ต่าง 3)", "tone": "bad"},
+         {"key": "open", "text": "ยังมี 1 ช่องที่ยังไม่ได้ยืนยัน — ยอดอาจเปลี่ยน", "tone": "muted"}],
+        [{"key": "total_days", "text": "วันทำงาน: นับจากตาราง 30.5 · ช่องสรุป 31 — ไม่ตรง (ต่าง 0.5)", "tone": "bad"},
+         {"key": "total_ot_box", "text": "OT: รวมจากตาราง 78 · ช่องสรุปว่างหรืออ่านไม่ได้", "tone": "muted"}],
         [],
-        [{"text": "OT: รวมจากตาราง 0 · ช่องสรุปว่างหรืออ่านไม่ได้", "tone": "muted"}],
+        [{"key": "total_ot_box", "text": "OT: รวมจากตาราง 0 · ช่องสรุปว่างหรืออ่านไม่ได้", "tone": "muted"}],
     ]
+
+
+def test_the_rows_sum_stands_at_the_box_he_fills(tmp_path):
+    """Owner, 29 Dec 2026, on SB-KK055's yellow days box showing only "27" to type over: "isnt there a sum for me so I know if the
+    summary is correct?" / "like right here". The count from the rows is on the box's own line, with the two values read as buttons."""
+    got = run("""(() => {
+      const find = (n, ok) => (n && typeof n === "object" ? (ok(n) ? [n] : []).concat(...(n.kids || []).map((k) => find(k, ok))) : []);
+      const x = { id: 10, state: "read", sum: { total_days: { value: "27", sure: false, a: "27", b: "28" }, total_ot_row: { value: "", sure: true, a: "", b: "" },
+        total_ot_box: { value: "61", sure: true, a: "61", b: "61" } },
+        totals: { days: 28, ot: 64, open: 0, box_days: null, box_ot: 61, days_ok: null, ot_ok: false, marks: false } };
+      const lines = atsTotalsOf(x), box = atsSums(x);
+      const row = find(box, (n) => (n.attrs.class || "").includes("ats-sumrow"))[0];
+      const picks = find(row, (n) => n.tag === "button" && ["27", "28"].includes(n.attrs.text)).map((n) => n.attrs.text);
+      const kids = (box.kids || []).filter(Boolean).map((n) => n.attrs.class || "");
+      return [lines[0], text(row).includes("นับจากตาราง 28"), picks, find(row, (n) => n.tag === "input").length, kids[0]];
+    })()""", tmp_path)
+    assert got == [{"key": "total_days", "text": "วันทำงาน: นับจากตาราง 28 · ช่องสรุปอ่านได้ 27 / 28 — กดค่าที่ตรงกับรูป หรือพิมพ์", "tone": "warn"},
+                   True, ["27", "28"], 1, "ats-sumrow warn"]
 
 
 def test_a_row_whose_ot_does_not_follow_its_hours_is_red_and_said_before_the_check(tmp_path):
@@ -259,7 +279,7 @@ def test_a_box_figure_read_clearly_can_still_be_corrected(tmp_path):
       const x = { id: 5, state: "checked", sum: { total_days: { value: "31", sure: true }, total_ot_row: { value: "", sure: true },
         total_ot_box: { value: "76", sure: true } }, totals: { days: 31, ot: 73, open: 0, box_days: 31, box_ot: 76, days_ok: true, ot_ok: false } };
       const find = (n, ok) => (n && typeof n === "object" ? (ok(n) ? [n] : []).concat(...(n.kids || []).map((k) => find(k, ok))) : []);
-      const btn = find(atsSums(x), (n) => n.tag === "button" && n.attrs.text === "76")[0];
+      const btn = find(atsSums(x), (n) => n.tag === "button" && n.attrs["aria-label"] === "แก้ OT ในสรุป")[0];
       btn.attrs.onclick();
       const inputs = find(atsSums(x), (n) => n.tag === "input");
       return [!!btn, ats_.edit, inputs.length, inputs[0] && inputs[0].attrs.value, text(atsSums(x)).includes("OT: รวมจากตาราง 73 · ช่องสรุป 76 — ไม่ตรง (ต่าง 3)")];
@@ -278,3 +298,16 @@ def test_a_note_written_in_the_box_stands_out(tmp_path):
     })()""", tmp_path)
     assert got[0].replace("  ", " ").strip() == "หมายเหตุในช่องสรุป: ไปเป็นเด็กรถ CP 200 บาท — ใบลงเวลาจ่ายเฉพาะวันและ OT · เงินตามหมายเหตุนี้ดูที่หน้าคำนวณเงินเดือน"
     assert got[1:] == ["", True]
+
+
+def test_the_papers_own_total_row_is_not_taken_for_the_rows_sum(tmp_path):
+    """Owner, 29 Dec 2026: he pressed the "—" at "OT แถวรวม" looking for the rows' sum and got an empty box. That figure is the
+    paper's รวม row: blank on the paper, it is not shown; written, it is named as the paper's and stands below our own sums."""
+    got = run("""(() => {
+      const find = (n, ok) => (n && typeof n === "object" ? (ok(n) ? [n] : []).concat(...(n.kids || []).map((k) => find(k, ok))) : []);
+      const x = (row) => ({ id: 10, state: "read", sum: { total_days: { value: "28", sure: true }, total_ot_row: row, total_ot_box: { value: "61", sure: true } },
+        totals: { days: 28, ot: 61, open: 0, box_days: 28, box_ot: 61, days_ok: true, ot_ok: true, marks: false } });
+      const rows = (r) => find(atsSums(x(r)), (n) => (n.attrs.class || "").includes("ats-sumrow")).map((n) => [n.attrs.class, text(n).replace(/\s+/g, " ").trim()]);
+      return [rows({ value: "", sure: true }).length, text(atsSums(x({ value: "", sure: true }))).includes("แถวรวม"), rows({ value: "60", sure: true })[2]];
+    })()""", tmp_path)
+    assert got == [2, False, ["ats-sumrow paper", "ในใบเขียนที่แถวรวม: OT 60 แก้ (60)"]]

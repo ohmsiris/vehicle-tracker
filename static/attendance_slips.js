@@ -30,7 +30,7 @@ const ATS_BANDS = { day_night: ["กลางวัน", "กลางคืน"
 const ATS_PICKS = { add: [["approve", "เพิ่ม เต็มวัน"], ["half", "เพิ่ม ครึ่งวัน"], ["unpaid", "ไม่เพิ่ม (ไม่จ่าย)"]],
   short_remark: [["half", "ครึ่งวัน"], ["unpaid", "ไม่จ่าย"], ["approve", "อนุมัติ"]] };      // attendance.SLIP_PICKS
 const ATS_STATE = { read: "รอตรวจ", checked: "ตรวจแล้ว", twin: "ซ้ำ (ใช้ใบเดียว)", clash: "ซ้ำไม่ตรงกัน", held: "พักไว้", replaced: "แทนด้วยรูปใหม่" };
-const ATS_SUMS = [["total_days", "จำนวนวันทำงาน"], ["total_ot_row", "OT แถวรวม"], ["total_ot_box", "OT ในสรุป"]];
+const ATS_SUMS = [["total_days", "จำนวนวันทำงาน"], ["total_ot_row", "OT ที่แถวรวมในใบ"], ["total_ot_box", "OT ในสรุป"]];
 const atsDmy = (iso) => (/^\d{4}-\d\d-\d\d/.test(iso || "") ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso || "");
 const atsHeaders = () => ({ "X-App-Token": state.token, ...(hrPinValue() ? { "X-HR-Pin": hrPinValue() } : {}) });
 const atsShown = () => !$("attendanceView").hidden;
@@ -619,51 +619,76 @@ function atsCell(x, d, f) {
 }
 
 // The rows added up beside the สรุป box (owner, 29 Dec 2026: "this note should check if the total matches ... if it doesnt match show
-// red"): [{ text, tone: ok | bad | muted }] from the server's count (timeslip.totals_view). A slip of marks says its days in the marks
-// box. Pure.
+// red"): [{ key (the box figure the line is about, or "open"), text, tone: ok | bad | warn | muted }] from the server's count
+// (timeslip.totals_view). A box figure the two reads give differently says both. A slip of marks says its days in the marks box. Pure.
 function atsTotalsOf(x) {
   const t = x.totals;
   if (!t) return [];
   const n = (v) => String(Math.round(v * 100) / 100);
-  const line = (label, mine, box, ok, from) => (box == null
-    ? { text: `${label} ${n(mine)} · ช่องสรุปว่างหรืออ่านไม่ได้`, tone: "muted" }
-    : { text: `${label} ${n(mine)} · ${from} ${n(box)} — ${ok ? "ตรงกัน" : `ไม่ตรง (ต่าง ${n(Math.abs(mine - box))})`}`, tone: ok ? "ok" : "bad" });
+  const line = (key, label, mine, box, ok, from) => {
+    const v = (x.sum || {})[key] || {};
+    if (v.sure === false) {
+      const reads = [...new Set([v.a, v.b].map((r) => (r == null || r === "" ? "ว่าง" : String(r))))].join(" / ");
+      return { key, text: `${label} ${n(mine)} · ${from}อ่านได้ ${reads} — กดค่าที่ตรงกับรูป หรือพิมพ์`, tone: "warn" };
+    }
+    return box == null ? { key, text: `${label} ${n(mine)} · ช่องสรุปว่างหรืออ่านไม่ได้`, tone: "muted" }
+      : { key, text: `${label} ${n(mine)} · ${from} ${n(box)} — ${ok ? "ตรงกัน" : `ไม่ตรง (ต่าง ${n(Math.abs(mine - box))})`}`, tone: ok ? "ok" : "bad" };
+  };
   const out = [];
-  if (!t.marks) out.push(line("วันทำงาน: นับจากตาราง", t.days, t.box_days, t.days_ok, "ช่องสรุป"));
-  out.push(line("OT: รวมจากตาราง", t.ot, t.box_ot, t.ot_ok, t.ot_from === "row" ? "แถวรวม" : "ช่องสรุป"));
-  if (t.open) out.push({ text: `ยังมี ${t.open} ช่องที่ยังไม่ได้ยืนยัน — ยอดอาจเปลี่ยน`, tone: "muted" });
+  if (!t.marks) out.push(line("total_days", "วันทำงาน: นับจากตาราง", t.days, t.box_days, t.days_ok, "ช่องสรุป"));
+  out.push(line("total_ot_box", "OT: รวมจากตาราง", t.ot, t.box_ot, t.ot_ok, t.ot_from === "row" ? "แถวรวม" : "ช่องสรุป"));
+  if (t.open) out.push({ key: "open", text: `ยังมี ${t.open} ช่องที่ยังไม่ได้ยืนยัน — ยอดอาจเปลี่ยน`, tone: "muted" });
   return out;
 }
 
-// the สรุป box as written -- a figure not read clearly is typed, a clear one opens on a click (pay takes the box: a row he corrects is
-// followed here by hand) -- then the rows' own totals against it
+// The สรุป box, one line a figure: what the ROWS come to, the box as written, whether they agree -- and on that same line the way to
+// set the box (owner, 29 Dec 2026, on a yellow days box showing only "27": "isnt there a sum for me so I know if the summary is
+// correct?" / "like right here"). A figure the reads give differently: each value read is one press, or he types; a clear one opens
+// on แก้ (pay takes the box: a row he corrects is followed here by hand).
 function atsSums(x) {
   const gone = ["twin", "replaced"].includes(x.state);
-  const parts = ATS_SUMS.map(([k, label]) => {
+  const lines = gone ? [] : atsTotalsOf(x), tone = { ok: "ok", bad: "bad", warn: "warn", muted: "" };
+  const editor = (k, label) => {
     const v = (x.sum || {})[k] || { value: "", sure: true };
     const key = `${x.id}:sum:${k}`, editing = ats_.edit === key;
-    if (v.sure && (gone || !editing)) {
-      return el("label", {}, `${label} `, gone ? el("strong", { text: v.value || "—" })
-        : el("button", { class: "linkbtn ats-edit", type: "button", title: "แก้ตัวเลขในช่องสรุป", "aria-label": `แก้ ${label}`,
-          onclick: () => { ats_.edit = key; atsDraw(); }, text: v.value || "—" }));
+    if (gone) return el("strong", { text: v.value || "—" });
+    if (v.sure && !editing) {
+      return el("button", { class: "btn small", type: "button", title: "แก้ตัวเลขในช่องสรุป", "aria-label": `แก้ ${label}`,
+        onclick: () => { ats_.edit = key; atsDraw(); }, text: `แก้ (${v.value || "ว่าง"})` });
     }
-    const input = el("input", { type: "text", value: v.value || "", class: "ats-in", "aria-label": label,
+    const input = el("input", { type: "text", value: v.sure ? v.value || "" : "", class: "ats-in", "aria-label": label, placeholder: "พิมพ์",
       onchange: (e) => { ats_.edit = null; atsFix(x, { sum: k, value: e.target.value.trim() }); },
       onkeydown: (e) => { if (e.key === "Escape" && editing) { ats_.edit = null; atsDraw(); } } });
     if (editing) setTimeout(() => input.focus(), 0);
-    return el("label", { class: v.sure ? "" : "unsure" }, `${label} `, input);
+    const reads = v.sure ? [] : [...new Set([v.a, v.b].map((r) => (r == null ? "" : String(r))).filter(Boolean))];
+    return el("span", { class: "ats-row" }, ...reads.map((r) => el("button", { class: "btn small", type: "button", disabled: ats_.busy,
+      title: "ในรูปเขียนค่านี้", onclick: () => { ats_.edit = null; atsFix(x, { sum: k, value: r }); }, text: r })), input);
+  };
+  // our own sums first (days, OT); the paper's รวม row last, named as the paper's and only when something is written there -- he took
+  // its "—" for the rows' sum (29 Dec 2026)
+  const rows = ["total_days", "total_ot_box", "total_ot_row"].map((k) => {
+    const label = (ATS_SUMS.find((p) => p[0] === k) || [k, k])[1];
+    const line = lines.find((l) => l.key === k), v = (x.sum || {})[k] || { value: "", sure: true };
+    if (k === "total_ot_row") {
+      if (v.sure && !v.value) return null;
+      const reads = [...new Set([v.a, v.b].map((r) => (r == null || r === "" ? "ว่าง" : String(r))))].join(" / ");
+      return el("div", { class: "ats-sumrow paper" },
+        el("span", { class: "ats-sumtext", text: `ในใบเขียนที่แถวรวม: OT ${v.sure ? v.value : `อ่านได้ ${reads}`}` }), editor(k, label));
+    }
+    return el("div", { class: `ats-sumrow ${line ? tone[line.tone] : v.sure ? "" : "warn"}`.trim() },
+      el("span", { class: "ats-sumtext", text: line ? line.text : `${label}${gone || !v.sure ? "" : `: ${v.value || "—"}`}` }), editor(k, label));
   });
   // a note both reads saw in the box (SB-KK055: "ไปเป็นเด็กรถ CP ... 200 บาท") is said plainly; one read's alone (a signature) stays small
   const remark = (x.sum || {}).remark || {}, rem = remark.value;
   // "30 + เบี้ยขยัน." in the days box: said as written -- the pay page decides เบี้ยขยัน by the group's rule and compares the summary
   const bonus = ((x.sum || {}).bonus || {}).value ? el("span", { class: "badge", title: "หน้าคำนวณเงินเดือนตัดสินเบี้ยขยันตามกติกาของกลุ่ม และเทียบกับบันทึกการทำงาน",
     text: "ช่องสรุปเขียน เบี้ยขยัน" }) : null;
-  const tone = { ok: "ats-okline", bad: "bad-text", muted: "muted" };
-  return el("div", { class: "ats-sumbox" },
-    el("div", { class: "ats-row small ats-sums" }, ...parts, bonus, rem && !remark.both ? el("span", { class: "muted", text: `หมายเหตุสรุป: ${rem}` }) : null),
+  const open = lines.find((l) => l.key === "open");
+  return el("div", { class: "ats-sumbox" }, ...rows,
+    open ? el("p", { class: "muted small", text: open.text }) : null,
+    bonus || (rem && !remark.both) ? el("div", { class: "ats-row small" }, bonus, rem && !remark.both ? el("span", { class: "muted", text: `หมายเหตุสรุป: ${rem}` }) : null) : null,
     rem && remark.both ? el("p", { class: "small ats-boxnote" }, el("strong", { text: `หมายเหตุในช่องสรุป: ${rem}` }),
-      el("span", { text: " — ใบลงเวลาจ่ายเฉพาะวันและ OT · เงินตามหมายเหตุนี้ดูที่หน้าคำนวณเงินเดือน" })) : null,
-    gone ? null : el("div", { class: "ats-totals small" }, ...atsTotalsOf(x).map((l) => el("span", { class: tone[l.tone], text: l.text }))));
+      el("span", { text: " — ใบลงเวลาจ่ายเฉพาะวันและ OT · เงินตามหมายเหตุนี้ดูที่หน้าคำนวณเงินเดือน" })) : null);
 }
 
 async function atsFix(x, body) {
