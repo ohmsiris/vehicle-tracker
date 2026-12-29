@@ -327,3 +327,46 @@ def test_the_remark_column_shows_the_days_state_not_the_handwriting(tmp_path):
               find(atsCell(x, day("two", ""), "remark"), (n) => n.tag === "input" || n.tag === "select").length];
     })()""", tmp_path)
     assert got == ["2 แรง · นับ 2 วัน", "มา", "หยุด", "·", "มา มีหมายเหตุ ดูรูป", 0]
+
+
+SAME = "เข้าและออกเป็นเวลาเดียวกันไม่ได้ — เวลาเป็นแบบ 24 ชม. (2 ทุ่ม = 20:00)"
+
+
+def test_a_same_time_row_offers_no_confirm_and_says_why_under_the_row(tmp_path):
+    """Owner, 29 Dec 2026, on SB-KK030's 08:00 to 08:00 rows after the block: "now i cant click anything" / "like it wont go" -- the ✓
+    and the 08:00 button were still offered, the server refused them and the reason stood at the top of the page, out of view."""
+    got = run("""(() => {
+      const find = (n, ok) => (n && typeof n === "object" ? (ok(n) ? [n] : []).concat(...(n.kids || []).map((k) => find(k, ok))) : []);
+      const why = %s;
+      const cell = (value, more) => ({ value, sure: true, why: null, a: value, b: value, edited: false, ...more });
+      const day = { day: 17, date: "2026-12-17", status: "written", open: ["d_in", "d_out"], state: "came", hint: "",
+        cells: { d_in: cell("08:00", { sure: false, why }), d_out: cell("08:00", { sure: false, why }), n_in: cell(""), n_out: cell(""), ot: cell("3"), remark: cell("") } };
+      const x = { id: 15, state: "read", variant: "shift12", days: [day], problems: ["ช่องที่ต้องตรวจ 2 ช่อง"], flags: [], sum: {} };
+      const ticks = find(atsDays(x), (n) => n.tag === "button" && n.attrs.text === "✓").length;
+      const asks = atsAskList(x).map((a) => a.reads);
+      const side = find(atsAsk(x), (n) => n.tag === "button").map((n) => n.attrs.text);
+      const bad = find(atsDays(x), (n) => (n.attrs.class || "") === "ats-badrow").map(text).join("");
+      return [ticks, asks, side.includes("08:00"), bad.includes("เข้าและออกเป็นเวลาเดียวกันไม่ได้"), bad.includes("พิมพ์เวลาที่ถูก"), find(atsDays(x), (n) => n.tag === "input").length];
+    })()""" % json.dumps(SAME, ensure_ascii=False), tmp_path)
+    assert got == [0, [[], []], False, True, True, 2]
+
+
+def test_a_refused_save_says_why_at_the_row_it_belongs_to(tmp_path):
+    got = run("""(async () => {
+      const find = (n, ok) => (n && typeof n === "object" ? (ok(n) ? [n] : []).concat(...(n.kids || []).map((k) => find(k, ok))) : []);
+      const cell = (value) => ({ value, sure: true, why: null, a: value, b: value, edited: false });
+      const day = { day: 26, date: "2026-11-26", status: "written", open: [], state: "came", hint: "",
+        cells: { d_in: cell("08:00"), d_out: cell("20:00"), n_in: cell(""), n_out: cell(""), ot: cell("3"), remark: cell("") } };
+      const x = { id: 15, state: "read", variant: "shift12", days: [day], problems: [], flags: [], sum: {}, checkable: true };
+      ats_.sheet = { slips: [x] };
+      showErr = () => {}; jsonOpts = (m, b) => b; atsDraw = () => {};
+      api = async () => { const e = new Error("วันที่ 26: เข้าและออกเป็นเวลาเดียวกันไม่ได้"); e.status = 400; throw e; };
+      await atsFix(x, { day: 26, field: "d_out", value: "08:00" });
+      const row = find(atsDays(x), (n) => (n.attrs.class || "") === "ats-badrow").map(text).join("");
+      await atsFix(x, { checked: true });
+      const side = text(atsAsk(x));
+      api = async () => x;
+      await atsFix(x, { day: 26, field: "d_out", value: "20:00" });
+      return [row.includes("บันทึกไม่ได้"), row.includes("เข้าและออกเป็นเวลาเดียวกันไม่ได้"), side.includes("บันทึกไม่ได้"), ats_.fixErr];
+    })()""", tmp_path)
+    assert got == [True, True, True, None]

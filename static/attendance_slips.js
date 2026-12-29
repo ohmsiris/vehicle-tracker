@@ -12,7 +12,7 @@
 // Data: GET /api/attendance/slips (the bookkeeper's sheet), d.slip of GET /api/attendance (the owner's list; atLoad). Loaded after
 // attendance_grid.js; nothing runs at load time (atRenderTop calls atsRender).
 
-const ats_ = { month: null, branch: "สระบุรี", sheet: null, err: "", poll: 0, seq: 0, open: null, urls: {}, busy: false, said: "", roll: false, allSlips: false, allDays: false, uploading: "",
+const ats_ = { month: null, branch: "สระบุรี", sheet: null, err: "", poll: 0, seq: 0, open: null, urls: {}, busy: false, said: "", roll: false, allSlips: false, allDays: false, uploading: "", fixErr: null,
   edit: null, loading: false };                                  // open: the slip shown; roll: the roll call unfolded; edit: "<slip id>:<day>:<field>" -- a sure cell she opened to correct
 const ATS_NOT_HERE = "ใบนี้ไม่ใช่";             // timeslip.SITES' not_here texts start so: a hold that "ใช้ใบนี้ในงวดนี้" cannot release
 // The branches with slips (timeslip.SITES; owner, 27 Dec 2026: แก่งคอย's ผลิต slips are read too and its ผลิต are paid from them). One
@@ -345,6 +345,10 @@ function atsRowNote(o) {
   return (x.problems || []).join(" · ").replace(/^ไม่รู้ว่าเป็นใคร: /, "").replace(/ช่องที่ต้องตรวจ /, "");
 }
 
+// a cell of a shift whose in and out are the same time (timeslip.SAME_TIME): refused by the server, so nothing here confirms it
+const atsSameTime = (c) => !!(c && !c.sure && String(c.why || "").startsWith("เข้าและออกเป็นเวลาเดียวกัน"));
+const atsFixErrOf = (x, day) => (ats_.fixErr && ats_.fixErr.id === x.id && ats_.fixErr.day === day ? ats_.fixErr.text : "");
+
 // the cells of a slip still to look at, in paper order: [{ day, field, label, why, reads }] -- reads: what the two reads gave, as values
 // a press can send (a clean time / whole OT hours), "" = blank on the paper. Pure.
 function atsAskList(x) {
@@ -356,7 +360,8 @@ function atsAskList(x) {
     if (d.status === "unread") continue;
     for (const f of d.open || []) {
       const c = (d.cells || {})[f] || {};
-      const reads = f === "remark" ? [] : [...new Set([c.a, c.b].map((v) => (v == null ? "" : String(v))).filter((v) => v && clean(f, v)))];
+      // a shift that starts and ends at the same time: what was read is the mistake itself -- it is typed, not pressed
+      const reads = f === "remark" || atsSameTime(c) ? [] : [...new Set([c.a, c.b].map((v) => (v == null ? "" : String(v))).filter((v) => v && clean(f, v)))];
       out.push({ day: d.day, field: f, label: label[f] || f, why: c.why || "ไม่ชัด", reads });
     }
   }
@@ -508,10 +513,12 @@ function atsAsk(x) {
           onclick: () => atsFix(x, { day: a.day, field: a.field, value: v }), text: v })),
         el("button", { class: "btn small", type: "button", disabled: ats_.busy, title: "ช่องนี้ว่างในรูป",
           onclick: () => atsFix(x, { day: a.day, field: a.field, value: "" }), text: "ว่าง" }),
-        a.field === "remark" || !a.reads.length ? el("span", { class: "muted small", text: "หรือพิมพ์ในตาราง" }) : null))));
+        a.field === "remark" || !a.reads.length ? el("span", { class: "muted small", text: a.why.startsWith("เข้าและออกเป็นเวลาเดียวกัน") ? "พิมพ์เวลาที่ถูกในตาราง" : "หรือพิมพ์ในตาราง" }) : null))));
     if (asks.length > MAX) side.append(el("p", { class: "muted small", text: `อีก ${asks.length - MAX} ช่อง — ดูช่องสีเหลืองในตาราง` }));
     side.append(el("p", { class: "muted small", text: "ค่าอื่น: พิมพ์ในช่องสีเหลืองของตาราง" }));
   }
+  const refused = atsFixErrOf(x, null);
+  if (refused) side.append(el("p", { class: "small bad-text", role: "alert", text: `บันทึกไม่ได้: ${refused}` }));
   if (unread) side.append(el("p", { class: "small warn-text", text: `อ่านไม่ได้ ${unread} วัน (แถวสีเทา) — พิมพ์ตามรูป หรือกด ว่าง ของวันนั้น หรือส่งรูปใหม่` }));
   if (x.checkable) {
     side.append(el("p", { class: "small", text: flags.length ? `ไม่มีช่องค้าง แต่ยังมีสีแดง ${flags.length} รายการ — กดตรวจได้ สีแดงจะยังแสดงอยู่` : "ไม่มีช่องค้าง — เทียบกับรูปแล้วกด" }),
@@ -580,8 +587,12 @@ function atsDays(x) {
         onclick: () => atsFix(x, { day: d.day, blank: true }), text: "ว่าง" }) : null,
         d.edited && d.open.length ? el("button", { class: "btn small", type: "button", title: "ช่องที่ยังไม่ได้ใส่ของวันนี้ว่างในรูป",
           onclick: () => atsFix(x, { day: d.day, rest: true }), text: "ที่เหลือว่าง" }) : null)),
-      // the row's OT does not follow from its hours: said under the row, in red
-      atsOtBad(d) ? el("tr", { class: "ats-badrow" }, el("td", {}), el("td", { colspan: "7", text: d.ot_check.words })) : null].filter(Boolean))));
+      // said under the row, in red: its OT does not follow from its hours; its shift starts and ends at the same time (to be
+      // typed right -- nothing confirms it); a save of this row the server refused
+      atsOtBad(d) ? el("tr", { class: "ats-badrow" }, el("td", {}), el("td", { colspan: "7", text: d.ot_check.words })) : null,
+      ["d_in", "d_out", "n_in", "n_out"].some((f) => atsSameTime((d.cells || {})[f])) ? el("tr", { class: "ats-badrow" }, el("td", {}),
+        el("td", { colspan: "7", text: "เข้าและออกเป็นเวลาเดียวกันไม่ได้ — พิมพ์เวลาที่ถูกในช่องสีเหลือง แล้วกด Enter (เวลาแบบ 24 ชม. 2 ทุ่ม = 20:00)" })) : null,
+      atsFixErrOf(x, d.day) ? el("tr", { class: "ats-badrow" }, el("td", {}), el("td", { colspan: "7", role: "alert", text: `บันทึกไม่ได้: ${atsFixErrOf(x, d.day)}` })) : null].filter(Boolean))));
   return el("div", { class: "ats-daywrap" }, table, rows.length < x.days.length
     ? el("button", { class: "linkbtn small", type: "button", onclick: () => { ats_.allDays = true; atsDraw(); }, text: `แสดงทุกวัน (ว่าง ${x.days.length - rows.length} วัน)` }) : null);
 }
@@ -625,7 +636,7 @@ function atsCell(x, d, f) {
   const cls = f === "remark" ? el("select", { "aria-label": `วันที่ ${d.day} ประเภทหมายเหตุ`, title: "หมายเหตุนี้หมายถึง",
     onchange: (e) => { ats_.edit = null; atsFix(x, { day: d.day, field: "remark_class", value: e.target.value }); } },
     ...ATS_REMARKS.map(([k, label]) => el("option", { value: k, text: label, selected: k === (d.remark_class || "none") }))) : null;
-  return el("td", { class: c.sure ? "edited" : "unsure" }, input, cls, !c.sure && d.status !== "unread"
+  return el("td", { class: c.sure ? "edited" : "unsure" }, input, cls, !c.sure && d.status !== "unread" && !atsSameTime(c)
     ? el("button", { class: "btn small", type: "button", title: c.value ? "ค่าที่แสดงตรงกับรูป" : "ช่องนี้ว่างในรูป",
       onclick: () => atsFix(x, { day: d.day, field: f, ok: true }), text: "✓" }) : null);
 }
@@ -706,6 +717,7 @@ function atsSums(x) {
 async function atsFix(x, body) {
   if (ats_.busy) return;
   ats_.busy = true;
+  ats_.fixErr = null;
   showErr("atError", "");
   let reload = false;
   // ตรวจใบนี้แล้ว: the next slip that waits is shown (as the grid's panel moves on by itself)
@@ -719,7 +731,9 @@ async function atsFix(x, body) {
     // the person, a clash or a check moves the roll call / the other slips / what the timetable gets: read the sheet again
     reload = "employee_id" in body || body.keep || body.drop || body.release || body.checked || x.state === "checked";
   } catch (err) {
-    if (err.status === 423) showHrLock(); else showErr("atError", err.message);
+    // a refused save is said where he is looking -- under its row, or beside ตรวจใบนี้แล้ว -- not only at the top of the page (owner,
+    // 29 Dec 2026, pressing ✓ on a refused cell far down a slip: "now i cant click anything" / "like it wont go")
+    if (err.status === 423) showHrLock(); else { ats_.fixErr = { id: x.id, day: body.day == null ? null : Number(body.day), text: err.message }; showErr("atError", err.message); }
   } finally {
     ats_.busy = false;
   }
