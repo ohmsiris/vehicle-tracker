@@ -979,3 +979,51 @@ def test_a_lone_exit_counts_for_the_day_its_shift_began():
     stamps = day_punches("2026-12-01", "2026-12-02", start="05:00", end="15:00") + [dt("2026-12-03", "20:10")]
     got, days = _dec(stamps, worker=driver)
     assert days["12-03"]["flag"] == "single" and "exit" not in days["12-03"]["shifts"][0]
+
+
+# ------------------------------------------------------------------ the time between two shifts is never a shift (owner, 29 Dec 2026)
+LATE = {**emp(E1, "SB-FR017", position="ผู้ช่วยหัวหน้างาน"), "shift_start": "15:00", "shift_end": "00:00"}
+
+
+def _fr017():
+    """SB-FR017's scans, 11 - 19/12/2026 (15:00 - 00:00; no shift on the 12th) and her posts in the shift leaders' group: on the 13th to
+    the 17th the first post came more than two hours after the scan in, so the session's window missed it."""
+    scans = [("11", "14:50"), ("12", "00:17"), ("13", "14:46"), ("14", "00:08"), ("14", "14:48"), ("15", "00:22"), ("15", "14:48"), ("16", "00:17"),
+             ("16", "14:51"), ("17", "00:06"), ("17", "14:49"), ("18", "00:23"), ("18", "14:50"), ("19", "00:16")]
+    posts = [("11", "16:19", "11", "23:41"), ("13", "17:05", "14", "00:02"), ("14", "16:58", "15", "00:18"), ("15", "16:52", "15", "23:50"),
+             ("16", "16:58", "16", "23:46"), ("17", "18:32", "18", "00:12"), ("18", "16:01", "19", "00:02")]
+    line = [{"start": dt(f"2026-12-{a}", b), "end": dt(f"2026-12-{c}", d), "posts": 20, "shift": "บ่าย", "real": True} for a, b, c, d in posts]
+    return [dt(f"2026-12-{d}", t) for d, t in scans], line
+
+
+def test_the_hours_at_home_between_two_shifts_are_not_a_double_shift():
+    """The owner's screen, 29 Dec 2026 ("this is wrong"): 13/12 a single scan 14:46, then 00:08 - 14:48, 00:22 - 14:48 and 00:17 - 14:51
+    as ควบกะ (pay counts those 2), then 00:06 14:49 / 00:23 a single scan."""
+    scans, line = _fr017()
+    got = at.build_month("2026-12", {E1: LATE}, {E1: scans}, [], {E1: line})["people"][0]
+    assert [(d["date"][8:], d["shifts"][0]["in"], d["shifts"][0]["out"], d["flag"], d["double"]) for d in got["days"]] == [
+        ("11", "14:50", "00:17", "ok", False), ("13", "14:46", "00:08", "ok", False), ("14", "14:48", "00:22", "ok", False),
+        ("15", "14:48", "00:17", "ok", False), ("16", "14:51", "00:06", "ok", False), ("17", "14:49", "00:23", "ok", False),
+        ("18", "14:50", "00:16", "ok", False)]
+    assert all(len(d["shifts"]) == 1 for d in got["days"]) and got["counts"]["double"] == 0 and got["counts"]["open"] == 0
+    assert all(d["line"]["status"] == "match" for d in got["days"])
+    # a decision he made on one of those days stays on its day
+    seen = at.build_month("2026-12", {E1: LATE}, {E1: scans}, [{"employee_id": E1, "work_date": "2026-12-13", "decision": "approve"}], {E1: line})
+    assert seen["people"][0]["days"][1]["review"]["decision"] == "approve" and len(seen["people"][0]["days"]) == 7
+    # without the LINE posts the same scans read the same
+    plain = at.build_month("2026-12", {E1: LATE}, {E1: scans}, [])["people"][0]
+    assert [d["shifts"][0]["in"] for d in plain["days"]] == [d["shifts"][0]["in"] for d in got["days"]] and plain["counts"]["double"] == 0
+
+
+def test_only_the_gap_between_two_shifts_is_split_and_two_lone_scans_of_a_day_are_joined():
+    gap = [{"in": dt("2026-12-14", "00:08"), "out": dt("2026-12-14", "14:48")}]
+    assert at.split_gaps(gap, 15 * 60, 540) == [{"in": dt("2026-12-14", "00:08"), "out": None, "exit": True}, {"in": dt("2026-12-14", "14:48"), "out": None}]
+    # her own shift, a real double (her shift and the night after it), a shift on another crew's hours: as they are
+    for a, b in ((("2026-12-13", "14:46"), ("2026-12-14", "00:08")), (("2026-12-13", "14:46"), ("2026-12-14", "08:05")), (("2026-12-13", "06:55"), ("2026-12-13", "16:02"))):
+        kept = [{"in": dt(*a), "out": dt(*b)}]
+        assert at.split_gaps(kept, 15 * 60, 540) == kept
+    a, b = {"in": dt("2026-12-16", "23:43"), "out": None}, {"in": dt("2026-12-17", "08:03"), "out": None, "line_day": date(2026, 12, 17), "exit": True}
+    assert at.join_lone([b, a]) == [{"in": a["in"], "out": b["in"], "line_day": date(2026, 12, 17)}]
+    assert at.join_lone([{**b, "in": dt("2026-12-16", "08:03")}, {**a}]) == [{**b, "in": dt("2026-12-16", "08:03")}, a]     # an exit, then an IN: two scans alone
+    far = {"in": dt("2026-12-17", "23:50"), "out": None}
+    assert at.join_lone([a, far]) == [a, far]                                                # more than MAX_SHIFT apart
