@@ -68,6 +68,7 @@ TABLES: dict[str, str] = {
     "vehicle_plans": "vehicle_id.asc",
     "service_records": "id.asc",
     "km_readings": "id.asc",
+    "fuel_fills": "id.asc",                                # card-fuel fills as they happened + the odometer on the bill (schema_v149, owner 29 Dec 2026)
     "cartrack_odometer": "day.asc",
     "cartrack_trips": "trip_id.asc",                       # เส้นทางรถ (GPS): trips, tracks and the days fetched (schema_v114, owner 7 Dec 2026)
     "cartrack_tracks": "vehicle_id.asc,day.asc",

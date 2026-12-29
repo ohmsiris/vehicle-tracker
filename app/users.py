@@ -91,7 +91,7 @@ MENUS = {
     "repair_log": {"label": "สมุดงานซ่อม", "group": "รถ", "pos": 5, "nav": ["navLog"], "hash": "#log", "also": ["#event=", "#vehicle="],
                    "api": ["/api/log", "/api/vehicles", *_BILL]},
     "truck_roster": {"label": "ทะเบียนรถ", "group": "รถ", "pos": 6, "nav": ["navRoster"], "hash": "#roster", "also": ["#truck="], "api": [*_TRUCK]},
-    "odometers": {"label": "จดเลขไมล์", "group": "รถ", "pos": 7, "nav": ["navOdometers"], "hash": "#odometers", "api": ["/api/plan/odometer-sheet", "/api/plan/readings"]},
+    "odometers": {"label": "จดเลขไมล์", "group": "รถ", "pos": 7, "nav": ["navOdometers"], "hash": "#odometers", "api": ["/api/plan/odometer-sheet", "/api/plan/readings", "/api/plan/odometer-pending"]},
     "tyre_stock": {"label": "ยางสำรอง", "group": "รถ", "pos": 8, "nav": ["navTyreStock"], "hash": "#tyre-stock", "api": ["/api/tyre-stock"]},
     "maintenance_plan": {"label": "แผนซ่อมบำรุงรถ (รวมตั้งค่าระยะ)", "group": "รถ", "pos": 9, "nav": ["navPlan"], "hash": "#plan", "also": ["#plan-settings", "#settings"],
                          "api": ["/api/plan/", "/api/vehicles"]},

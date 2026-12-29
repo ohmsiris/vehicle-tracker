@@ -23,6 +23,7 @@ async function openOdometers() {
   $("odoBranch").replaceChildren(el("option", { value: "", text: "ทุกสาขา" }), ...branches.map((b) => el("option", { value: b, text: b })));
   $("odoBranch").value = branches.includes(keep) ? keep : "";
   renderOdometers();
+  loadOdoPending();                                    // truckkm.js: the figures read from fuel bills, waiting for a person
 }
 
 function odoCheck(t, raw) {
