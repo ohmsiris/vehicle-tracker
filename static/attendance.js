@@ -43,8 +43,8 @@ const atNeed = (p, d) => (d && d.need) || p.expected;
 // the ควบกะ mark: a driver's two shifts keep it while undecided or decided ควบกะ -- his อนุมัติ (one day) takes it away (review, 30 Nov 2026)
 // -- and a day he marked ควบกะ himself, which the scans do not show (owner, 29 Dec 2026, SB-FR014 21/12)
 const atDouble = (d) => (d.flag === "twice" ? !d.review || d.review.decision === "double" : (!!d.double && !d.ask_two) || (!!d.review && d.review.decision === "double"));
-// as long as two shifts, but not a หัวหน้างาน's day (nor a แก่งคอย ผลิต's on a swap day): one day in pay until he presses ควบกะ (owner,
-// 29 Dec 2026, SB-FR013; app/attendance.py doubles_alone). Shown and listed with the ควบกะ days, never waited for. Pure.
+// as long as two shifts: one day in pay until he presses ควบกะ, whoever it is (owner, 29 Dec 2026: "everyone needs my press";
+// app/attendance.py DOUBLE_SINCE). Shown and listed with the ควบกะ days, never waited for. Pure.
 const atAskTwo = (d) => !!d.ask_two && !d.review;
 const atTwo = (d) => atDouble(d) || atAskTwo(d);
 const AT_ASK_TWO = "สแกนยาวเหมือน 2 กะ — นับ 1 วัน จนกว่าคุณจะกด ควบกะ (2 วัน)";

@@ -528,7 +528,7 @@ function atDayPanel(p, date) {
       payHint ? el("p", { class: "muted small", text: payHint }) : null, el("div", { class: "atp-row" }, atControls(p, d)))
     : p.slipread ? el("div", {}, d.review ? null : el("p", { class: "muted small", text: d.double ? "ใบลงเวลาเขียน 2 แรง (นับ 2 วัน) — สแกนครบ" : "ไม่ต้องตัดสิน" }),
       el("div", { class: "atp-row" }, atOkControls(p, d)))
-    : el("div", {}, atAskTwo(d) ? el("p", { class: "muted small", text: AT_ASK_TWO }) : d.double && !d.ask_two ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
+    : el("div", {}, atAskTwo(d) ? el("p", { class: "muted small", text: atLineSecond(d) ? `${AT_ASK_TWO} · ${atSecondText(d)}` : AT_ASK_TWO }) : d.double && !d.ask_two ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
         : second || (d.review ? null : el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" })),
         el("div", { class: "atp-row" }, atOkControls(p, d)));
   const truck = p.truck ? atTruckControls(p, d) : null;

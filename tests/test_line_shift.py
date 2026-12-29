@@ -326,8 +326,8 @@ def test_a_stray_late_message_or_a_long_shift_is_not_a_second_shift():
                            lambda t: t.date(), 540) == {}                                                   # sessions with no post times: nothing said
 
 
-def test_a_day_the_scans_already_read_as_two_shifts_is_not_marked_again():
+def test_a_day_the_scans_read_as_two_shifts_shows_what_line_says_since_it_needs_his_press():
     scans = [dt("2026-12-21", "06:56"), dt("2026-12-21", "22:20")]
     p = at.build_month("2026-12", {E1: MORNING}, {E1: scans}, [], {E1: ls.sessions(POSTS_21)})["people"][0]
     d = by_date(p)["2026-12-21"]
-    assert d["double"] is True and "second" not in d["line"]
+    assert d["ask_two"] is True and d["line"]["second"]["until"] == "22:11"      # owner, 29 Dec 2026: he presses ควบกะ by LINE
