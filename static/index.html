@@ -1631,9 +1631,9 @@
   <h3 id="rtTitle">ปรับค่าจ้าง</h3>
   <label for="rtRate">ค่าแรงต่อวัน (บาท)</label>
   <input id="rtRate" type="text" inputmode="decimal" autocomplete="off">
-  <label for="rtFrom">เริ่มใช้ตั้งแต่</label>
-  <input id="rtFrom" type="date">
-  <div id="rtFromCap" class="datecap"></div>
+  <label for="rateFrom">เริ่มใช้ตั้งแต่</label>
+  <input id="rateFrom" type="date">
+  <div id="rateFromCap" class="datecap"></div>
   <label for="rtKind">ประเภท</label>
   <select id="rtKind"><option value="normal">ปกติ</option><option value="probation">ทดลองงาน</option></select>
   <label for="rtReason">เหตุผล <span class="muted small">(ไม่บังคับ)</span></label>
@@ -1642,7 +1642,7 @@
   <input id="rtMemo" type="text" maxlength="100" autocomplete="off">
   <label class="check"><input id="rtReview" type="checkbox"> ทำเครื่องหมายให้ตรวจสอบ</label>
   <input id="rtReviewNote" type="text" maxlength="300" autocomplete="off" placeholder="ตรวจอะไร (ไม่บังคับ)">
-  <p class="error" id="rtError" hidden></p>
+  <p class="error" id="rateError" hidden></p>
   <div class="dialog-actions">
     <button type="button" class="btn" id="rtCancel">ยกเลิก</button>
     <button type="button" class="btn primary" id="rtSave">บันทึก</button>

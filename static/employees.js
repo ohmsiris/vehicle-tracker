@@ -326,29 +326,30 @@ function openRateDialog(person, d) {
   emp.rateFor = person;
   $("rtTitle").textContent = `ปรับค่าจ้าง — ${person.display_name}`;
   $("rtRate").value = d.current ? d.current.daily_rate : "";
-  $("rtFrom").value = todayISO();
-  $("rtFrom").max = "";
-  $("rtFromCap").textContent = dateCaption($("rtFrom").value);
+  $("rateFrom").value = todayISO();
+  $("rateFrom").max = "";
+  $("rateFromCap").textContent = dateCaption($("rateFrom").value);
   $("rtKind").value = d.probation && d.probation.on ? "probation" : "normal";
   $("rtReason").value = "";
   $("rtMemo").value = "";
   $("rtReview").checked = false;
   $("rtReviewNote").value = "";
-  showErr("rtError", "");
+  showErr("rateError", "");
   $("rateDialog").showModal();
 }
 
 async function saveRate() {
   const p = emp.rateFor;
+  if (!$("rateFrom").value) { showErr("rateError", "ใส่วันที่เริ่มใช้"); $("rateFrom").focus(); return; }          // never today by silence
   $("rtSave").disabled = true;
   try {
-    await api(`/api/employees/${p.id}/rates`, jsonOpts("POST", { daily_rate: $("rtRate").value, effective_from: $("rtFrom").value, kind: $("rtKind").value, reason: $("rtReason").value,
+    await api(`/api/employees/${p.id}/rates`, jsonOpts("POST", { daily_rate: $("rtRate").value, effective_from: $("rateFrom").value, kind: $("rtKind").value, reason: $("rtReason").value,
       memo_ref: $("rtMemo").value, review: $("rtReview").checked, review_note: $("rtReviewNote").value }));
     $("rateDialog").close();
     emp.loaded = false;
     await empLoad();
     renderEmployeeRates(p);
-  } catch (err) { showErr("rtError", err.message); } finally { $("rtSave").disabled = false; }
+  } catch (err) { showErr("rateError", err.message); } finally { $("rtSave").disabled = false; }
 }
 
 async function deleteRate(r, person) {
@@ -787,7 +788,7 @@ function initEmployees() {
   });
   $("rtCancel").addEventListener("click", () => $("rateDialog").close());
   $("rtSave").addEventListener("click", saveRate);
-  bindDateField($("rtFrom"), $("rtFromCap"));
+  bindDateField($("rateFrom"), $("rateFromCap"));
   $("emrCancel").addEventListener("click", () => $("empResignDialog").close());
   $("emrSave").addEventListener("click", submitResign);
   $("emoCancel").addEventListener("click", () => $("empRoleDialog").close());
