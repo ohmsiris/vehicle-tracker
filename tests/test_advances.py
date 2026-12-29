@@ -1266,3 +1266,43 @@ def test_only_the_owner_says_an_advance_off_the_paper_was_really_paid(db, monkey
     assert next(r for r in db.t["advance_rows"] if r["id"] == row["id"])["paper_ok"] is None
     with pytest.raises(adv.AdvanceError, match="ยืนยันแล้ว"):
         adv.update_row(row["id"], {**word, "note": "x"}, "เจ้าของ", TODAY, owner=True)
+
+
+def test_the_owners_tick_on_a_typed_amount_settles_the_paper_too(db, monkeypatch):
+    """Owner, 29 Dec 2026: "why dont you have it so that when I tick เจ้าของอนุญาตให้เบิก you clear it for me"."""
+    from app import payroll
+    asked, paper = [], {"v": 0.0}
+
+    def says(month, pid):
+        asked.append((month, pid))
+        if paper["v"] == "down":
+            raise supabase.SupabaseError("HTTP 500")
+        return paper["v"]
+    monkeypatch.setattr(payroll, "paper_says", says)
+    rows = {r["code"]: r for r in adv.month_view(MONTH, TODAY, owner=False)["forms"]["drv"]["rows"]}
+    rid = rows["SB-PD053"]["id"]
+    saved = lambda i=rid: next(r for r in db.t["advance_rows"] if r["id"] == i)                              # noqa: E731
+    word = {"amount": 1500.0, "paper": 0.0, "by": "เจ้าของ", "on": TODAY.isoformat()}
+    adv.update_row(rid, {"allowed": True}, "เจ้าของ", TODAY, owner=True)                       # no amount yet: nothing to say
+    adv.update_row(rid, {"amount": 1500}, "เมย์", TODAY, owner=False)                          # she types it: not his word
+    assert asked == [] and saved().get("paper_ok") is None
+    adv.update_row(rid, {"allowed": True}, "เจ้าของ", TODAY, owner=True)                       # his tick on the amount
+    assert saved()["paper_ok"] == word and asked == [(MONTH, "id-SB-PD053")]
+    adv.update_row(rid, {"allowed": False, "amount": None}, "เจ้าของ", TODAY, owner=True)      # taken back: so is the word
+    assert saved()["paper_ok"] is None and saved()["amount"] is None
+    adv.update_row(rid, {"allowed": True}, "เจ้าของ", TODAY, owner=True)
+    adv.update_row(rid, {"amount": 1500}, "เจ้าของ", TODAY, owner=True)                        # or the amount he types on a ticked row
+    assert saved()["paper_ok"] == word
+    # the pay page: settled on these two figures, asked again when she changes the amount
+    assert payroll.paper_ok_on(saved()["paper_ok"], 1500, 0) == TODAY
+    adv.update_row(rid, {"amount": 2000}, "เมย์", TODAY, owner=False)
+    assert payroll.paper_ok_on(saved()["paper_ok"], 2000, 0) is None
+    # nothing on the paper to differ from, the same figure, a failed read: the change is saved, no word
+    other = rows["SB-PD052"]["id"]
+    for v in (None, 3000.0, "down"):
+        paper["v"] = v
+        assert adv.update_row(other, {"allowed": True, "amount": 3000}, "เจ้าของ", TODAY, owner=True)["amount"] == 3000
+        assert saved(other).get("paper_ok") is None
+    n = len(asked)
+    adv.update_row(rows["SB-PD001"]["id"], {"amount": 8000}, "เจ้าของ", TODAY, owner=True)     # someone who may draw: ได้รับจริง is for him
+    assert len(asked) == n

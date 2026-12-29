@@ -2205,6 +2205,20 @@ def box_amount(p: dict, adv: dict) -> Optional[tuple[float, str]]:
     return None
 
 
+def paper_says(month: str, employee_id: str) -> Optional[float]:
+    """What the drop box's papers of a pay month say this person drew, as the pay page's cross-check reads them (box_amount); None = nothing
+    sure. For เบิกกลางเดือน, where the owner's tick on a typed amount settles a difference (app/advances.py)."""
+    from app import supabase
+    people = supabase.select_all("employees", {"select": SELECTS["employees"], "order": "code.asc,id.asc"})
+    p = next((e for e in people or [] if e["id"] == employee_id), None)
+    if p is None:
+        return None
+    files = supabase.select_all("inbox_files", {"select": SELECTS["advance_files"], "month": f"eq.{month}", "kind": "eq.scan",
+                                                "status": f"in.({','.join(WORK_STATUSES)})", "order": "uploaded_at.desc,id.asc"})
+    box = box_amount(p, advance_view(files, people))
+    return box[0] if box else None
+
+
 def branch_sheets(p: dict, ctx: dict) -> dict:
     """{form: sheet} of the เบิกกลางเดือน sheets that count of this person's own branch (a sheet never speaks for another branch's people)."""
     return {f: s for f, s in (ctx.get("adv_sheets") or {}).items() if SHEET_BRANCHES.get(f) == p.get("branch")}

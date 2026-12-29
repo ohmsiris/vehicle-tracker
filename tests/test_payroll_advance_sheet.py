@@ -393,3 +393,10 @@ def test_the_loader_reads_the_sheets_before_schema_v148(monkeypatch):
         return [{"id": 1, "sheet_id": 5, "employee_id": "A", "amount": 1500, "unsure": False}]
     monkeypatch.setattr(supabase, "select_all", select_all)
     assert pw.advance_sheets(MONTH)["drv"]["amounts"] == {"A": 1500}
+
+
+def test_what_the_paper_says_about_one_person_is_the_pay_pages_own_cross_check(monkeypatch):
+    from app import supabase
+    s = advance_src(factory_pages())
+    monkeypatch.setattr(supabase, "select_all", lambda table, params: s["employees"] if table == "employees" else s["advance_files"])
+    assert [pw.paper_says(MONTH, f"SB-FR00{i}") for i in (1, 2, 3)] == [3000, 5000, 0] and pw.paper_says(MONTH, "nobody") is None
