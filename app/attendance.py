@@ -449,6 +449,34 @@ def split_last_start(shifts: list[dict], usual: Optional[int], target_minutes: i
     return shifts
 
 
+def split_gaps(shifts: list[dict], usual: int, target_minutes: int) -> list[dict]:
+    """A worker with a set shift that is not 12 hours: a "shift" that starts at the END of his shift and ends at its START is the time
+    he was at home between two shifts -- two scans alone, the exit of the shift before (marked "exit") and the start of the next. Owner,
+    29 Dec 2026, SB-FR017 on 15:00 - 00:00: her 00:08 exit and the same day's 14:48 IN read as one 14:40 day, a false ควบกะ, on each of
+    13 - 17 Dec ("this is wrong"). split_last_start does this for the file's last pair only; this is every pair the scans alone made."""
+    out: list[dict] = []
+    for s in shifts:
+        gap_like = (s.get("out") and "extra" not in s and (s["out"] - s["in"]).total_seconds() / 60 > target_minutes + LAST_START_NEAR
+                    and _clock_gap(_tod(s["out"]), usual) <= LAST_START_NEAR
+                    and _clock_gap(_tod(s["in"]), (usual + target_minutes) % 1440) <= LAST_START_NEAR)
+        out += [{"in": s["in"], "out": None, "exit": True}, {"in": s["out"], "out": None}] if gap_like else [s]
+    return out
+
+
+def join_lone(shifts: list[dict]) -> list[dict]:
+    """One work day's shifts: a scan alone followed by another scan alone are that day's IN and OUT, one shift. They end up apart when a
+    LINE session's window took one and missed the other by minutes (SB-FR075, 17/12/2026: in 23:43, two minutes before the window of
+    posts that began at 01:45; SB-FR017, 13/12: in 14:46, first post 17:05) -- the day then waited as a single scan, twice."""
+    out: list[dict] = []
+    for s in sorted(shifts, key=lambda x: x["in"]):
+        a = out[-1] if out else None
+        if a and not a["out"] and not a.get("exit") and not s["out"] and timedelta(0) < s["in"] - a["in"] <= MAX_SHIFT:
+            out[-1] = {**{k: v for k, v in s.items() if k.startswith("line_")}, **{k: v for k, v in a.items() if k != "exit"}, "out": s["in"]}
+        else:
+            out.append(s)
+    return out
+
+
 def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datetime]], reviews: list[dict],
                 line: Optional[dict[str, list[dict]]] = None) -> dict:
     """The review screen's data: per person the days of the pay month, each with its shifts, flag, suggestion and the decision so far.
@@ -496,7 +524,8 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                 return pair_shifts(stamps, target, usual_start=morning)
             if roster:
                 return pair_shifts(stamps, target, usual_start=usual, crew=crew)
-            return pair_month(stamps, target, usual)
+            got = pair_month(stamps, target, usual)
+            return split_gaps(got, usual, target) if since and custom is not None else got
         mine_line = line.get(eid) or []
         if any(s.get("real") for s in mine_line):
             # LINE first: each real session's scans are its shift; the stretches between are paired as before, the last one as the
@@ -543,6 +572,8 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             s["day"] = day
             if start <= day <= end:
                 by_day.setdefault(day, []).append(s)
+        if since and custom is not None:
+            by_day = {day: join_lone(got) for day, got in by_day.items()}
         for key, r in by_key.items():
             if key[0] == eid and r.get("manual") and start <= date.fromisoformat(key[1]) <= end:
                 by_day.setdefault(date.fromisoformat(key[1]), [])
