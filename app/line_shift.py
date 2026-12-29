@@ -36,6 +36,7 @@ REAL_POSTS = 3                                  # a real session: at least this 
 REAL_SPAN = timedelta(hours=2)                  # ... over at least this long
 BEFORE = timedelta(hours=2)                     # a scan this long before the first post still belongs to the session (scan in, post later)
 AFTER = timedelta(hours=2)                      # ... and this long after the last post (last post, then scan out)
+LATE_AFTER = timedelta(hours=2)                 # posts this long after one shift should have ended belong to a second one (second_shift)
 # the factory's shifts at สระบุรี, as minutes of the day (ดึก runs past midnight): ปาปี้ 07:04-16:12, สำเนา 14:50-22:53, อุ๊ 23:48-07:54
 SHIFTS = (("เช้า", 7 * 60, 16 * 60), ("บ่าย", 15 * 60, 24 * 60), ("ดึก", 23 * 60, 32 * 60))
 STATUS = {"match": "LINE ตรงกัน", "mismatch": "LINE ไม่ตรง", "unknown": "LINE ยืนยันไม่ได้"}
@@ -67,8 +68,9 @@ def shift_of(start: datetime, end: datetime) -> str:
 
 
 def sessions(posts: list[datetime]) -> list[dict]:
-    """[{start, end, posts, shift, real}] from one person's post times (Bangkok, naive): a run of posts with no gap over SESSION_GAP.
-    real = at least REAL_POSTS distinct minutes over at least REAL_SPAN -- only a real session decides how the scans are read."""
+    """[{start, end, posts, shift, real, times}] from one person's post times (Bangkok, naive): a run of posts with no gap over
+    SESSION_GAP. real = at least REAL_POSTS distinct minutes over at least REAL_SPAN -- only a real session decides how the scans are
+    read. times: the distinct minutes he posted in (second_shift reads them)."""
     out: list[dict] = []
     for t in sorted(posts):
         if out and t - out[-1]["end"] <= SESSION_GAP:
@@ -77,8 +79,9 @@ def sessions(posts: list[datetime]) -> list[dict]:
         else:
             out.append({"start": t, "end": t, "minutes": {t.replace(second=0, microsecond=0)}})
     for s in out:
-        n = len(s.pop("minutes"))
-        s.update(posts=n, shift=shift_of(s["start"], s["end"]), real=n >= REAL_POSTS and s["end"] - s["start"] >= REAL_SPAN)
+        times = sorted(s.pop("minutes"))
+        n = len(times)
+        s.update(posts=n, shift=shift_of(s["start"], s["end"]), real=n >= REAL_POSTS and s["end"] - s["start"] >= REAL_SPAN, times=times)
     return out
 
 
@@ -224,6 +227,27 @@ def day_status(days: dict[date, list[dict]], line: list[dict], day_of: Callable[
                         "text": f"LINE เป็นกะ{s['shift']} แต่สแกนเป็นกะ{scanned}" if scanned != s["shift"] else f"LINE กะ{s['shift']} ไม่ตรงกับเวลาสแกน"})
         else:
             out.append({"date": d, "status": "unknown", "shift": None, "text": "", "scans": True})
+    return out
+
+
+def second_shift(days: dict[date, list[dict]], line: list[dict], day_of: Callable[[datetime], date], shift_minutes: int) -> dict[date, datetime]:
+    """{day: its last post} for the days whose LINE posts say a SECOND shift (owner, 29 Dec 2026, SB-FR014 21-22/12: she scanned
+    07:00 -> 16:15 and worked on to midnight -- "she worked two shifts"; the posts ran to 22:11). A day counts when he still posted
+    LATE_AFTER and more past the end of one shift (at least REAL_POSTS posts there: one late message is not a shift) and from the
+    day's first scan or post to its last post is a shift and a half -- the measure of a ควบกะ the scans themselves show (app/attendance.py).
+    Information only: the day is shown as "maybe ควบกะ" for the owner to decide, never counted by itself."""
+    posts: dict[date, list[datetime]] = {}
+    for s in line:
+        posts.setdefault(day_of(s["start"]), []).extend(s.get("times") or [])
+    out = {}
+    for d, shifts in days.items():
+        mine = sorted(posts.get(d, []))
+        if not mine:
+            continue
+        begin = min([mine[0]] + [t for s in shifts for t in (s["in"], s.get("out")) if t])
+        late = [t for t in mine if t >= begin + timedelta(minutes=shift_minutes) + LATE_AFTER]
+        if len(late) >= REAL_POSTS and late[-1] - begin >= timedelta(minutes=shift_minutes * 3 // 2):
+            out[d] = late[-1]
     return out
 
 

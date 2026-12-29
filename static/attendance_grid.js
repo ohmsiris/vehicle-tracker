@@ -76,7 +76,10 @@ function atCell(p, d, date) {
   // the LINE check (owner, 3 Dec 2026): the shift alone, no times -- "LINE: ดึก"; ยืนยันไม่ได้ shows nothing (neutral)
   const ln = d ? d.line : ((p.line || {}).days || []).find((y) => y.date === date && !y.scans);
   if (ln && ln.status !== "unknown") Object.assign(c, { ln: `LINE: ${ln.shift || "—"}`, lnTone: ln.status === "mismatch" ? "warn" : "muted" });
-  const lnSaid = ln ? (ln.status === "unknown" ? "LINE ยืนยันไม่ได้" : `LINE กะ${ln.shift || ""}${ln.status === "mismatch" ? ` ไม่ตรง: ${ln.text}` : " ตรงกัน"}`) : "";
+  // his posts ran on into a second shift the scans do not show and nobody has decided it (atSecondOpen): "LINE: 2 กะ?"
+  if (d && atSecondOpen(d)) Object.assign(c, { ln: "LINE: 2 กะ?", lnTone: "warn" });
+  const lnSaid = [ln ? (ln.status === "unknown" ? "LINE ยืนยันไม่ได้" : `LINE กะ${ln.shift || ""}${ln.status === "mismatch" ? ` ไม่ตรง: ${ln.text}` : " ตรงกัน"}`) : "",
+    d && atLineSecond(d) ? atSecondText(d) : ""].filter(Boolean).join(" · ");
   // the ใบลงเวลา's word on the day (owner, 7 Dec 2026): a line of its own, never the cell's state -- the scans are primary
   const sl = atSlipOf(p, d, date), slLine = atSlipLine(sl);
   if (slLine) Object.assign(c, { sl: slLine, slTone: sl.status === "differ" ? "warn" : "muted" });
@@ -243,6 +246,7 @@ const atRates = (p) => (p.truck ? (p.rate1 ? `${atNum(p.rate1)}/${atNum(p.truck.
 function atSumLines(p) {
   const c = p.counts, t = p.truck;
   const lines = t ? [`โรงงาน ${atNum(t.plant)}`, `เด็กรถ ${atNum(t.truck)}`] : [`${c.days} วัน`, `${atHM(c.minutes)} ชม.`];
+  if (!t && c.double) lines.push(`ควบกะ ${c.double}`);          // the days counted twice are not in "วัน": said beside it (owner, 29 Dec 2026)
   if (p.deduct) lines.push(`หัก ${atMoney(p.deduct)} ฿`);
   return lines;
 }
@@ -267,7 +271,7 @@ function atRowHtml(p, dates, opt) {
     + `<strong>${atEsc(p.name)}</strong><span class="atg-sub">${atEsc(p.code)}${rates ? ` · ${atEsc(rates)}` : ""}</span>`
     + `${waits ? `<span class="atg-open">ค้าง ${waits}</span>` : ""}</button></th>`
     + dates.map((date) => atCellHtml(p, m[date] || null, date, opt)).join("")
-    + (opt.phone ? "" : `<td class="atg-sum">${atSumLines(p).map((x, i) => `<span${i === 2 ? ' class="t-warn"' : ""}>${atEsc(x)}</span>`).join("")}</td>`)
+    + (opt.phone ? "" : `<td class="atg-sum">${atSumLines(p).map((x) => `<span${x.startsWith("หัก ") ? ' class="t-warn"' : ""}>${atEsc(x)}</span>`).join("")}</td>`)
     + "</tr>";
 }
 
@@ -493,20 +497,24 @@ function atDayPanel(p, date) {
       p.truck && x.on ? atTruckChip(p, fake) : null,
       el("div", { class: "atp-row" }, el("span", { class: "small", text: "ทำงานแต่ไม่มีสแกน:" }),
         el("button", { class: "btn small", type: "button", onclick: () => atAddManual(p, date, "approve"), text: "เพิ่ม เต็มวัน" }),
-        el("button", { class: "btn small", type: "button", onclick: () => atAddManual(p, date, "half"), text: "เพิ่ม ครึ่งวัน" })),
+        el("button", { class: "btn small", type: "button", onclick: () => atAddManual(p, date, "half"), text: "เพิ่ม ครึ่งวัน" }),
+        el("button", { class: "btn small", type: "button", title: "ทำ 2 กะในวันนี้ — นับ 2 วัน", onclick: () => atAddManual(p, date, "double"), text: "เพิ่ม ควบกะ (2 วัน)" })),
       p.truck ? atTruckControls(p, fake) : null].filter(Boolean);
   }
   const hours = d.shifts.some((s) => s.out) ? `${atHM(d.minutes)} ชม.${p.fixed ? ` (กะ ${atHM(p.expected)} ชม.)` : ""}` : "";
   const facts = el("div", { class: "atp-facts" }, el("strong", { text: atTimesText(d) }), hours ? el("span", { text: hours }) : null,
-    atDayStatus(p, d), atLineBadge(d.line), atDouble(d) ? el("span", { class: "badge", title: "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า", text: "ควบกะ" }) : null,
+    atDayStatus(p, d), atLineBadge(d.line), atSecondBadge(d),
+    atDouble(d) ? el("span", { class: "badge", title: d.double ? "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า" : "คุณตัดสินเป็นควบกะ (นับ 2 วัน)", text: "ควบกะ" }) : null,
     d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null,
     d.suggest && !d.review ? el("span", { class: "badge warn", text: "ข้อเสนอ: ครึ่งวัน" }) : null);
   const note = d.review && d.review.note ? el("p", { class: "muted small atp-note", text: `หมายเหตุ: ${d.review.note}` }) : null;
-  // a day the scans read as ควบกะ can be decided too: อนุมัติ = one day (often the morning scan of the night before, owner 29 Nov 2026)
-  const decide = d.flag === "ok" && !d.double ? el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" })
-    : el("div", {}, d.flag === "ok" ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
-        : d.flag === "twice" ? el("p", { class: "muted small", text: atTwiceHint(p, d) }) : null,
-        el("div", { class: "atp-row" }, atControls(p, d)));
+  // a day the scans read as ควบกะ can be decided too: อนุมัติ = one day (often the morning scan of the night before, owner 29 Nov 2026);
+  // and a normal day can be marked ควบกะ -- a second shift the scans do not show (atOkControls; owner, 29 Dec 2026, SB-FR014 21/12)
+  const second = atSecondOpen(d) ? el("p", { class: "muted small", text: `${atSecondText(d)} — ถ้าทำ 2 กะ กด ควบกะ (2 วัน)${d.flag === "ok" ? " · ถ้าไม่ใช่ กด อนุมัติ = นับ 1 วัน" : ""}` }) : null;
+  const decide = d.flag !== "ok" ? el("div", {}, d.flag === "twice" ? el("p", { class: "muted small", text: atTwiceHint(p, d) }) : null, second, el("div", { class: "atp-row" }, atControls(p, d)))
+    : el("div", {}, d.double ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
+        : second || (d.review ? null : el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" })),
+        el("div", { class: "atp-row" }, atOkControls(p, d)));
   const truck = p.truck ? atTruckControls(p, d) : null;
   return [head, facts, atSlipFacts(d.slip), p.truck ? atTruckChip(p, d) : null, note, decide, truck ? el("div", { class: "atp-row" }, truck) : null].filter(Boolean);
 }

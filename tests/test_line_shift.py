@@ -242,3 +242,62 @@ def test_the_people_list_counts_posts_in_the_shift_leaders_group_only(monkeypatc
     monkeypatch.setattr(line_media, "main_group", lambda: "Cleaders")
     got = {p["user_id"]: (p["posts"], p["group_posts"]) for p in ls.list_people()["people"]}
     assert got == {"Ua": (3, 2), "Ub": (1, 0), "Uc": (1, 0)}
+
+
+# ------------------------------------------------------------------ a second shift only the posts show (information only)
+MORNING = {"id": E1, "code": "SB-FR014", "prefix": "นางสาว", "full_name": "คน SB-FR014", "position": "หัวหน้างาน", "branch": "สระบุรี", "status": "active",
+           "pay_group": "company", "shift_start": "07:00", "shift_end": "16:00"}
+# her posts of 21 and 22/12/2026 as the group recorded them
+POSTS_21 = posts("2026-12-21", "07:04", "07:35", "08:36", "10:15", "11:27", "11:55", "14:10", "14:52", "16:15", "16:22", "16:59", "17:25", "17:47", "19:23",
+                 "20:17", "21:06", "21:27", "22:11")
+POSTS_22 = posts("2026-12-22", "08:01", "08:21", "10:45", "11:29", "12:26", "13:19", "14:25", "16:19", "16:41", "17:40", "17:55", "19:02", "19:45", "20:22",
+                 "21:23", "22:15", "22:31")
+
+
+def _fr014(line_posts, reviews=()):
+    scans = [dt("2026-12-20", "06:54"), dt("2026-12-20", "16:06"), dt("2026-12-21", "06:56"), dt("2026-12-21", "16:15"), dt("2026-12-22", "06:57"),
+             dt("2026-12-23", "07:00"), dt("2026-12-23", "16:27")]
+    data = at.build_month("2026-12", {E1: MORNING}, {E1: scans}, list(reviews), {E1: ls.sessions(line_posts)})
+    return data["people"][0]
+
+
+def test_posts_that_run_on_to_the_night_mark_the_day_as_maybe_a_second_shift_and_change_no_pay():
+    """The owner, 29 Dec 2026 ("check again she worked two shifts", SB-FR014): 21/12 scanned 06:56 -> 16:15 and 22/12 only 06:57, while her
+    posts ran to 22:11 and 22:31 -- the page called the 21st a normal day."""
+    normal = posts("2026-12-20", "07:03", "07:28", "10:09", "12:30", "14:10", "16:00") + posts("2026-12-23", "07:11", "08:40", "11:03", "13:35", "16:22")
+    p = _fr014(normal + POSTS_21 + POSTS_22)
+    days = by_date(p)
+    assert days["2026-12-21"]["flag"] == "ok" and days["2026-12-21"]["double"] is False                     # the scans still read one shift
+    assert days["2026-12-21"]["line"] == {"status": "match", "shift": "เช้า", "text": "", "second": {"until": "22:11", "next_day": False}}
+    assert days["2026-12-22"]["flag"] == "single" and days["2026-12-22"]["line"]["second"] == {"until": "22:31", "next_day": False}
+    assert "second" not in days["2026-12-20"]["line"] and "second" not in days["2026-12-23"]["line"]         # a shift's own posts
+    first, last = date(2026, 11, 26), date(2026, 12, 25)
+    pay = payroll.count_attendance(p, first, last)
+    assert pay["total"] == 3.0 and pay["double"] == 0 and pay["open"] == [date(2026, 12, 22)]                # nothing counted by itself
+    # his ควบกะ on both days: 2 each (the decision wins on a complete day too)
+    marks = [{"employee_id": E1, "work_date": d, "decision": "double", "deduct_amount": 0, "note": "", "manual": False} for d in ("2026-12-21", "2026-12-22")]
+    q = _fr014(normal + POSTS_21 + POSTS_22, marks)
+    pay = payroll.count_attendance(q, first, last)
+    assert pay["total"] == 6.0 and pay["double"] == 2 and pay["open"] == []
+    assert by_date(q)["2026-12-21"]["line"]["second"]["until"] == "22:11"                                   # still said: the page shows it decided
+
+
+def test_a_stray_late_message_or_a_long_shift_is_not_a_second_shift():
+    morning = posts("2026-12-21", "07:04", "08:36", "11:27", "14:10", "16:15")
+    assert "second" not in by_date(_fr014(morning + posts("2026-12-21", "20:30", "20:31")))["2026-12-21"]["line"]         # two messages from home
+    assert "second" not in by_date(_fr014(morning + posts("2026-12-21", "17:58", "18:30", "19:10")))["2026-12-21"]["line"]   # 12 hours, not a shift and a half
+    assert by_date(_fr014(morning + posts("2026-12-21", "18:30", "19:40", "20:31")))["2026-12-21"]["line"]["second"]["until"] == "20:31"
+    # the pure rule: a shift and a half from the first scan or post, with three posts two hours past the shift's end
+    day = date(2026, 12, 21)
+    one = [{"in": dt("2026-12-21", "06:56"), "out": dt("2026-12-21", "16:15")}]
+    assert ls.second_shift({day: one}, ls.sessions(POSTS_21), lambda t: t.date(), 540) == {day: dt("2026-12-21", "22:11")}
+    assert ls.second_shift({day: one}, ls.sessions(morning), lambda t: t.date(), 540) == {}
+    assert ls.second_shift({day: one}, [{"start": dt("2026-12-21", "07:04"), "end": dt("2026-12-21", "22:11"), "posts": 20, "shift": "เช้า", "real": True}],
+                           lambda t: t.date(), 540) == {}                                                   # sessions with no post times: nothing said
+
+
+def test_a_day_the_scans_already_read_as_two_shifts_is_not_marked_again():
+    scans = [dt("2026-12-21", "06:56"), dt("2026-12-21", "22:20")]
+    p = at.build_month("2026-12", {E1: MORNING}, {E1: scans}, [], {E1: ls.sessions(POSTS_21)})["people"][0]
+    d = by_date(p)["2026-12-21"]
+    assert d["double"] is True and "second" not in d["line"]

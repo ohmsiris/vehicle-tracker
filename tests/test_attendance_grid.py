@@ -470,3 +470,61 @@ def test_a_focus_put_on_a_control_of_the_panel_never_scrolls_the_page(tmp_path):
     assert got["card"] == {"preventScroll": False}                    # a card of แบบรายการ: brought into view as before
     assert got["plain"] == [True, False]                               # atRefocus: only the panel's title, which already keeps the page still
     assert got["helper"] == [True, True]
+
+
+# --------------------------------------------------------------------------------------------- a second shift the scans do not show
+EL = """
+      globalThis.el = (tag, attrs, ...kids) => { const a = attrs || {}, o = { tag, cls: a.class || "", text: a.text || "", title: a.title || "", kids: kids.filter(Boolean) };
+        o.textContent = o.text; o.classList = { add: (c) => { o.cls += " " + c; } }; o.append = (...k) => { o.kids.push(...k.filter(Boolean)); }; return o; };
+      const flat = (o) => !o || typeof o !== "object" ? [] : [o.text, ...(o.kids || []).flatMap(flat)].filter(Boolean);"""
+SECOND = {"status": "match", "shift": "เช้า", "text": "", "second": {"until": "22:11", "next_day": False}}
+
+
+def _leader(days):
+    return {"employee_id": "W5", "code": "SB-FR014", "name": "พรทิพย์", "position": "หัวหน้างาน", "branch": "สระบุรี", "expected": 540, "fixed": True,
+            "days": days, "counts": counts(days), "deduct": 0}
+
+
+@node
+def test_a_normal_day_can_be_marked_a_double_shift(tmp_path):
+    # owner, 29 Dec 2026 (SB-FR014 21/12, scanned 06:56 -> 16:15, worked on to midnight): "she worked two shifts ... and I cant add double
+    # shift too" -- a normal day said "วันปกติ — ไม่ต้องตัดสิน" and had no button at all
+    p = _leader([day("2026-11-20", minutes=559, shifts=[shift("06:56", "16:15", 559)]),
+                 day("2026-11-21", minutes=559, shifts=[shift("06:56", "16:15", 559)], review=rv("double", label="ควบกะ (จ่าย 2 วัน)")),
+                 day("2026-11-22", "manual", 0, [], rv("approve"))])
+    got = js(EL + """
+      const p = DATA.p, [plain, marked, hand] = p.days;
+      return { plain: flat(atOkControls(p, plain)), marked: flat(atOkControls(p, marked)), hand: flat(atControls(p, hand)),
+               dbl: p.days.map(atDouble), cell: [atCell(p, marked, marked.date).l3, atCell(p, marked, marked.date).label.includes("ควบกะ")],
+               sum: [atSumLines({ ...p, counts: { ...p.counts, double: 1 } }), atSumLines(p)] };""", {"p": p}, tmp_path=tmp_path)
+    assert got["plain"] == ["ทำ 2 กะในวันนี้ (สแกนไม่แสดง):", "ควบกะ (2 วัน)"]                 # one button, nothing else to decide
+    assert got["marked"] == ["อนุมัติ", "ครึ่งวัน", "เต็ม + ใบเตือน + หักเงิน", "ไม่จ่าย", "ควบกะ (2 วัน)", "✕"]   # decided: it can be changed or taken back
+    assert got["hand"] == ["อนุมัติ", "ครึ่งวัน", "ควบกะ (2 วัน)", "✕"]                         # a day added by hand: a ควบกะ too
+    assert got["dbl"] == [False, True, False]                                              # his ควบกะ is counted with the scans' own
+    assert got["cell"] == ["ควบกะ ×2", True]
+    assert got["sum"] == [["3 วัน", "18:38 ชม.", "ควบกะ 1"], ["3 วัน", "18:38 ชม."]]           # beside the days: they are not in "วัน"
+
+
+@node
+def test_posts_that_ran_on_past_the_shift_say_maybe_a_double_shift_until_he_decides(tmp_path):
+    # app/line_shift.py second_shift: information only -- the cell and the LINE list say it, pay does not move
+    one = [shift("06:56", "16:15", 559)]
+    p = _leader([day("2026-11-20", minutes=559, shifts=one, line=SECOND),                                         # nobody decided
+                 day("2026-11-21", "single", 0, [shift("06:57")], rv("approve"), line=SECOND),                    # the lone scan approved: not this
+                 day("2026-11-22", minutes=559, shifts=one, review=rv("double"), line=SECOND),                    # ควบกะ: answered
+                 day("2026-11-23", minutes=559, shifts=one, review=rv("approve"), line=SECOND),                   # one day: answered
+                 day("2026-11-24", minutes=559, shifts=one, line={"status": "match", "shift": "เช้า", "text": ""})])
+    got = js(EL + """
+      const p = DATA.p;
+      return { open: p.days.map(atSecondOpen), ln: p.days.map((d) => { const c = atCell(p, d, d.date); return [c.ln, c.lnTone]; }),
+               said: atCell(p, p.days[0], p.days[0].date).label, rows: atLineRows([p], "สระบุรี").map((r) => [r.m.date, r.m.text]),
+               tally: atBranchTally([p], "สระบุรี").line, badge: p.days.map((d) => { const b = atSecondBadge(d); return b ? [b.cls, b.text] : null; }),
+               ctl: [flat(atOkControls(p, p.days[0])).length, flat(atOkControls(p, p.days[4])).length] };""", {"p": p}, tmp_path=tmp_path)
+    assert got["open"] == [True, True, False, False, False]
+    assert got["ln"] == [["LINE: 2 กะ?", "warn"], ["LINE: 2 กะ?", "warn"], ["LINE: เช้า", "muted"], ["LINE: เช้า", "muted"], ["LINE: เช้า", "muted"]]
+    assert "LINE มีโพสต์ถึง 22:11 เกินเวลากะ — อาจทำ 2 กะ (ควบกะ)" in got["said"]
+    assert got["rows"] == [["2026-11-20", "LINE มีโพสต์ถึง 22:11 เกินเวลากะ — อาจทำ 2 กะ (ควบกะ)"], ["2026-11-21", "LINE มีโพสต์ถึง 22:11 เกินเวลากะ — อาจทำ 2 กะ (ควบกะ)"]]
+    assert got["tally"] == 2
+    assert got["badge"] == [["badge warn", "LINE ถึง 22:11 — อาจควบกะ"], ["badge warn", "LINE ถึง 22:11 — อาจควบกะ"], ["badge", "LINE ถึง 22:11 — อาจควบกะ"],
+                            ["badge", "LINE ถึง 22:11 — อาจควบกะ"], None]
+    assert got["ctl"] == [5, 2]                                    # LINE says a second shift: every button; a plain day: the ควบกะ one alone

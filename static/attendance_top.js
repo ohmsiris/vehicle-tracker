@@ -41,7 +41,7 @@ function atBranchTally(people, branch) {
     t.open += atTruckExtra(p);
     t.truck += atTruckOpen(p);
     if (p.truck) t.truck_people += 1;
-    t.line += ((p.line || {}).mismatch || []).length;
+    t.line += ((p.line || {}).mismatch || []).length + (p.days || []).filter(atSecondOpen).length;     // and a second shift only LINE shows
   }
   return t;
 }
@@ -178,7 +178,7 @@ function atRenderSum() {
       "aria-pressed": String(k === kind), "data-chip": k, onclick: () => atSetKind(k) }, label, n == null ? null : el("b", { text: ` ${n}` }))),
     // LINE ไม่ตรง: information only (it never changes pay) -- the chip unfolds its list under the line
     t.line ? el("button", { class: `atchip info${at.lineOpen ? " on" : ""}`, type: "button", "aria-expanded": String(!!at.lineOpen), "data-chip": "line",
-      title: "กะใน LINE กลุ่มหัวหน้ากะ ไม่ตรงกับสแกน (ไม่เปลี่ยนค่าแรง)", onclick: atToggleLine }, "LINE ไม่ตรง", el("b", { text: ` ${t.line}` })) : null);
+      title: "กะใน LINE กลุ่มหัวหน้ากะ ไม่ตรงกับสแกน หรือโพสต์ต่อเนื่องเกินเวลากะ (ไม่เปลี่ยนค่าแรง)", onclick: atToggleLine }, "LINE ไม่ตรง", el("b", { text: ` ${t.line}` })) : null);
   const ot = t.ot_minutes ? el("span", { class: "muted small nowrap", title: "ส่วนที่ทำเกินกะ", text: `โอทีรวม ${atHM(t.ot_minutes)} ชม.` }) : null;
   const free = d.free_singles;
   const sug = t.suggested ? el("button", { class: "btn small suggested", type: "button", onclick: atApplySuggestions,
