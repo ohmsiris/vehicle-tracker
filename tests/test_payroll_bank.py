@@ -172,9 +172,13 @@ def test_the_cards_words(tmp_path):
     if page.NODE is None:
         pytest.skip("Node is not installed")
     js = (ROOT / "static" / "paytransfer.js").read_text(encoding="utf-8")
-    st = pb.status(answer(ok=False), {**ACCOUNTS, "k1": {}}, None, [{"pay_date": "2026-12-30", "people": 4, "total": "19000.50", "fingerprint": "x", "made_by": "",
-                                                                    "made_at": "2026-12-30T01:00:00+00:00"}], TODAY)
-    got = page.run(js.split("function pwTransferBox")[0] + "\npwBankView(DATA)", st, tmp_path)
+    see = lambda st: page.run(js.split("function pwTransferBox")[0] + "\npwBankView(DATA)", st, tmp_path)
+    made = [{"pay_date": "2026-12-30", "people": 4, "total": "19000.50", "fingerprint": "x", "made_by": "", "made_at": "2026-12-30T01:00:00+00:00"}]
+    short = {**ACCOUNTS, "k1": {}}
+    got = see(pb.status(answer(ok=False), short, SETUP, made, TODAY))
     assert not got["ok"] and got["tone"] == "miss" and got["changed"] and "19,000.50" in got["sum"] and "30/12/2026" in got["say"]
-    assert [x["text"] for x in got["stops"]][3:] == ["ยังไม่มีเลขบัญชี", "ยังไม่มีแบบไฟล์ของธนาคาร — อัปโหลดไฟล์ที่ส่งธนาคารครั้งก่อน"]
-    assert page.run(js.split("function pwTransferBox")[0] + "\npwBankView(DATA)", pb.status(answer(), ACCOUNTS, SETUP, [], TODAY), tmp_path)["ok"]
+    assert [x["text"] for x in got["stops"]][3:] == ["ยังไม่มีเลขบัญชี"]
+    first = see(pb.status(answer(ok=False), short, None, [], TODAY))          # before the bank's file is in: one step, nothing red
+    assert (first["stops"], first["tone"], first["unnamed"], first["first"], first["ok"]) == ([], "", [], ["SB-k1 คน k1"], False)
+    ready = see(pb.status(answer(), ACCOUNTS, SETUP, [], TODAY))
+    assert ready["ok"] and ready["unnamed"] == ["SB-f2 คน f2"] and len(ready["notes"]) == len(first["notes"]) == 1
