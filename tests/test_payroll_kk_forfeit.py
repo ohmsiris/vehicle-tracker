@@ -269,6 +269,32 @@ def test_withheld_in_the_month_he_leaves_takes_no_savings_either():
     assert (m["items"]["refund"]["value"], m["items"]["savings"]["value"], m["save_cf"]["value"]) == (0, 0, 0)
 
 
+LATER = {"savings_refund": "pay", "savings_refund_month": "2026-12", "savings_refund_on": "2026-11-28"}
+
+
+def test_a_later_refund_month_is_a_choice_made_not_one_to_make():
+    # 29 Dec 2026, SB-FR029: "i already ticked return 1/2/70" -- the month he left in still waited for the owner and held the whole form
+    s = lambda **t: src(employees=[emp("A"), emp("L1", status="resigned", end_date="2026-11-25")], rules=[rule("A"), rule("L1", **t)],
+                        rates=[rate("A"), rate("L1")], pay_prev=[prev("A"), prev("L1", {"savings": 500})], pay_tail=[tail("L1", 3000)])
+    undecided, chosen = (one(pw.build(s(**t), MONTH, AFTER), "L1") for t in ({}, LATER))
+    assert undecided["money"]["items"]["refund"]["state"] == "miss" and undecided["money"]["save_cf"]["value"] is None
+    c, m = chosen["cells"]["refund"], chosen["money"]
+    assert (c["state"], c["value"], c["later"]) == ("ok", 0, "2026-12") and "งวด 12/2026 (เงินเดือนออก 01/01/2027)" in c["note"]
+    assert (m["items"]["refund"]["state"], m["items"]["refund"]["value"]) == ("ok", 0)
+    assert (m["save_cf"]["state"], m["save_cf"]["value"]) == ("ok", 3000)                  # carried on, not lost
+    assert m["items"]["savings"] == undecided["money"]["items"]["savings"] and chosen["refund_by"] is None
+    assert not any("คืนสะสม" in x for x in m["missing"])
+    # the month he chose: still listed, and paid then
+    nxt = one(pw.build(s(**LATER), "2026-12", date(2026, 12, 29)), "L1")["money"]
+    assert (nxt["items"]["refund"]["value"], nxt["save_cf"]["value"]) == (3000, 0)
+
+
+def test_only_a_later_pay_choice_waits_quietly():
+    assert pw.refund_later(LATER, MONTH) == "2026-12" and pw.refund_later(LATER, "2026-12") is None
+    assert pw.refund_later({**LATER, "savings_refund": "withheld"}, MONTH) is None
+    assert pw.refund_later({**LATER, "savings_refund": None}, MONTH) is None and pw.refund_later(None, MONTH) is None
+
+
 def test_a_zero_line_gets_no_slip_and_is_said_on_the_summary():
     gone = person("g1", "SB-FR081", "DAY", "fac", items(refund=pm.refund_item({"refund": pw.cell("ok", 0, "0")}, pw.refund_decision(WITHHELD, MONTH),
                                                                                 {"value": 4000.0})),

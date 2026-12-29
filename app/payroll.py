@@ -478,6 +478,15 @@ def refund_decision(rule: Optional[dict], month: str) -> Optional[dict]:
     return out
 
 
+def refund_later(rule: Optional[dict], month: str) -> Optional[str]:
+    """The later pay month the owner chose to pay a leaver's savings back in, seen from the pay month `month`; None = no such choice
+    (29 Dec 2026, SB-FR029: left 25/12, "return 1/2/70" = the pay of 01/2570 -- December waited for a choice already made). Only คืน
+    ("pay"): nothing is paid now and the savings are carried on."""
+    rule = rule or {}
+    made = str(rule.get("savings_refund_month") or "")
+    return made if rule.get("savings_refund") == "pay" and made > month else None
+
+
 def settled(decision: Optional[dict]) -> bool:
     """A leaver who owes nothing any more and is not listed (roster): paid back (now or in an earlier payroll), or not paid back (ไม่คืน)
     -- off the page and every form at once (owner, 29 Nov 2026, on SB-FR081: "remove พลอยวรินทร์ from the sheet completely ... she's been
@@ -3007,7 +3016,7 @@ def build_person(p: dict, ctx: dict) -> dict:
     decided = ctx.get("refund_by", {}).get(p["id"])
     base["refund_by"] = {**decided, "on": decided["on"].isoformat() if decided["on"] else None} if decided else None
     if p["left_before"]:
-        cells["refund"] = refund_cell(owed, decision=decided)
+        cells["refund"] = refund_cell(owed, decision=decided, later=refund_later(rule, ctx["month"]))
         status = status_of(p, start, end, None)
         # HQ's own sheet paid him after the last day IceBox has (SB-FR101: last day 02/06/2026 here, 27 days x 390 on HQ's 10/2026 sheet;
         # review, 29 Nov 2026): HQ's month shows what HQ paid, never only his savings, and the page says the last day is to be checked
@@ -3359,7 +3368,7 @@ def build_person(p: dict, ctx: dict) -> dict:
         # KK065, KK066 10/2026, PD046 08/2026 -- 6 of 6)
         cells["savings"] = cell("ok", 0, "0", LEAVER_SAVINGS)
     if status["key"] == "resigned" and owed and owed["balance"] > 0 and not owed["refunded"]:
-        cells["refund"] = refund_cell(owed, short=True, decision=decided)
+        cells["refund"] = refund_cell(owed, short=True, decision=decided, later=refund_later(rule, ctx["month"]))
     # งดเบี้ยขยัน (schema_v99, owner 29 Nov 2026: HQ withheld SB-PD028 and SB-PD049 in 10/2026 although they worked every day): the
     # owner's tick for this pay month, on a driver who gets เบี้ยขยัน
     off = bonus_off(rule, ctx["month"])
@@ -3586,6 +3595,11 @@ def period_day(n: int, start: date, end: date) -> Optional[date]:
     return None
 
 
+# Printed on every ใบลงเวลา, also when the period's first month is shorter: that row is blank then and is read as หยุด. The period has no such
+# day, so it is no day off and no doubt (29 Dec 2026: 26/11 - 25/12 has no 31, and "วันหยุด 31" made 11 แก่งคอย people amber).
+BLANK_ROWS = (29, 30, 31)
+
+
 def off_words(off: list[int]) -> str:
     return ", ".join(str(n) for n in off) if off else "ไม่มี"
 
@@ -3595,8 +3609,10 @@ def kk_days(w: Optional[dict], first: date, last: date, start: date, end: date) 
     the day numbers off -- only when that count is the days his paper writes. -> {"state": "none" (no วันหยุด known) | "ok" (dated:
     [(date, 1.0, "kk")]) | "mismatch" (another count, or a day the period has not) | "over" (more days written than his span has and no
     day off: a day off worked, HQ pays the count -- no dates to give) | "nodays", "dated", "count", "days", "off", "said", "bad"}.
-    SB-KK073 11/2026: off 11, 12, 13 -> 28 dates = the sheet's 28 days."""
+    SB-KK073 11/2026: off 11, 12, 13 -> 28 dates = the sheet's 28 days. A 29 / 30 / 31 the period has not is left out (BLANK_ROWS)."""
     off = (w or {}).get("off")
+    if off is not None:
+        off = [n for n in off if n not in BLANK_ROWS or period_day(n, start, end)]
     paper = (w or {}).get("days")
     base = {"dated": None, "count": None, "days": paper, "off": off, "said": off_words(off or []), "bad": [], "typed": bool((w or {}).get("off_typed"))}
     if off is None:
@@ -3721,10 +3737,11 @@ def sheet_rows(p: dict, ctx: dict) -> tuple[Optional[dict], Optional[dict]]:
     return ctx["own"].get(p["id"]) or ctx["own_code"].get(code), ctx["prev"].get(p["id"]) or ctx["prev_code"].get(code)
 
 
-def refund_cell(owed: dict, short: bool = False, decision: Optional[dict] = None) -> dict:
+def refund_cell(owed: dict, short: bool = False, decision: Optional[dict] = None, later: Optional[str] = None) -> dict:
     """Savings to pay back to someone who left. short = a person leaving in this very period (the balance is last month's, as printed).
     decision = the owner's tick (refund_decision): paid back in this payroll (the amount, money paid out like any refund) or already
-    paid back (0) -- either is settled, green."""
+    paid back (0) -- either is settled, green. later = the pay month he is to be paid back in, when it is after this one (refund_later):
+    0 now, green too."""
     # said: HQ's own note -- or, from an exported month, why its figure is only a stand-in (payroll_money.closed_balance)
     said = (f" · {owed['said']}" if owed.get("from") == "closed" else f" · HQ หมายเหตุ: {owed['said']}") if owed.get("said") else ""
     # the balance: HQ's latest printed one, or an exported month's own สะสมยกไป when that is later (owner, 29 Nov 2026)
@@ -3738,6 +3755,9 @@ def refund_cell(owed: dict, short: bool = False, decision: Optional[dict] = None
         if decision.get("late"):
             return cell("ok", 0, "0", f"คืนแล้วในงวด {my(decision['month'])} ({by})")
         return cell("ok", 0, "0", f"คืนแล้ว ({by})")
+    if later:
+        return {**cell("ok", 0, "0", f"ตั้งไว้ให้คืนในงวด {my(later)} (เงินเดือนออก {dmy(date(*map(int, add_month(later, 1).split('-')), 1))})"
+                       f" — งวดนี้ยังไม่คืน · สะสม {money(owed['balance'])} บาท ตาม{where}{said}"), "later": later}
     if owed.get("unsure"):                                   # a later sheet printed no balance: only the last printed figure, to be checked
         return cell("carry", owed["balance"], money(owed["balance"]),
                     f"ใบ HQ ล่าสุด ({my(owed['last'])}) ไม่ได้พิมพ์ยอดสะสม — ยอดล่าสุดที่พิมพ์ {money(owed['balance'])} บาท ({my(owed['month'])}) ตรวจว่าคืนแล้วหรือยัง{said}")
