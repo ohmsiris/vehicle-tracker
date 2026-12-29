@@ -781,8 +781,10 @@ def set_review(data: dict) -> dict:
     return {"review": review_card(row)}
 
 
-def apply_suggestions(month: str) -> dict:
-    """Turn every open suggestion of the month into a decision (ค่าแรงครึ่งวัน for the first single scans)."""
+def apply_suggestions(month: str, branch: str = "") -> dict:
+    """Turn every open suggestion of the month into a decision (ค่าแรงครึ่งวัน for the first single scans). branch: only that branch's
+    people (owner, 29 Dec 2026: the page shows one branch at a time and its button says that branch's count; "—" = no branch written);
+    empty = everyone, as before."""
     _require()
     month = parse_month(month)
     data = _load_month(month)
@@ -795,7 +797,8 @@ def apply_suggestions(month: str) -> dict:
         raise InvalidAttendance(f"{data['truck_error']} (ข้อเสนอครึ่งวันต้องเว้นวันเด็กรถ)")
     now = datetime.now(employees.BANGKOK).isoformat()
     rows = [{"employee_id": p["employee_id"], "work_date": d["date"], "decision": d["suggest"], "deduct_amount": 0, "note": f"สแกนขาเดียวครั้งที่ {d['single_no']} ของเดือน",
-             "manual": False, "decided_at": now} for p in data["people"] for d in p["days"] if d["suggest"] and not d["review"]]
+             "manual": False, "decided_at": now} for p in data["people"] if not branch or (p.get("branch") or "—") == branch
+            for d in p["days"] if d["suggest"] and not d["review"]]
     for i in range(0, len(rows), 200):
         supabase.insert("attendance_reviews", rows[i:i + 200], on_conflict="employee_id,work_date")
     return {"applied": len(rows)}

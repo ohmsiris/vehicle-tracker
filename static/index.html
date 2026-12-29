@@ -296,40 +296,56 @@
 
   <!-- ============ Attendance ============ -->
   <section id="attendanceView" hidden>
-    <div class="page-head">
+    <div class="page-head athead-page">
       <h2 class="page-title">เวลาทำงาน</h2>
-      <p class="muted small">อัปโหลดไฟล์ .xls จากเครื่องสแกนนิ้ว (งวด 26 – 25) แล้วตรวจวันที่สแกนขาเดียวหรือทำงานไม่ครบเวลา — ระบบจับคู่เข้า-ออกกะจากเวลาสแกนเอง และไม่ตัดเงินให้อัตโนมัติ คุณเป็นคนตัดสินทุกวันที่ติดธง</p>
     </div>
     <p class="error" id="atError" hidden></p>
     <div class="edit-banner" id="atNeedsV26" hidden>ยังใช้เวลาทำงานไม่ได้ — ต้องรันไฟล์ <strong>schema_v26.sql</strong> ใน Supabase ก่อน</div>
+    <!-- one bar for the whole page (owner, 29 Dec 2026): the pay month, ONE branch switch that every part below follows, the scanner's files -->
     <div class="card" id="atBar">
-      <div class="lgtop rotop">
+      <div class="attop">
         <div class="atmonth"><button id="atPrev" class="btn small" type="button" aria-label="เดือนก่อน">‹</button><select id="atMonth" aria-label="งวดเงินเดือน (ตั้งชื่อตามเดือนของวันที่ 25)"></select><button id="atNext" class="btn small" type="button" aria-label="เดือนถัดไป">›</button>
           <span class="muted small" id="atRange"></span></div>
-        <div><button id="atUpload" class="btn primary" type="button">+ อัปโหลดไฟล์จากเครื่องสแกน</button><input id="atFile" type="file" accept=".xls,application/vnd.ms-excel" multiple hidden></div>
+        <div class="atbranch" id="atBranchSeg" role="group" aria-label="สาขา"></div>
+        <span class="atgrow"></span>
+        <span class="muted small" id="atLastFile"></span>
+        <div><button id="atUpload" class="btn small" type="button" title="ไฟล์ .xls จากเครื่องสแกนนิ้ว (งวด 26 – 25) กี่ไฟล์ก็ได้ ทั้งสองสาขา">+ ไฟล์จากเครื่องสแกน</button><input id="atFile" type="file" accept=".xls,application/vnd.ms-excel" multiple hidden></div>
       </div>
       <p class="atnote" id="atUploadNote" hidden></p>
     </div>
-    <div class="kpis" id="atKpis"></div>
-    <div class="card atsuggest" id="atSuggest" hidden></div>
-    <div class="card atline" id="atLine" hidden></div>
-    <div class="card atslips" id="atSlips" hidden></div>
-    <div class="card logfilters">
-      <div class="lgtop rotop"><input id="atSearch" type="search" placeholder="ค้นหา: ชื่อ รหัส ตำแหน่ง" autocomplete="off" aria-label="ค้นหาพนักงาน"><span></span></div>
-      <div class="lggrid">
-        <div><label for="atShow">แสดง</label><select id="atShow"><option value="open">เฉพาะที่ยังต้องตัดสิน</option><option value="flagged">ติดธงทั้งหมด (รวมที่ตัดสินแล้ว)</option><option value="all" selected>ทุกคนที่มีเวลาทำงาน</option></select></div>
-        <div><label for="atBranch">สาขา</label><select id="atBranch"><option value="">ทุกสาขา</option></select></div>
-        <div><label for="atPosition">ตำแหน่ง</label><select id="atPosition"><option value="">ทุกตำแหน่ง</option></select></div>
-        <div><label for="atKind">ประเภทธง</label><select id="atKind"><option value="">ทุกประเภท</option><option value="single">สแกนขาเดียว</option><option value="short">ทำงานไม่ครบเวลา</option><option value="twice">2 กะในวันเดียว (คนขับ / เด็กรถ)</option><option value="double">ควบกะ</option><option value="truck">วันเด็กรถ (อัตราที่สอง)</option></select></div>
+    <div class="attabs" id="atTabs" role="tablist" aria-label="ขั้นตอน"></div>
+    <!-- 1 ตรวจสแกน: what waits, then the grid -->
+    <div id="atTabScan" role="tabpanel">
+      <div class="card atsum" id="atSum"></div>
+      <div class="card atline" id="atLine" hidden></div>
+      <!-- the filters' values: the chips, the branch switch and the tick box write them (their own controls are not shown) -->
+      <div hidden>
+        <select id="atShow" aria-hidden="true" tabindex="-1"><option value="open" selected>เฉพาะที่ยังต้องตัดสิน</option><option value="flagged">ติดธงทั้งหมด (รวมที่ตัดสินแล้ว)</option><option value="all">ทุกคนที่มีเวลาทำงาน</option></select>
+        <select id="atBranch" aria-hidden="true" tabindex="-1"><option value="">ทุกสาขา</option></select>
+        <select id="atKind" aria-hidden="true" tabindex="-1"><option value="">ทุกประเภท</option><option value="single">สแกนขาเดียว</option><option value="short">ทำงานไม่ครบเวลา</option><option value="twice">2 กะในวันเดียว (คนขับ / เด็กรถ)</option><option value="double">ควบกะ</option><option value="truck">วันเด็กรถ (อัตราที่สอง)</option></select>
       </div>
+      <div class="atgbar">
+        <div class="atfind">
+          <input id="atSearch" type="search" placeholder="ค้นหา: ชื่อ รหัส" autocomplete="off" aria-label="ค้นหาพนักงาน">
+          <select id="atPosition" aria-label="ตำแหน่ง"><option value="">ทุกตำแหน่ง</option></select>
+          <label class="atonly" for="atOnlyOpen"><input id="atOnlyOpen" type="checkbox" checked> เฉพาะคนที่ค้าง</label>
+          <span class="muted small" id="atCount"></span>
+          <button id="atViewGrid" class="btn small" type="button" hidden>‹ กลับไปตาราง</button>
+        </div>
+        <div id="atGridTools"></div>
+      </div>
+      <div id="atGrid"></div>
+      <div class="card atpanel idle" id="atPanel" role="region" aria-label="วันที่เลือก" hidden></div>
+      <div id="atList" hidden></div>
     </div>
-    <div class="rostercountbar atviewbar"><p class="muted small" id="atCount"></p>
-      <div class="atviews" role="group" aria-label="รูปแบบการแสดง"><button id="atViewGrid" class="btn small primary" type="button" aria-pressed="true">แบบตาราง</button><button id="atViewList" class="btn small" type="button" aria-pressed="false">แบบรายการ</button></div></div>
-    <div id="atGridTools"></div>
-    <div id="atGrid"></div>
-    <div class="card atpanel idle" id="atPanel" role="region" aria-label="วันที่เลือก" hidden></div>
-    <div id="atList" hidden></div>
-    <div class="card" id="atHistory" hidden></div>
+    <!-- 2 ใบลงเวลา: the branch's paper slips -->
+    <div id="atTabSlips" role="tabpanel" hidden>
+      <div class="atslips" id="atSlips" hidden></div>
+    </div>
+    <!-- the rarely used: the scanner's files of the month, each worker's own shift times -->
+    <div id="atTabFiles" role="tabpanel" hidden>
+      <p class="muted small atfilesnote">อัปโหลดไฟล์ .xls จากเครื่องสแกนนิ้ว (งวด 26 – 25) ด้วยปุ่ม “+ ไฟล์จากเครื่องสแกน” ด้านบน — ระบบจับคู่เข้า-ออกกะจากเวลาสแกนเอง และไม่ตัดเงินโดยอัตโนมัติ คุณเป็นคนตัดสินทุกวันที่ติดธง</p>
+      <div class="card" id="atHistory" hidden></div>
     <details class="card atsched" id="atSched">
       <summary>ตั้งเวลาทำงานรายคน <span class="muted small">— ค่าเริ่มต้น: ผลิต สระบุรี 12 ชม. · แก่งคอย 9 ชม. (ส่วนที่เกินเป็น OT); ใส่เวลาเริ่ม–เลิกเพื่อกำหนดเฉพาะคน เช่น 08:00–17:00</span></summary>
       <div class="lgtop rotop atschedbar"><input id="atSchedSearch" type="search" placeholder="ค้นหา: ชื่อ รหัส ตำแหน่ง" autocomplete="off" aria-label="ค้นหาพนักงาน"><select id="atSchedShow" aria-label="แสดง"><option value="fixed">ฝ่ายผลิต และที่ตั้งเวลาเองแล้ว</option><option value="own">เฉพาะที่ตั้งเวลาเองแล้ว</option><option value="all">ทุกคน (ยกเว้นเด็กรถและคนขับ ที่เวลาไม่แน่นอน)</option></select></div>
@@ -1923,6 +1939,7 @@
 <script src="/static/attendance.js"></script>
 <script src="/static/attendance_grid.js"></script>
 <script src="/static/attendance_slips.js"></script>
+<script src="/static/attendance_top.js"></script>
 <script src="/static/documents.js"></script>
 <script src="/static/machinery.js"></script>
 <script src="/static/machplan.js"></script>

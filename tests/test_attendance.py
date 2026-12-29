@@ -267,6 +267,18 @@ def test_applying_the_suggestions_decides_only_the_open_ones(db, monkeypatch):
     assert rows == {"2026-09-04": "half", "2026-09-06": "half"}                  # the earlier "unpaid" lives in the real table, not this fake
 
 
+def test_applying_the_suggestions_of_one_branch_leaves_the_other_alone(db, monkeypatch):
+    """Owner, 29 Dec 2026: the page shows one branch at a time; its button says that branch's count and decides that branch's days only."""
+    days = [dt(f"2026-09-{d:02d}", "07:00") for d in (2, 4, 6)]
+    people = {E1: emp(E1, "SB-FR001"), E2: {**emp(E2, "SB-KK001"), "branch": "แก่งคอย"}}
+    monkeypatch.setattr(at, "_load_month", lambda m: at.build_month(m, people, {E1: days, E2: days}, [dict(r) for r in db.t["attendance_reviews"]]))
+    assert at.apply_suggestions("2026-09", "แก่งคอย") == {"applied": 3}
+    assert {r["employee_id"] for r in db.t["attendance_reviews"]} == {E2}
+    assert at.apply_suggestions("2026-09", "ลพบุรี") == {"applied": 0}             # a branch nobody is in: nothing, never everyone
+    assert at.apply_suggestions("2026-09") == {"applied": 3}                       # no branch named: everyone still open, as before
+    assert {r["employee_id"] for r in db.t["attendance_reviews"]} == {E1, E2} and len(db.t["attendance_reviews"]) == 6
+
+
 def test_the_schema_is_missing_message_and_the_employee_lock(db, monkeypatch):
     monkeypatch.setattr(at, "has_v26", lambda: False)
     assert at.get_month("2026-09") == {"ready": False}

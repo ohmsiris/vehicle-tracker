@@ -7,9 +7,12 @@
 // "ใช้ตามข้อเสนอทั้งหมด": the first 3 single scans of a month come with a suggestion (ค่าแรงครึ่งวัน) that is applied only when this button is pressed.
 // Data: /api/attendance (same PIN lock as พนักงาน). Loaded BEFORE app.js: nothing runs at load time; helpers from app.js / board.js / dashboard.js /
 // employees.js are used at call time.
-// Two views of the same month: the grid (default; static/attendance_grid.js -- one row per person, the dates across the top, one panel
-// for the decisions: owner, 29 Nov 2026) and the card list below ("แบบรายการ", kept for now so nothing is lost). Every decision goes
-// through the same functions here whichever view asked for it; atRedraw / atAfter draw the view that is shown.
+// The page (owner, 29 Dec 2026): one bar -- the month, ONE branch switch, the scanner's files -- then the steps as tabs: ตรวจสแกน (one
+// line of what waits, then the grid), ใบลงเวลา (static/attendance_slips.js) and the rarely used (files, shift times). The bar, the tabs
+// and the line are static/attendance_top.js.
+// Two views of the same people: the grid (static/attendance_grid.js -- one row per person, the dates across the top, one panel for the
+// decisions: owner, 29 Nov 2026) and one person's cards ("ดูแบบรายการของคนนี้" in his panel). Every decision goes through the same
+// functions here whichever view asked for it; atRedraw / atAfter draw the view that is shown.
 
 const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo: null,   // solo: the filters before a one-person visit (#attendance/<month>/emp=<id>)
   keep: new Set(), truckBusy: false,              // keep: cards switched (วันเด็กรถ) since the filters last changed -- they stay in view; truckBusy: a switch on its way
@@ -19,7 +22,10 @@ const at = { data: null, open: new Set(), allDays: new Set(), pending: {}, solo:
   // only: the one person of a #attendance/<month>/emp=<id> visit (onlyName: { id, name }, said when he has no day in a month);
   // also: the person "ดูแบบรายการของคนนี้" opened, kept in the list whatever its filters say, until they change; calmUntil: the panel's
   // buttons wait until then after it moved on by itself (atCalm); panelH: the room kept under the grid (atReserve); narrow: atNarrow
-  view: "grid", span: null, anchor: "", sel: null, rowIds: null, only: null, onlyName: null, also: null, calmUntil: 0, panelH: 0, narrow: false };
+  view: "grid", span: null, anchor: "", sel: null, rowIds: null, only: null, onlyName: null, also: null, calmUntil: 0, panelH: 0, narrow: false,
+  // the top of the page (static/attendance_top.js; owner, 29 Dec 2026): branch -- the ONE branch the whole page shows (null: not chosen
+  // yet, the old สาขา filter's value is followed); tab: scan | slips | files; lineOpen: the LINE ไม่ตรง list unfolded
+  branch: null, tab: "scan", lineOpen: false };
 
 const AT_DECISIONS = [["approve", "อนุมัติ"], ["half", "ครึ่งวัน"], ["full_penalty", "เต็ม + ใบเตือน + หักเงิน"], ["unpaid", "ไม่จ่าย"],
   ["double", "ควบกะ (2 วัน)"]];                       // owner, 29 Nov 2026: a ควบกะ the scans do not show -- twice the pay
@@ -130,7 +136,10 @@ async function openAttendance(sub = "") {
   showErr("atError", "");
   at.keep.clear();
   const want = atParseSub(sub);
-  if (atSlipsBranch(sub) && typeof atsWant === "function") atsWant(atSlipsBranch(sub));   // that branch's card, scrolled to (attendance_slips.js)
+  const slipsOf = atSlipsBranch(sub);
+  if (slipsOf && typeof atsWant === "function") atsWant(slipsOf);   // that branch's ใบลงเวลา (attendance_slips.js), on its tab
+  at.tab = slipsOf ? "slips" : want.emp ? "scan" : at.tab === "files" ? "scan" : at.tab;   // a plain visit: the step he was on
+  if (slipsOf) at.branch = slipsOf;
   at.rowIds = null; at.anchor = ""; at.sel = null; at.also = null;  // a visit opens on the half with waiting cells (atRenderGrid)
   at.only = want.emp;
   at.view = "grid";                                                 // every visit opens on the grid; แบบรายการ is for this visit only
@@ -145,13 +154,15 @@ async function openAttendance(sub = "") {
     at.solo = null;
   }
   if (!(await atLoad(want.month || $("atMonth").value || ""))) {
-    $("atKpis").replaceChildren(); $("atList").replaceChildren(); $("atGrid").replaceChildren(); $("atGridTools").replaceChildren();
-    $("atPanel").hidden = true; $("atSuggest").hidden = true; $("atHistory").hidden = true;
+    $("atList").replaceChildren(); $("atGrid").replaceChildren(); $("atGridTools").replaceChildren();
+    $("atPanel").hidden = true; $("atHistory").hidden = true;
     if ($("atSlips")) $("atSlips").hidden = true;
+    if (typeof atTopClear === "function") atTopClear();
     return;
   }
-  atFillFilters();
   const p = want.emp ? at.data.people.find((x) => x.employee_id === want.emp) : null;
+  if (typeof atPickBranch === "function") atPickBranch(p ? p.branch : slipsOf);   // his branch, the slips' branch, else the one last shown
+  atFillFilters();
   if (p) at.onlyName = { id: p.employee_id, name: p.name };      // said if another month has no day of his
   if (p) {                                        // his first waiting cell, the panel open on it (or on him, when nothing waits)
     const first = atFirstWait(p);
@@ -167,9 +178,12 @@ function atFillFilters() {
   const keepB = $("atBranch").value, keepP = $("atPosition").value;
   const uniq = (f) => [...new Set(at.data.people.map(f).filter(Boolean))].sort();
   $("atBranch").replaceChildren(el("option", { value: "", text: "ทุกสาขา" }), ...uniq((p) => p.branch).map((b) => el("option", { value: b, text: b })));
-  $("atPosition").replaceChildren(el("option", { value: "", text: "ทุกตำแหน่ง" }), ...uniq((p) => p.position).map((x) => el("option", { value: x, text: x })));
+  // the positions of the branch shown (owner, 29 Dec 2026: one branch at a time)
+  const here = at.branch == null ? at.data.people : at.data.people.filter((p) => atBranchOf(p) === at.branch);
+  const positions = [...new Set(here.map((p) => p.position).filter(Boolean))].sort();
+  $("atPosition").replaceChildren(el("option", { value: "", text: "ทุกตำแหน่ง" }), ...positions.map((x) => el("option", { value: x, text: x })));
   $("atBranch").value = keepB;
-  $("atPosition").value = keepP;
+  $("atPosition").value = positions.includes(keepP) ? keepP : "";
 }
 
 // the counts shown at the top and on every card follow the decisions made in this page, without asking the server again
@@ -190,12 +204,13 @@ function atTally() {
 
 // ------------------------------------------------------------------ the page
 function atVisiblePeople() {
-  const show = $("atShow").value, kind = $("atKind").value, branch = $("atBranch").value, position = $("atPosition").value;
+  const show = $("atShow").value, kind = $("atKind").value, position = $("atPosition").value;
+  const branch = at.branch != null ? at.branch : $("atBranch").value;        // the page's one branch (attendance_top.js), else the old filter
   const tokens = $("atSearch").value.trim().split(/\s+/).map(empNorm).filter(Boolean);
   if (at.only) return at.data.people.filter((p) => p.employee_id === at.only);     // #attendance/<month>/emp=<id>: him alone
   return at.data.people
     .filter((p) => p.employee_id === at.also || (
-      (!branch || p.branch === branch) && (!position || p.position === position)
+      (!branch || atBranchOf(p) === branch) && (!position || p.position === position)
       && (!tokens.length || tokens.every((t) => empNorm([p.name, p.code, p.position, p.branch].join("|")).includes(t)))))
     .filter((p) => {
       if (p.employee_id === at.also) return true;                    // opened from the grid's person panel (ดูแบบรายการของคนนี้)
@@ -215,49 +230,17 @@ function renderAttendance() {
   const grid = at.view !== "list";
   $("atList").hidden = grid; $("atGrid").hidden = !grid; $("atGridTools").hidden = !grid;
   if (grid) $("atList").replaceChildren();        // no hidden cards left behind for atRefocus to find (review, 29 Nov 2026)
-  for (const [id, on] of [["atViewGrid", grid], ["atViewList", !grid]]) { $(id).classList.toggle("primary", on); $(id).setAttribute("aria-pressed", String(on)); }
+  if ($("atViewGrid")) $("atViewGrid").hidden = grid;       // one person's cards: the way back to the grid
   if (grid) atRenderGrid(); else atRenderList();
   renderAtHistory();
 }
 
-// the KPIs and the "half a day" suggestions box: both views
+// the top of the page, both views: the bar (branch switch), the tabs, the line of what waits (static/attendance_top.js), the LINE list and
+// the ใบลงเวลา card. Drawn again after every decision: the counts follow without asking the server.
 function atRenderTop() {
-  const d = at.data, t = d.totals;
-  // an automatic เด็กรถ day not checked yet is ต้องตัดสิน too (owner, 29 Nov 2026: "so im aware") -- already paid at the second rate;
-  // a day that is also a flagged day nobody decided is counted once
-  const tn = d.people.reduce((s, p) => s + atTruckOpen(p), 0), open = t.open + d.people.reduce((s, p) => s + atTruckExtra(p), 0);
-  $("atKpis").replaceChildren(
-    kpi("คนที่มีเวลาทำงาน", String(t.people), [`${t.days} วันทำงาน`]),
-    kpi("สแกนขาเดียว", String(t.single), "วันที่สแกนไม่ครบคู่เข้า–ออก", t.single ? "warn" : ""),
-    kpi("ทำงานไม่ครบเวลา", String(t.short), "ฝ่ายผลิต: สระบุรี < 11:50 ชม. · แก่งคอย < 8:50 ชม.", t.short ? "warn" : ""),
-    kpi("ค้างตัดสิน", String(open), open ? (tn ? `ต้องให้คุณตัดสิน — รวมเด็กรถอัตโนมัติรอตรวจ ${tn} วัน` : "ต้องให้คุณตัดสิน") : "ครบแล้ว", open ? "bad" : "ok"),
-    kpi("ตัดสินแล้ว", String(t.decided), "วันที่ติดธง"));
-  // a driver's / เด็กรถ's two shifts on one day: part of ค้างตัดสิน (owner, 30 Nov 2026, SB-PD051)
-  if (t.twice) $("atKpis").append(kpi("2 กะในวันเดียว", String(t.twice), "คนขับ / เด็กรถ: ควบกะ (2 วัน) หรือ 1 วัน", "warn"));
-  if (t.ot_minutes) $("atKpis").append(kpi("โอที (แก่งคอย)", `${atHM(t.ot_minutes)} ชม.`, "ส่วนที่ทำเกินกะ 9 ชม."));
-  if (d.truck_error) $("atKpis").append(kpi("วันเด็กรถ", "—", d.truck_error, "bad"));
-  if (t.line_mismatch != null) $("atKpis").append(kpi("LINE ไม่ตรง", String(t.line_mismatch), "กะใน LINE กลุ่มหัวหน้ากะ ไม่ตรงกับสแกน (ไม่เปลี่ยนค่าแรง)", t.line_mismatch ? "warn" : ""));
-  const slipTile = atSlipKpi(d);
-  if (slipTile) $("atKpis").append(slipTile);
+  if (typeof atRenderBar === "function") { atRenderBar(); atRenderTabs(); atRenderSum(); }
   atRenderLine();
   if (typeof atsRender === "function") atsRender();          // the ใบลงเวลา card (static/attendance_slips.js)
-  const box = $("atSuggest");
-  box.hidden = !t.suggested;
-  if (t.suggested) {
-    box.replaceChildren(el("p", { text: `มี ${t.suggested} วันที่เป็นสแกนขาเดียวครั้งที่ 1–${d.free_singles} ของเดือน — ข้อเสนอคือ “ค่าแรงครึ่งวัน” (ครั้งที่ ${d.free_singles + 1} เป็นต้นไปไม่มีข้อเสนอ ต้องเลือกเอง)` }),
-      el("button", { class: "btn small primary", type: "button", onclick: atApplySuggestions, text: `ใช้ตามข้อเสนอทั้งหมด (${t.suggested})` }));
-  }
-}
-
-// ใบลงเวลา (owner, 7 Dec 2026): what the checked slips say that the scans do not -- out of the server's d.slip, not atTally's totals
-// (atTally recounts the flags only); information beside the scans, never a hold on anything
-function atSlipKpi(d) {
-  if (d.slip_error) return kpi("ใบลงเวลา", "—", d.slip_error, "bad");
-  const s = d.slip;
-  if (!s) return null;
-  const n = s.note || {}, open = n.open || 0;
-  return kpi("ใบลงเวลา", String(open), [`ไม่ตรง ${n.mismatch || 0}`, `รอตัดสิน ${open}`, `ตรงกัน ${s.match || 0} วัน`], open ? "warn" : "ok",
-    "ใบลงเวลาที่เสมียนตรวจแล้ว เทียบกับสแกน (สแกนเป็นหลัก)");
 }
 
 function atRenderList() {
@@ -269,7 +252,7 @@ function atRenderList() {
   const expandAll = el("button", { class: "btn small", type: "button", onclick: () => { const all = rows.every((p) => at.open.has(p.employee_id)); for (const p of rows) all ? at.open.delete(p.employee_id) : at.open.add(p.employee_id); renderAttendance(); },
     text: rows.every((p) => at.open.has(p.employee_id)) && rows.length ? "ปิดทั้งหมด" : "เปิดทั้งหมด" });
   $("atCount").append(" ", rows.length ? expandAll : "");
-  $("atList").replaceChildren(...(rows.length ? rows.map(atCard) : [at.only ? atNoRows() : el("p", { class: "muted empty", text: d.people.length ? "ไม่มีรายการที่ตรงกับตัวกรอง" : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ อัปโหลดไฟล์จากเครื่องสแกน”" })]));
+  $("atList").replaceChildren(...(rows.length ? rows.map(atCard) : [at.only ? atNoRows() : el("p", { class: "muted empty", text: d.people.length ? "ไม่มีรายการที่ตรงกับตัวกรอง" : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ ไฟล์จากเครื่องสแกน”" })]));
 }
 
 function atCard(p) {
@@ -343,13 +326,20 @@ function atLineBadge(x) {
     text: x.status === "mismatch" ? `${words} (ไม่ตรง)` : words });
 }
 
-// the ไม่ตรง days of everyone mapped, for the owner to look at: a click opens that day on the grid
+// the ไม่ตรง days of everyone mapped (of one branch, or of all: branch null), for the owner to look at. Pure.
+function atLineRows(people, branch) {
+  return people.filter((p) => branch == null || atBranchOf(p) === branch).flatMap((p) => ((p.line || {}).mismatch || []).map((m) => ({ p, m })));
+}
+// a person's branch as the page's switch names it ("—": none written on his record). Pure.
+const atBranchOf = (p) => (p && p.branch) || "—";
+
+// the list of them: a click opens that day on the grid
 function atRenderLine() {
   const box = $("atLine");
   if (!box) return;
-  const rows = (at.data.people || []).flatMap((p) => ((p.line || {}).mismatch || []).map((m) => ({ p, m })));
-  box.hidden = !rows.length;
-  if (!rows.length) { box.replaceChildren(); return; }
+  const rows = atLineRows(at.data.people || [], at.branch);
+  box.hidden = !rows.length || !at.lineOpen;                 // unfolded by its chip in the line above (attendance_top.js)
+  if (box.hidden) { box.replaceChildren(); return; }
   const dmy = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
   box.replaceChildren(el("p", {}, el("strong", { text: `LINE ไม่ตรงกับสแกน ${rows.length} วัน` }),
     el("span", { class: "muted small", text: " — ข้อมูลประกอบเท่านั้น ไม่เปลี่ยนค่าแรง ให้คุณดูแล้วตัดสินเอง" })),
@@ -593,11 +583,13 @@ function atManualForm(p) {
     el("button", { class: "btn small", type: "button", onclick: add("approve"), text: "เพิ่ม เต็มวัน" }), el("button", { class: "btn small", type: "button", onclick: add("half"), text: "เพิ่ม ครึ่งวัน" }));
 }
 
+// "ใช้ข้อเสนอครึ่งวัน": the suggestions of the branch shown only (owner, 29 Dec 2026: the page is one branch at a time)
 async function atApplySuggestions() {
-  if (!confirm(`ใช้ข้อเสนอ “ค่าแรงครึ่งวัน” กับ ${at.data.totals.suggested} วัน?\nแก้เป็นอย่างอื่นรายวันได้ภายหลัง`)) return;
+  const b = at.branch, n = b == null ? at.data.totals.suggested : atBranchTally(at.data.people, b).suggested;
+  if (!confirm(`ใช้ข้อเสนอ “ค่าแรงครึ่งวัน” กับ ${n} วัน${b ? `ของ${atBranchLabel(b)}` : ""}?\nแก้เป็นอย่างอื่นรายวันได้ภายหลัง`)) return;
   showErr("atError", "");
   try {
-    await api("/api/attendance/apply-suggestions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ month: at.data.month }) });
+    await api("/api/attendance/apply-suggestions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ month: at.data.month, branch: b == null ? "" : b }) });
     await atLoad(at.data.month);
     renderAttendance();
   } catch (err) { showErr("atError", err.message); }
@@ -665,6 +657,8 @@ function initAttendance() {
   $("atSchedSearch").addEventListener("input", renderSchedules);
   $("atSchedShow").addEventListener("change", renderSchedules);
   for (const id of ["atShow", "atBranch", "atPosition", "atKind"]) $(id).addEventListener("change", atFiltersChanged);
+  // "เฉพาะคนที่ค้าง": the old แสดง filter's two ends (open | all)
+  $("atOnlyOpen").addEventListener("change", (e) => { $("atShow").value = e.target.checked ? "open" : "all"; atFiltersChanged(); });
   atInitGrid();
 }
 
@@ -702,8 +696,8 @@ function atFillMonths(selected) {
 function atShiftText(p) {
   if (p.schedule) return `เวลากะ ${p.schedule.start}–${p.schedule.end} (ตั้งเวลาเอง) = ${atHM(p.expected)} ชม.${p.ot_applies ? " · ที่เกินกะนับเป็น OT" : ""}`;
   if (p.free) return "เด็กรถ / คนขับ: เวลาไม่แน่นอน — ไม่เช็คทำงานไม่ครบเวลา และไม่มี OT";
-  if (p.fixed) return `เวลากะตามค่าเริ่มต้น ${atHM(p.expected)} ชม.${p.ot_applies ? " · ที่เกินกะนับเป็น OT" : ""} — เปลี่ยนได้ที่ “ตั้งเวลาทำงานรายคน” ด้านล่าง`;
-  return "ไม่กำหนดเวลากะ (ตั้งเวลาได้ที่ “ตั้งเวลาทำงานรายคน” ด้านล่าง)";
+  if (p.fixed) return `เวลากะตามค่าเริ่มต้น ${atHM(p.expected)} ชม.${p.ot_applies ? " · ที่เกินกะนับเป็น OT" : ""} — เปลี่ยนได้ที่แท็บ “ไฟล์ · ตั้งเวลากะ”`;
+  return "ไม่กำหนดเวลากะ (ตั้งเวลาได้ที่แท็บ “ไฟล์ · ตั้งเวลากะ”)";
 }
 
 async function atLoadSchedules() {

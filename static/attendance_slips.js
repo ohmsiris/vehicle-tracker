@@ -1,17 +1,19 @@
 "use strict";
 
-// ใบลงเวลา (the paper time slips of ผลิต สระบุรี) on the timetable (#attendance), owner 7 Dec 2026. One card, two people:
+// ใบลงเวลา (the paper time slips of ผลิต) on the timetable (#attendance), owner 7 Dec 2026 -- since 29 Dec 2026 the page's second tab, of
+// the branch its one switch shows (static/attendance_top.js; atsFollow). Two people work here:
 //   the bookkeeper (the page's own lock): uploads the photos / scans of the month's slips, follows the read, sees who handed one in (the
-//     roll call: a missing slip is never a penalty) and checks every slip against its photo -- the unsure cells marked, fixed in place or
-//     "ตรงกับรูป", the person picked -- then ตรวจใบลงเวลาครบ. Only a checked slip reaches the timetable (app/timeslip.py).
+//     roll call: a missing slip is never a penalty) and checks every slip against its photo. The slips are a list grouped by what each one
+//     still needs (nobody known, held, to confirm, cells to look at, ready, checked) beside ONE slip: its photo, its 31 rows and the cells
+//     to look at with what was read as buttons -- then ตรวจใบนี้แล้ว moves on to the next. Only a checked slip reaches the timetable.
 //   the owner (only him, "me first"): the list of what the checked slips say that the scans do not (app/timeslip_check.py) --
 //     ยืนยันชัดเจน (one button), ต้องดู (each with its suggestion pre-selected, or none), ดูแล้ว (information) and "ตรงกัน n วัน".
 // SCANS ARE PRIMARY: nothing here changes a day by itself; a choice is written as the owner's decision with the note "ใบลงเวลา: ...".
 // Data: GET /api/attendance/slips (the bookkeeper's sheet), d.slip of GET /api/attendance (the owner's list; atLoad). Loaded after
 // attendance_grid.js; nothing runs at load time (atRenderTop calls atsRender).
 
-const ats_ = { month: null, branch: "สระบุรี", sheet: null, err: "", poll: 0, seq: 0, open: null, urls: {}, busy: false, said: "", clerk: null, allSlips: false, allDays: false, uploading: "",
-  edit: null, loading: false };                                  // edit: "<slip id>:<day>:<field>" -- a sure cell she opened to correct
+const ats_ = { month: null, branch: "สระบุรี", sheet: null, err: "", poll: 0, seq: 0, open: null, urls: {}, busy: false, said: "", roll: false, allSlips: false, allDays: false, uploading: "",
+  edit: null, loading: false };                                  // open: the slip shown; roll: the roll call unfolded; edit: "<slip id>:<day>:<field>" -- a sure cell she opened to correct
 const ATS_NOT_HERE = "ใบนี้ไม่ใช่";             // timeslip.SITES' not_here texts start so: a hold that "ใช้ใบนี้ในงวดนี้" cannot release
 // The branches with slips (timeslip.SITES; owner, 27 Dec 2026: แก่งคอย's ผลิต slips are read too and its ผลิต are paid from them). One
 // sheet a month and branch; the owner's list below (slips against the scans) is สระบุรี's only -- แก่งคอย's checked slips go to
@@ -50,7 +52,7 @@ function atsRender() {
   if (!month || month < ATS_FIRST) { box.hidden = true; box.replaceChildren(); atsStopPoll(); return; }
   box.hidden = false;
   if (ats_.month !== month) {
-    Object.assign(ats_, { month, sheet: null, err: "", open: null, said: "", clerk: null, allSlips: false, allDays: false });
+    Object.assign(ats_, { month, sheet: null, err: "", open: null, said: "", roll: false, allSlips: false, allDays: false });
     atsStopPoll();
     atsLoad();
   } else if (atsReading() && !ats_.poll && !ats_.loading) {
@@ -84,59 +86,101 @@ function atsStatusOf(sh) {
   if (sh.status === "checked") return { text: "ตรวจครบแล้ว", tone: "ok" };
   const rd = sh.read || {}, c = sh.counts || {};
   if (rd.state === "reading") return { text: `กำลังอ่านใบลงเวลา${rd.total ? ` ${rd.done || 0} จาก ${rd.total} หน้า` : ""} — ยังตรวจไม่ได้`, tone: "shop" };
-  if (rd.state === "error") return { text: "อ่านไม่สำเร็จ — กด อ่านใหม่ ด้านล่าง", tone: "urgent" };
+  if (rd.state === "error") return { text: "อ่านไม่สำเร็จ — กด อ่านใหม่", tone: "urgent" };
   const left = c.left || 0, fix = Math.max(0, left - (c.ready || 0)), retry = (rd.retry || []).length;
-  if (retry) return { text: `อ่านไม่ได้ ${retry} หน้า — กด อ่านใหม่ ด้านล่าง${left ? ` · รอตรวจ ${left} ใบ` : ""}`, tone: "urgent" };
-  if (!(c.slips || 0)) return { text: "ยังไม่มีใบลงเวลา — อัปโหลดด้านล่าง", tone: "" };
+  if (retry) return { text: `อ่านไม่ได้ ${retry} หน้า — กด อ่านใหม่${left ? ` · รอตรวจ ${left} ใบ` : ""}`, tone: "urgent" };
+  if (!(c.slips || 0)) return { text: "ยังไม่มีใบลงเวลา — กด + รูป / สแกนใบลงเวลา", tone: "" };
   if (left) return { text: `อ่านแล้ว รอตรวจ ${left} ใบ${fix ? ` (ต้องแก้ ${fix})` : ""}`, tone: "warn" };
   return { text: "ตรวจทุกใบแล้ว — กด ตรวจใบลงเวลาครบ", tone: "warn" };
 }
 
+// the tab's badge (attendance_top.js): where the branch's slips stand, in two or three words. Pure.
+function atsBadgeOf(sh, slip, kk, err) {
+  if (err) return { text: "โหลดไม่ได้", tone: "urgent" };
+  if (!sh) return null;
+  const rd = sh.read || {}, c = sh.counts || {};
+  if (rd.state === "reading") return { text: "กำลังอ่าน", tone: "shop" };
+  if (rd.state === "error" || (rd.retry || []).length) return { text: "อ่านไม่ได้", tone: "urgent" };
+  if (!(c.slips || 0)) return { text: "ยังไม่มีใบ", tone: "" };
+  if (sh.status !== "checked") return c.left ? { text: `รอตรวจ ${c.left} ใบ`, tone: "warn" } : { text: "รอกด ตรวจครบ", tone: "warn" };
+  // checked: what the slips say that the scans do not waits for the owner (สระบุรี's list; แก่งคอย's go to the pay page)
+  const open = !kk && slip && slip.can_decide ? (slip.note || {}).open || 0 : 0;
+  return open ? { text: `ต้องดู ${open}`, tone: "warn" } : { text: "ตรวจครบแล้ว", tone: "ok" };
+}
+const atsBadge = () => atsBadgeOf(ats_.sheet, at.data && at.data.slip, atsKK(), ats_.err);
+
 function atsDraw() {
   const box = $("atSlips");
   if (!box || box.hidden) return;
+  // another tab is shown (attendance_top.js): only this tab's badge follows -- the slip's photo is not fetched for a tab nobody sees
+  if (at.tab && at.tab !== "slips") { if (typeof atRenderTabs === "function") atRenderTabs(); return; }
   const sh = ats_.sheet, s = at.data.slip;
-  const st = atsStatusOf(sh);
-  const status = st ? el("span", { class: `badge ${st.tone}`.trim(), text: st.text }) : null;
-  // the bookkeeper's part opens by itself until the month is checked -- decided once the sheet is there, not on the empty first draw
-  // (28 Dec 2026: it stayed folded after a switch of branch)
-  if (ats_.clerk === null && sh) ats_.clerk = sh.status !== "checked";
-  const clerk = el("details", { class: "ats-clerk", ontoggle: (e) => { ats_.clerk = e.currentTarget.open; } },
-    el("summary", { text: `ส่วนของเสมียน: อัปโหลดและตรวจใบลงเวลา${sh ? ` · ${sh.roll.text}` : ""}` }), atsClerk(sh));
-  clerk.open = !!ats_.clerk;
-  const pick = el("span", { class: "atseg", role: "group", "aria-label": "สาขา" }, ...ATS_BRANCHES.map(([b, t]) =>
-    el("button", { class: `btn small${b === ats_.branch ? " primary" : ""}`, type: "button", "aria-pressed": String(b === ats_.branch), text: t,
-      onclick: () => atsBranch(b) })));
+  const old = box.querySelector ? box.querySelector(".ats-list") : null, top = old ? old.scrollTop : 0;      // the list stays where she scrolled it
   // replaceChildren writes a bare null as the word "null" (seen on the card, 28 Dec 2026): only real parts are handed over
   box.replaceChildren(...[
-    el("div", { class: "ats-head" }, el("h3", { text: "ใบลงเวลา" }), pick,
-      el("span", { class: "muted small", text: sh ? sh.period_text : "" }), status),
-    ats_.said ? el("p", { class: "ats-said small", text: ats_.said }) : null,
-    atsKK() ? el("p", { class: "muted small", text: "แก่งคอย: วันทำงานและ OT ของใบที่ตรวจแล้ว ใช้ในหน้าคำนวณเงินเดือน (บันทึกการทำงานใช้เทียบ)" }) : atsOwner(s), clerk,
+    atsTop(sh),
+    // what the checked slips say that the scans do not: the owner's list (สระบุรี; แก่งคอย's checked slips go to คำนวณเงินเดือน)
+    atsKK() ? null : el("div", { class: "card ats-ownercard" }, el("h3", { text: "ใบลงเวลาเทียบกับสแกน" }), atsOwner(s)),
+    atsWork(sh),
   ].filter(Boolean));
+  const list = box.querySelector ? box.querySelector(".ats-list") : null;
+  if (list && top) list.scrollTop = top;
   if (ats_.show && sh) { ats_.show = false; if (box.scrollIntoView) box.scrollIntoView({ block: "start" }); }   // asked for by the pay page
+  if (typeof atRenderTabs === "function") atRenderTabs();     // the tab's badge follows the sheet
 }
 
-// a visit from the pay page (#attendance/<month>/slips=kk): that branch's card, brought into view once it is drawn
+// the head of the tab: how many slips wait, how far the checking is, the read, the roll call, and the two buttons (upload, ตรวจครบ)
+function atsTop(sh) {
+  const wrap = el("div", { class: "card ats-top" });
+  if (ats_.err) { wrap.append(el("p", { class: "error small", text: ats_.err })); return wrap; }
+  if (!sh) { wrap.append(el("p", { class: "muted small", text: "กำลังโหลด…" })); return wrap; }
+  const c = sh.counts || {}, total = c.slips || 0, left = c.left || 0, done = c.checked || 0, fix = Math.max(0, left - (c.ready || 0));
+  const st = atsStatusOf(sh), plain = st && st.tone === "warn" && left;        // plain waiting: the number beside it says so already
+  const pct = !total ? 0 : left ? Math.min(99, Math.round((done / total) * 100)) : 100;
+  const file = el("input", { type: "file", accept: "image/*,application/pdf", multiple: true, hidden: true,
+    onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; atsUpload(f, null); } });
+  const r = sh.roll || {}, miss = (r.missing || []).length;
+  wrap.append(el("div", { class: "atsum-row" },
+    // no slip yet: the status beside it says so -- a big red 0 would read as "nothing waits"
+    total ? el("div", { class: `atsum-big${left ? "" : " ok"}` }, el("b", { text: left ? String(left) : "ครบ" }),
+      el("span", { text: left ? "ใบรอตรวจ" : "ตรวจทุกใบแล้ว" })) : null,
+    total ? el("div", { class: "atsum-meter", role: "img", "aria-label": `ตรวจแล้ว ${done} จาก ${total} ใบ` },
+      el("div", {}, el("span", { text: `ตรวจแล้ว ${done} จาก ${total} ใบ` }), el("span", { text: `${pct}%` })),
+      el("div", { class: "atsum-track" }, el("i", { style: `width:${pct}%` }))) : null,
+    left ? el("span", { class: "small nowrap", text: `ต้องแก้ ${fix} · พร้อมตรวจ ${c.ready || 0}` }) : null,
+    st && !plain ? el("span", { class: `badge ${st.tone}`.trim(), text: st.text }) : null,
+    el("button", { class: "linkbtn small", type: "button", "aria-expanded": String(!!ats_.roll), onclick: () => { ats_.roll = !ats_.roll; atsDraw(); },
+      text: `${r.text || "รายชื่อคนที่ส่งใบ"}${miss ? ` · ยังไม่ได้ใบ ${miss} คน` : ""}` }),
+    el("span", { class: "atgrow" }),
+    el("button", { class: "btn small", type: "button", disabled: atsReading() || !!ats_.uploading, onclick: () => file.click(),
+      title: "รูปถ่ายหรือ PDF กี่ไฟล์ก็ได้ — ตัดแยกใบแล้วถ่ายได้หลายใบในรูปเดียว", text: "+ รูป / สแกนใบลงเวลา" }), file,
+    el("button", { class: `btn small${total && (c.ready || !left) && sh.status !== "checked" ? " primary" : ""}`, type: "button", disabled: atsReading() || ats_.busy || !total,
+      title: "ใบที่ไม่มีอะไรค้างเป็น ตรวจแล้ว ทั้งหมด — ครบทุกใบเมื่อไร งวดนี้ตรวจครบ", onclick: atsCheckAll, text: "ตรวจใบลงเวลาครบ" })));
+  const read = atsReadBox(sh);
+  wrap.append(...[
+    el("p", { class: "muted small ats-topline" }, el("span", { text: sh.period_text || "" }),
+      atsKK() ? el("span", { text: " · แก่งคอย: วันทำงานและ OT ของใบที่ตรวจแล้ว ใช้ในหน้าคำนวณเงินเดือน (บันทึกการทำงานใช้เทียบ)" }) : null,
+      el("span", { id: "atsUpMsg", text: ats_.uploading ? ` · ${ats_.uploading}` : "" })),
+    read,
+    ats_.said ? el("p", { class: "ats-said small", text: ats_.said }) : null,
+    ats_.roll ? atsRoll(sh) : null,
+  ].filter(Boolean));
+  return wrap;
+}
+
+// a visit from the pay page (#attendance/<month>/slips=kk): that branch's slips, brought into view once they are drawn
 function atsWant(b) {
   if (!ATS_BRANCHES.some(([x]) => x === b)) return;
-  if (b !== ats_.branch) {
-    for (const u of Object.values(ats_.urls)) URL.revokeObjectURL(u);
-    Object.assign(ats_, { branch: b, month: null, sheet: null, err: "", open: null, said: "", clerk: null, allSlips: false, allDays: false, urls: {}, edit: null });
-    atsStopPoll();
-  }
+  atsFollow(b);
   ats_.show = true;
-  ats_.clerk = true;                             // sent here to work on the slips: the part to do it in is open
 }
 
-// the other branch's sheet of the same month
-function atsBranch(b) {
-  if (b === ats_.branch) return;
+// the page's branch switch (attendance_top.js): this tab's sheet is that branch's -- read when the tab is next drawn (atsRender)
+function atsFollow(b) {
+  if (b === ats_.branch || !ATS_BRANCHES.some(([x]) => x === b)) return;
   for (const u of Object.values(ats_.urls)) URL.revokeObjectURL(u);
-  Object.assign(ats_, { branch: b, sheet: null, err: "", open: null, said: "", clerk: null, allSlips: false, allDays: false, urls: {}, edit: null });
+  Object.assign(ats_, { branch: b, month: null, sheet: null, err: "", open: null, said: "", roll: false, allSlips: false, allDays: false, urls: {}, edit: null });
   atsStopPoll();
-  atsDraw();
-  atsLoad();
 }
 
 // ------------------------------------------------------------------ the owner's list (d.slip)
@@ -258,31 +302,110 @@ async function atsAck(keys) {
 }
 
 // ------------------------------------------------------------------ the bookkeeper's part (GET /api/attendance/slips)
-function atsClerk(sh) {
-  const wrap = el("div", { class: "ats-clerkbody" });
-  if (ats_.err) { wrap.append(el("p", { class: "error small", text: ats_.err })); return wrap; }
-  if (!sh) { wrap.append(el("p", { class: "muted small", text: "กำลังโหลด…" })); return wrap; }
-  const file = el("input", { type: "file", accept: "image/*,application/pdf", multiple: true, hidden: true,
-    onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; atsUpload(f, null); } });
-  wrap.append(el("div", { class: "ats-row" },
-    el("button", { class: "btn small primary", type: "button", disabled: atsReading() || !!ats_.uploading, onclick: () => file.click(),
-      text: "+ อัปโหลดรูป / สแกนใบลงเวลา" }), file,
-    el("span", { class: "muted small", id: "atsUpMsg", text: ats_.uploading || "รูปถ่ายหรือ PDF กี่ไฟล์ก็ได้ — ตัดแยกใบแล้วถ่ายได้หลายใบในรูปเดียว" })));
-  wrap.append(atsReadBox(sh));
-  wrap.append(atsRoll(sh));
-  const c = sh.counts || {};
-  wrap.append(el("div", { class: "ats-row" },
-    el("span", { class: "small", text: `ใบทั้งหมด ${c.slips || 0} · ตรวจแล้ว ${c.checked || 0} · ต้องแก้ ${Math.max(0, (c.left || 0) - (c.ready || 0))} · พร้อมตรวจ ${c.ready || 0}` }),
-    el("button", { class: "btn small primary", type: "button", disabled: atsReading() || ats_.busy, onclick: atsCheckAll, text: "ตรวจใบลงเวลาครบ" })));
-  const live = (sh.slips || []).filter((x) => ats_.allSlips || !["twin", "replaced"].includes(x.state));
-  const order = (x) => (x.problems.length ? 0 : x.state === "read" ? 1 : 2);
-  live.sort((a, b) => order(a) - order(b) || (a.page - b.page) || (a.pos - b.pos));
-  wrap.append(el("ul", { class: "ats-slips" }, ...live.map(atsSlipRow)));
-  if ((sh.slips || []).some((x) => ["twin", "replaced"].includes(x.state))) {
-    wrap.append(el("button", { class: "linkbtn small", type: "button", onclick: () => { ats_.allSlips = !ats_.allSlips; atsDraw(); },
+// What a slip still needs, as the list's groups in the order she works through them. Pure.
+const ATS_GROUPS = [["who", "ไม่รู้ว่าเป็นใบของใคร"], ["held", "พักไว้"], ["clash", "ใบซ้ำที่ไม่ตรงกัน"], ["name", "รอยืนยันคน"], ["fix", "มีช่องที่ต้องตรวจ"],
+  ["ready", "พร้อมตรวจ"], ["done", "ตรวจแล้ว"], ["gone", "ใบซ้ำ / แทนด้วยรูปใหม่"]];
+const ATS_WAITING = ["who", "held", "clash", "name", "fix", "ready"];
+function atsGroupOf(x) {
+  if (x.state === "twin" || x.state === "replaced") return "gone";
+  if (x.state === "checked") return "done";
+  if (x.state === "held") return "held";
+  if (x.match === "none" || !x.employee_id) return "who";
+  if (x.state === "clash") return "clash";
+  if (x.match === "name") return "name";
+  return (x.problems || []).length ? "fix" : "ready";
+}
+
+// the slips in the list's order: by group, then as they lie in the scan -- [{ g, x }]; the set-aside ones (gone) only when asked for
+function atsOrder(slips, all) {
+  const rank = Object.fromEntries(ATS_GROUPS.map(([k], i) => [k, i]));
+  return (slips || []).map((x) => ({ g: atsGroupOf(x), x })).filter((o) => all || o.g !== "gone")
+    .sort((a, b) => rank[a.g] - rank[b.g] || (a.x.page - b.x.page) || (a.x.pos - b.x.pos));
+}
+
+// the slip the tab shows: the one picked while it is still listed, else the first that waits, else the first
+function atsPickShown(order, open) {
+  return order.find((o) => o.x.id === open) || order.find((o) => ATS_WAITING.includes(o.g)) || order[0] || null;
+}
+
+// the next slip that waits after `id`, round the end; null when no other one waits
+function atsNextWait(order, id) {
+  const i = order.findIndex((o) => o.x.id === id), n = order.length;
+  for (let k = 1; k < n; k++) { const o = order[(Math.max(i, 0) + k) % n]; if (ATS_WAITING.includes(o.g) && o.x.id !== id) return o.x.id; }
+  return null;
+}
+
+// a row's few words: what the slip needs (the group says the rest), or what a checked one came to
+function atsRowNote(o) {
+  const x = o.x, sum = x.sum || {};
+  if (o.g === "done") return [`${(sum.total_days || {}).value || "—"} วัน`, (sum.total_ot_box || {}).value ? `OT ${(sum.total_ot_box || {}).value}` : ""].filter(Boolean).join(" · ");
+  if (o.g === "ready") return "ไม่มีอะไรค้าง";
+  if (o.g === "gone") return ATS_STATE[x.state] || "";
+  return (x.problems || []).join(" · ").replace(/^ไม่รู้ว่าเป็นใคร: /, "").replace(/ช่องที่ต้องตรวจ /, "");
+}
+
+// the cells of a slip still to look at, in paper order: [{ day, field, label, why, reads }] -- reads: what the two reads gave, as values
+// a press can send (a clean time / whole OT hours), "" = blank on the paper. Pure.
+function atsAskList(x) {
+  const [b1, b2] = ATS_BANDS[x.variant] || ATS_BANDS.day_night;
+  const label = { d_in: `${b1} เข้า`, d_out: `${b1} ออก`, n_in: `${b2} เข้า`, n_out: `${b2} ออก`, ot: "OT", remark: "หมายเหตุ" };
+  const clean = (f, v) => (f === "ot" ? /^\d{1,2}$/.test(v) : /^\d{1,2}:\d{2}$/.test(v) || v === "–");
+  const out = [];
+  for (const d of x.days || []) {
+    if (d.status === "unread") continue;
+    for (const f of d.open || []) {
+      const c = (d.cells || {})[f] || {};
+      const reads = f === "remark" ? [] : [...new Set([c.a, c.b].map((v) => (v == null ? "" : String(v))).filter((v) => v && clean(f, v)))];
+      out.push({ day: d.day, field: f, label: label[f] || f, why: c.why || "ไม่ชัด", reads });
+    }
+  }
+  return out;
+}
+
+// the list (grouped) beside the one slip shown
+function atsWork(sh) {
+  if (!sh || ats_.err) return null;
+  const all = sh.slips || [];
+  // no slip yet: the head says so and holds the button -- a second card would only repeat it
+  if (!all.length) {
+    return atsReading() ? el("div", { class: "card" }, el("p", { class: "muted empty", text: "กำลังอ่านใบลงเวลา — ใบจะขึ้นที่นี่เมื่ออ่านครบทุกหน้า" })) : null;
+  }
+  const order = atsOrder(all, ats_.allSlips), cur = atsPickShown(order, ats_.open);
+  ats_.open = cur ? cur.x.id : null;
+  const list = el("div", { class: "card ats-list" });
+  for (const [g, title] of ATS_GROUPS) {
+    const rows = order.filter((o) => o.g === g);
+    if (!rows.length) continue;
+    list.append(el("h4", { class: g === "done" ? "done" : g === "gone" ? "gone" : "" }, el("span", { text: title }), el("b", { text: String(rows.length) })),
+      ...rows.map((o) => {
+        const x = o.x, on = cur && x.id === cur.x.id, note = atsRowNote(o);
+        return el("button", { class: `ats-rowbtn${on ? " on" : ""}`, type: "button", "aria-current": on ? "true" : null, title: note || null,
+          onclick: () => { ats_.open = x.id; ats_.edit = null; ats_.allDays = false; atsDraw(); } },
+          el("strong", { text: x.code || (x.code_read ? `${x.code_read} ?` : "?") }), el("span", { class: "ats-rowname", text: x.name || x.name_read || "" }),
+          el("span", { class: "ats-rownote muted small", text: note }), el("span", { class: "muted small nowrap", text: `หน้า ${x.page}` }));
+      }));
+  }
+  if (all.some((x) => atsGroupOf(x) === "gone")) {
+    list.append(el("button", { class: "linkbtn small ats-listmore", type: "button", onclick: () => { ats_.allSlips = !ats_.allSlips; atsDraw(); },
       text: ats_.allSlips ? "ซ่อนใบซ้ำ / ใบที่ถ่ายใหม่แทนแล้ว" : "แสดงใบซ้ำ / ใบที่ถ่ายใหม่แทนแล้วด้วย" }));
   }
-  return wrap;
+  return el("div", { class: "ats-two" }, list, cur ? atsDetail(cur, order) : null);
+}
+
+// the slip shown: who and where, what it needs, the way to the one before and to the next that waits -- then the slip against its photo
+function atsDetail(cur, order) {
+  const x = cur.x, i = order.indexOf(cur), next = atsNextWait(order, x.id);
+  const go = (id) => () => { ats_.open = id; ats_.edit = null; ats_.allDays = false; atsDraw(); };
+  return el("div", { class: "card ats-detail" },
+    el("div", { class: "ats-dhead" },
+      el("h3", { text: `${x.code || x.code_read || "?"} ${x.name || x.name_read || ""}`.trim() }),
+      el("span", { class: `badge${x.state === "checked" ? " ok" : (x.problems || []).length ? " warn" : ""}`, text: ATS_STATE[x.state] || x.state }),
+      el("span", { class: "muted small nowrap", text: `หน้า ${x.page} ใบที่ ${x.pos + 1}` }),
+      (x.problems || []).length ? el("span", { class: "small warn-text", text: x.problems.join(" · ") }) : null,
+      el("span", { class: "atgrow" }),
+      el("button", { class: "btn small", type: "button", disabled: i <= 0, onclick: i > 0 ? go(order[i - 1].x.id) : null, text: "‹ ใบก่อนหน้า" }),
+      el("button", { class: "btn small", type: "button", disabled: !next, onclick: next ? go(next) : null, text: "ใบถัดไปที่รอตรวจ ›" })),
+    atsSlipView(x));
 }
 
 function atsReadBox(sh) {
@@ -310,16 +433,6 @@ function atsRoll(sh) {
     (r.held || []).length ? el("div", { class: "muted", text: `พักไว้ ${r.held.length} ใบ: ${r.held.map((x) => `${x.code || "—"} (${x.why || ""})`).join(", ")}` }) : null);
 }
 
-function atsSlipRow(x) {
-  const open = ats_.open === x.id;
-  const head = el("button", { class: "ats-sliphead", type: "button", "aria-expanded": String(open), onclick: () => { ats_.open = open ? null : x.id; atsDraw(); } },
-    el("strong", { text: `${x.code || x.code_read || "?"} ${x.name || x.name_read || ""}` }),
-    el("span", { class: "muted small", text: ` · หน้า ${x.page} ใบที่ ${x.pos + 1} · ` }),
-    el("span", { class: `badge${x.state === "checked" ? " ok" : x.problems.length ? " warn" : ""}`, text: ATS_STATE[x.state] || x.state }),
-    x.problems.length ? el("span", { class: "small warn-text", text: ` ${x.problems.join(" · ")}` }) : null);
-  return el("li", { class: `ats-slip${open ? " open" : ""}` }, head, open ? atsSlipView(x) : null);
-}
-
 // ------------------------------------------------------------------ one slip against its photo
 async function atsImage(slipId) {
   if (ats_.urls[slipId]) return ats_.urls[slipId];
@@ -333,10 +446,35 @@ function atsSlipView(x) {
   const fig = el("figure", { class: "ats-photo" }, el("p", { class: "muted small", text: "กำลังโหลดรูป…" }));
   atsImage(x.id).then((u) => fig.replaceChildren(el("img", { src: u, alt: `ใบลงเวลา ${x.code || ""}` })))
     .catch(() => fig.replaceChildren(el("p", { class: "muted small", text: "โหลดรูปไม่ได้" })));
-  const side = el("div", { class: "ats-check" }, atsSlipTools(x), atsDays(x), atsSums(x));
-  if (x.checkable) side.append(el("div", { class: "ats-row" }, el("button", { class: "btn small primary", type: "button", disabled: ats_.busy,
-    onclick: () => atsFix(x, { checked: true }), text: "ตรวจใบนี้แล้ว" })));
-  return el("div", { class: "ats-slipview" }, fig, side);
+  return el("div", { class: "ats-slipview" }, fig, el("div", { class: "ats-check" }, atsSlipTools(x), atsDays(x), atsSums(x)), atsAsk(x));
+}
+
+// beside the rows: the cells to look at, each with what was read as buttons (one press instead of typing), then ตรวจใบนี้แล้ว
+function atsAsk(x) {
+  const gone = ["twin", "replaced"].includes(x.state), asks = gone ? [] : atsAskList(x), unread = (x.days || []).filter((d) => d.status === "unread").length;
+  const MAX = 12, side = el("div", { class: `ats-ask${asks.length || unread ? "" : " calm"}` });
+  if (asks.length) {
+    side.append(el("h4", { text: `ช่องที่ต้องตรวจ ${asks.length} ช่อง` }), ...asks.slice(0, MAX).map((a) => el("div", { class: "ats-askrow" },
+      el("div", {}, el("strong", { text: `วันที่ ${a.day} · ${a.label}` }), el("span", { class: "muted small", text: ` ${a.why}` })),
+      el("div", { class: "ats-row" },
+        ...a.reads.map((v) => el("button", { class: "btn small", type: "button", disabled: ats_.busy, title: "ในรูปเขียนค่านี้",
+          onclick: () => atsFix(x, { day: a.day, field: a.field, value: v }), text: v })),
+        el("button", { class: "btn small", type: "button", disabled: ats_.busy, title: "ช่องนี้ว่างในรูป",
+          onclick: () => atsFix(x, { day: a.day, field: a.field, value: "" }), text: "ว่าง" }),
+        a.field === "remark" || !a.reads.length ? el("span", { class: "muted small", text: "หรือพิมพ์ในตาราง" }) : null))));
+    if (asks.length > MAX) side.append(el("p", { class: "muted small", text: `อีก ${asks.length - MAX} ช่อง — ดูช่องสีเหลืองในตาราง` }));
+    side.append(el("p", { class: "muted small", text: "ค่าอื่น: พิมพ์ในช่องสีเหลืองของตาราง" }));
+  }
+  if (unread) side.append(el("p", { class: "small warn-text", text: `อ่านไม่ได้ ${unread} วัน (แถวสีเทา) — พิมพ์ตามรูป หรือกด ว่าง ของวันนั้น หรือส่งรูปใหม่` }));
+  if (x.checkable) {
+    side.append(el("p", { class: "small", text: "ไม่มีช่องค้าง — เทียบกับรูปแล้วกด" }), el("button", { class: "btn primary", type: "button", disabled: ats_.busy,
+      onclick: () => atsFix(x, { checked: true }), text: "ตรวจใบนี้แล้ว" }));
+  } else if (x.state === "checked") {
+    side.append(el("p", { class: "small ats-okline", text: "ตรวจแล้ว — กดช่องในตารางเมื่อจะแก้ (ใบจะกลับไปรอตรวจ)" }));
+  } else if (!asks.length && !unread && (x.problems || []).length) {
+    side.append(el("p", { class: "small warn-text", text: x.problems.join(" · ") }));
+  }
+  return side;
 }
 
 function atsSlipTools(x) {
@@ -438,8 +576,11 @@ async function atsFix(x, body) {
   ats_.busy = true;
   showErr("atError", "");
   let reload = false;
+  // ตรวจใบนี้แล้ว: the next slip that waits is shown (as the grid's panel moves on by itself)
+  const next = body.checked ? atsNextWait(atsOrder(ats_.sheet.slips, ats_.allSlips), x.id) : null;
   try {
     const got = await api(`/api/attendance/slips/${x.id}`, jsonOpts("PATCH", body));
+    if (next) { ats_.open = next; ats_.edit = null; ats_.allDays = false; }
     const list = ats_.sheet.slips, i = list.findIndex((y) => y.id === x.id);
     if (i >= 0) list[i] = got;
     // the person, a clash or a check moves the roll call / the other slips / what the timetable gets: read the sheet again

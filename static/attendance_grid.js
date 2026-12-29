@@ -271,8 +271,10 @@ function atRowHtml(p, dates, opt) {
     + "</tr>";
 }
 
-// the whole grid: a head row of dates, then the rows grouped by branch and position (as the server sorts them)
+// the whole grid: a head row of dates, then the rows grouped by branch and position (as the server sorts them); opt.oneBranch: the page
+// shows one branch (its switch says which), so a group is named by its position alone
 function atGridHtml(rows, dates, opt) {
+  const label = (g) => (opt.oneBranch ? g.slice(g.indexOf(" · ") + 3) : g);
   const w = opt.phone ? { name: AT_W.pname, day: AT_W.pday, sum: 0 } : AT_W;
   const width = w.name + w.day * dates.length + w.sum;
   const head = dates.map((date, i) => {
@@ -290,7 +292,7 @@ function atGridHtml(rows, dates, opt) {
       group = g;
       let n = 0;
       for (let j = i; j < rows.length && `${rows[j].branch || "—"} · ${rows[j].position || "—"}` === g; j++) n++;
-      body += `<tr class="atg-grp"><th scope="colgroup" class="atg-name">${atEsc(g)} <span>${n} คน</span></th><td colspan="${dates.length}"></td>${opt.phone ? "" : '<td class="atg-sum"></td>'}</tr>`;
+      body += `<tr class="atg-grp"><th scope="colgroup" class="atg-name">${atEsc(label(g))} <span>${n} คน</span></th><td colspan="${dates.length}"></td>${opt.phone ? "" : '<td class="atg-sum"></td>'}</tr>`;
     }
     body += atRowHtml(p, dates, opt);
   }
@@ -350,7 +352,7 @@ function atRenderGrid() {
   }
   const old = box.querySelector(".atgridwrap"), keep = old ? { top: old.scrollTop, left: old.scrollLeft, page: old.dataset.page } : null;
   at.narrow = atNarrowNow(page.dates.length);
-  const opt = { kind: atKindNow(), sel: at.sel, phone: atIsPhone(), today: atTodayIso(), narrow: at.narrow };
+  const opt = { kind: atKindNow(), sel: at.sel, phone: atIsPhone(), today: atTodayIso(), narrow: at.narrow, oneBranch: at.branch != null };
   box.innerHTML = `<div class="atgridwrap" data-page="${atEsc(page.label)}">${atGridHtml(rows, page.dates, opt)}</div>`;
   const wrap = box.firstElementChild;
   if (keep) { wrap.scrollTop = keep.top; if (keep.page === page.label) wrap.scrollLeft = keep.left; }
@@ -421,8 +423,8 @@ function atNoRows() {
     const who = (at.onlyName && at.onlyName.id === at.only && at.onlyName.name) || "คนนี้";
     return el("p", { class: "muted empty" }, `${who} ไม่มีเวลาทำงานในงวดนี้ (${atDMY(at.data.start)} – ${atDMY(at.data.end)}) `, atEveryoneLink());
   }
-  return el("p", { class: "muted empty", text: at.data.people.length ? ($("atShow").value === "open" ? "ไม่มีวันที่ค้างตัดสิน — เลือก “ทุกคนที่มีเวลาทำงาน” เพื่อดูทั้งหมด" : "ไม่มีรายการที่ตรงกับตัวกรอง")
-    : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ อัปโหลดไฟล์จากเครื่องสแกน”" });
+  return el("p", { class: "muted empty", text: at.data.people.length ? ($("atShow").value === "open" ? "ไม่มีวันที่ค้างตัดสิน — เอาเครื่องหมาย “เฉพาะคนที่ค้าง” ออกเพื่อดูทุกคน" : "ไม่มีรายการที่ตรงกับตัวกรอง")
+    : "ยังไม่มีข้อมูลของงวดนี้ — กด “+ ไฟล์จากเครื่องสแกน”" });
 }
 
 // "แสดงทุกคน": the month without the one-person filter (the filters as they were before it: openAttendance)
@@ -690,8 +692,7 @@ function atInitGrid() {
   $("atGrid").addEventListener("keydown", atOnArrow);
   $("atGrid").addEventListener("wheel", atOnWheel, { passive: false });
   $("atPanel").addEventListener("keydown", (e) => { if (e.key === "Escape" && at.sel) atClosePanel(); });
-  $("atViewGrid").addEventListener("click", () => atSetView("grid"));
-  $("atViewList").addEventListener("click", () => atSetView("list"));
+  $("atViewGrid").addEventListener("click", () => atSetView("grid"));     // shown over one person's cards only
   const shown = () => at.data && at.view !== "list" && !$("attendanceView").hidden;
   if (window.matchMedia) {
     const mq = window.matchMedia(AT_PHONE), redraw = () => { if (shown()) atRenderGrid(); };
