@@ -686,6 +686,13 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str, day_minutes: Opt
                 c.update(sure=False, why="รูปไม่ชัด — อ่านไม่ได้")
     values = [cells[f]["value"] for f in TIME_FIELDS + ("ot",)]
     times = [cells[f]["value"] for f in TIME_FIELDS]
+    # a time HE typed into a row the paper marks off (dashes, หยุด across) makes it a day worked: the read's "off" no longer stands
+    # (owner, 29 Dec 2026, SB-KK055 07/12: "i added a manual day on the 7th bc of the note. so total 28 days")
+    if rc == "off" and "remark_class" not in mine and any(re.fullmatch(r"\d{1,2}:\d{2}", str(mine.get(f) or "")) for f in TIME_FIELDS):
+        rc = "none"
+        if cells["ot"]["value"] == "–" and not cells["ot"]["edited"]:
+            cells["ot"]["value"] = ""                # the dash of the day off is no OT
+    values = [cells[f]["value"] for f in TIME_FIELDS + ("ot",)]
     if rc == "off" or (any(v == "–" for v in times) and all(v in ("", "–") for v in times)):
         status = "off"
     elif not any(values) and rc == "none" and not cells["remark"]["value"]:
@@ -727,13 +734,13 @@ def sum_view(slip: dict) -> dict:
     s = slip.get("summary") or {}
     edits = slip.get("edits") or {}
     out = {}
-    for f in SUM_FIELDS:
-        if f"sum.{f}" in edits:
-            out[f] = {"value": edits[f"sum.{f}"], "sure": True}
-            continue
+    for f in SUM_FIELDS:                             # a, b: what each read saw -- the page offers them as one press
         na, oka = norm_count((s.get("a") or {}).get(f))
         nb, okb = norm_count((s.get("b") or {}).get(f))
-        out[f] = {"value": na or nb, "sure": oka and okb and na == nb}
+        if f"sum.{f}" in edits:
+            out[f] = {"value": edits[f"sum.{f}"], "sure": True, "a": na, "b": nb}
+            continue
+        out[f] = {"value": na or nb, "sure": oka and okb and na == nb, "a": na, "b": nb}
     ra, rb = ((s.get(r) or {}).get("remark_box") or "" for r in ("a", "b"))
     # both: the two reads each saw a note there -- a real one (a checker's signature beside the box is taken for a note by one read)
     out["remark"] = {"value": ra or rb, "sure": True, "both": bool(str(ra).strip() and str(rb).strip())}

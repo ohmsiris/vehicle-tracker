@@ -264,7 +264,7 @@ def test_the_days_box_with_the_bonus_word_is_the_days_plus_the_word(db, monkeypa
     assert ts.norm_count("30 + เบี้ยขยัน.") == ("30", True) and ts.norm_count("30 วัน+เบี้ยขยัน") == ("30", True)
     assert ts.norm_count("30 + 2") == ("30 + 2", False)                                      # anything else added: still not a figure
     sid, s = marks_slip(db, monkeypatch, code="044", name="เยซา", off=(), box="30 + เบี้ยขยัน.")
-    assert s["sum"]["total_days"] == {"value": "30", "sure": True} and s["sum"]["bonus"] == {"value": True, "sure": True}
+    assert s["sum"]["total_days"] == {"value": "30", "sure": True, "a": "30", "b": "30"} and s["sum"]["bonus"] == {"value": True, "sure": True}
     assert (s["marks"]["count"], s["marks"]["box"], s["marks"]["same"]) == (30, 30, True)
     assert ts.sum_view({"summary": {"a": {"total_days": "18"}, "b": {"total_days": "18"}}})["bonus"] == {"value": False, "sure": True}
 
@@ -425,3 +425,23 @@ def test_a_box_figure_the_two_reads_disagree_on_is_asked_where_pay_takes_the_box
     assert ts.BOX_TODO not in ts.problems({**slip, "_box_pays": False}, days)
     assert ts.BOX_TODO not in ts.problems({**slip, "edits": {"sum.total_days": "28"}}, days)
     assert ts.site(KK).get("box_pays") is True and not ts.site(ts.BRANCH).get("box_pays")
+
+
+def test_the_box_gives_what_each_read_saw():
+    """SB-KK055: 27 and 28 read for the days box -- the page offers both as one press."""
+    a = {"total_days": "27", "total_ot_row": "", "total_ot_box": "61"}
+    v = ts.sum_view({"summary": {"a": a, "b": {**a, "total_days": "28"}}, "edits": {}})
+    assert v["total_days"] == {"value": "27", "sure": False, "a": "27", "b": "28"} and v["total_ot_box"]["sure"] is True
+    assert ts.sum_view({"summary": {"a": a, "b": a}, "edits": {"sum.total_days": "28"}})["total_days"] == {"value": "28", "sure": True, "a": "27", "b": "27"}
+
+
+def test_a_day_he_types_times_into_counts_though_the_paper_marks_it_off():
+    """SB-KK055, 07/12/2026: the row holds dashes (he was out as เด็กรถ CP that day, the box's note says so) and the owner typed
+    08:00-17:00 into it: "i added a manual day on the 7th bc of the note. so total 28 days" -- the rows' sum must count it."""
+    from tests.test_timeslip import row
+    dash = row("–", "–", ot="–", off=True)
+    d = kk_day(dash, edits={"1.d_in": "08:00", "1.d_out": "17:00"})
+    assert d["status"] == "written" and d["remark_class"] == "none" and d["open"] == [] and d["ot_check"]["ok"] is True
+    slip = {"rows": [{"day": 1, "a": dash, "b": dash}], "summary": {}, "edits": {"1.d_in": "08:00", "1.d_out": "17:00"}, "_day_minutes": 540}
+    assert ts.totals_view(slip, ts.slip_days(slip, MONTH))["days"] == 1
+    assert kk_day(dash)["status"] == "off"                                                # untouched: still a day off
