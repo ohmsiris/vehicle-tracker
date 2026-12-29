@@ -1888,6 +1888,8 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .atp-head h3:focus-visible { box-shadow: var(--ring); border-radius: 6px; }
 .atp-sub { font-weight: 400; }
 .atp-who { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+a.atp-emp { text-decoration: underline; }
+a.atp-emp::after { content: "›"; font-weight: 400; text-decoration: none; display: inline-block; margin: 0 2px 0 5px; }
 .atp-who:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 4px; }
 .atp-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 2px; font-size: 14px; }
 .atp-note { margin: 4px 0; }

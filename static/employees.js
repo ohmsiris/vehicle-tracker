@@ -57,6 +57,7 @@ function submitHrPin() {
 // ------------------------------------------------------------------ the list
 async function openEmployees() {
   showView("employees");
+  emp.from = null;
   showErr("empError", "");
   if (!(await empLoad())) return;
   fillEmpFilters();
@@ -212,8 +213,18 @@ function empScrollTo(part) {
   if (card) card.scrollIntoView({ block: "start" });
 }
 
+// reached from another page by a person's name there (เวลาทำงาน, owner 29 Dec 2026): the back button returns to that page, for this
+// person only -- any other way in (the list, a link elsewhere) and it is "← พนักงาน" again
+function empCameFrom(id, href, label) {
+  emp.from = id && href ? { id, href, label } : null;
+}
+const empBackOf = (from, id) => (from && from.id === id ? { href: from.href, text: `← ${from.label}` } : { href: "#employees", text: "← พนักงาน" });
+
 async function openEmployee(id, part = "") {
   showView("employee");
+  if (!emp.from || emp.from.id !== id) emp.from = null;
+  const backBtn = $("emBack");
+  if (backBtn) backBtn.textContent = empBackOf(emp.from, id).text;
   showErr("empDetailError", "");
   if (!id) { goHash("#employees"); return; }
   if (!emp.loaded && !(await empLoad())) return;
@@ -723,7 +734,7 @@ function initEmployees() {
   $("emClear").addEventListener("click", clearEmpFilters);
   $("emAdd").addEventListener("click", () => { emp.loaded ? openEmpDialog(null) : empLoad().then((ok) => ok && openEmpDialog(null)); });
   $("emExport").addEventListener("click", exportEmployees);
-  $("emBack").addEventListener("click", () => goHash("#employees"));
+  $("emBack").addEventListener("click", () => goHash(emp.from ? emp.from.href : "#employees"));     // openEmployee lets go of a `from` that is not this person's
   $("emdCancel").addEventListener("click", () => $("empDialog").close());
   $("emdSave").addEventListener("click", saveEmployee);
   $("emdPosition").addEventListener("change", () => empPosPicked($("emdPosition"), $("emdPosOther")));

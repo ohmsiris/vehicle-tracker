@@ -542,3 +542,35 @@ def test_the_total_with_its_double_shifts_is_never_cut_off_in_the_narrow_column(
     # the รวม column is 96 pixels (the budget of a 1366 laptop): "21 วัน (ควบกะ 2)" breaks before its bracket, and neither part breaks inside
     got = js("return [atSumHtml('21 วัน (ควบกะ 2)'), atSumHtml('19 วัน'), atSumHtml('หัก 200.00 ฿'), atSumHtml('เด็กรถ 3')];", tmp_path=tmp_path)
     assert got == ['<span class="atg-days"><b>21 วัน</b> <b>(ควบกะ 2)</b></span>', "<span>19 วัน</span>", '<span class="t-warn">หัก 200.00 ฿</span>', "<span>เด็กรถ 3</span>"]
+
+
+# --------------------------------------------------------------------------------------------- his own page, from his name
+@node
+def test_a_persons_name_in_the_panel_opens_his_own_page_for_those_who_may(tmp_path):
+    """Owner, 29 Dec 2026: "need this button to allow me to click into that employees page". The page holds pay: no link for a sign-in
+    that was not given employee pages, and never one built from an id that is not an id."""
+    got = js("""
+      const P = { employee_id: DATA.id, name: "ตุ๊กตา" }, asked = [];
+      const may = (yes) => (h) => { asked.push(h); return yes; };
+      return { owner: atEmpHref(P, false, may(false)), staffYes: atEmpHref(P, true, may(true)), staffNo: atEmpHref(P, true, may(false)), asked,
+               bad: [atEmpHref({ employee_id: "W1" }, false, may(true)), atEmpHref({}, false, may(true)), atEmpHref(null, false, may(true))] };""",
+             {"id": "0b6f7c1e-3c3a-4d1e-9b1a-2f4c5d6e7f80"}, tmp_path)
+    href = "#employee=0b6f7c1e-3c3a-4d1e-9b1a-2f4c5d6e7f80"
+    assert got["owner"] == href and got["staffYes"] == href and got["staffNo"] is None
+    assert got["asked"] == [href[1:], href[1:]]                    # the owner is never asked; a staff sign-in is asked for this very page
+    assert got["bad"] == [None, None, None]
+
+
+@node
+def test_the_way_back_from_his_page_is_the_place_that_was_left(tmp_path):
+    got = js("""
+      const back = { hash: "#attendance/2026-11", month: "2026-11" };
+      return [atBackFits(back, "#attendance/2026-11", "2026-11"), atBackFits(back, "#attendance", "2026-11"), atBackFits(back, "#attendance/2026-11", "2026-12"),
+              atBackFits(null, "#attendance/2026-11", "2026-11"),
+              empBackOf({ id: "a", href: "#attendance/2026-11", label: "เวลาทำงาน" }, "a"), empBackOf({ id: "a", href: "#attendance/2026-11", label: "เวลาทำงาน" }, "b"), empBackOf(null, "a")];""",
+             tmp_path=tmp_path)
+    # the same address and month: put back; the menu, another month, or no note: an ordinary visit
+    assert got[:4] == [True, False, False, False]
+    list_ = {"href": "#employees", "text": "← พนักงาน"}
+    assert got[4:] == [{"href": "#attendance/2026-11", "text": "← เวลาทำงาน"}, list_, list_]     # another person's page: back to the list as ever
+
