@@ -120,8 +120,9 @@ RULES_GENERAL = [
     "OT สระบุรี จ่ายเป็นเงินสดทุกวันจากเงินสดย่อย ไม่รวมในเงินเดือน",
     # owner, 29 Nov 2026: "take the dates and OT from the summary not the timetable" (WORK_BRANCHES)
     # owner, 29 Nov 2026: "data on the smaller pages are usually the correct one" / "kk is different bc we allow for 4 rest days per month"
-    "แก่งคอย: วันทำงาน ชม. OT และค่าเที่ยว ตามเอกสารสิ้นเดือนเท่านั้น (ไม่ใช้สแกนนิ้ว): พขร. ตามใบลงเวลารายคน (OT ถ้าเขียน) เทียบกับ"
-    "บันทึกการทำงาน — ไม่ตรงกัน ใช้ใบลงเวลาและให้ตรวจ · คนอื่น ตามบันทึกการทำงาน · OT ชม. × อัตรา OT"
+    # owner, 29 Dec 2026: "refer to the time cards instead of the summary the summary is copied from the timecard"
+    "แก่งคอย: วันทำงาน ชม. OT และค่าเที่ยว ตามใบลงเวลา (ไม่ใช้สแกนนิ้ว) · บันทึกการทำงานคัดลอกจากใบลงเวลา ถ้าไม่ตรงกัน จ่ายตามใบลงเวลา"
+    " · คนที่ไม่มีใบลงเวลา หรือช่องที่ใบลงเวลาไม่ได้เขียน ใช้บันทึกการทำงาน · OT ชม. × อัตรา OT"
     " · เบี้ยขยัน พขร. แก่งคอย ตามติ๊ก ได้ / ไม่ได้ ในใบลงเวลา ถ้าไม่ได้ติ๊ก ได้เมื่อหยุดไม่เกิน {kk_rest} วันในงวด",
     "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย",
     "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง",
@@ -165,12 +166,12 @@ KINDS = [
     ("group", "กลุ่มคิดเงิน", "กลุ่ม", "กติกาคิดเงินรายคน (จากแผ่น อัตรา ของแบบคำนวณ)", None, None, ""),
     ("rate", "อัตรา/วัน", "อัตรา", "ค่าแรงต่อวัน ในหน้า รายชื่อพนักงาน", "#employees", "รายชื่อพนักงาน", ""),
     ("days", "วันทำงาน", "วัน", "รถสาย: ยอดขายรายวัน · สระบุรี คนอื่น: เวลาทำงาน (สแกนนิ้ว + การตัดสินของเจ้าของ) · เด็กรถ: ตามคนขับจนกว่าวันของตัวเองจะตัดสินครบ"
-     " · แก่งคอย: บันทึกการทำงาน (กล่องรับไฟล์)", "#attendance", "เวลาทำงาน", ""),
+     " · แก่งคอย: ใบลงเวลา (คนที่ไม่มีใบ: บันทึกการทำงาน)", "#attendance", "เวลาทำงาน", ""),
     ("sales", "ยอดขาย", "ยอดขาย", "รถสาย: ยอดขายรายวัน (เงินที่ได้ของวันที่ขับเอง)", "#driver-days", "ยอดขายรายวัน", ""),
     ("bags", "จำนวนซอง", "ซอง", "รถสาย: ยอดขายรายวัน (จำนวนซองของวันที่ขับเอง)", "#driver-days", "ยอดขายรายวัน", ""),
     ("fuel", "ค่าน้ำมัน", "น้ำมัน", "ใบแจ้งหนี้บัตรน้ำมัน + น้ำมันเงินสด ของรถสาย กลุ่ม A, B, C และทวาย", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
-    ("ot", "ชม. OT", "OT", "แก่งคอย: บันทึกการทำงาน ในเอกสารสิ้นเดือน (กล่องรับไฟล์) · พขร.: ใบลงเวลา ถ้าเขียน ชม. OT", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
-    ("trip", "ค่าเที่ยว", "เที่ยว", "แก่งคอย: ใบลงเวลารายคนของ พขร. (เทียบกับบันทึกการทำงาน และตารางเที่ยว) · คนอื่น บันทึกการทำงาน", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
+    ("ot", "ชม. OT", "OT", "แก่งคอย: ใบลงเวลา (คนที่ไม่มีใบ หรือไม่ได้เขียน: บันทึกการทำงาน)", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
+    ("trip", "ค่าเที่ยว", "เที่ยว", "แก่งคอย: ใบลงเวลา (คนที่ไม่มีใบ หรือไม่ได้เขียน: บันทึกการทำงาน)", "#accounts-in", "ลงข้อมูล / แนบไฟล์", ""),
     ("nobonus", "งดเบี้ยขยัน", "งดเบี้ย", "เจ้าของงดรายคน: ติ๊ก งดเบี้ยขยันงวดนี้ ใน แก้กติกาคิดเงินของคนนี้ (คนขับเท่านั้น) · ไม่ติ๊ก = ไม่งด", None, None, ""),
     ("savings", "สะสม", "สะสม", "ใบสรุปเงินเดือน HQ ล่าสุด (เจ้าของยืนยัน 27/11/2026: หักตามใบ HQ) · หรือยอดที่ตั้งไว้ในกติกาของคนนี้", None, None, ""),
     # เบิกล่วงหน้า (owner, 7 Dec 2026): the sheets on หน้าเบิกกลางเดือน first -- สระบุรี's drivers' as it stands, its FOH one once confirmed,
@@ -3601,8 +3602,8 @@ def work_missing(w: Optional[dict], work: dict) -> str:
     if w:
         return f"มีชื่อใน{paper} ({w['short']} หน้า {w['page']}) แต่ไม่ได้เขียนวันทำงาน / OT / ค่าเที่ยว — ดูกระดาษ"
     if work:
-        return f"ไม่มีชื่อในบันทึกการทำงาน ({work_files(work)}) — วันทำงาน / OT / ค่าเที่ยว แก่งคอยมาจากบันทึกนี้เท่านั้น"
-    return "ยังไม่มีบันทึกการทำงานแก่งคอยของงวดนี้ (เอกสารสิ้นเดือน ในกล่องรับไฟล์) — วันทำงาน / OT / ค่าเที่ยว มาจากบันทึกนี้เท่านั้น"
+        return f"ไม่มีใบลงเวลา และไม่มีชื่อในบันทึกการทำงาน ({work_files(work)}) — วันทำงาน / OT / ค่าเที่ยว แก่งคอยมาจากใบลงเวลา"
+    return "ยังไม่มีใบลงเวลา / บันทึกการทำงานแก่งคอยของงวดนี้ (เอกสารสิ้นเดือน ในกล่องรับไฟล์) — วันทำงาน / OT / ค่าเที่ยว มาจากใบลงเวลา"
 
 
 BONUS_WORD = "เบี้ยขยัน"
@@ -3837,7 +3838,8 @@ def apply_work(cells: dict, w: dict, first: date, last: date, ctx: dict, p: Opti
     elif (w["trip"] is None or w["trip"] <= 0) and cells["trip"]["state"] != "na" and w["days"] == 0:
         cells["trip"] = cell(state, 0, "0", " · ".join([said, "ไม่ได้ทำงานงวดนี้ — ไม่มีค่าเที่ยว", *doubt]))
     if w["trip"] is not None and w["trip"] > 0:
-        st, notes = mark("trip", state, [said, *doubt])
+        # a ผลิต slip has no ค่าเที่ยว of its own: the summary's (kk_slip_row)
+        st, notes = mark("trip", state, [f"ตามบันทึกการทำงาน ({_where(w['table'])})" if w.get("src") == "slip" and w.get("table") else said, *doubt])
         trips = ctx.get("trips")
         if trips is None:
             st, notes = "carry", [*notes, "โหลดตารางเที่ยวไม่สำเร็จ ยังไม่ได้เทียบ"]
@@ -4175,8 +4177,8 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
                  "summary": f["summary"] + "\nมีรหัสที่ไม่อยู่ในรายชื่อพนักงาน: " + ", ".join(strangers[:6])
                             + (f" และอีก {len(strangers) - 6} รหัส" if len(strangers) > 6 else "") + " — เพิ่มพนักงานก่อน ไม่งั้นไม่ถูกนับ"}
         if branch in WORK_BRANCHES and f["summary"] != "โหลดไม่สำเร็จ":
-            # its days come from the work table only (owner, 29 Nov 2026): the scans are never waited for
-            f = {**f, "state": "info", "summary": f"{f['summary']} · ไม่ใช้คิดเงิน: วันทำงาน / OT {branch} มาจากบันทึกการทำงาน"}
+            # its days come from the time cards (owner, 29 Dec 2026): the scans are never waited for, and a file that is all in has its tick
+            f = {**f, "state": "ok" if f["state"] == "ok" else "info", "summary": f"{f['summary']} · ไม่ใช้คิดเงิน: วันทำงาน / OT {branch} มาจากใบลงเวลา"}
         out.append(set_aside(f) if held(branch) else f)
     # ---- the owner's decisions on the attendance page: the flagged days of สระบุรี's staff whose days come from it (count_attendance)
     if "attendance_reviews" in src and not held(ATT_BRANCH):
@@ -4252,7 +4254,7 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
             continue
         lost = [p for p in mine if p["cells"]["days"]["state"] == "miss"]
         unsure = [p for p in mine if p["cells"]["days"]["state"] == "carry"]
-        title = f"บันทึกการทำงาน {b} (วันทำงาน / OT / ค่าเที่ยว)"
+        title = f"ใบลงเวลา / บันทึกการทำงาน {b} (วันทำงาน / OT / ค่าเที่ยว)"
         if "advance_files" in src and src["advance_files"] is None:
             f = _file("kk_work", title, "bad", "โหลดไม่สำเร็จ", "#accounts-in", "ลงข้อมูล / แนบไฟล์")
         elif not ctx["work"] and not ctx.get("trip") and not ctx.get("trip_unmatched"):
@@ -4292,8 +4294,20 @@ def build_files(people: list[dict], src: dict, ctx: dict, month: str) -> list[di
         out.append(set_aside(f) if held(b) else f)
     # ---- Kaeng Khoi trip tables (no upload of their own yet: someone has to load them) -- only compared with the work table's ค่าเที่ยว
     trips = ctx["trips"]
-    f = _file("kk_trips", "ตารางเที่ยว แก่งคอย (ไว้เทียบ)", "ok" if trips else "info" if trips is not None else "bad",
-              f"{len(trips)} ตาราง" if trips else "ยังไม่มีตารางเที่ยวงวดนี้ — ไม่ใช้คิดเงิน (ค่าเที่ยวมาจากบันทึกการทำงาน) ใช้เทียบเท่านั้น" if trips is not None else "โหลดไม่สำเร็จ")
+    # since 29 Dec 2026 (owner: "ตารางเที่ยว also done"): the row is about the papers his ค่าเที่ยว really comes from, the drivers' own ใบลงเวลา
+    kk = [p for p in people if p.get("branch") in WORK_BRANCHES and p["status"]["key"] != "left_before"]
+    sheets = {str(c).upper(): r for c, r in (ctx.get("trip") or {}).items()}
+    lack = [p for p in kk if p["group"] == "KK-DRV" and p["cells"]["trip"]["state"] != "na" and (p.get("code") or "").upper() not in sheets]
+    title = "ใบลงเวลา พขร. แก่งคอย (ค่าเที่ยว)"
+    if trips is None:
+        f = _file("kk_trips", title, "bad", "โหลดไม่สำเร็จ")
+    elif not sheets:
+        f = _file("kk_trips", title, "info", "ยังไม่มีใบลงเวลา พขร. ของงวดนี้ — อยู่ในเอกสารสิ้นเดือน (กล่องรับไฟล์)")
+    else:
+        words = [f"{len(sheets)} ใบ ({work_files(sheets)})" + (f" · เทียบกับตารางเที่ยว {len(trips)} ตาราง" if trips else "")]
+        if lack:
+            words.append(f"ยังไม่มีใบลงเวลา {len(lack)} คน: " + ", ".join(_who(p) for p in lack[:6]) + (f" และอีก {len(lack) - 6} คน" if len(lack) > 6 else ""))
+        f = _file("kk_trips", title, "warn" if lack or ctx.get("trip_unmatched") else "ok", "\n".join(words))
     out.append(set_aside(f) if held("แก่งคอย") else f)
     # ---- loans: "หักแล้ว"
     if src.get("loans") is None or src.get("loan_entries") is None:

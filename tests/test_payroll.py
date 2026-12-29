@@ -245,7 +245,7 @@ def test_scans_are_a_stand_in_and_nothing_is_missing(no_hold):
     out = pw.build(s, MONTH, TODAY)
     c = one(out, "SB-KK012")["cells"]
     # แก่งคอย: days and OT from the work table only (owner, 29 Nov 2026), never from its scans -- none is in: red, with why
-    nowork = "ยังไม่มีบันทึกการทำงานแก่งคอยของงวดนี้ (เอกสารสิ้นเดือน ในกล่องรับไฟล์) — วันทำงาน / OT / ค่าเที่ยว มาจากบันทึกนี้เท่านั้น"
+    nowork = "ยังไม่มีใบลงเวลา / บันทึกการทำงานแก่งคอยของงวดนี้ (เอกสารสิ้นเดือน ในกล่องรับไฟล์) — วันทำงาน / OT / ค่าเที่ยว มาจากใบลงเวลา"
     assert c["days"] == {"state": "miss", "value": None, "text": "", "note": nowork}
     assert (c["ot"]["state"], c["ot"]["note"]) == ("miss", nowork)
     assert one(out, "N1")["cells"]["days"] == {"state": "miss", "value": None, "text": "", "note": "ยังไม่มีสแกนนิ้ว / ใบสรุปวันหยุด"}
@@ -266,7 +266,7 @@ def test_a_full_scan_file_is_green(kk_hold):
     punches = [{"employee_id": code, "punched_at": f"{(START + timedelta(days=i)).isoformat()}T08:00:00"} for i in range(31) for code in ("SB-KK001", "SB-FR001")]
     out = pw.build(src(employees=[emp("SB-KK001", branch="แก่งคอย"), emp("SB-FR001")], rules=[rule("SB-KK001"), rule("SB-FR001")], punches=punches), MONTH, TODAY)
     assert (file(out, "scan_sb_fr")["state"], file(out, "scan_sb_fr")["summary"]) == ("ok", "1 คน 31 สแกน (26/10 ถึง 25/11)")
-    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · 1 คน 31 สแกน (26/10 ถึง 25/11) · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากบันทึกการทำงาน")      # set aside: never a to-do
+    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · 1 คน 31 สแกน (26/10 ถึง 25/11) · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากใบลงเวลา")      # set aside: never a to-do
 
 
 # --------------------------------------------------------------------------------------------- who is on the list
@@ -447,7 +447,7 @@ def test_last_months_row_is_found_by_code_when_it_has_no_person():
     e = {**emp("uuid-1", branch="แก่งคอย"), "code": "SB-KK073"}
     c = one(pw.build(src(employees=[e], rules=[rule("uuid-1", "DAY")], rates=[rate("uuid-1")], pay_prev=[row]), MONTH, TODAY), "SB-KK073")["cells"]
     # a truck helper paid by the trip: asked, and only the work table can give it (owner, 29 Nov 2026)
-    assert c["advance"]["state"] == "carry" and c["trip"]["state"] == "miss" and c["trip"]["note"].startswith("ยังไม่มีบันทึกการทำงานแก่งคอย")
+    assert c["advance"]["state"] == "carry" and c["trip"]["state"] == "miss" and c["trip"]["note"].startswith("ยังไม่มีใบลงเวลา / บันทึกการทำงานแก่งคอย")
 
 
 def test_sales_trip_money_and_ot_follow_what_was_paid_last_month(no_hold):
@@ -467,7 +467,7 @@ def test_sales_trip_money_and_ot_follow_what_was_paid_last_month(no_hold):
     assert (k6["trip"]["state"], k6["trip"]["value"], k6["sales"]["state"]) == ("miss", None, "na")
     assert one(out, "K5")["cells"]["ot"]["state"] == "miss" and one(out, "K5")["cells"]["trip"]["state"] == "na"
     assert one(out, "S9")["cells"]["ot"]["state"] == "na" and one(out, "S9")["cells"]["trip"]["state"] == "na"         # สระบุรี: OT is paid in cash, daily
-    assert file(out, "kk_trips")["state"] == "ok" and kind(out, "sales")["need"] == 1
+    assert file(out, "kk_trips")["state"] == "info" and kind(out, "sales")["need"] == 1
 
 
 def test_a_penalty_letter_dated_inside_the_period():
@@ -672,8 +672,8 @@ def test_the_branch_papers_and_the_order_of_the_files(kk_hold):
     assert (file(empty, "month_papers")["state"], file(empty, "month_papers")["summary"]) == ("bad", "ยังไม่ได้อัปโหลด")
     assert (file(empty, "hq_sheet")["state"], file(empty, "hq_sheet")["summary"]) == ("info", "ยังไม่มี (ใช้เทียบผลเท่านั้น)")
     assert file(empty, "kk_trips")["state"] == "info" and file(empty, "kk_trips")["link"] is None
-    assert file(empty, "kk_trips")["summary"] == "แก่งคอยพักไว้ก่อน · ยังไม่มีตารางเที่ยวงวดนี้ — ไม่ใช้คิดเงิน (ค่าเที่ยวมาจากบันทึกการทำงาน) ใช้เทียบเท่านั้น"
-    assert (file(empty, "scan_kk")["state"], file(empty, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากบันทึกการทำงาน")
+    assert file(empty, "kk_trips")["summary"] == "แก่งคอยพักไว้ก่อน · ยังไม่มีใบลงเวลา พขร. ของงวดนี้ — อยู่ในเอกสารสิ้นเดือน (กล่องรับไฟล์)"
+    assert (file(empty, "scan_kk")["state"], file(empty, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากใบลงเวลา")
     assert [f["key"] for f in empty["files"]][-3:] == ["prev_sheet", "hq_sheet", "start_dates"]
     # a file in the drop box counts as waiting only while nobody has finished it: one kept on purpose ("stored") is not
     box = [{"id": 1, "kind": "scan", "status": "stored", "month": MONTH, "branches": None}, {"id": 2, "kind": "scan", "status": "needs_choice", "month": MONTH, "branches": None},
@@ -813,7 +813,7 @@ def test_the_rules_are_shown_as_the_workbook_writes_them():
     assert "กลุ่ม A, B, C" in g[3] and "หักค่าน้ำมันรถออกจากยอดขายก่อนคิดค่าคอม" in g[3] and "จำนวนซอง − ค่าน้ำมัน ÷ 140" in g[3]
     assert g[4].startswith("พนักงานผลิตที่ออกรถด้วย (2 อัตรา): ") and "วันออกรถอย่างเดียวจ่ายอัตราที่สอง" in g[4] and "OT สระบุรี" in g[5] and "ไม่รวมในเงินเดือน" in g[5]
     # แก่งคอย (owner, 29 Nov 2026): from the month-end papers only -- a driver's trip sheet first, the summary compared; 4 rest days
-    assert g[6].startswith("แก่งคอย: วันทำงาน ชม. OT และค่าเที่ยว ตามเอกสารสิ้นเดือนเท่านั้น (ไม่ใช้สแกนนิ้ว): พขร. ตามใบลงเวลารายคน")
+    assert g[6].startswith("แก่งคอย: วันทำงาน ชม. OT และค่าเที่ยว ตามใบลงเวลา (ไม่ใช้สแกนนิ้ว)") and "จ่ายตามใบลงเวลา" in g[6]
     assert "เบี้ยขยัน พขร. แก่งคอย ตามติ๊ก ได้ / ไม่ได้ ในใบลงเวลา ถ้าไม่ได้ติ๊ก ได้เมื่อหยุดไม่เกิน 4 วันในงวด" in g[6]
     assert g[7] == "วันที่มาสแกนแต่ไม่ได้ทำงาน ไม่จ่าย" and "สะสม หักตามใบสรุปเงินเดือน HQ ล่าสุด · คนที่ตั้งยอดหักสะสมไว้ในกติกา หักตามที่ตั้งจนครบยอดที่ตั้ง" == g[8] and g[9].startswith("คืนสะสม: เจ้าของกด คืนในงวดนี้") and "สะสมยกไปของงวดที่ส่งออกแล้วล่าสุด" in g[9]
     assert "ไม่คืน (ต้องใส่เหตุผล)" in g[9] and "เดือนที่ลาออก ไม่หักสะสม" in g[9]
@@ -883,8 +883,8 @@ def test_a_branch_on_hold_is_listed_but_counted_nowhere(kk_hold):
     assert not any("K1" in r["who"] or "K2" in r["who"] for k in out["kinds"] for r in k["rows"])
     assert all(set(k) - {"hold"} == {"key", "title", "state", "need", "ok", "carry", "miss", "source", "rows", "more", "link", "link_label", "note", "later"} for k in out["kinds"])
     # the files that are only about that branch are information; a driver of that branch is not chased for his sales
-    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากบันทึกการทำงาน")
-    assert file(out, "kk_trips")["state"] == "info" and file(out, "kk_trips")["summary"].startswith("แก่งคอยพักไว้ก่อน · ยังไม่มีตารางเที่ยวงวดนี้")
+    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "แก่งคอยพักไว้ก่อน · ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากใบลงเวลา")
+    assert file(out, "kk_trips")["state"] == "info" and file(out, "kk_trips")["summary"].startswith("แก่งคอยพักไว้ก่อน · ยังไม่มีใบลงเวลา พขร. ของงวดนี้")
     assert (file(out, "route_sales")["state"], file(out, "route_sales")["summary"]) == ("ok", "ลงครบ 0 คน ถึง 25/11/2026")
     assert (file(out, "advance_list")["state"], file(out, "advance_list")["summary"]) == ("ok", "สระบุรี 1 หน้า · แก่งคอยพักไว้ก่อน")
     assert file(out, "scan_sb_fr")["state"] == "bad" and file(out, "start_dates")["summary"].startswith("2 คน")
@@ -900,7 +900,7 @@ def test_without_the_hold_the_branch_counts_again(no_hold):
     assert out["summary"] == {"people": 5, "ok": 0, "carry": 1, "miss": 4, "hq_paid": 0, "worked": 5, "left_before": 1, "hold": 0}
     assert out["hold_branches"] == [] and not any(p["hold"] for p in out["people"]) and not any("hold" in k for k in out["kinds"])
     # its scans and its trip tables are no source of its pay any more (owner, 29 Nov 2026): said, never waited for; its work table is
-    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากบันทึกการทำงาน")
+    assert (file(out, "scan_kk")["state"], file(out, "scan_kk")["summary"]) == ("info", "ยังไม่ได้อัปโหลดงวดนี้ · ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากใบลงเวลา")
     assert file(out, "kk_trips")["state"] == "info" and file(out, "kk_work")["state"] == "bad"
     assert (file(out, "advance_list")["state"], file(out, "advance_list")["summary"]) == ("warn", "สระบุรี 1 หน้า · ยังไม่มี: แก่งคอย")
     assert file(out, "route_sales")["state"] == "bad" and "K4 หนึ่ง ทดสอบ" in file(out, "route_sales")["summary"]
@@ -1884,7 +1884,7 @@ def test_without_the_decisions_the_scans_stay_a_stand_in():
     assert (file(out, "attendance_review")["state"], file(out, "attendance_review")["summary"]) == ("bad", "โหลดไม่สำเร็จ")
     # แก่งคอย keeps its own source (the work record): its scans are never read as working days (owner, 29 Nov 2026)
     s = src(employees=[emp("K1", branch="แก่งคอย")], rules=[rule("K1")], rates=[rate("K1")], punches=scans_of("K1"), attendance_reviews=[])
-    assert one(pw.build(s, MONTH, TODAY), "K1")["cells"]["days"]["note"].startswith("ยังไม่มีบันทึกการทำงานแก่งคอยของงวดนี้")
+    assert one(pw.build(s, MONTH, TODAY), "K1")["cells"]["days"]["note"].startswith("ยังไม่มีใบลงเวลา / บันทึกการทำงานแก่งคอยของงวดนี้")
 
 
 def helper_src(reviews, helper_rule=None, **kw):

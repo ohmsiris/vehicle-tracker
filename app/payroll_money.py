@@ -218,7 +218,7 @@ def wage_item(cells: dict, spans: list[tuple], dated: Optional[list[tuple]], rat
     state, why = _dep(cells, ("days", "rate"))
     days = _num(days_c.get("value"))
     split = days_c.get("split")
-    src = "อัตรา/วัน · " + (", ".join(dict.fromkeys(DAYS_SRC.get(k, k) for _d, _w, k in dated)) if dated else "บันทึกการทำงาน" if dated is None else "วันทำงาน")
+    src = "อัตรา/วัน · " + (", ".join(dict.fromkeys(DAYS_SRC.get(k, k) for _d, _w, k in dated)) if dated else work_paper(days_c, "days") if dated is None else "วันทำงาน")
     if days is None:
         return item("miss", None, why=why or "ยังไม่มีวันทำงาน", src=src, parts=[])
     if rate2 and not split:
@@ -331,8 +331,15 @@ def ot_item(rule: dict, cells: dict) -> dict:
     hours = _num(c.get("value"))
     rate = _num(rule.get("ot_rate")) or OT_RATE
     if hours is None:
-        return item("miss", None, why=why or "ยังไม่มีชั่วโมง OT", src="บันทึกการทำงาน")
-    return item(state, r2(dec(hours) * dec(rate)), how=f"{pw.num(hours)} ชม. × {pw.num(rate)}", why=why, src="บันทึกการทำงาน")
+        return item("miss", None, why=why or "ยังไม่มีชั่วโมง OT", src="ใบลงเวลา")
+    return item(state, r2(dec(hours) * dec(rate)), how=f"{pw.num(hours)} ชม. × {pw.num(rate)}", why=why, src=work_paper(c, "ot"))
+
+
+def work_paper(c: dict, field: str) -> str:
+    """Which แก่งคอย paper gave this cell, by its own note: his ใบลงเวลา (the source since 29 Dec 2026), or the summary where he has none
+    or it does not write the figure (payroll.apply_work's first words)."""
+    note = c.get("note") or ""
+    return "บันทึกการทำงาน" if note.startswith("ตามบันทึกการทำงาน") or f"{pw.TITLES_SOURCE_WORK[field]}ตามบันทึกการทำงาน (" in note else "ใบลงเวลา"
 
 
 def trip_item(cells: dict) -> dict:
@@ -341,9 +348,10 @@ def trip_item(cells: dict) -> dict:
         return item("na", None)
     state, why = _dep(cells, ("trip",))
     v = _num(c.get("value"))
-    work = "บันทึกการทำงาน" in (c.get("note") or "")         # แก่งคอย: the work table (owner, 29 Nov 2026); else the trip table
-    return item(state, None if v is None else r2(dec(v)), how="ตามบันทึกการทำงาน" if work else "ตามตารางเที่ยว", why=why or "ยังไม่มีค่าเที่ยว",
-                src="บันทึกการทำงาน" if work else "ตารางเที่ยว")
+    work = "บันทึกการทำงาน" in (c.get("note") or "") or "ใบลงเวลา" in (c.get("note") or "")          # แก่งคอย's papers; else the trip table
+    paper = work_paper(c, "trip") if work else "ตารางเที่ยว"
+    return item(state, None if v is None else r2(dec(v)), how=f"ตาม{paper}", why=why or "ยังไม่มีค่าเที่ยว",
+                src=paper)
 
 
 # --------------------------------------------------------------------------------------------- เบี้ยขยัน

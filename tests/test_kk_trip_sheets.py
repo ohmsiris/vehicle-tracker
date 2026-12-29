@@ -15,6 +15,7 @@ The page reads below copy the shapes of the real 11/2026 file (เอกสา�
 never a paid read."""
 import json
 import re
+from datetime import timedelta
 
 import pytest
 
@@ -24,7 +25,7 @@ from tests.test_advance_row_edits import FID, reads as adv_reads
 from tests.test_inbox import _client, db, fake_reader, readers  # noqa: F401 -- db / readers: the engine's in-memory inbox_files
 from tests.test_inbox_ai import VEH, FakeClient, ai_on, use_client  # noqa: F401 -- ai_on: a fixture
 from tests.test_inbox_check_page import NODE, run
-from tests.test_payroll import MONTH, TODAY, file, one, rate, rule, src
+from tests.test_payroll import MONTH, START, TODAY, file, one, rate, rule, src
 from tests.test_payroll_kk_forfeit import kk, kk_file, kk_page, trip_page
 
 
@@ -661,3 +662,21 @@ def test_the_reader_is_told_a_7_written_like_the_thai_sign_is_a_7_and_a_4_or_7_i
     assert "unsure = true whenever a days, OT or trip figure has" in p and "a digit that could be either 4 or 7" in p
     # the same hand writes the advance amounts on that page (review, 30 Nov 2026)
     assert '(700, not 400)' in p and 'either 4 or 7 (a 7 may look like "ฯ")' in p
+
+
+def test_the_checklist_ticks_the_branchs_scans_and_trip_sheets_once_they_are_in():
+    """Owner, 29 Dec 2026: "no tick for kk when i already did it ตารางเที่ยว also done"."""
+    def scans(days):
+        return [{"employee_id": "SB-KK016", "punched_at": f"{(START + timedelta(days=i)).isoformat()}T08:00:00"} for i in range(days)]
+    both = [trip_page(12, "016", "ไม", "31", "4458", bonus="yes"), trip_page(19, "057", "อินสิทธิ์", "27", "11400", bonus="yes")]
+    out = pw.build({**kk_src(SUMMARY, *both), "punches": scans(31)}, MONTH, TODAY)
+    s, t = file(out, "scan_kk"), file(out, "kk_trips")
+    assert s["state"] == "ok" and s["summary"].endswith("ไม่ใช้คิดเงิน: วันทำงาน / OT แก่งคอย มาจากใบลงเวลา")
+    lack = "SB-KK006" in t["summary"]                                                # a driver on the list with no sheet of his
+    assert t["title"] == "ใบลงเวลา พขร. แก่งคอย (ค่าเที่ยว)" and t["summary"].startswith("2 ใบ (เอกสาร 340 หน้า 12, 19)") and t["state"] == ("warn" if lack else "ok")
+    # a file that stops half way has no tick; no sheets: waiting, and where they come from
+    half = pw.build({**kk_src(SUMMARY), "punches": scans(10)}, MONTH, TODAY)
+    assert file(half, "scan_kk")["state"] == "info" and file(half, "kk_trips")["state"] == "info" and "กล่องรับไฟล์" in file(half, "kk_trips")["summary"]
+    # which paper gave a figure is said by the cell itself
+    m = one(out, "SB-KK016")["money"]["items"]
+    assert m["trip"]["src"] == "ใบลงเวลา" and m["trip"]["how"] == "ตามใบลงเวลา" and one(out, "SB-KK006")["money"]["items"]["trip"]["src"] == "บันทึกการทำงาน"
