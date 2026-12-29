@@ -225,7 +225,12 @@ SELECTS = {
     # the money of the page. The account number itself (bank_account) is NEVER read here: only the owner's export may read it.
     # savings_refund_note (schema_v102, owner 29 Nov 2026): why a leaver's savings are not paid back (savings_refund 'withheld', ไม่คืน)
     "employee_pay_rules": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
-                          "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off,savings_refund_note",
+                          "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off,savings_refund_note,"
+                          "no_work",
+    # no_work (schema_v147, owner 29 Dec 2026): the pay months he pressed ไม่ได้ทำงานเลยงวดนี้ for
+    "employee_pay_rules_v102": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
+                               "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off,"
+                               "savings_refund_note",
     # the same before schema_v102.sql (no savings_refund_note), before schema_v99.sql (no bonus_off), before paid_by, and before
     # schema_v98.sql: the page keeps working on what is there
     "employee_pay_rules_v99": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
@@ -3291,6 +3296,26 @@ def build_person(p: dict, ctx: dict) -> dict:
             cells["days"] = {**c, "state": "carry" if c["state"] == "ok" else c["state"],
                              "note": " · ".join(x for x in (c["note"], f"หน้าเวลาทำงานตัดสิน {said} — วันทำงานของคนนี้ไม่ได้มาจากหน้านั้น ยังไม่ได้หัก ต้องตรวจ") if x)}
 
+    # ---- ไม่ได้ทำงานเลยงวดนี้ (schema_v147, owner 29 Dec 2026, SB-FR003: "if someone didnt work a single day all month just have a button
+    # for me to click saying they didnt work"): offered only when no source has one day of work of his own and the period is over; pressed,
+    # what his work would give is 0. A day of work seen anywhere wins over the press -- the days stand, amber, and the note says so.
+    pressed = no_work_on(rule, ctx["month"])
+    idle = (not own and first <= last and not scans and not any(x["worth"] > 0 for x in (seen_att or {}).get("days") or [])
+            and not (seen_att or {}).get("open") and not (work and not work["blank"]) and not (rc and (rc["own"] or rc["early"])))
+    if idle and pressed:
+        said = NO_WORK + f" (เจ้าของกด {dmy(pressed)})"
+        cells["days"] = cell("ok", 0, "0 วัน", said)
+        for key in ("sales", "bags", "fuel", "ot", "trip"):
+            if cells[key]["state"] != "na":
+                cells[key] = cell("ok", 0, "0", said)
+        dated, undated = [], ""
+    elif pressed and not own:
+        c = cells["days"]
+        cells["days"] = {**c, "state": "carry" if c["state"] == "ok" else c["state"],
+                         "note": " · ".join(x for x in (c["note"], f"เจ้าของกด {NO_WORK} ไว้ แต่มีวันทำงาน — ตรวจ แล้วกด ยกเลิก") if x)}
+    base["no_work"] = {"can": bool(rule) and idle and not pressed and cells["days"]["state"] != "ok" and ctx["upto"] >= end,
+                       "on": pressed.isoformat() if pressed else None}
+
     # ---- deductions: HQ's own sheet of the month when there is one, else the latest sheet before it as the stand-in
     fines = ctx["fines"].get(p["id"], [])
     # a ค่าแรงเต็ม + หักเงิน day on the attendance page: the day is paid in full, the amount is a fine (owner, 28 Nov 2026) -- for everyone
@@ -3397,6 +3422,15 @@ def bonus_off(rule: Optional[dict], month: str) -> Optional[str]:
     return _norm(raw[month]) if isinstance(raw[month], str) else ""
 
 
+NO_WORK = "ไม่ได้ทำงานเลยงวดนี้"
+
+
+def no_work_on(rule: Optional[dict], month: str) -> Optional[date]:
+    """The day the owner pressed ไม่ได้ทำงานเลยงวดนี้ for this pay month (employee_pay_rules.no_work {"YYYY-MM": "YYYY-MM-DD"}), or None."""
+    raw = (rule or {}).get("no_work")
+    return _d(raw.get(month)) if isinstance(raw, dict) else None
+
+
 # --------------------------------------------------------------------------------------------- where each value is fixed (pure)
 # owner, 29 Nov 2026: "when I want to edit เงินกู้ I have to find the page, find the person, find the field". Each cell of the unfolded
 # person names the place its value comes from, already on that person: person["go"] = {cell key: [ref]}, a ref being one of
@@ -3412,7 +3446,7 @@ def bonus_off(rule: Optional[dict], month: str) -> Optional[str]:
 # static/payroll.js pwGoHref turns a ref into the page's hash.
 RULE_FIELDS = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso", "sso_source",
                "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_on", "truck_days", "bonus_off",
-               "savings_refund_note")
+               "savings_refund_note", "no_work")
 GO_MAX = 4                                        # links of one kind a cell shows at most
 
 
@@ -4902,10 +4936,10 @@ def _read(month: str) -> dict:
         return {"got": timeslip.slips_for(month, SLIP_BRANCH)}
 
     def rules_rows() -> list:
-        # the newest columns first; a schema file not run yet (v102: savings_refund_note, v99: bonus_off, v96: paid_by, v98: the owner's
+        # the newest columns first; a schema file not run yet (v147: no_work, v102: savings_refund_note, v99: bonus_off, v96: paid_by, v98: the owner's
         # settings) falls back to
         # the columns before it, and what it would carry waits
-        tiers = ("employee_pay_rules", "employee_pay_rules_v99", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")
+        tiers = ("employee_pay_rules", "employee_pay_rules_v102", "employee_pay_rules_v99", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")
         for i, key in enumerate(tiers):
             try:
                 return supabase.select_all("employee_pay_rules", {"select": SELECTS[key], "order": "employee_id.asc"})
