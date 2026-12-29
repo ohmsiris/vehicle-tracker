@@ -600,10 +600,16 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             # the LINE check (information only): one status per day, shown as the shift alone ("LINE: ดึก", no times -- owner 3 Dec 2026)
             got = line_shift.day_status(by_day, [x for x in mine_line if x["start"] <= loaded_to], lambda t: work_day(t, usual), start, min(end, loaded_to.date()))
             status = {x["date"].isoformat(): x for x in got}
+            # a second shift only his posts show (line_shift.second_shift): a day of a SET shift that the scans do not read as ควบกะ
+            more = line_shift.second_shift(by_day, [x for x in mine_line if x["start"] <= loaded_to], lambda t: work_day(t, usual), expected) \
+                if custom is not None and not free else {}
             for d in days:
                 x = status.get(d["date"])
                 if x:
                     d["line"] = {"status": x["status"], "shift": x["shift"], "text": x["text"]}
+                    last = more.get(date.fromisoformat(d["date"]))
+                    if last and not d["double"]:
+                        d["line"]["second"] = {"until": last.strftime("%H:%M"), "next_day": last.date() > date.fromisoformat(d["date"])}
             line_block = {"counts": line_shift.counts_of(got), "words": line_shift.summary_words(line_shift.counts_of(got)),
                           "days": [{"date": x["date"].isoformat(), "status": x["status"], "shift": x["shift"], "text": x["text"], "scans": x["scans"]} for x in got],
                           "mismatch": [{"date": x["date"].isoformat(), "shift": x["shift"], "text": x["text"], "scans": x["scans"]} for x in got if x["status"] == "mismatch"]}

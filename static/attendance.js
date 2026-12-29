@@ -36,7 +36,8 @@ const atKey = (eid, date) => `${eid}|${date}`;
 // the flags the owner decides; "twice": a driver's / เด็กรถ's two shifts on one day (owner, 30 Nov 2026, SB-PD051 06/11)
 const atIsFlag = (d) => d.flag === "single" || d.flag === "short" || d.flag === "twice";
 // the ควบกะ mark: a driver's two shifts keep it while undecided or decided ควบกะ -- his อนุมัติ (one day) takes it away (review, 30 Nov 2026)
-const atDouble = (d) => (d.flag === "twice" ? !d.review || d.review.decision === "double" : !!d.double);
+// -- and a day he marked ควบกะ himself, which the scans do not show (owner, 29 Dec 2026, SB-FR014 21/12)
+const atDouble = (d) => (d.flag === "twice" ? !d.review || d.review.decision === "double" : !!d.double || (!!d.review && d.review.decision === "double"));
 // the days "อนุมัติที่ค้างทั้งหมด" approves: never a driver's two shifts -- one day there can lose the next day's wage (SB-PD051 06/11)
 const atBulkOpen = (p) => p.days.filter((d) => atIsFlag(d) && !d.review && d.flag !== "twice");
 // what to press on a driver's two shifts: the next day's own scans tell a mixed-in start from a ควบกะ (owner, 30 Nov 2026, SB-PD051:
@@ -319,6 +320,19 @@ function atDayStatus(p, d) {
 // changes the pay. The day shows the shift alone ("LINE: ดึก"), never times (owner: "no time needed"). Only ไม่ตรง days are listed.
 const AT_LINE = { match: "LINE ตรงกัน", mismatch: "LINE ไม่ตรง", unknown: "LINE ยืนยันไม่ได้" };
 
+// A second shift only the posts show (app/line_shift.py second_shift; owner, 29 Dec 2026): d.line.second { until, next_day } -- "maybe
+// ควบกะ", for him to decide; never counted by itself. Open (atSecondOpen: listed, the cell says "2 กะ?") until the day is decided -- an
+// อนุมัติ on a flagged day answered the flag, not this, so it stays open there. Pure.
+const atLineSecond = (d) => (d && d.line && d.line.second) || null;
+const atSecondOpen = (d) => !!atLineSecond(d) && (!d.review || (d.review.decision === "approve" && d.flag !== "ok"));
+const atSecondUntil = (d) => `${d.line.second.until}${d.line.second.next_day ? "+1" : ""}`;
+const atSecondText = (d) => `LINE มีโพสต์ถึง ${atSecondUntil(d)} เกินเวลากะ — อาจทำ 2 กะ (ควบกะ)`;
+function atSecondBadge(d) {
+  if (!atLineSecond(d)) return null;
+  return el("span", { class: atSecondOpen(d) ? "badge warn" : "badge", title: `${atSecondText(d)} — ข้อมูลประกอบ ไม่เปลี่ยนค่าแรง ให้คุณตัดสินเอง`,
+    text: `LINE ถึง ${atSecondUntil(d)} — อาจควบกะ` });
+}
+
 function atLineBadge(x) {
   if (!x) return null;
   const words = x.status === "unknown" ? AT_LINE.unknown : `LINE: ${x.shift || "—"}`;
@@ -326,9 +340,11 @@ function atLineBadge(x) {
     text: x.status === "mismatch" ? `${words} (ไม่ตรง)` : words });
 }
 
-// the ไม่ตรง days of everyone mapped (of one branch, or of all: branch null), for the owner to look at. Pure.
+// the ไม่ตรง days of everyone mapped (of one branch, or of all: branch null), for the owner to look at -- and the days LINE says a second
+// shift nobody has decided (atSecondOpen). Pure.
 function atLineRows(people, branch) {
-  return people.filter((p) => branch == null || atBranchOf(p) === branch).flatMap((p) => ((p.line || {}).mismatch || []).map((m) => ({ p, m })));
+  return people.filter((p) => branch == null || atBranchOf(p) === branch).flatMap((p) => [...((p.line || {}).mismatch || []).map((m) => ({ p, m })),
+    ...(p.days || []).filter(atSecondOpen).map((d) => ({ p, m: { date: d.date, text: atSecondText(d) } }))]);
 }
 // a person's branch as the page's switch names it ("—": none written on his record). Pure.
 const atBranchOf = (p) => (p && p.branch) || "—";
@@ -356,9 +372,9 @@ function atDayRow(p, d) {
     el("td", { class: "nowrap", text: `${AT_DOW[dt.getDay()]} ${beDate(d.date).replace(/ \d{4}$/, "")}` }),
     el("td", { text: times }),
     el("td", { class: "r nowrap", text: d.shifts.some((s) => s.out) ? atHM(d.minutes) : "—" }),
-    el("td", {}, status, atLineBadge(d.line), atDouble(d) ? el("span", { class: "badge", text: "ควบกะ" }) : null,
+    el("td", {}, status, atLineBadge(d.line), atSecondBadge(d), atDouble(d) ? el("span", { class: "badge", text: "ควบกะ" }) : null,
       d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null, p.truck ? atTruckChip(p, d) : null),
-    el("td", {}, d.flag === "ok" ? null : atControls(p, d), p.truck ? atTruckControls(p, d) : null));
+    el("td", {}, d.flag === "ok" ? atOkControls(p, d) : atControls(p, d), p.truck ? atTruckControls(p, d) : null));
 }
 
 // ------------------------------------------------------------------ วันเด็กรถ on the card (owner, 29 Nov 2026)
@@ -504,7 +520,7 @@ const atSlipCan = () => !!(at.data && at.data.slip && at.data.slip.can_decide);
 
 function atControls(p, d) {
   const key = atKey(p.employee_id, d.date), cur = d.review ? d.review.decision : "";
-  const buttons = AT_DECISIONS.filter(([k]) => d.flag !== "manual" || k === "approve" || k === "half").map(([k, label]) =>
+  const buttons = AT_DECISIONS.filter(([k]) => d.flag !== "manual" || k === "approve" || k === "half" || k === "double").map(([k, label]) =>
     el("button", { class: `btn small${cur === k ? " primary" : ""}${!d.review && d.suggest === k ? " suggested" : ""}`, type: "button",
       title: !d.review && d.suggest === k ? "ข้อเสนอของระบบ" : null,
       onclick: () => (k === "full_penalty" ? atAskPenalty(p, d) : atDecide(p, d, k, 0)), text: label }));
@@ -528,6 +544,15 @@ function atControls(p, d) {
   }
   if (d.review) wrap.append(el("button", { class: "btn small", type: "button", onclick: () => atDecide(p, d, "", 0), title: "เอาการตัดสินออก", text: "✕" }));
   return wrap;
+}
+
+// A normal day (owner, 29 Dec 2026, SB-FR014 21/12: "she worked two shifts ... and I cant add double shift too"): the scans are
+// complete, so nothing waits -- but a second shift they do not show can be marked: ควบกะ (2 วัน). Every button once the day carries a
+// decision (to change it or take it back), the scans read it as ควบกะ, or LINE says a second shift (atLineSecond).
+function atOkControls(p, d) {
+  if (d.review || d.double || atLineSecond(d)) return atControls(p, d);
+  return el("div", { class: "atbtns" }, el("span", { class: "muted small", text: "ทำ 2 กะในวันนี้ (สแกนไม่แสดง):" }),
+    el("button", { class: "btn small", type: "button", title: "นับวันนี้เป็น 2 วัน", onclick: () => atDecide(p, d, "double", 0), text: "ควบกะ (2 วัน)" }));
 }
 
 function atAskPenalty(p, d) {
