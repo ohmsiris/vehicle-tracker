@@ -458,3 +458,27 @@ def test_the_remark_column_is_one_of_three_states_taken_from_the_times():
     plain = {"rows": [{"day": 1, "a": row(*two, remark="ลา", cls="leave"), "b": row(*two, remark="2 แรง", cls="double_shift")}], "summary": {}, "edits": {}}
     d = next(x for x in ts.slip_days(plain, MONTH) if x["day"] == 1)
     assert d.get("state") is None and d["open"] == ["remark"]                                    # สระบุรี: the remark is used, asked as before
+
+
+def test_a_shift_cannot_start_and_end_at_the_same_time(db, monkeypatch):
+    """SB-KK030, 17-19/12/2026: written 08:00 to 08:00 with OT 3 (8 pm written as 08:00). The owner confirmed the cells and the row
+    showed nothing: "I thought we do 24 hr base" / "dont have a button its fine just block it its a bad mistake for the bk to make".
+    Such a pair stays to be corrected even after it was confirmed, cannot be saved or confirmed, and holds the slip's check."""
+    from tests.test_timeslip import row
+    same = row("08:00", "08:00", ot="3")
+    d = kk_day(same, edits={"1.d_in": "08:00", "1.d_out": "08:00"})                       # what he had saved
+    assert d["open"] == ["d_in", "d_out"] and d["cells"]["d_out"]["why"] == ts.SAME_TIME
+    assert kk_day(same, edits={"1.d_out": "20:00"})["open"] == []
+    sid = ts.month_view(MONTH, TODAY, KK)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [b"p1"])
+    ts.add_scan(sid, [("x.pdf", b"%PDF-1")], "เจ้าของ", start_thread=False)
+    a = hand("060", "สวรินทร์", total_days="1", total_ot_box="3")
+    a["rows"] = {26: row("08:00", "20:00", ot="3")}
+    monkeypatch.setattr(ts, "read_image", reads({b"p1": [(a, a)]}))
+    ts.run_read(sid, [1])
+    (s,) = ts.sheet_view(sid)["slips"]
+    with pytest.raises(ts.TimeslipError, match="เวลาเดียวกัน"):
+        ts.update_slip(s["id"], {"day": 26, "field": "d_out", "value": "08:00"}, "เจ้าของ")
+    ts.update_slip(s["id"], {"day": 26, "field": "d_out", "value": "19:00"}, "เจ้าของ")     # any other time is his to give
+    with pytest.raises(ts.TimeslipError, match="เวลาเดียวกัน"):
+        ts.update_slip(s["id"], {"day": 26, "field": "d_in", "value": "19:00"}, "เจ้าของ")

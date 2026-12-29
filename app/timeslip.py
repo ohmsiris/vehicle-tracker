@@ -70,6 +70,9 @@ SUM_FIELDS = ("total_days", "total_ot_row", "total_ot_box")
 VARIANTS = ("day_night", "shift12")
 REMARK_CLASSES = ("none", "leave_sick", "leave_personal", "leave", "absent", "off", "forgot_scan", "machine_fault", "double_shift",
                   "swap_shift", "late", "left_early", "truck", "other")
+# A shift that starts and ends at the same time (8 pm written as 08:00 beside an 08:00 start: SB-KK030, 17-19 Dec 2026; owner: "I
+# thought we do 24 hr base ... just block it its a bad mistake for the bk to make"): cannot be saved or confirmed, holds the check.
+SAME_TIME = "เข้าและออกเป็นเวลาเดียวกันไม่ได้ — เวลาเป็นแบบ 24 ชม. (2 ทุ่ม = 20:00)"
 MIN_SHIFT, MAX_SHIFT = 4 * 60, 16 * 60             # a shift written outside 4-16 hours is read wrong, or written wrong: checked
 MAX_OT = 12
 RETAKE_SHARE = 0.25                                # the two reads disagree on more than this share of a slip's cells: ถ่ายใหม่
@@ -659,6 +662,10 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str, day_minutes: Opt
         if x["sure"] and y["sure"]:
             n = shift_length(x["value"], y["value"])
             if n is not None and ot_pair and n < MIN_SHIFT:
+                continue
+            if n == 0:                               # in = out: never a shift, whoever gave the two times -- it stays to be corrected
+                for c in (x, y):
+                    c.update(sure=False, why=SAME_TIME)
                 continue
             if n is not None and not MIN_SHIFT <= n <= MAX_SHIFT:
                 for c in (x, y):
@@ -1993,6 +2000,12 @@ def slip_changes(slip: dict, body: dict, month: str, employees: list[dict], bran
                 value, clean = norm(field, value)
                 if not clean:
                     raise TimeslipError("เวลาไม่ถูกต้อง (เช่น 07:00)" if field in TIME_FIELDS else "OT เป็นชั่วโมงเต็ม 0-12")
+        if field in TIME_FIELDS and re.fullmatch(r"\d\d:\d\d", str(value or "")):
+            # the other end of this shift as it now stands (his value, else what was read): the same time is refused
+            other = {"d_in": "d_out", "d_out": "d_in", "n_in": "n_out", "n_out": "n_in"}[field]
+            view = next((d for d in slip_days(slip, month) if d["day"] == day), None)
+            if ((view or {}).get("cells", {}).get(other) or {}).get("value") == value:
+                raise TimeslipError(f"วันที่ {day}: {SAME_TIME}")
         edits[f"{day}.{field}"] = value
         return {"edits": edits}
     if "sum" in body:
