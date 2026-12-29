@@ -10,12 +10,15 @@ The page shows the WHOLE company month on one sheet (owner, 26 Nov 2026: "full p
 (1 = 26th - 10th, 2 = 11th - 25th) still work for an old page left open: a half-month save replaces only that half, so a stale tab can never
 wipe the other half (a company month "2026-11" = 26 Oct - 25 Nov; accounting.period_bounds). Route drivers of BOTH branches are listed
 (owner, 26 Nov 2026: หนึ่ง ชื่นชม, Kaeng Khoi's route truck); a truck number is shown with its branch when it is not Saraburi.
-One row per driver per day (route_driver_days, schema_v78): qty {product: number}, money (baht). A day left completely empty has no row."""
+One row per driver per day (route_driver_days, schema_v78): qty {product: number}, money (baht). A day left completely empty has no row.
+
+A day whose money does not fit its bags is marked for a second look at the paper (owner, 29 Dec 2026; app/sales_check.py): on the row as it
+is typed, in a list for the month, and on the owner's home page until someone presses ถูกแล้ว. It never blocks a save or touches pay."""
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from app import supabase
+from app import sales_check, supabase
 from app.accounting import period_bounds
 from app.route_sales import PRODUCTS
 
@@ -256,17 +259,65 @@ def _phone_days(employee_id: str, full_name: str, start: date, end: date) -> dic
     return phone_suggestions(rows, [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)])
 
 
+LEARN_DAYS = 31                 # the days before the period the "looks mistyped" check also learns a driver's prices from
+
+
+def _checks(start: date, end: date) -> dict:
+    """The days somebody said are right against the paper: {(employee_id, day): row}. Empty before schema_v152 runs, or when they cannot
+    be read: the warnings then show, and the page works."""
+    try:
+        rows = supabase.select_all("route_day_checks", {"select": "employee_id,day,money,qty,checked_by,checked_at", "day": f"gte.{start.isoformat()}",
+                                                        "and": f"(day.lte.{end.isoformat()})", "order": "day.asc,employee_id.asc"})
+    except supabase.SupabaseError:
+        return {}
+    return {(r["employee_id"], r["day"]): r for r in rows}
+
+
+def set_checked(employee_id: str, day: str, ok: bool, who: str) -> dict:
+    """ถูกแล้ว on a flagged day: the figures as saved now were checked against the paper (ok False takes it back). Nothing else changes."""
+    _employee(employee_id)
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", str(day or "")):
+        raise DriverDaysError("วันที่ไม่ถูกต้อง")
+    match = {"employee_id": f"eq.{employee_id}", "day": f"eq.{day}"}
+    if not ok:
+        supabase.delete("route_day_checks", match)
+        return {"checked": None}
+    saved = supabase.select("route_driver_days", {"select": "qty,money", **match})
+    if not saved:
+        raise DriverDaysError("วันนี้ยังไม่มีตัวเลขที่บันทึกไว้")
+    row = supabase.insert("route_day_checks", [{"employee_id": employee_id, "day": day, "money": saved[0].get("money"), "qty": saved[0].get("qty") or {},
+                                                "checked_by": who, "checked_at": datetime.now(timezone.utc).isoformat()}], on_conflict="employee_id,day")[0]
+    return {"checked": {"by": row.get("checked_by") or "", "at": row.get("checked_at")}}
+
+
+def home_flags(today: date) -> list[dict]:
+    """For the owner's home page: the days that look mistyped and nobody has checked yet, from the first day of the company month the pages
+    are on up to today, with the driver's name."""
+    start = period_bounds(f"{today:%Y-%m}")[0]
+    found = [f for f in sales_check.flags(_period_rows(start - timedelta(days=LEARN_DAYS), today), start.isoformat(), _checks(start, today)) if not f["checked"]]
+    if not found:
+        return []
+    ids = sorted({f["employee_id"] for f in found})
+    names = {e["id"]: e.get("nickname") or e["full_name"] for e in supabase.select_all(
+        "employees", {"select": "id,full_name,nickname", "id": f"in.({','.join(ids)})", "order": "id.asc"})}
+    return [{**f, "name": names.get(f["employee_id"], ""), "month": period_of(date.fromisoformat(f["day"]))[0]} for f in found]
+
+
 def overview(month: str, half) -> dict:
     """The page's list: every driver, how many days of this half-month each already has, and the period's summary."""
     month, half = _check_period(month, half)
     start, end = period_bounds(month, half or None)
-    rows = _period_rows(start, end)
+    wide = _period_rows(start - timedelta(days=LEARN_DAYS), end)
+    rows = [r for r in wide if r["day"] >= start.isoformat()]
     filled: dict = {}
     for r in rows:
         filled[r["employee_id"]] = filled.get(r["employee_id"], 0) + 1
     people = spares()
     days = [d.isoformat() for d in days_of(month, half)]
-    return {"month": month, "half": half, "start": start.isoformat(), "end": end.isoformat(), "days": len(days),
+    who = {p["id"]: p for p in people}
+    suspect = [{**f, **{k: who[f["employee_id"]].get(k) for k in ("name", "nickname", "truck", "branch")}}
+               for f in sales_check.flags(wide, start.isoformat(), _checks(start, end)) if f["employee_id"] in who]
+    return {"flags": suspect, "month": month, "half": half, "start": start.isoformat(), "end": end.isoformat(), "days": len(days),
             "products": [{"key": k, "label": lab} for k, lab in PRODUCTS],
             "drivers": [{**d, "filled": filled.get(d["id"], 0)} for d in people if d["kind"] == "สาย"],
             "spares": [{"id": p["id"], "name": p["name"], "nickname": p["nickname"], "truck": p["truck"], "kind": p["kind"]}
@@ -278,14 +329,22 @@ def sheet(employee_id: str, month: str, half) -> dict:
     """One driver's half-month: a row for every day (empty where nothing is saved)."""
     month, half = _check_period(month, half)
     emp = _employee(employee_id)
+    start, end = period_bounds(month, half or None)
     saved = {r["day"]: r for r in _saved(employee_id, month, half)}
-    rows = [{"day": d.isoformat(), "qty": (saved.get(d.isoformat()) or {}).get("qty") or {}, "money": (saved.get(d.isoformat()) or {}).get("money"),
+    before = supabase.select_all("route_driver_days", {"select": "day,qty,money,spare", "employee_id": f"eq.{employee_id}",
+                                                       "day": f"gte.{(start - timedelta(days=LEARN_DAYS)).isoformat()}", "and": f"(day.lt.{start.isoformat()})",
+                                                       "order": "day.asc"})
+    checks = _checks(start, end)
+
+    def checked(day: str) -> Optional[dict]:
+        c = checks.get((employee_id, day))
+        return {"by": c.get("checked_by") or "", "at": c.get("checked_at")} if c and day in saved and sales_check.same_figures(saved[day], c) else None
+    rows = [{"day": d.isoformat(), "checked": checked(d.isoformat()), "qty": (saved.get(d.isoformat()) or {}).get("qty") or {}, "money": (saved.get(d.isoformat()) or {}).get("money"),
              "spare": bool((saved.get(d.isoformat()) or {}).get("spare")), "spare_by": (saved.get(d.isoformat()) or {}).get("spare_by"),
              "parts": (saved.get(d.isoformat()) or {}).get("money_parts") or {}}
             for d in days_of(month, half)]
     last = max((r["updated_at"] for r in saved.values() if r.get("updated_at")), default=None)
-    start, end = period_bounds(month, half or None)
-    return {"phone": _phone_days(employee_id, emp["full_name"], start, end),"employee_id": employee_id, "name": emp["full_name"], "nickname": emp.get("nickname") or "", "month": month, "half": half,
+    return {"know": sales_check.learn([*before, *saved.values()]), "phone": _phone_days(employee_id, emp["full_name"], start, end),"employee_id": employee_id, "name": emp["full_name"], "nickname": emp.get("nickname") or "", "month": month, "half": half,
             "split": employee_id in split_ids(), "parts": [{"key": k, "label": lab} for k, lab in PARTS],
             "products": [{"key": k, "label": lab} for k, lab in PRODUCTS], "rows": rows,
             "totals": totals([r for r in saved.values() if not r.get("spare")]), "spare_totals": totals([r for r in saved.values() if r.get("spare")]),

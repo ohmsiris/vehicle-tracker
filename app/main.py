@@ -3937,6 +3937,14 @@ def api_driver_days_save(employee_id: str, body: dict = Body(...), x_app_token: 
     return _dd_call(driver_days.save, employee_id, body.get("month"), body.get("half"), body.get("rows") or [])
 
 
+@app.put("/api/driver-days/{employee_id}/checked")
+def api_driver_days_checked(employee_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """{day, ok}: a day the page flagged was checked against the paper and is right (ok false takes it back). No figure changes."""
+    from app import driver_days
+    _check_token(x_app_token, token)
+    return _dd_call(driver_days.set_checked, employee_id, body.get("day"), body.get("ok") is True, _who(x_app_token or token))
+
+
 # ---------------------------------------------------- คำนวณเงินเดือน: the checklist of inputs (26 Nov 2026) -- app/payroll.py
 # Pay data rides on its own menu ("payroll") and its own prefix: nothing here is reachable through /api/employees, /api/loans ...
 # The lock is the menu gate alone (owner's brief, 26 Nov 2026): this page does NOT ask for the old second lock of พนักงาน (HR_PIN /
