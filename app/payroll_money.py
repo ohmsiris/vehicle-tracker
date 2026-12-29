@@ -393,7 +393,8 @@ def bonus_item(group: str, rule: dict, cells: dict, dated: Optional[list[tuple]]
 # --------------------------------------------------------------------------------------------- คืนสะสม and the deductions
 def refund_item(cells: dict, decision: Optional[dict], bf: dict) -> dict:
     """คืนสะสม: the owner ticked คืนในงวดนี้ -> สะสมยกมา (the same balance as the page shows; for a leaver, after a closed month's own)
-    is paid out in this payroll; คืนแล้ว (outside payroll) -> 0. Owed and not ticked: not final, the balance shown grey."""
+    is paid out in this payroll; คืนแล้ว (outside payroll) -> 0; a later pay month chosen -> 0 now, the savings carried on. Owed and
+    not ticked: not final, the balance shown grey."""
     c = cells.get("refund") or pw.NA
     if c["state"] == "na":
         return item("na", None)
@@ -411,6 +412,8 @@ def refund_item(cells: dict, decision: Optional[dict], bf: dict) -> dict:
     if decision:
         # paid back outside payroll: the balance is settled -- สะสมยกไป 0, not ยกมา + this month's สะสม (review, 29 Nov 2026)
         return item("ok", Z, how="คืนแล้ว (ไม่ได้จ่ายในเงินเดือน)", src="เจ้าของ", outside=True)
+    if c.get("later"):                                       # to be paid back in a later pay month the owner chose: สะสม is carried on
+        return item("ok", Z, how=f"คืนในงวด {pw.my(c['later'])}", src="เจ้าของ")
     v = _num(c.get("value"))
     return item("miss", None if v is None else dec(v), why="รอเจ้าของกด คืนในงวดนี้ / คืนแล้ว / ไม่คืน", src="สะสมยกมา")
 

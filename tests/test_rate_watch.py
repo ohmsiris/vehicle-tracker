@@ -124,8 +124,21 @@ def test_his_dates_are_his_days_less_the_days_off_when_the_count_agrees():
     assert words == "วันหยุดที่ใส่ (11, 12, 13) เหลือวันทำงาน 28 วัน แต่กระดาษเขียน 27 วัน — ตรวจวันหยุด / วันทำงานกับกระดาษ"
     read = pw.kk_days_words(pw.kk_days({"days": 27, "off": [11, 12, 13]}, START, END, START, END))      # off the grid, not typed
     assert read.startswith("วันหยุดที่อ่านจากใบลงเวลา (11, 12, 13) เหลือวันทำงาน 28 วัน")
-    feb = pw.period_bounds("2027-03")
-    assert pw.kk_days_words(pw.kk_days({"days": 27, "off": [29]}, *feb, *feb)) == "วันหยุด 29 ไม่อยู่ในงวดนี้ — แก้วันหยุด"
+
+
+def test_the_forms_blank_row_for_a_day_the_period_has_not_is_no_day_off():
+    dec = pw.period_bounds("2026-12")                                                 # 26/11 - 25/12: November has no 31
+    kd = pw.kk_days({"days": 24, "off": [29, 31, 5, 6, 8, 13, 20]}, *dec, *dec)       # SB-KK057 as read
+    assert (kd["state"], kd["count"], kd["bad"], kd["said"]) == ("ok", 24, [], "29, 5, 6, 8, 13, 20")
+    assert pw.kk_days({"days": 30, "off": [31]}, *dec, *dec)["state"] == "ok"
+    # a real difference is still a doubt, and the words leave the 31 out (SB-KK006)
+    odd = pw.kk_days({"days": 26, "off": [28, 29, 31, 5, 6, 13, 20]}, *dec, *dec)
+    assert odd["state"] == "mismatch" and "(28, 29, 5, 6, 13, 20) เหลือวันทำงาน 24 วัน แต่กระดาษเขียน 26 วัน" in pw.kk_days_words(odd)
+    feb = pw.period_bounds("2027-03")                                                 # 26/02 - 25/03: no 29, 30, 31
+    assert pw.kk_days({"days": 28, "off": [29, 30, 31]}, *feb, *feb)["state"] == "ok"
+    # a period that has the day: the 31 is a day off like any other
+    assert pw.kk_days({"days": 30, "off": [31]}, START, END, START, END)["state"] == "ok"
+    assert pw.kk_days({"days": 31, "off": [31]}, START, END, START, END)["state"] == "mismatch"
 
 
 def test_kk073_is_split_by_his_days_off_16_x_357_and_12_x_400():
