@@ -453,3 +453,20 @@ def test_a_slip_suggestion_is_marked_for_the_owner_only(tmp_path):
     assert "slipsug" in got["owner"]["ctl"] and "ใบลงเวลาเสนอ: ไม่จ่าย" in got["owner"]["ctl"] and "ใบลงเวลาเสนอ" in got["owner"]["facts"]
     assert "slipsug" not in got["clerk"]["ctl"] and "ใบลงเวลาเสนอ" not in got["clerk"]["ctl"]
     assert "ใบลงเวลาเสนอ" not in got["clerk"]["facts"] and "ป่วย" in got["clerk"]["facts"]
+
+
+@node
+def test_a_focus_put_on_a_control_of_the_panel_never_scrolls_the_page(tmp_path):
+    # owner, 29 Dec 2026: "when i press เด็กรถ the page jumps up". The panel is sticky at the bottom and the page keeps that much scroll
+    # padding for it, so a focus that may scroll takes a control inside the panel for one hidden under it and moves the page by the panel's
+    # height. The switch (atRefocus, once the panel is drawn again) and the หักกี่บาท box both go through atFocus.
+    got = js("""
+      const node = (inPanel) => { const o = { said: null, closest: (s) => (s === "#atPanel" && inPanel ? {} : null), focus: (opt) => { o.said = opt || {}; } }; return o; };
+      const panel = node(true), card = node(false);
+      atFocus(panel); atFocus(card); atFocus(null);
+      const src = [atRefocus, atControls].map((f) => String(f));
+      return { panel: panel.said, card: card.said, plain: src.map((s) => /\\.focus\\(/.test(s)), helper: src.map((s) => /atFocus\\(/.test(s)) };""", tmp_path=tmp_path)
+    assert got["panel"] == {"preventScroll": True}                    # in the panel: the page stays where it is
+    assert got["card"] == {"preventScroll": False}                    # a card of แบบรายการ: brought into view as before
+    assert got["plain"] == [True, False]                               # atRefocus: only the panel's title, which already keeps the page still
+    assert got["helper"] == [True, True]

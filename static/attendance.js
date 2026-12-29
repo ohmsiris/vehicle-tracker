@@ -482,13 +482,20 @@ function atFocusKey() {
   const a = typeof document !== "undefined" ? document.activeElement : null;
   return (a && a.dataset && a.dataset.tk) || "";
 }
+// The keyboard focus put on a control by the page itself: on one inside the grid's panel it must not scroll the page. The panel is sticky
+// at the bottom and the page keeps that much scroll padding for it (app.css, --at-panel-h), so a focus that may scroll takes a control of
+// the panel for one hidden under it and moves the page by the panel's height (owner, 29 Dec 2026: "when i press เด็กรถ the page jumps
+// up"; the หักกี่บาท box did the same). A card of แบบรายการ is brought into view as before.
+function atFocus(n) {
+  if (n) n.focus({ preventScroll: !!(n.closest && n.closest("#atPanel")) });
+}
 function atRefocus(key) {
   if (!key || typeof document === "undefined") return;
   const [, eid, date] = key.split("|");
   for (const k of [key, date ? `sw|${eid}|${date}` : "", `head|${eid}`]) {
     // only a control that is drawn: one in a hidden view takes no focus, and the next choice is tried (review, 29 Nov 2026)
     const n = k ? [...document.querySelectorAll(`[data-tk="${k}"]`)].find((x) => x.getClientRects().length) : null;
-    if (n) { n.focus(); return; }
+    if (n) { atFocus(n); return; }
   }
   const title = document.getElementById("atPanelTitle");    // the grid: the control is gone with the cell the panel moved on from
   if (title && at.view !== "list") title.focus({ preventScroll: true });
@@ -526,7 +533,7 @@ function atControls(p, d) {
       oninput: (e) => { at.pending[key] = e.target.value; } });
     wrap.append(input, el("button", { class: "btn small primary", type: "button", onclick: () => atDecide(p, d, "full_penalty", at.pending[key]), text: "บันทึก" }),
       el("button", { class: "btn small", type: "button", onclick: () => { delete at.pending[key]; atRedraw(); }, text: "ยกเลิก" }));
-    setTimeout(() => input.focus(), 0);
+    setTimeout(() => atFocus(input), 0);
   }
   if (d.review) wrap.append(el("button", { class: "btn small", type: "button", onclick: () => atDecide(p, d, "", 0), title: "เอาการตัดสินออก", text: "✕" }));
   return wrap;
