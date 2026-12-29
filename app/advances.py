@@ -1030,6 +1030,19 @@ def row_changes(row: dict, info: Optional[dict], body: dict, owner: bool) -> dic
             except AdvanceError as exc:
                 raise AdvanceError(f"ยอดนี้ใช้ไม่ได้ ({exc}) — แก้ยอดก่อน")
         values["unsure"] = False
+    if "paper_ok" in body:                          # ได้รับจริง: this amount stands although the drop box's paper says another (schema_v148)
+        if not owner:
+            raise AdvanceDenied("ยืนยันยอดที่ไม่ตรงกับใบเบิกได้เฉพาะเจ้าของ")
+        ok = body["paper_ok"]
+        if ok is None:
+            values["paper_ok"] = None
+        else:
+            seen = [ok.get(k) if isinstance(ok, dict) else None for k in ("amount", "paper")]
+            if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1_000_000 for x in seen):
+                raise AdvanceError("ยอดที่ยืนยันไม่ถูกต้อง")
+            if abs(seen[0] - float(row.get("amount") or 0)) > 0.005:
+                raise AdvanceError("ยอดเบิกเปลี่ยนไปแล้ว — โหลดหน้าใหม่ก่อนยืนยัน")
+            values["paper_ok"] = {"amount": seen[0], "paper": seen[1]}
     if "note" in body:
         values["note"] = (str(body["note"] or "").strip()[:200]) or None
     if not values:
@@ -1051,15 +1064,23 @@ def update_row(row_id: int, body: dict, who: str, today: date, owner: bool) -> d
     sb = _sb()
     row = _row(row_id)
     sheet = _sheet(row["sheet_id"])
-    if sheet.get("status") == "confirmed":
+    word = set(body or {}) == {"paper_ok"}              # his word about the paper changes no figure: a confirmed sheet takes it too
+    if sheet.get("status") == "confirmed" and not word:
         raise AdvanceError(CONFIRMED)
     info = form_infos(context(sheet["month"], today), sheet["form"]).get(row.get("employee_id"))
     values = row_changes(row, info, body or {}, owner)
+    if values.get("paper_ok"):
+        values["paper_ok"].update({"by": who, "on": today.isoformat()})
     values.update({"updated_by": who, "updated_at": _now()})
-    got = sb.update("advance_rows", {"id": f"eq.{int(row_id)}"}, values)
+    try:
+        got = sb.update("advance_rows", {"id": f"eq.{int(row_id)}"}, values)
+    except sb.SupabaseError as exc:
+        if "paper_ok" in values and "paper_ok" in str(exc):
+            raise AdvanceError("ฐานข้อมูลยังไม่มีช่อง ได้รับจริง — ต้องรัน schema_v148.sql ก่อน")
+        raise
     if not got:
         raise AdvanceError("ไม่พบแถวนี้")
-    if _sheet(row["sheet_id"]).get("status") == "confirmed":
+    if not word and _sheet(row["sheet_id"]).get("status") == "confirmed":
         try:
             sb.update("advance_rows", {"id": f"eq.{int(row_id)}"}, {k: row.get(k) for k in values})
         except Exception:                               # noqa: BLE001 -- the refusal below is said either way

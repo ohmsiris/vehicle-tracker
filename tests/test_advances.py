@@ -1245,3 +1245,24 @@ def test_a_leaver_of_the_first_days_warns_on_the_page(monkeypatch):
     assert row["leaving_text"] == "ลาออก 30/11/2026"
     assert row["warn"] is True and row["warn_text"] == "ค่าแรงถึงวันที่ 30/11/2026 (วันสุดท้าย) ไม่ถึง 3,000"
     adv.forget()
+
+
+def test_only_the_owner_says_an_advance_off_the_paper_was_really_paid(db, monkeypatch):
+    """Owner, 29 Dec 2026 (SB-PD053): ได้รับจริง on the pay page. It changes no figure, so a confirmed sheet takes it too."""
+    fac = adv.month_view(MONTH, TODAY, owner=False)["forms"]["fac"]
+    row = next(r for r in fac["rows"] if r["code"] == "SB-FR001")
+    adv.update_row(row["id"], {"amount": 1500}, "เมย์", TODAY, owner=False)
+    word = {"paper_ok": {"amount": 1500, "paper": 0}}
+    with pytest.raises(adv.AdvanceDenied):
+        adv.update_row(row["id"], word, "เมย์", TODAY, owner=False)
+    for bad in ({"amount": 3000, "paper": 0}, {"amount": 1500}, "x", {"amount": 1500, "paper": -1}, {"amount": True, "paper": 0}):
+        with pytest.raises(adv.AdvanceError):
+            adv.update_row(row["id"], {"paper_ok": bad}, "เจ้าของ", TODAY, owner=True)
+    adv.confirm(fac["id"], "เมย์", TODAY, owner=False)
+    adv.update_row(row["id"], word, "เจ้าของ", TODAY, owner=True)
+    saved = next(r for r in db.t["advance_rows"] if r["id"] == row["id"])
+    assert saved["paper_ok"] == {"amount": 1500, "paper": 0, "by": "เจ้าของ", "on": TODAY.isoformat()} and saved["amount"] == 1500
+    adv.update_row(row["id"], {"paper_ok": None}, "เจ้าของ", TODAY, owner=True)
+    assert next(r for r in db.t["advance_rows"] if r["id"] == row["id"])["paper_ok"] is None
+    with pytest.raises(adv.AdvanceError, match="ยืนยันแล้ว"):
+        adv.update_row(row["id"], {**word, "note": "x"}, "เจ้าของ", TODAY, owner=True)

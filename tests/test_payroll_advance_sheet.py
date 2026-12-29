@@ -228,7 +228,7 @@ def test_the_loader_reads_the_branchs_sheets_and_keeps_those_that_count(monkeypa
     # every sheet of the month and branch, whatever its status: which count is decided here (counts_for_pay), not by the database
     assert asked["advance_sheets"] == {"select": "id,branch,form,status,confirmed_by,confirmed_at", "month": "eq.2026-11",
                                        "branch": "in.(สระบุรี,แก่งคอย)", "order": "id.asc"}
-    assert asked["advance_rows"] == {"select": "sheet_id,employee_id,code,name,amount,unsure", "sheet_id": "in.(4,5)", "order": "sheet_id.asc,id.asc"}
+    assert asked["advance_rows"] == {"select": "id,sheet_id,employee_id,code,name,amount,unsure,paper_ok", "sheet_id": "in.(4,5)", "order": "sheet_id.asc,id.asc"}
     c = {p["code"]: p["cells"]["advance"] for p in pw.build(s, MONTH, TODAY)["people"]}
     assert (c["SB-FR001"]["value"], c["SB-FR001"]["note"]) == (3000, FAC)
     assert (c["SB-PD001"]["value"], c["SB-PD001"]["note"]) == (2000, DRV)              # a draft drivers' sheet: used as it stands
@@ -358,3 +358,38 @@ def test_the_loader_takes_kaeng_khois_sheet_as_it_stands(monkeypatch):
     s = pw._read(MONTH)
     assert set(s["advance_sheets"]) == {"drv", "kk"} and s["advance_sheets"]["kk"]["amounts"] == {"SB-KK001": 3000}
     assert next(p for t, p in seen if t == "advance_rows")["sheet_id"] == "in.(5,6)"
+
+
+def test_the_owners_word_settles_an_advance_that_the_paper_does_not_have():
+    """Owner, 29 Dec 2026 (SB-PD053): he did get the 1,500 although the signed paper does not have it, and nothing on the page could say so.
+    One press settles these two figures (advance_rows.paper_ok); either one changing asks again."""
+    fac = {f"SB-FR00{i}": 3000 for i in (1, 4, 6, 8)} | {"SB-FR002": None, "SB-FR003": 1500, "SB-FR005": 2000, "SB-FR007": None, "SB-FR009": None}
+
+    def cell(who, ok):
+        rows = [{"id": 90 + i, "sheet_id": 1, "employee_id": pid, "code": pid, "name": "x", "amount": a, "unsure": False, "paper_ok": ok if pid == who else None}
+                for i, (pid, a) in enumerate(fac.items())]
+        got = pw.sheet_amounts([{"id": 1, "form": "fac", "status": "confirmed", "confirmed_by": "บัญชี", "confirmed_at": None}], rows)
+        return cells(pw.build(advance_src(factory_pages(), advance_sheets=got), MONTH, TODAY))[who]
+    said = {"amount": 1500, "paper": 0, "by": "เจ้าของ", "on": "2026-11-20"}
+    asked = cell("SB-FR003", None)
+    assert asked["state"] == "carry" and asked["paper"] == {"row": 95, "amount": 1500, "paper": 0.0, "ok": False}
+    done = cell("SB-FR003", said)
+    assert (done["state"], done["value"], done["paper"]["ok"]) == ("ok", 1500, True)                          # still deducted
+    assert "เขียน ไม่ได้เบิก · เจ้าของยืนยันว่ายอดนี้ถูก 20/11/2026" in done["note"] and "ต้องตรวจ" not in done["note"]
+    for old in ({**said, "amount": 3000}, {**said, "paper": 1000}, {"amount": 1500}, "x", {**said, "on": None}):
+        assert cell("SB-FR003", old)["state"] == "carry"
+    # nothing drawn on the sheet, 5,000 on the paper: settled the same way; no difference: nothing to press
+    assert cell("SB-FR002", {"amount": 0, "paper": 5000, "on": "2026-11-20"})["state"] == "ok" and "paper" not in cell("SB-FR001", said)
+
+
+def test_the_loader_reads_the_sheets_before_schema_v148(monkeypatch):
+    from app import supabase
+
+    def select_all(table, params):
+        if table == "advance_sheets":
+            return [head(5, "drv", "draft")]
+        if "paper_ok" in params["select"]:
+            raise supabase.SupabaseError('HTTP 400 {"code":"42703","message":"column advance_rows.paper_ok does not exist"}')
+        return [{"id": 1, "sheet_id": 5, "employee_id": "A", "amount": 1500, "unsure": False}]
+    monkeypatch.setattr(supabase, "select_all", select_all)
+    assert pw.advance_sheets(MONTH)["drv"]["amounts"] == {"A": 1500}
