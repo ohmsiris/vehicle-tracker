@@ -3340,7 +3340,15 @@ main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* t
 
 /* คำนวณเงินเดือน (#payroll), payroll.js (26 Nov 2026): step one, the checklist of what the pay calculation needs.
    Marks are drawn (tick / dot / cross / dash), coloured only with the tokens; the per-person table scrolls inside its own box. */
-main:has(#payrollView:not([hidden])) { max-width: 1480px; }
+main:has(#payrollView:not([hidden])) { max-width: 1840px; }
+/* a 2560 screen (owner, 29 Dec 2026: "not proportionate on my bigger screen"): the whole width, so far more of the money
+   tables shows without scrolling sideways; the rules (with what to decide under them) beside what to upload */
+@media (min-width: 2300px) {
+  main:has(#payrollView:not([hidden])) { max-width: 2400px; }
+  .pw-two:has(> .pw-rules-card) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr; gap: 0 16px; align-items: start; }
+  .pw-two > * { grid-column: 1; }
+  .pw-two > .pw-files-card { grid-column: 2; grid-row: 1 / span 2; }
+}
 main:has(#attendanceView:not([hidden])) { max-width: 1840px; }      /* the grid: half a month of days side by side (a whole month on 2560); a slip beside its list */
 .pw-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
 .pw-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

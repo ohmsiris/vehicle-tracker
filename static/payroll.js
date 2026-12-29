@@ -576,9 +576,7 @@ function pwRender() {
     pwPeriodNote(d),
     pwWatchEl(d.watch, d.month || "", pw_.watch && pw_.watch.month === d.month ? pw_.watch.open : null, (open) => { pw_.watch = { month: d.month, open }; }),
     pwExportCard(d),
-    pwRulesCard(d),
-    pwFilesCard(d),
-    pwDecisionsCard(d),
+    el("div", { class: "pw-two" }, pwRulesCard(d), pwFilesCard(d), pwDecisionsCard(d)),       // side by side on a 2560 screen
     pwKindsCard(d),
     pwPeopleCard(d),
     failed.length ? el("p", { class: "muted small pw-failed", text: `โหลดไม่ได้บางส่วน: ${failed.join(", ")}` }) : null);
@@ -773,7 +771,7 @@ function pwRulesCard(d) {
 function pwFilesCard(d) {
   const files = (d.files || []).filter(Boolean);
   const left = files.filter((f) => f.state === "bad" || f.state === "warn").length;
-  return el("div", { class: "card pw-card" },
+  return el("div", { class: "card pw-card pw-files-card" },
     el("h3", { class: "pw-h" }, "ต้องอัปโหลด / ต้องทำ", files.length ? el("span", { class: "muted small", text: left ? ` เหลือ ${left} จาก ${files.length} อย่าง` : " ครบแล้ว" }) : null),
     files.length ? el("ul", { class: "pw-list" }, ...files.map((f) => el("li", { class: "pw-row" },
       pwMark(f.state === "ok" || f.state === "warn" || f.state === "bad" ? f.state : "info", PW_FILE_SAY[f.state] || PW_FILE_SAY.info, true),
