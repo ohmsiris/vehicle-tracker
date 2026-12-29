@@ -11,10 +11,12 @@ function pwBankView(b) {
   const setup = !!s.setup;
   const stops = [], missing = list(s.missing).map((m) => ({ id: m.id, who: m.who, text: "ยังไม่มีเลขบัญชี" }));
   if (setup) { list(s.waits).forEach((w) => stops.push({ text: `${w.label} — ค้าง ${pwN(w.n)} รายการ` })); stops.push(...missing); }
-  // to look at: always in view. The names used as account names say nothing until the bank's file is in, and are one folded line then
+  // to look at: only what is new since the last file made (the server says so), so there is nothing to press away. The names used as
+  // account names say nothing until the bank's file is in, and are one folded line then
   const notes = [];
   list(s.unknown).forEach((w) => notes.push(`${w} — ยังไม่ระบุว่าจ่ายทางไหน ไม่อยู่ในไฟล์`));
   list(s.shared).forEach((x) => notes.push(`${list(x.who).join(" กับ ")} — เข้าบัญชีเดียวกัน${x.holder ? ` (ชื่อบัญชี ${x.holder})` : ""}`));
+  list(s.moved).forEach((w) => notes.push(`${w} — เลขบัญชีเปลี่ยนจากไฟล์ครั้งก่อน`));
   const unnamed = setup ? list(s.unnamed) : [];
   const last = list(s.made)[0] || null;
   const say = last ? `ทำไฟล์ล่าสุด ${last.at_th} · วันที่โอน ${pwDmy(last.pay_date)} · ${pwN(last.people)} คน ${pwBaht(last.total)}` : "";
