@@ -88,7 +88,7 @@ def test_days_ot_and_trip_money_come_from_the_month_end_papers_only():
     assert a["cells"]["days"]["note"].count("ไม่ตรง") == 0
     # the money, HQ's way: 31 x 440 + 10,900 + เบี้ยขยัน as the table writes it; OT 48 h x 40
     m = a["money"]["items"]
-    assert (m["wage"]["value"], m["trip"]["value"], m["bonus"]["value"]) == (13640, 10900, 1000) and m["trip"]["src"] == "บันทึกการทำงาน"
+    assert (m["wage"]["value"], m["trip"]["value"], m["bonus"]["value"]) == (13640, 10900, 1000) and m["trip"]["src"] == "ใบลงเวลา"
     assert b["money"]["items"]["ot"]["value"] == 1920 and b["money"]["items"]["ot"]["how"] == "48 ชม. × 40"
     # not the attendance page: no link to it for its days
     assert all(r.get("to") != "attendance" for r in a["go"]["days"])
@@ -101,11 +101,11 @@ def test_someone_the_table_does_not_give_is_red_with_why():
     assert blank["days"] == {"state": "miss", "value": None, "text": "",
                              "note": "มีชื่อในบันทึกการทำงาน (เอกสาร 340 หน้า 7) แต่ไม่ได้เขียนวันทำงาน / OT / ค่าเที่ยว — ดูกระดาษ"}
     assert blank["ot"]["state"] == "miss" and blank["ot"]["note"] == blank["days"]["note"]
-    assert gone["days"]["state"] == "miss" and gone["days"]["note"] == "ไม่มีชื่อในบันทึกการทำงาน (เอกสาร 340 หน้า 7) — วันทำงาน / OT / ค่าเที่ยว แก่งคอยมาจากบันทึกนี้เท่านั้น"
+    assert gone["days"]["state"] == "miss" and gone["days"]["note"] == "ไม่มีใบลงเวลา และไม่มีชื่อในบันทึกการทำงาน (เอกสาร 340 หน้า 7) — วันทำงาน / OT / ค่าเที่ยว แก่งคอยมาจากใบลงเวลา"
     # the file line says the table, who is missing, and that the scans are no source
     f = file(out, "kk_work")
     assert f["state"] == "bad" and f["summary"].startswith("เอกสาร 340 หน้า 7 · ใบลงเวลา พขร. 1 ใบ (เอกสาร 340 หน้า 9): 2 จาก 4 คน") and "SB-KK047 อาธง" in f["summary"]
-    assert file(out, "scan_kk")["state"] == "info" and "ไม่ใช้คิดเงิน" in file(out, "scan_kk")["summary"]
+    assert file(out, "scan_kk")["state"] == "ok" and "ไม่ใช้คิดเงิน" in file(out, "scan_kk")["summary"]
     # an unsure row is amber, never red and never green
     s = kk_month()
     s["advance_files"] = [kk_file(kk_page([("SB-KK013", "อาซู", "30", "48", "", "", True)]))]
