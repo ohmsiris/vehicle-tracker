@@ -620,3 +620,49 @@ def test_a_day_added_by_hand_takes_the_person_from_the_answer_and_never_reads_th
     assert got["none"] == {"calls": ["PUT", "GET month"], "drawn": [["whole"]]}
     assert got["wrong"] is False and got["kept"] == 2 and got["nothing"] is False                      # somebody else's answer changes nothing
 
+
+
+@node
+def test_a_day_read_along_the_checked_slip_shows_the_claim_and_what_is_left_to_decide(tmp_path):
+    # owner, 29 Dec 2026, แก่งคอย: "if ive checked it should be integrated into the table somehow" -- app/slip_table.py's days
+    note = lambda cell, status="differ", why="": {"kind": "read", "status": status, "cell": cell, "text": cell, "why": why, "facts": {"words": ""}}  # noqa: E731
+    ok = day("2026-12-08", "ok", 723, [shift("07:55", "19:58", 723)], need=720, slip={"kind": "read", "status": "match", "cell": "", "why": "", "facts": {"words": "08:00–20:00 OT 3 · ตรงกับสแกน"}})
+    less = day("2026-12-09", "short", 542, [shift("08:00", "17:02", 542)], need=720, slip=note("08–20 +3", why="ใบลงเวลา 08:00–20:00 OT 3 = 12 ชม. — สแกนได้ 9:02 ชม. ขาด 2:58"))
+    single = day("2026-12-10", "single", 0, [shift("19:53")], need=720, single_no=1, slip=note("20–08 +3"))
+    none = day("2026-12-11", "noscan", 0, [], need=720, slip=note("08–20 +3", why="ใบลงเวลาว่ามา 08:00–20:00 OT 3 — ไม่มีสแกนเลย"))
+    cut = day("2026-12-12", "noscan", 0, [], rv("unpaid"), need=720, slip=note("08–20 +3"))
+    extra = day("2026-12-13", "ok", 729, [shift("07:50", "19:59", 729)], need=0, slip=note("หยุด"))
+    held = day("2026-12-14", "single", 0, [shift("07:50")], held="slip", slip={"kind": "pending", "status": "pending", "text": "", "why": "ใบลงเวลาของคนนี้ยังตรวจไม่เสร็จ", "facts": {"words": ""}})
+    days = [ok, less, single, none, cut, extra, held]
+    p = {**C, "employee_id": "W9", "days": days, "counts": counts(days, 3), "slipread": {"state": "checked", "box_days": 28, "box_ot": 64,
+         "totals": {"slip_dates": 27, "slip_days": 28.0, "scan_dates": 25, "both": 25, "slip_only": 2, "scan_only": 1, "single": 1, "less": 1}}}
+    got = js("""
+      const p = DATA.p, c = (i) => { const d = p.days[i], x = atCell(p, d, d.date); return [x.st, x.l1, x.l2, x.l3, x.tone, x.wait, x.sl || "", x.slTone || ""]; };
+      at.data.people = [p];
+      const t = atBranchTally([p], null);
+      return { ok: c(0), less: c(1), single: c(2), none: c(3), cut: c(4), extra: c(5), held: c(6), flags: p.days.map(atIsFlag),
+               tally: [t.open, t.decided, t.noscan, t.single, t.short], chips: atChipList(t, ""), label: atCell(p, p.days[3], "2026-12-11").label,
+               status: [atDayStatusText(p, p.days[1]), atDayStatusText(p, p.days[3])], times: atTimesText(p.days[3]),
+               sums: atSlipSums(p), pay: atSlipPayHint(p, p.days[3]), plain: [atSlipSums(DATA.c), atSlipPayHint(DATA.c, DATA.c.days[0])],
+               kinds: [atDecisionKinds(p, p.days[2]), atDecisionKinds(p, { ...p.days[2], review: { decision: "double" } }), atDecisionKinds(DATA.c, DATA.c.days[0])]
+                 .map((ks) => ks.map(([k]) => k).join(" ")),
+               add: [atSlipAddNote(p), atSlipAddNote({ ...p, slipread: { state: "pending" } }), atSlipAddNote(DATA.c)] };""",
+             {"p": p}, tmp_path=tmp_path)
+    assert got["ok"] == ["norm", "07:55", "19:58", "12:03", "", False, "", ""]                       # agrees: closed, nothing said
+    assert got["less"] == ["need", "08:00", "17:02", "ขาด 2:58", "warn", True, "ใบ: 08–20 +3", "warn"]  # short of the CLAIM (12 h), not of 9 h
+    assert got["single"] == ["need", "19:53", "—", "ขาเดียว", "warn", True, "ใบ: 20–08 +3", "warn"]
+    assert got["none"] == ["need", "—", "—", "ไม่มีสแกน", "warn", True, "ใบ: 08–20 +3", "warn"]
+    assert got["cut"][:6] == ["unpaid", "—", "—", "ไม่จ่าย", "strike", False]
+    assert got["extra"] == ["norm", "07:50", "19:59", "12:09", "", False, "ใบ: หยุด", "warn"]         # said, never asked
+    assert got["held"] == ["norm", "07:50", "—", "", "", False, "ใบ: ยังไม่ตรวจ", "muted"]            # the slip first: not asked yet
+    assert got["flags"] == [False, True, True, True, True, False, False]
+    assert got["tally"] == [3, 1, 1, 1, 1] and ["noscan", "ใบมา ไม่มีสแกน", 1] in got["chips"]
+    assert "ใบลงเวลาว่ามา ไม่มีสแกน รอตัดสิน" in got["label"] and "ใบลงเวลา: ใบลงเวลาว่ามา 08:00–20:00 OT 3 — ไม่มีสแกนเลย" in got["label"]
+    assert got["status"] == ["ขาด 2:58 ชม.", "ใบว่ามา ไม่มีสแกน"] and got["times"] == "ไม่มีสแกน"
+    assert got["sums"] == "ใบลงเวลา: มา 27 วัน นับ 28 วัน (ช่องสรุป 28 วัน · OT 64) · สแกน 25 วัน · ใบมา ไม่มีสแกน 2 · มีสแกน ใบไม่มี 1 · ขาเดียว 1 · สแกนน้อยกว่าใบ 1"
+    assert got["pay"] == "เงินเดือนใช้วันตามใบลงเวลา: อนุมัติ = นับตามใบ · ครึ่งวัน = หัก 0.5 วัน · ไม่จ่าย = ไม่นับวันนี้ (OT และ 2 แรง แก้ที่ใบลงเวลา)"
+    # his days and a second shift are the slip's to say: no ควบกะ press and no day added here (neither would reach his pay)
+    assert got["kinds"] == ["approve half full_penalty unpaid", "approve half full_penalty unpaid double", "approve half full_penalty unpaid double"]
+    assert got["add"] == ["วันทำงานของคนนี้มาจากใบลงเวลา — ถ้ามาทำงานวันนี้ แก้ที่ใบลงเวลา",
+                          "วันทำงานของคนนี้มาจากใบลงเวลา — ถ้ามาทำงานวันนี้ แก้ที่ใบลงเวลา", ""]
+    assert got["plain"] == ["", ""]                                                                   # nobody else is told any of it

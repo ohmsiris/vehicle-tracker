@@ -27,7 +27,7 @@ function atBranchNames(people) {
 //            the old ค้างตัดสิน tile; single / short / twice: the waiting flags of each kind; truck: the เด็กรถ days waiting
 //   decided  flags decided; double: ควบกะ days (shown, never asked); suggested: half-day suggestions not applied; line: LINE ไม่ตรง days
 function atBranchTally(people, branch) {
-  const t = { people: 0, days: 0, open: 0, decided: 0, single: 0, short: 0, twice: 0, truck: 0, truck_people: 0, double: 0, suggested: 0, ot_minutes: 0, line: 0 };
+  const t = { people: 0, days: 0, open: 0, decided: 0, single: 0, short: 0, twice: 0, noscan: 0, truck: 0, truck_people: 0, double: 0, suggested: 0, ot_minutes: 0, line: 0 };
   for (const p of people || []) {
     if (branch != null && atBranchOf(p) !== branch) continue;
     t.people += 1;
@@ -61,7 +61,7 @@ function atBranchPick(names, want, cur, stored) {
 // the chips of the line: [kind, label, count or null] -- a kind nothing waits for is left out unless it is the one picked
 function atChipList(t, kind) {
   const out = [["", "ทั้งหมด", t.open]];
-  for (const [k, label] of [["single", "สแกนขาเดียว"], ["short", "ไม่ครบเวลา"], ["twice", "2 กะในวันเดียว"]]) if (t[k] || kind === k) out.push([k, label, t[k]]);
+  for (const [k, label] of [["single", "สแกนขาเดียว"], ["short", "ไม่ครบเวลา"], ["twice", "2 กะในวันเดียว"], ["noscan", "ใบมา ไม่มีสแกน"]]) if (t[k] || kind === k) out.push([k, label, t[k]]);
   if (t.truck_people || kind === "truck") out.push(["truck", t.truck ? "เด็กรถรอตรวจ" : "วันเด็กรถ", t.truck || null]);
   if (t.double || kind === "double") out.push(["double", "ควบกะ", t.double]);
   return out;

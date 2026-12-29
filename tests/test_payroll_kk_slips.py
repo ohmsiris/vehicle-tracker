@@ -246,3 +246,65 @@ def test_a_note_written_in_the_slips_box_is_said_beside_the_summarys_trip_money(
     assert (f"หมายเหตุในใบลงเวลา: {note} — บันทึกการทำงานไม่มีค่าเที่ยว — ตรวจกระดาษ", True) in row_of("")["extra"]
     assert ("หมายเหตุในใบลงเวลา: ลากิจ 2 วัน", False) in row_of("", "ลากิจ 2 วัน")["extra"]             # no money in it: only said
     assert not [t for t, _ in row_of("200", "ying", both=False)["extra"] if t.startswith("หมายเหตุ")]  # one read's scribble: nothing
+
+
+# --------------------------------------------------------------------------------------------- his ตรวจสแกน decisions on the slip's days
+# Owner, 29 Dec 2026: he checks the slip first, then the scan table, and his decision there is the final one -- "a ครึ่งวัน or ไม่จ่าย on
+# the timetable comes off the slip's days, on its own line on the pay page. If you press nothing, pay follows the slip."
+from tests.test_payroll import N, decided  # noqa: E402
+
+
+def cut_month(reviews, slips=None, **kw):
+    slips = slips or got(slip("SB-KK013", 30, 48, off=OFF1, ot=OT48))
+    return month(slips, attendance_reviews=reviews, **kw)
+
+
+def test_a_half_day_and_an_unpaid_day_on_the_scan_table_come_off_the_slips_days():
+    out = cut_month([decided("SB-KK013", N(10, 27), "half"), decided("SB-KK013", N(10, 28), "unpaid"), decided("SB-KK013", N(10, 29), "approve")])
+    p = one(out, "SB-KK013")
+    d = p["cells"]["days"]
+    assert (d["state"], d["value"], d["text"]) == ("ok", 28.5, "28.5 วัน")
+    assert d["cut"] == {"slip": 30, "off": 1.5, "paid": 28.5, "items": [
+        {"date": "2026-10-27", "decision": "half", "off": 0.5}, {"date": "2026-10-28", "decision": "unpaid", "off": 1.0}],
+        "text": "ใบลงเวลา 30 วัน − ตรวจสแกน 1.5 วัน = จ่าย 28.5 วัน · ครึ่งวัน 27/10 (หัก 0.5) · ไม่จ่าย 28/10 (หัก 1)"}
+    assert d["cut"]["text"] in d["note"]
+    assert p["money"]["items"]["wage"]["value"] == 28.5 * 325
+    assert p["cells"]["ot"]["value"] == 48                    # OT is the slip's: he changes it on the slip
+
+
+def test_pressing_nothing_or_approving_leaves_the_slips_days_as_they_are():
+    for reviews in ([], [decided("SB-KK013", N(10, 27), "approve"), decided("SB-KK013", N(10, 28), "full_penalty", 100), decided("SB-KK013", N(10, 29), "double")]):
+        d = one(cut_month(reviews), "SB-KK013")["cells"]["days"]
+        assert (d["state"], d["value"]) == ("ok", 30) and "cut" not in d and "ตรวจสแกน" not in d["note"]
+
+
+def test_a_decision_on_a_day_the_slip_does_not_claim_changes_nothing():
+    d = one(cut_month([decided("SB-KK013", date.fromisoformat(OFF1[0]), "unpaid"), decided("SB-KK013", date.fromisoformat(OFF1[0]), "half", manual=True)]), "SB-KK013")["cells"]["days"]
+    assert d["value"] == 30 and "cut" not in d
+
+
+def test_an_unpaid_two_shift_day_takes_both_shifts_off_and_a_half_day_takes_half_a_day():
+    slips = got(slip("SB-KK013", 32, 48, double=("2026-11-01", "2026-11-02"), off=OFF1, ot=OT48))
+    summary = kk_page([("SB-KK013", "นายอาซู", "32", "48", "", "", False)])
+    d = one(cut_month([decided("SB-KK013", N(11, 1), "unpaid"), decided("SB-KK013", N(11, 2), "half")], slips, summary=summary), "SB-KK013")["cells"]["days"]
+    assert (d["value"], d["cut"]["off"]) == (29.5, 2.5)
+    assert "ไม่จ่าย 01/11 (หัก 2)" in d["cut"]["text"] and "ครึ่งวัน 02/11 (หัก 0.5)" in d["cut"]["text"]
+
+
+def test_the_cut_comes_off_the_rate_of_its_own_date():
+    rates = [rate("SB-KK013", 325), rate("SB-KK013", 350, since="2026-11-11", id="r2"), rate("SB-KK060", 325), rate("SB-KK006", 325)]
+    out = cut_month([decided("SB-KK013", N(11, 20), "unpaid"), decided("SB-KK013", N(10, 27), "half")], rates=rates)
+    wage = one(out, "SB-KK013")["money"]["items"]["wage"]
+    # 26/10-10/11: 15 dates (10/11 off) less half of 27/10 = 14.5 x 325; 11-25/11: 15 less 20/11 = 14 x 350
+    assert [(x["days"], x["rate"]) for x in wage["parts"]] == [(14.5, 325.0), (14.0, 350.0)] and wage["value"] == 14.5 * 325 + 14 * 350
+
+
+def test_someone_paid_from_the_summary_is_not_cut_by_the_scan_table():
+    # no checked slip: his days are the summary's, as before
+    d = one(month(got(), attendance_reviews=[decided("SB-KK013", N(10, 27), "unpaid")]), "SB-KK013")["cells"]["days"]
+    assert d["value"] == 30 and "cut" not in d
+
+
+def test_decisions_that_could_not_be_read_are_said_in_amber_on_the_days():
+    d = one(cut_month(None), "SB-KK013")["cells"]["days"]
+    assert (d["state"], d["value"]) == ("carry", 30) and "โหลดการตัดสินหน้าเวลาทำงานไม่สำเร็จ — ยังไม่ได้หักวันตามตรวจสแกน" in d["note"]

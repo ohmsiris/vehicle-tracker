@@ -1097,11 +1097,15 @@ function pwDetail(p, cols) {
     p.formula ? el("p", { class: "pw-formula" }, el("span", { class: "pw-formula-k", text: "คิดอย่างไร" }), ...pwFormula(p.formula)) : null,
     missing.length ? el("p", { class: "small pw-lack", text: `ขาด: ${missing.join(", ")}` }) : null,
     pwMoneyBlock(p),
-    used.length ? el("dl", { class: "pw-notes" }, ...used.map((c) => {
+    used.length ? el("dl", { class: "pw-notes" }, ...used.flatMap((c) => {
       const x = cells[c.key], xs = pwCellState(x), text = pwCellText(x);
-      return el("div", { class: `pw-note ${xs}` }, el("dt", {}, pwMark(xs), ` ${c.label || c.key}`),
-        el("dd", {}, text ? el("b", { class: "pw-v", text }) : null, text && x.note ? " · " : null, x.note || (text ? null : el("span", { class: "muted", text: PW_MARK[xs][2] })),
-          pwGoEl(p, c.key), c.key === "refund" ? pwRefundEl(p) : null));
+      const cut = c.key === "days" ? pwCutLine(x) : null, note = cut ? cut.note : x.note;
+      return [el("div", { class: `pw-note ${xs}` }, el("dt", {}, pwMark(xs), ` ${c.label || c.key}`),
+        el("dd", {}, text ? el("b", { class: "pw-v", text }) : null, text && note ? " · " : null, note || (text ? null : el("span", { class: "muted", text: PW_MARK[xs][2] })),
+          pwGoEl(p, c.key), c.key === "refund" ? pwRefundEl(p) : null)),
+        // his ตรวจสแกน decisions on a แก่งคอย slip's days: a line of its own, with the way to that table
+        cut ? el("div", { class: "pw-note pw-cut" }, el("dt", { text: cut.label }),
+          el("dd", {}, el("b", { class: "pw-v", text: cut.value }), " · ", cut.text, pwCutGo(p))) : null];
     })) : el("p", { class: "muted small", text: "คนนี้ไม่มีช่องที่ต้องใช้ในการคำนวณ" }),
     off.length && used.length && !pwGone(p) ? el("p", { class: "muted small pw-off", text: `ไม่มีในงวดนี้: ${off.map((c) => c.label || c.key).join(", ")}` }) : null,
     pwRuleBox(p));
@@ -1111,6 +1115,21 @@ function pwDetail(p, cols) {
 const pwCanEdit = () => !(typeof isStaff === "function" && isStaff());
 
 // "แก้ที่ เวลาทำงาน → · ใบเบิกกลางเดือน หน้า 3 →" under a cell's note: each opens that place on this person and remembers the way back
+// A แก่งคอย slip person's days less his ตรวจสแกน decisions (payroll.slip_cut, owner 29 Dec 2026: "on its own line on the pay page"):
+// the line's words, and the days cell's own note without them (said once). null: nothing was taken off.
+function pwCutLine(c) {
+  const cut = c && c.cut;
+  if (!cut || !(cut.items || []).length) return null;
+  return { label: "หักตามตรวจสแกน", value: `−${pwN(cut.off)} วัน`, text: cut.text, note: String(c.note || "").replace(` · ${cut.text}`, "") };
+}
+
+function pwCutGo(p) {
+  const month = (pw_.data || {}).month, g = pwGoHref({ to: "attendance", emp: p.id }, month);
+  if (!g || !g.href || (isStaff() && !staffMayOpen(g.href.slice(1)))) return null;
+  return el("div", { class: "pw-go small" }, el("span", { class: "muted", text: "แก้ที่ " }),
+    el("a", { class: "pw-go-a", href: g.href, text: `${g.label} →`, onclick: () => pwRemember(month, p, g.href) }));
+}
+
 function pwGoEl(p, key) {
   const month = (pw_.data || {}).month;
   // "แก้ในหน้านี้" opens the rule form: not for someone who left (the form is not there then)

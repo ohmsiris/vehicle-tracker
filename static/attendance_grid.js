@@ -89,7 +89,8 @@ function atCell(p, d, date) {
       label: `${when}: ${x.on ? "ไม่มีสแกน แต่อยู่ในวันเด็กรถ (ไม่ใช่วันทำงานที่นับ)" : "หยุด / ไม่มีสแกน"}${lnSaid ? ` · ${lnSaid}` : ""}${slSaid ? ` · ${slSaid}` : ""}` };
   }
   const sh = d.shifts || [], first = sh[0], last = sh[sh.length - 1];
-  if (!sh.length) c.l1 = "เพิ่มเอง";
+  if (!sh.length && d.flag === "noscan") { c.l1 = "—"; c.l2 = "—"; }      // the slip says he came: no scan at all
+  else if (!sh.length) c.l1 = "เพิ่มเอง";
   else if (sh.length > 1) {
     // every scan of the day, not only the first in and the last out (owner, 29 Nov 2026: "timetable only showed one scan which made it
     // difficult to see, you should show all the scans that day" -- SB-FR008 14/11: 00:01 06:49 · 16:22)
@@ -104,7 +105,8 @@ function atCell(p, d, date) {
   else if (flagOpen && d.flag === "single") Object.assign(c, { l3: "ขาเดียว", tone: "warn" });
   else if (flagOpen && d.flag === "twice") Object.assign(c, { l3: "2 กะ?", tone: "warn" });      // a driver's two shifts: ควบกะ or one day
   // a short day: "ขาด 3:11", or "−3:11" where a column is too narrow for the words (a phone, a laptop with the menu open: atNarrow)
-  else if (flagOpen) { const gap = atHM(Math.max(0, p.expected - d.minutes)); Object.assign(c, { l3: `ขาด ${gap}`, l3s: `−${gap}`, tone: "warn" }); }
+  else if (flagOpen && d.flag === "noscan") Object.assign(c, { l3: "ไม่มีสแกน", tone: "warn" });
+  else if (flagOpen) { const gap = atHM(Math.max(0, atNeed(p, d) - d.minutes)); Object.assign(c, { l3: `ขาด ${gap}`, l3s: `−${gap}`, tone: "warn" }); }
   else if (r === "half" || r === "full_penalty") Object.assign(c, { l3: AT_SHORT[r], tone: "warn" });
   else if (truck) Object.assign(c, { l3: rate, tone: "truck" });
   else if (r === "approve") Object.assign(c, { l3: AT_SHORT.approve, tone: "ok" });
@@ -112,11 +114,11 @@ function atCell(p, d, date) {
   else if (atDouble(d)) c.l3 = "ควบกะ";
   else c.l3 = sh.some((s) => s.out) ? atHM(d.minutes) : "";
   c.st = r === "unpaid" ? "unpaid" : flagOpen ? "need" : tAuto ? "tauto" : truck ? "truck" : "norm";
-  const said = [!sh.length ? "เพิ่มเอง ไม่มีสแกน"
+  const said = [!sh.length ? (d.flag === "noscan" ? "ไม่มีสแกน" : "เพิ่มเอง ไม่มีสแกน")
     : sh.length === 1 && first.exit ? `ไม่มีสแกนเข้า ออก ${first.in}${first.exit_next ? " วันถัดไป" : ""} สแกนขาเดียว`
       : `เข้า ${c.l1}${last.out ? ` ออก ${last.out}${last.next_day ? " วันถัดไป" : ""}` : " สแกนขาเดียว"}`,
     sh.some((s) => s.out) ? `${atHM(d.minutes)} ชม.` : "",
-    flagOpen ? (d.flag === "single" ? "สแกนขาเดียว รอตัดสิน" : d.flag === "twice" ? "2 กะในวันเดียว รอตัดสิน" : `${c.l3} ชม. รอตัดสิน`) : d.review ? (d.review.label || AT_SHORT[r] || "") : "",
+    flagOpen ? (d.flag === "single" ? "สแกนขาเดียว รอตัดสิน" : d.flag === "noscan" ? "ใบลงเวลาว่ามา ไม่มีสแกน รอตัดสิน" : d.flag === "twice" ? "2 กะในวันเดียว รอตัดสิน" : `${c.l3} ชม. รอตัดสิน`) : d.review ? (d.review.label || AT_SHORT[r] || "") : "",
     tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", atDouble(d) ? "ควบกะ" : "", lnSaid, slSaid];
   return { ...c, label: `${when}: ${said.filter(Boolean).join(" · ")}` };
 }
@@ -132,6 +134,7 @@ const AT_SLIP_WORDS = { unsure: "อ่านไม่ชัด", pending: "ย�
 // the cell's "ใบ:" line: nothing where the slip agrees; what it says otherwise, short
 function atSlipLine(s) {
   if (!s || s.status === "match") return "";
+  if (s.kind === "read") return s.cell ? `ใบ: ${s.cell}` : "";      // read along the checked slip (app/slip_table.py): what the slip claims, short
   if (AT_SLIP_WORDS[s.status]) return `ใบ: ${AT_SLIP_WORDS[s.status]}`;
   if (s.kind === "add") return s.rec ? `ใบ: ${s.rec.label.replace(/^เพิ่ม /, "")}?` : "ใบ: ทำงาน?";
   if (s.kind === "single") return "ใบ: มีเวลา";                 // a forgotten scan: today's rule; the slip's times are context (day panel)
@@ -501,13 +504,14 @@ function atDayPanel(p, date) {
       ln ? el("p", { class: "atp-facts" }, atLineBadge(ln), el("span", { class: "small", text: ` ${ln.text} — ข้อมูลประกอบ ไม่เปลี่ยนค่าแรง` })) : null,
       atSlipFacts(atSlipOf(p, null, date)),
       p.truck && x.on ? atTruckChip(p, fake) : null,
-      el("div", { class: "atp-row" }, el("span", { class: "small", text: "ทำงานแต่ไม่มีสแกน:" }),
+      atSlipAddNote(p) ? el("p", { class: "muted small", text: atSlipAddNote(p) })
+      : el("div", { class: "atp-row" }, el("span", { class: "small", text: "ทำงานแต่ไม่มีสแกน:" }),
         el("button", { class: "btn small", type: "button", onclick: () => atAddManual(p, date, "approve"), text: "เพิ่ม เต็มวัน" }),
         el("button", { class: "btn small", type: "button", onclick: () => atAddManual(p, date, "half"), text: "เพิ่ม ครึ่งวัน" }),
         el("button", { class: "btn small", type: "button", title: "ทำ 2 กะในวันนี้ — นับ 2 วัน", onclick: () => atAddManual(p, date, "double"), text: "เพิ่ม ควบกะ (2 วัน)" })),
       p.truck ? atTruckControls(p, fake) : null].filter(Boolean);
   }
-  const hours = d.shifts.some((s) => s.out) ? `${atHM(d.minutes)} ชม.${p.fixed ? ` (กะ ${atHM(p.expected)} ชม.)` : ""}` : "";
+  const hours = d.shifts.some((s) => s.out) ? `${atHM(d.minutes)} ชม.${d.need ? ` (ใบลงเวลา ${atHM(d.need)} ชม.)` : p.fixed && !p.slipread ? ` (กะ ${atHM(p.expected)} ชม.)` : ""}` : "";
   const facts = el("div", { class: "atp-facts" }, el("strong", { text: atTimesText(d) }), hours ? el("span", { text: hours }) : null,
     atDayStatus(p, d), atLineBadge(d.line), atSecondBadge(d),
     atDouble(d) ? el("span", { class: "badge", title: d.double ? "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า" : "คุณตัดสินเป็นควบกะ (นับ 2 วัน)", text: "ควบกะ" }) : null,
@@ -517,13 +521,33 @@ function atDayPanel(p, date) {
   // a day the scans read as ควบกะ can be decided too: อนุมัติ = one day (often the morning scan of the night before, owner 29 Nov 2026);
   // and a normal day can be marked ควบกะ -- a second shift the scans do not show (atOkControls; owner, 29 Dec 2026, SB-FR014 21/12)
   const second = atSecondOpen(d) ? el("p", { class: "muted small", text: `${atSecondText(d)} — ถ้าทำ 2 กะ กด ควบกะ (2 วัน)${d.flag === "ok" ? " · ถ้าไม่ใช่ กด อนุมัติ = นับ 1 วัน" : ""}` }) : null;
-  const decide = d.flag !== "ok" ? el("div", {}, d.flag === "twice" ? el("p", { class: "muted small", text: atTwiceHint(p, d) }) : null, second, el("div", { class: "atp-row" }, atControls(p, d)))
+  const payHint = atSlipPayHint(p, d);
+  const decide = d.held ? el("p", { class: "muted small", text: (d.slip || {}).why || "ตรวจใบลงเวลาก่อน" })
+    : d.flag !== "ok" ? el("div", {}, d.flag === "twice" ? el("p", { class: "muted small", text: atTwiceHint(p, d) }) : null, second,
+      payHint ? el("p", { class: "muted small", text: payHint }) : null, el("div", { class: "atp-row" }, atControls(p, d)))
+    : p.slipread ? el("div", {}, d.review ? null : el("p", { class: "muted small", text: d.double ? "ใบลงเวลาเขียน 2 แรง (นับ 2 วัน) — สแกนครบ" : "ไม่ต้องตัดสิน" }),
+      el("div", { class: "atp-row" }, atOkControls(p, d)))
     : el("div", {}, d.double ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
         : second || (d.review ? null : el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" })),
         el("div", { class: "atp-row" }, atOkControls(p, d)));
   const truck = p.truck ? atTruckControls(p, d) : null;
   return [head, facts, atSlipFacts(d.slip), p.truck ? atTruckChip(p, d) : null, note, decide, truck ? el("div", { class: "atp-row" }, truck) : null].filter(Boolean);
 }
+
+// ------------------------------------------------------------------ a person read along his checked slip (app/slip_table.py; pure)
+// The days on both sides (owner, 29 Dec 2026: "and the days they come and dont come as well"): "" for anyone else
+function atSlipSums(p) {
+  const r = p.slipread;
+  if (!r || r.state !== "checked" || !r.totals) return r && r.state === "pending" ? "ใบลงเวลายังตรวจไม่เสร็จ — ตรวจใบก่อน แล้วค่อยตัดสินวันที่ติดธง" : "";
+  const t = r.totals, n = (x) => String(x).replace(/\.0$/, "");
+  const box = r.box_days == null ? "" : ` (ช่องสรุป ${n(r.box_days)} วัน${r.box_ot == null ? "" : ` · OT ${n(r.box_ot)}`})`;
+  return [`ใบลงเวลา: มา ${t.slip_dates} วัน นับ ${n(t.slip_days)} วัน${box}`, `สแกน ${t.scan_dates} วัน`, t.slip_only ? `ใบมา ไม่มีสแกน ${t.slip_only}` : "",
+    t.scan_only ? `มีสแกน ใบไม่มี ${t.scan_only}` : "", t.single ? `ขาเดียว ${t.single}` : "", t.less ? `สแกนน้อยกว่าใบ ${t.less}` : ""].filter(Boolean).join(" · ");
+}
+// what his decision on such a day does to pay: the slip's days are paid, less what he decides here (owner, 29 Dec 2026: the slip
+// first, the timetable after, and the timetable's decision is the final one)
+const atSlipPayHint = (p, d) => (p.slipread && p.slipread.state === "checked" && d && (d.flag !== "ok" || d.review)
+  ? "เงินเดือนใช้วันตามใบลงเวลา: อนุมัติ = นับตามใบ · ครึ่งวัน = หัก 0.5 วัน · ไม่จ่าย = ไม่นับวันนี้ (OT และ 2 แรง แก้ที่ใบลงเวลา)" : "");
 
 // the day panel's ใบลงเวลา line (owner, 7 Dec 2026): what the paper says and why it is shown -- beside the scans, never instead of them; a
 // suggestion of it is marked for the owner only (atSlipCan, "me first") and confirmed by him in the ใบลงเวลา list (static/attendance_slips.js)
@@ -569,7 +593,9 @@ function atWhoPanel(p) {
   // 29 Nov 2026), until a filter changes
   const list = el("button", { class: "btn small", type: "button", onclick: () => { at.view = "list"; at.also = p.employee_id; at.open.add(p.employee_id); renderAttendance(); atScrollCard(p.employee_id); },
     text: "ดูแบบรายการของคนนี้" });
-  return [head, el("div", { class: "atp-facts" }, atChips(p)), el("p", { class: "muted small atp-note", text: atShiftText(p) }), p.truck ? atTruckHead(p) : null,
+  const sums = atSlipSums(p);
+  return [head, el("div", { class: "atp-facts" }, atChips(p)), el("p", { class: "muted small atp-note", text: atShiftText(p) }),
+    sums ? el("p", { class: "small atp-note", text: sums }) : null, p.truck ? atTruckHead(p) : null,
     el("div", { class: "atp-row" }, openDays.length ? el("button", { class: "btn small primary", type: "button", onclick: () => atApproveRest(p, openDays),
       text: `อนุมัติที่ค้างทั้งหมดของคนนี้ (${openDays.length})` }) : null, list),
     el("div", { class: "atp-row" }, atManualForm(p))].filter(Boolean);

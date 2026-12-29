@@ -1097,9 +1097,12 @@ def plain_slip(slip: dict, month: str, people: dict) -> dict:
     def num(f):
         x = sums[f]
         return int(x["value"]) if x["sure"] and str(x["value"]).isdigit() else None
+    marks = marks_view(slip, slip_days(slip, month))
     return {"slip_id": slip["id"], "employee_id": slip.get("employee_id"), "code": p.get("code") or slip.get("code_read"),
             "name": p.get("name") or slip.get("name_read"), "page": slip.get("page"), "pos": slip.get("pos"),
             "state": slip.get("state"), "variant": slip.get("variant"), "uniform": bool(slip.get("uniform")),
+            # a slip marked on the date numbers whose dates nobody confirmed yet: it says nothing about any day (app/slip_table.py)
+            "marks_open": bool(marks.get("on") and not marks.get("confirmed")),
             "summary": {"total_days": num("total_days"), "total_ot": num("total_ot_box"), "total_ot_row": num("total_ot_row"),
                         "remark": sums["remark"]["value"], "remark_both": sums["remark"]["both"]},
             "rows": days, "days": days}
