@@ -58,11 +58,13 @@ async function loadOdoPending() {
   try { renderOdoPending((await api("/api/plan/odometer-pending")).trucks); } catch (err) { fill(box, el("p", { class: "error", text: `โหลดเลขไมล์จากบิลไม่สำเร็จ: ${err.message}` })); }
 }
 
+const okpTitle = (n) => `เลขไมล์จากบิลน้ำมัน รอยืนยัน ${n} คัน`;
+
 function renderOdoPending(trucks) {
   const box = $("odoPending");
   if (!trucks.length) { fill(box); return; }
   fill(box, el("div", { class: "card okp" },
-    el("strong", { text: `เลขไมล์จากบิลน้ำมัน รอยืนยัน ${trucks.length} คัน` }),
+    el("strong", { text: okpTitle(trucks.length) }),
     el("p", { class: "muted small", text: "อ่านจากลายมือคนขับบนรูปบิล แก้ตัวเลขได้ ลบให้ว่างถ้าอ่านผิด ยืนยันแล้วเลขล่าสุดของแต่ละคันจะไปที่แผนซ่อมบำรุง" }),
     ...trucks.map(odoPendingRow)));
 }
@@ -81,6 +83,7 @@ function odoPendingRow(t) {
       const res = await api("/api/plan/odometer-pending", jsonOpts("POST", { vehicle_id: t.vehicle_id, month: t.month, readings: t.readings.map((r, n) => ({ id: r.id, km: inputs[n].value.replace(/,/g, "").trim() })) }));
       row.remove();
       if (!res.trucks.length) renderOdoPending([]);
+      else $("odoPending").querySelector("strong").textContent = okpTitle(res.trucks.length);      // the other rows stay as typed
       odo.data = await api("/api/plan/odometer-sheet");                    // the truck's ล่าสุด moves on; what is typed in the other rows stays
       renderOdometers();
     } catch (e) { err.textContent = `ยืนยันไม่สำเร็จ: ${e.message}`; err.hidden = false; ok.disabled = false; }
