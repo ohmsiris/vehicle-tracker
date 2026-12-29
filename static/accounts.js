@@ -163,10 +163,79 @@ function renderAccounts() {
   const toRoutes = el("p", { class: "muted small" }, "กำไรต่อคัน / น้ำมันต่อคัน: ", el("a", { href: "#routes", text: "หน้ารถสาย" }), " · ภาพรวมทั้งปี: เลือก \"ทั้งปี\" ที่ช่องเดือน");
   acx.rev = p.revenue;
   if (acx.mode === "in") {                                   // the drop box first (inbox.js), then the board it fills
-    fill($("acxBody"), ibxDropCard(), ibxListCard(), toOut, feeds, ibxChecksCard(), acxDocs(d.docs || []), acxFuel(d.fuel));
+    fill($("acxBody"), ibxDropCard(), ibxListCard(), toOut, d.board ? acxBoard(d) : feeds, ibxChecksCard(), acxDocs(d.docs || []), acxFuel(d.fuel));
     ibxLoad();
   }
   else fill($("acxBody"), summary, toIn, toElec, toRoutes, tree);
+}
+
+// เอกสารของเดือน (owner, 29 Dec 2026, mockup A): one line per paper, สระบุรี and แก่งคอย side by side, a coloured cell each --
+// green in the books, blue waiting to be booked, red not in yet. No buttons in the rows: a cell with something to do opens a
+// small menu (the file it came from, ใส่เอง, ไม่มีงวดนี้). Always both branches, whatever the branch box says (app/acc_board.py).
+function acxBoard(d) {
+  const b = d.board, n = b.counts, all = n.ok + n.wait + n.bad || 1;
+  const pill = (k, label) => el("span", { class: `acb-pill ${k}` }, el("b", { text: String(n[k]) }), label);
+  const head = el("div", { class: "acb-head" }, el("h3", { text: "เอกสารของเดือน" }), el("span", { class: "muted small", text: `${beDate(d.start)} – ${beDate(d.end)}` }),
+    el("span", { class: "grow" }), pill("ok", "ครบ"), pill("wait", "รอลงบัญชี"), pill("bad", "ยังขาด"));
+  const bar = el("div", { class: "acb-bar" }, ...["ok", "wait", "bad"].map((k) => { const i = el("i", { class: k }); i.style.width = `${100 * n[k] / all}%`; return i; }));
+  const table = el("table", { class: "acb" }, el("colgroup", {}, el("col", { class: "acb-c0" }), el("col", {}), el("col", {})),
+    el("thead", {}, el("tr", {}, el("th", {}), ...d.branches.map((x) => el("th", { text: x })))));
+  const body = el("tbody", {});
+  for (const g of b.groups) {
+    body.append(el("tr", { class: "acb-grp" }, el("td", { colspan: "3", text: g.th })));
+    for (const r of g.rows) {
+      const name = el("td", { class: "acb-name" }, r.name, r.sub ? el("small", { text: ` ${r.sub}` }) : null, r.note ? el("small", { text: ` (${r.note})` }) : null);
+      body.append(el("tr", {}, name, ...("both" in r ? [el("td", { colspan: "2" }, acxBoardCell(d, r, r.both))] : d.branches.map((x) => el("td", {}, acxBoardCell(d, r, r.cells[x], x))))));
+    }
+  }
+  table.append(body);
+  return el("div", { class: "card acx-feeds acb-card" }, head, bar, table);
+}
+
+function acxBoardCell(d, r, c, branch) {
+  if (!c) return el("div", { class: "acb-cell na", text: "–" });
+  const money = c.entries ? fmtMoney(c.total) : null;
+  const files = c.files || [];
+  const src = [];                                              // the quiet words after the main ones
+  let mark = "✓", main = money;
+  if (c.state === "ok") {
+    if (files.length) src.push(files.length === 1 ? files[0].file_name : `${files.length} ไฟล์`);
+    else if (!c.mark_feed) src.push(`${c.entries} รายการ`);
+    if (c.waiting) src.push(`อีก ${c.waiting} ไฟล์รอลงบัญชี`);
+  } else if (c.state === "wait") {
+    mark = "•"; main = c.pending ? "รอยอดขายรายวันครบถึงวันที่ 25" : "รอลงบัญชี";
+    if (files.length) src.push(files.length === 1 ? files[0].file_name : `${files.length} ไฟล์`);
+  } else if (c.state === "half" || c.state === "partial") { mark = "!"; }
+  else if (c.state === "none") { mark = "–"; main = "ไม่มีงวดนี้"; }
+  else { mark = c.state === "opt" ? "○" : "✕"; main = "ยังไม่มี"; if (c.entries) src.push(`มี ${c.entries} รายการของเอกสารงวดอื่น ${money} ฿`); }
+  if (c.note) src.push(c.note);
+  if (c.state === "ok" && c.stray) src.push(`รวม ${c.stray} รายการของเอกสารงวดอื่น`);
+  // what a press can do
+  const acts = files.map((x) => ({ text: `${x.booked ? "ดูไฟล์" : "ดูไฟล์ที่รอลงบัญชี"}: ${x.file_name}`, go: () => ibxPreview(x.id) }));
+  const period = `${d.month}-0`;
+  if (["bad", "opt", "wait", "half"].includes(c.state) && c.mark_feed) {
+    if (c.pay_page) acts.push({ text: "ไปหน้าคำนวณเงินเดือน", go: () => goHash("#payroll") });
+    if (c.add) acts.push({ text: "ใส่เอง", go: () => acxAddDialog({ feed: c.add, account: c.account, branch }) });
+    if (c.state !== "half" && !c.pending) acts.push({ text: "ไม่มีงวดนี้", go: () => acxMark(c.mark_feed, period, "none", c.mark_branch) });
+  }
+  if (c.state === "none") acts.push({ text: "ยกเลิก ไม่มีงวดนี้", go: () => acxMark(c.mark_feed, period, "", c.mark_branch) });
+  if (c.rebook && !isStaff()) acts.push({ text: "ลงยอดใหม่ (คำนวณยอดขายรถสายของเดือนนี้ใหม่)", go: () => acxRouteSales(d.month) });
+  const kids = [el("span", { class: "acb-mark", text: mark }), main ? el("span", { class: "acb-main", text: main }) : null,
+    src.length ? el("span", { class: "acb-src", text: src.join(" · ") }) : null];
+  if (!acts.length) return el("div", { class: `acb-cell ${c.state}` }, ...kids);
+  const btn = el("button", { class: `acb-cell ${c.state}`, type: "button", title: acts.map((a) => a.text).join(" / ") }, ...kids);
+  btn.addEventListener("click", (ev) => { ev.stopPropagation(); if (acts.length === 1 && files.length === 1) acts[0].go(); else acxBoardMenu(btn, acts); });
+  return btn;
+}
+
+function acxBoardMenu(anchor, acts) {
+  document.querySelectorAll(".acb-pop").forEach((x) => x.remove());
+  const pop = el("div", { class: "acb-pop", role: "menu" }, ...acts.map((a) => el("button", { class: "acb-act", type: "button", role: "menuitem", text: a.text,
+    onclick: () => { pop.remove(); a.go(); } })));
+  anchor.parentElement.append(pop);
+  const close = (ev) => { if (ev.type === "keydown" ? ev.key === "Escape" : !pop.contains(ev.target)) { pop.remove(); document.removeEventListener("click", close); document.removeEventListener("keydown", close); } };
+  setTimeout(() => { document.addEventListener("click", close); document.addEventListener("keydown", close); }, 0);
+  pop.querySelector("button").focus({ preventScroll: true });
 }
 
 // เอกสารเบิกกลาง / สิ้นเดือน: each page read, its lines checked against the total written on it; memos with a one-line summary.
@@ -259,8 +328,8 @@ async function acxRouteSales(month) {
   await loadAccounts();
 }
 
-async function acxMark(feed, period, status) {
-  try { await api("/api/accounts/feed-mark", jsonOpts("POST", { feed, period, branch: $("acxBranch").value || "all", status })); } catch (err) { alert(err.message); return; }
+async function acxMark(feed, period, status, branch) {
+  try { await api("/api/accounts/feed-mark", jsonOpts("POST", { feed, period, branch: branch || $("acxBranch").value || "all", status })); } catch (err) { alert(err.message); return; }
   await loadAccounts();
 }
 
@@ -281,7 +350,7 @@ function acxAddDialog(preset) {
   const acc = el("select", {}, ...acx.data.accounts.filter((a) => ["cogs", "expense", "income"].includes(a.kind)).map((a) => el("option", { value: a.code, text: `${a.code} ${a.en} · ${a.th}` })));
   if (preset.account) acc.value = preset.account;
   const branch = el("select", {}, ...acx.data.branches.map((b) => el("option", { value: b, text: b })));
-  branch.value = $("acxBranch").value || acx.data.branches[0];
+  branch.value = preset.branch || $("acxBranch").value || acx.data.branches[0];
   const amount = inp("", { inputmode: "decimal", placeholder: "ก่อน VAT" });
   const vat = inp("", { inputmode: "decimal", placeholder: "0 ถ้าไม่มีใบกำกับภาษี" });
   const vatAuto = el("button", { class: "linkbtn small", type: "button", text: "= 7%", onclick: () => { vat.value = (Number(amount.value.replace(/,/g, "")) * 0.07).toFixed(2); } });

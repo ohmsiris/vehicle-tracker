@@ -2386,6 +2386,46 @@ main:has(#tyreStockView:not([hidden])) { max-width: 1680px; }      /* ยาง�
 .acx-feed.pending .acx-feed-icon { color: var(--muted, #6b7280); }
 .acx-feed.partial .acx-feed-icon { color: var(--warn); }
 .acx-lack { color: var(--warn); font-weight: 600; }
+/* เอกสารของเดือน: the board of papers (accounts.js acxBoard) -- a line per paper, a coloured cell per branch */
+.acb-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.acb-head h3 { margin: 0; }
+.acb-pill { display: inline-flex; align-items: baseline; gap: 6px; border-radius: 999px; padding: 4px 13px; font-weight: 700; font-size: 13.5px; white-space: nowrap; }
+.acb-pill b { font-size: 17px; }
+.acb-pill.ok { background: var(--ok-soft); color: var(--ok); }
+.acb-pill.wait { background: var(--accent-soft); color: var(--accent); }
+.acb-pill.bad { background: var(--bad-soft); color: var(--bad); }
+.acb-bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--empty); margin-bottom: 10px; }
+.acb-bar i { display: block; }
+.acb-bar .ok { background: var(--ok); } .acb-bar .wait { background: var(--accent); } .acb-bar .bad { background: var(--bad); }
+table.acb { width: 100%; border-collapse: separate; border-spacing: 0 5px; table-layout: fixed; }
+.acb col.acb-c0 { width: 330px; }
+.acb th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 600; padding: 0 10px 2px; }
+.acb td { padding: 0 5px; vertical-align: middle; position: relative; }
+.acb td.acb-name { padding-left: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acb td.acb-name small { font-weight: 400; color: var(--muted); font-size: 13px; }
+.acb tr.acb-grp td { padding: 10px 10px 2px; font-size: 13px; font-weight: 700; color: var(--text-2); border-top: 1px solid var(--line); }
+.acb tbody tr.acb-grp:first-child td { border-top: 0; padding-top: 2px; }
+.acb-cell { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; border: 0; border-radius: 9px; padding: 7px 12px; font: inherit; font-size: 14px;
+  text-align: left; white-space: nowrap; overflow: hidden; color: var(--text); background: transparent; }
+button.acb-cell { cursor: pointer; }
+button.acb-cell:hover { filter: brightness(.97); }
+button.acb-cell:focus-visible { outline: none; box-shadow: var(--ring); }
+.acb-cell.ok { background: var(--ok-soft); color: var(--ok); }
+.acb-cell.ok .acb-main, .acb-cell.half .acb-main, .acb-cell.partial .acb-main { font-weight: 700; font-variant-numeric: tabular-nums; }
+.acb-cell.bad { background: var(--bad-soft); color: var(--bad); font-weight: 700; }
+.acb-cell.half, .acb-cell.partial { background: var(--warn-soft); color: var(--warn); }
+.acb-cell.wait { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.acb-cell.opt { border: 1px dashed var(--line-strong); color: var(--muted); }
+.acb-cell.none { background: var(--empty); color: var(--muted); }
+.acb-cell.na { color: var(--line-strong); justify-content: center; }
+.acb-mark { flex: none; width: 18px; text-align: center; font-weight: 800; }
+.acb-src { font-weight: 400; font-size: 13px; opacity: .85; overflow: hidden; text-overflow: ellipsis; }
+.acb-pop { position: absolute; z-index: 20; left: 5px; top: calc(100% - 2px); min-width: 240px; max-width: 520px; background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm); box-shadow: var(--shadow-md); padding: 5px; display: grid; gap: 2px; }
+.acb-act { border: 0; background: transparent; font: inherit; font-size: 14px; text-align: left; padding: 8px 10px; border-radius: 7px; cursor: pointer; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acb-act:hover, .acb-act:focus-visible { background: var(--surface-2); outline: none; }
+@media (max-width: 900px) { .acb col.acb-c0 { width: 150px; } .acb td.acb-name { white-space: normal; } .acb-cell { white-space: normal; } }
 .acx-feed.none { opacity: .6; }
 .acx-feed-actions { display: flex; gap: 6px; }
 .acx-line { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 6px; align-items: center; width: 100%; text-align: left; background: none; border: 0;
