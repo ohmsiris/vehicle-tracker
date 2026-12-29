@@ -266,6 +266,20 @@ function atCard(p) {
   return card;
 }
 
+// The days pay counts twice (app/payroll.py count_attendance): his ควบกะ decision, or a complete day the scans read as about two shifts
+// (a shift and a half) that he did not decide as one day (อนุมัติ) or as ไม่จ่าย. Pure.
+function atPaysTwice(p, d) {
+  const r = d.review ? d.review.decision : "";
+  if (r === "double") return true;
+  return r !== "approve" && r !== "unpaid" && !!d.double && !["short", "single", "manual", "twice"].includes(d.flag) && d.minutes >= Math.floor(((p.expected || 0) * 3) / 2);
+}
+// A person's days of the month with the ควบกะ ones counted twice, and how many those are after it (owner, 29 Dec 2026: "write the total
+// days that combined ควบกะ then () after instead" -- SB-FR014: 19 dates, two of them ควบกะ = "21 วัน (ควบกะ 2)"). Pure.
+function atDaysText(p) {
+  const two = (p.days || []).filter((d) => atPaysTwice(p, d)).length;
+  return two ? `${p.counts.days + two} วัน (ควบกะ ${two})` : `${p.counts.days} วัน`;
+}
+
 // a person's badges: his flags, what is waiting, his เด็กรถ split, the money taken
 function atChips(p) {
   const c = p.counts;
@@ -280,7 +294,7 @@ function atChips(p) {
       p.truck ? el("span", { class: "badge", title: `วันเด็กรถคิด ${atMoney(p.truck.rate2)} บาท (นับตามที่ตัดสินแล้ว เหมือนหน้าคำนวณเงินเดือน)`, text: atTruckSplit(p.truck) }) : null,
       atTruckOpen(p) ? el("span", { class: "badge warn", text: `เด็กรถอัตโนมัติ ${atTruckOpen(p)} วัน รอตรวจ` }) : null,
       p.deduct ? el("span", { class: "badge", text: `หัก ${atMoney(p.deduct)} ฿` }) : null,
-      el("span", { class: "muted small", text: `${c.days} วัน · ${atHM(c.minutes)} ชม.` }));
+      el("span", { class: "muted small", text: `${atDaysText(p)} · ${atHM(c.minutes)} ชม.` }));
 }
 
 function atBody(p) {

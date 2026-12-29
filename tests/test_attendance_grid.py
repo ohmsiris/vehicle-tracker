@@ -492,17 +492,24 @@ def test_a_normal_day_can_be_marked_a_double_shift(tmp_path):
     p = _leader([day("2026-11-20", minutes=559, shifts=[shift("06:56", "16:15", 559)]),
                  day("2026-11-21", minutes=559, shifts=[shift("06:56", "16:15", 559)], review=rv("double", label="ควบกะ (จ่าย 2 วัน)")),
                  day("2026-11-22", "manual", 0, [], rv("approve"))])
+    # the scans' own ควบกะ: twice when it covers a shift and a half (13:30 of a 9-hour shift) and he did not say one day or ไม่จ่าย
+    two = [shift("06:56", "22:20", 924)]
+    long = _leader([day("2026-11-20", minutes=924, shifts=two, double=True), day("2026-11-21", minutes=924, shifts=two, review=rv("half"), double=True)])
+    one = _leader([day("2026-11-20", minutes=924, shifts=two, review=rv("approve"), double=True), day("2026-11-21", minutes=924, shifts=two, review=rv("unpaid"), double=True),
+                   day("2026-11-22", minutes=600, shifts=[shift("06:56", "12:00", 304), shift("13:00", "17:56", 296)], double=True)])    # a lunch re-scan
     got = js(EL + """
       const p = DATA.p, [plain, marked, hand] = p.days;
       return { plain: flat(atOkControls(p, plain)), marked: flat(atOkControls(p, marked)), hand: flat(atControls(p, hand)),
                dbl: p.days.map(atDouble), cell: [atCell(p, marked, marked.date).l3, atCell(p, marked, marked.date).label.includes("ควบกะ")],
-               sum: [atSumLines({ ...p, counts: { ...p.counts, double: 1 } }), atSumLines(p)] };""", {"p": p}, tmp_path=tmp_path)
+               sum: [atSumLines(p), atSumLines({ ...p, days: [plain, hand] , counts: { ...p.counts, days: 2 } }), atDaysText(DATA.long), atDaysText(DATA.one)] };""",
+             {"p": p, "long": long, "one": one}, tmp_path=tmp_path)
     assert got["plain"] == ["ทำ 2 กะในวันนี้ (สแกนไม่แสดง):", "ควบกะ (2 วัน)"]                 # one button, nothing else to decide
     assert got["marked"] == ["อนุมัติ", "ครึ่งวัน", "เต็ม + ใบเตือน + หักเงิน", "ไม่จ่าย", "ควบกะ (2 วัน)", "✕"]   # decided: it can be changed or taken back
     assert got["hand"] == ["อนุมัติ", "ครึ่งวัน", "ควบกะ (2 วัน)", "✕"]                         # a day added by hand: a ควบกะ too
     assert got["dbl"] == [False, True, False]                                              # his ควบกะ is counted with the scans' own
     assert got["cell"] == ["ควบกะ ×2", True]
-    assert got["sum"] == [["3 วัน", "18:38 ชม.", "ควบกะ 1"], ["3 วัน", "18:38 ชม."]]           # beside the days: they are not in "วัน"
+    # owner, 29 Dec 2026: "write the total days that combined ควบกะ then () after instead" -- the ควบกะ days counted twice, as pay does
+    assert got["sum"] == [["4 วัน (ควบกะ 1)", "18:38 ชม."], ["2 วัน", "18:38 ชม."], "4 วัน (ควบกะ 2)", "3 วัน"]
 
 
 @node
@@ -528,3 +535,10 @@ def test_posts_that_ran_on_past_the_shift_say_maybe_a_double_shift_until_he_deci
     assert got["badge"] == [["badge warn", "LINE ถึง 22:11 — อาจควบกะ"], ["badge warn", "LINE ถึง 22:11 — อาจควบกะ"], ["badge", "LINE ถึง 22:11 — อาจควบกะ"],
                             ["badge", "LINE ถึง 22:11 — อาจควบกะ"], None]
     assert got["ctl"] == [5, 2]                                    # LINE says a second shift: every button; a plain day: the ควบกะ one alone
+
+
+@node
+def test_the_total_with_its_double_shifts_is_never_cut_off_in_the_narrow_column(tmp_path):
+    # the รวม column is 96 pixels (the budget of a 1366 laptop): "21 วัน (ควบกะ 2)" breaks before its bracket, and neither part breaks inside
+    got = js("return [atSumHtml('21 วัน (ควบกะ 2)'), atSumHtml('19 วัน'), atSumHtml('หัก 200.00 ฿'), atSumHtml('เด็กรถ 3')];", tmp_path=tmp_path)
+    assert got == ['<span class="atg-days"><b>21 วัน</b> <b>(ควบกะ 2)</b></span>', "<span>19 วัน</span>", '<span class="t-warn">หัก 200.00 ฿</span>', "<span>เด็กรถ 3</span>"]
