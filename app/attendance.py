@@ -130,7 +130,7 @@ def parse_report(data: bytes) -> dict:
 
 
 # ------------------------------------------------------------------ shifts
-def pair_shifts(punches: list[datetime], target_minutes: int = DEFAULT_SHIFT, usual_start: Optional[int] = None) -> list[dict]:
+def pair_shifts(punches: list[datetime], target_minutes: int = DEFAULT_SHIFT, usual_start: Optional[int] = None, crew: bool = False) -> list[dict]:
     """Lay a person's scans in a row and pair them into shifts: [{in, out}] with out None for a single scan.
 
     A second scan within DUP_GAP of the one before is the same scan twice and is dropped. Then the pairing leaves the FEWEST scans alone
@@ -141,14 +141,16 @@ def pair_shifts(punches: list[datetime], target_minutes: int = DEFAULT_SHIFT, us
     from an OUT -- 04:40 / 17:20 every day reads as days (04:40 -> 17:20) or as nights (17:20 -> 04:40 the next morning). One missed morning
     scan used to flip the rest of the month to nights, because that left one scan fewer alone (owner, 27 Nov 2026: ประดิษฐ์ and สุทธิสาร,
     หน้าโรง drivers who start at about 04:30 / 05:00). With a usual start, a shift is also charged for how far its start is from it, and a
-    scan left alone costs SINGLE_COST, so the shifts keep their real start and the missed scans are the ones left alone."""
+    scan left alone costs SINGLE_COST, so the shifts keep their real start and the missed scans are the ones left alone.
+
+    crew: usual_start is the worker's SET 12-hour shift (the roster), not a learned one -- read by _pair_with_start's crew rules."""
     kept: list[datetime] = []
     for p in sorted(set(punches)):
         if not kept or p - kept[-1] >= DUP_GAP:
             kept.append(p)
     n = len(kept)
     if usual_start is not None:
-        return _pair_with_start(kept, target_minutes, usual_start)
+        return _pair_with_start(kept, target_minutes, usual_start, crew)
     best: list[Optional[tuple]] = [None] * (n + 2)        # best[i] = (singles, deviation, pairs_here) for the scans from i on
     best[n] = best[n + 1] = (0, 0, False)
     for i in range(n - 1, -1, -1):
@@ -220,6 +222,15 @@ EXTRA_LONGER = 240          # ... for a shift at most this many minutes longer t
 
 NEAR_OFF = 20
 
+# A worker with a SET 12-hour shift, from the pay month CREW_SINCE on (owner, 29 Dec 2026, SB-FR086 on กะกลางคืน 20:00 - 08:00 whose whole
+# month read as days 08:04 -> 19:45, each "short": "why is it inverted ... isnt it supposed to be based on the shift?? day or night"). The
+# months before it keep the reading their decisions were made on.
+CREW_SINCE = "2026-12"
+CREW_BACK = EDGE_DAYS + 1   # the scans are read from this many days before the period: two missed scans in its first days (SB-FR086, 25 - 26 Nov)
+                            # no longer decide the crew of the whole month
+CREW_FIRST = SINGLE_COST    # reading the first days on the OTHER crew costs as much as one missed scan: the set shift is the reading unless
+                            # the scans plainly say otherwise (SB-FR093, set to nights, scans 07:52 -> 20:05 with clean rest days: days)
+
 
 def work_day(scan_in: datetime, usual: Optional[int]) -> date:
     """The day a shift counts for: the day of the usual start it is nearest to. The midnight crew scanning in at 23:55 starts the NEXT
@@ -228,6 +239,14 @@ def work_day(scan_in: datetime, usual: Optional[int]) -> date:
         return scan_in.date()
     rel = ((_tod(scan_in) - usual + 720) % 1440) - 720
     return (scan_in - timedelta(minutes=rel)).date() if abs(rel) <= 180 else scan_in.date()      # only a start near the usual one moves
+
+
+def exit_day(scan: datetime, usual: int, target_minutes: int) -> date:
+    """The work day of the shift a lone exit closes: the day of the usual start nearest to one shift before the scan (a night crew's 08:25
+    on the 16th closes the 15th's night; the midnight crew's 11:59 on the 26th closes the 26th's 00:00 shift)."""
+    base = scan - timedelta(minutes=target_minutes)
+    rel = ((_tod(base) - usual + 720) % 1440) - 720
+    return work_day(base - timedelta(minutes=rel), usual)
 
 
 def is_exit(scan: datetime, usual: int, target_minutes: int) -> bool:
@@ -246,31 +265,51 @@ def near_start(punches: list[datetime], start: int) -> int:
 
 
 
-def _pair_with_start(kept: list[datetime], target_minutes: int, usual: int) -> list[dict]:
+def _pair_with_start(kept: list[datetime], target_minutes: int, usual: int, crew: bool = False) -> list[dict]:
     """Pair around the usual start. For 12-hour shifts the reading may also change over to the start 12 hours away and back (a worker moved
     between the day and night crews part way through the month -- owner's roster, 27 Nov 2026: ขาล 25 days then 5 nights, กุน 18 then 10).
     A change costs SWITCH_COST, less than a scan left alone, so a clean change-over reads as one, but a single missed scan never turns
     the rest of the month around (that still leaves a scan alone AND pays for the change).
     A third scan inside one shift (in, extra, out, all within MAX_SHIFT) is read as part of that shift and shown as "extra": ทู, 5 Nov 2026,
-    scanned 09:05 between 23:26 and 12:13, and the rest of his month read backwards (in 12:00, out 23:30)."""
+    scanned 09:05 between 23:26 and 12:13, and the rest of his month read backwards (in 12:00, out 23:30).
+
+    crew (the usual start is the worker's SET shift; 12-hour shifts only): 08:0x / 19:5x every day reads as days or as nights, and three
+    things used to tip a night worker's month to days. Each is charged the way the factory works instead:
+      - coming in early and leaving late is normal, coming in late or leaving early is not: in 19:45, out 08:04 is a good night, and the
+        same scans as a day (in 08:04, out 19:45) are a late start and an early leave;
+      - a scan alone at the END of the shift (a missed IN) costs what one at its start does, and the first scan read, when it is an
+        exit, is cheap: its IN is in the days before;
+      - the first days are read on the set crew unless the other one saves more than a missed scan (CREW_FIRST).
+    Each shift then says which start it was read on ("start")."""
     n = len(kept)
     starts = [usual] + ([(usual + 720) % 1440] if target_minutes == 12 * 60 else [])
     k_n = len(starts)
+    crew = crew and k_n == 2
     best = [[0.0] * k_n for _ in range(n + 3)]
     step: list[list[tuple]] = [[(k, 1)] * k_n for k in range(n + 3)]      # step[i][k] = (start used from scan i on, scans this shift takes)
     for i in range(n - 1, -1, -1):
         local = []
         for k, st in enumerate(starts):
             alone = SINGLE_COST // 4 if i == n - 1 else SINGLE_COST     # the last scan loaded: its OUT may simply not be in the file yet
-            start_cost = _clock_gap(_tod(kept[i]), st)
-            cost, take = best[i + 1][k] + alone + start_cost * 0.25, 1     # a lone scan near the start is a missed OUT, cheaper
+            start_cost = off = _clock_gap(_tod(kept[i]), st)
+            end_gap = _clock_gap(_tod(kept[i]), (st + target_minutes) % 1440)
+            if crew and end_gap < start_cost:
+                off = end_gap
+                if i == 0:
+                    alone = SINGLE_COST // 4
+            cost, take = best[i + 1][k] + alone + off * 0.25, 1            # a lone scan near the start is a missed OUT, cheaper
             for span, extra in ((2, 0), (3, EXTRA_COST)):
                 j = i + span - 1
                 if j < n and kept[j] - kept[i] <= MAX_SHIFT:
                     gap = (kept[j] - kept[i]).total_seconds() / 60
                     if span == 3 and gap > target_minutes + EXTRA_LONGER:
                         continue
-                    c = best[j + 1][k] + extra + abs(gap - target_minutes) * 0.25 + start_cost
+                    if crew:
+                        early_in = ((st - _tod(kept[i]) + 720) % 1440) - 720                       # minutes before the start (negative: late)
+                        late_out = ((_tod(kept[j]) - st - target_minutes + 720) % 1440) - 720      # minutes after the end (negative: early)
+                        c = best[j + 1][k] + extra + sum(x * 0.25 if x >= 0 else -x for x in (early_in, late_out))
+                    else:
+                        c = best[j + 1][k] + extra + abs(gap - target_minutes) * 0.25 + start_cost
                     if c < cost:
                         cost, take = c, span
             local.append((cost, take))
@@ -280,13 +319,14 @@ def _pair_with_start(kept: list[datetime], target_minutes: int, usual: int) -> l
             best[i][k] = local[pick][0] + change(pick)
             step[i][k] = (pick, local[pick][1])
     out, i = [], 0
-    k = min(range(k_n), key=lambda x: (best[0][x] if n else 0, x))
+    k = min(range(k_n), key=lambda x: ((best[0][x] + (CREW_FIRST if crew and x else 0)) if n else 0, x))
     while i < n:
         k, take = step[i][k]
+        read_on = {"start": starts[k]} if crew else {}
         if take == 1:
-            out.append({"in": kept[i], "out": None})
+            out.append({"in": kept[i], "out": None, **read_on})
         else:
-            out.append({"in": kept[i], "out": kept[i + take - 1], **({"extra": kept[i + 1]} if take == 3 else {})})
+            out.append({"in": kept[i], "out": kept[i + take - 1], **({"extra": kept[i + 1]} if take == 3 else {}), **read_on})
         i += take
     return out
 
@@ -380,7 +420,9 @@ def _hhmm(dt: datetime) -> str:
 
 def _shift_card(s: dict) -> dict:
     return {"in": _hhmm(s["in"]), "out": _hhmm(s["out"]) if s["out"] else None, "next_day": bool(s["out"] and s["out"].date() != s["in"].date()), "minutes": minutes_of(s),
-            **({"extra": _hhmm(s["extra"])} if s.get("extra") else {})}
+            **({"extra": _hhmm(s["extra"])} if s.get("extra") else {}),
+            # a scan alone that is the EXIT of its day's shift (no IN scanned); exit_next: made on the morning after the work day
+            **({"exit": True, "exit_next": s["in"].date() > s["day"]} if s.get("exit") and not s["out"] and s.get("day") else {})}
 
 
 def review_card(r: dict) -> dict:
@@ -444,13 +486,16 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             usual = usual_start_of(before, target) if before else None
         if usual is None:
             usual = role_start(e.get("branch"), e.get("position"))
-        month_punches = sorted(p for p in mine if p.date() >= start - timedelta(days=1))
+        since = month >= CREW_SINCE
+        roster = custom is not None and target == 12 * 60    # a 12-hour worker's crew is known (the roster): no plain reading overrules it
+        crew = roster and since
+        month_punches = sorted(p for p in mine if p.date() >= start - timedelta(days=CREW_BACK if crew else 1))
 
         def pair(stamps: list[datetime]) -> list[dict]:
             if morning is not None and custom is None:
                 return pair_shifts(stamps, target, usual_start=morning)
-            if custom is not None and target == 12 * 60:   # a 12-hour worker's crew is known (the roster): no plain reading overrules it
-                return pair_shifts(stamps, target, usual_start=usual)
+            if roster:
+                return pair_shifts(stamps, target, usual_start=usual, crew=crew)
             return pair_month(stamps, target, usual)
         mine_line = line.get(eid) or []
         if any(s.get("real") for s in mine_line):
@@ -480,14 +525,22 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
             # work_day, so the midnight crew's 11:59 on the 26th closes the 26th's 00:00 shift (in at 23:5x on the 25th, in the earlier file),
             # a day of this month to approve (owner, 30 Nov 2026, SB-FR037); a night crew's 08:01 on the 26th closes the 25th's night (SB-FR054)
             first_exit = not s["out"] and usual is not None and s["in"].date() <= start and is_exit(s["in"], usual, target)
+            read_on = s.get("start", usual)      # the start this shift was read on: the other crew's for a stretch off the set shift
             if s.get("line_day"):
                 day = s["line_day"]          # a LINE session's shift: the day of the session, a lone scan in it included
+            elif since and custom is not None and (s.get("exit") or (not s["out"] and is_exit(s["in"], read_on, target))):
+                # a worker with a set shift: ANY scan alone at the end of the shift is the exit of the shift whose IN was not scanned,
+                # and counts for the day that shift began (owner, 29 Dec 2026, SB-FR068 on nights: no scan at 20:00 on the 15th, and the
+                # 08:25 that ended that night "jumps to the next day" -- it sat in the 16th's box beside the 16th's own night, and the
+                # 15th had to be added by hand). Without a set shift (drivers, ช่าง) the end of the day is not known: as before.
+                day, s["exit"] = exit_day(s["in"], read_on, target), True
             elif s.get("exit") or first_exit:
                 day = work_day(s["in"] - timedelta(minutes=target), usual)
                 if first_exit and day < start:
                     continue    # the exit of the last shift before this pay month (its IN is in the earlier file): not a day of this month
             else:
-                day = work_day(s["in"], usual)
+                day = work_day(s["in"], read_on)
+            s["day"] = day
             if start <= day <= end:
                 by_day.setdefault(day, []).append(s)
         for key, r in by_key.items():

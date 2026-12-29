@@ -876,3 +876,106 @@ def test_the_pay_page_gets_a_note_and_one_decision_line_never_a_hold(slipdb):
     lines = payroll.build_decisions([], ctx)
     assert [x["title"] for x in lines] == ["ใบลงเวลา: รอคุณดู 2 รายการ"] and lines[0]["wait"] is False
     assert payroll.build_decisions([], {**ctx, "slip": None}) == []
+
+
+# ------------------------------------------------------------------ a set 12-hour shift decides days or nights (owner, 29 Dec 2026)
+NIGHT = {**emp(E1, "SB-FR086"), "shift_start": "20:00", "shift_end": "08:00"}
+
+
+def _dec(punches, worker=NIGHT, reviews=()):
+    got = at.build_month("2026-12", {E1: worker}, {E1: sorted(punches)}, list(reviews))["people"][0]
+    return got, {d["date"][5:]: d for d in got["days"]}
+
+
+def _fr086(first=date(2026, 11, 13)):
+    """SB-FR086's scans (กะกลางคืน): in about 19:45, out about 08:04, every night to 25/12 -- but nothing on the evenings of 22, 24
+    and 25 Nov (a rest night, then two nights with no IN scanned: only the 08:30 and the 08:04 that ended them)."""
+    off = {date(2026, 11, 22), date(2026, 11, 24), date(2026, 11, 25)}
+    stamps = _nights(first, date(2026, 12, 24), "19:45", "08:04", off) + [dt("2026-11-25", "08:30"), dt("2026-11-26", "08:04"), dt("2026-12-25", "19:59")]
+    return [t for t in stamps if t.date() >= first]
+
+
+def test_a_night_workers_month_is_not_read_as_days_because_two_ins_were_missed_before_it():
+    """The owner's screen, 29 Dec 2026: "why is it inverted" -- every day of SB-FR086's month read in 08:04, out 19:45, 19 minutes
+    short; "isnt it supposed to be based on the shift?? day or night"."""
+    got, days = _dec(_fr086())
+    assert days["11-26"]["shifts"] == [{"in": "19:45", "out": "08:04", "next_day": True, "minutes": 739}] and days["11-26"]["flag"] == "ok"
+    assert all(s["in"] == "19:45" for d in got["days"][:-1] for s in d["shifts"]) and got["counts"]["short"] == 0
+    assert got["days"][-1]["date"] == "2026-12-25" and got["days"][-1]["shifts"][0]["in"] == "19:59"       # its OUT is in the next file
+    assert len(got["days"]) == 30
+    # the same without the earlier days in the file (a first upload): still his set shift
+    got, days = _dec(_fr086(first=date(2026, 11, 25)))
+    assert days["11-26"]["shifts"][0]["in"] == "19:45" and got["counts"]["short"] == 0
+    # a pay month before CREW_SINCE keeps the reading its decisions were made on
+    old = at.build_month("2026-11", {E1: NIGHT}, {E1: [t - timedelta(days=30) for t in _fr086()]}, [])["people"][0]
+    assert old["days"][0]["shifts"][0]["in"] == "08:04"
+
+
+def test_a_new_night_worker_who_comes_in_early_is_still_on_nights():
+    # SB-FR115, first scan 21/12/2026: in 19:32 - 19:44, out 08:00 - 08:03. Half an hour early is not "far from his start"
+    stamps = [dt("2026-12-21", "19:32"), dt("2026-12-22", "08:02"), dt("2026-12-22", "19:44"), dt("2026-12-23", "08:00"), dt("2026-12-23", "19:41"),
+              dt("2026-12-24", "08:03"), dt("2026-12-24", "19:41"), dt("2026-12-25", "08:01"), dt("2026-12-25", "19:41")]
+    got, days = _dec(stamps)
+    assert [d["shifts"][0]["in"] for d in got["days"]] == ["19:32", "19:44", "19:41", "19:41", "19:41"]
+    assert [d["flag"] for d in got["days"]] == ["ok"] * 4 + ["single"]
+
+
+def test_scans_that_plainly_say_the_other_crew_are_still_read_that_way():
+    """SB-FR093, set to nights, Dec 2026: in 07:52, out 20:05 and later, with clean rest days between -- he works days. Read as nights
+    every rest day would leave two scans alone; the set shift does not overrule that."""
+    days_on = [date(2026, 11, 14) + timedelta(days=i) for i in range(42) if i % 9 != 8]
+    stamps = [t for d in days_on for t in (datetime.combine(d, datetime.min.time()) + timedelta(hours=7, minutes=52),
+                                           datetime.combine(d, datetime.min.time()) + timedelta(hours=20, minutes=5))]
+    got, days = _dec(stamps)
+    assert all(s["in"] == "07:52" and s["out"] == "20:05" for d in got["days"] for s in d["shifts"]) and got["counts"]["single"] == 0
+    # and a move ONTO the set crew part way through still reads as one (two weeks of days 07:52 - 20:05, a day off, then nights), each
+    # shift saying which start it was read on. A few days on the other crew are read on the set shift, with the two scans at the change alone
+    def moved(days_first):
+        d0 = datetime(2026, 11, 15)
+        first = [d0 + timedelta(days=i, hours=h, minutes=m) for i in range(days_first) for h, m in ((7, 52), (20, 5))]
+        night = d0 + timedelta(days=days_first + 1, hours=19, minutes=50)
+        return first + [night + timedelta(days=i, hours=h, minutes=m) for i in range(8) for h, m in ((0, 0), (12, 15))]
+    s = at.pair_shifts(moved(14), 12 * 60, usual_start=20 * 60, crew=True)
+    assert [x["in"].hour for x in s] == [7] * 14 + [19] * 8 and [x["start"] for x in s] == [8 * 60] * 14 + [20 * 60] * 8 and all(x["out"] for x in s)
+    s = at.pair_shifts(moved(4), 12 * 60, usual_start=20 * 60, crew=True)
+    assert {x["start"] for x in s} == {20 * 60} and sum(1 for x in s if not x["out"]) == 2
+    assert "start" not in at.pair_shifts(_crew_change(), 12 * 60, usual_start=20 * 60)[0]
+
+
+def test_a_night_with_no_in_scanned_keeps_its_morning_exit_on_its_own_day():
+    """SB-FR068 on nights, 15 - 16/12/2026 (owner, 29 Dec 2026: "the 8am jumps to the next day when its the 20:00 the day before they
+    didnt scan"): no scan on the evening of the 15th; the 08:25 of the 16th sat in the 16th's box beside the 16th's own night, and he had
+    added the 15th by hand."""
+    stamps = _nights(date(2026, 12, 10), date(2026, 12, 20), "20:00", "08:00", {date(2026, 12, 15)}) + [dt("2026-12-16", "08:25")]
+    got, days = _dec(stamps)
+    assert days["12-15"]["shifts"] == [{"in": "08:25", "out": None, "next_day": False, "minutes": 0, "exit": True, "exit_next": True}]
+    assert days["12-15"]["flag"] == "single" and days["12-16"]["flag"] == "ok"
+    assert days["12-16"]["shifts"] == [{"in": "20:00", "out": "08:00", "next_day": True, "minutes": 720}]
+    # the day he had added by hand and its decision are the same day: decided, nothing counted twice
+    got, days = _dec(stamps, reviews=[{"employee_id": E1, "work_date": "2026-12-15", "decision": "approve", "manual": True}])
+    assert days["12-15"]["review"]["decision"] == "approve" and got["counts"]["open"] == 0 and len(got["days"]) == 11
+    # a month before CREW_SINCE: where it was
+    old = at.build_month("2026-11", {E1: NIGHT}, {E1: sorted(t - timedelta(days=30) for t in stamps)}, [])["people"][0]
+    assert [d["date"] for d in old["days"] if d["flag"] == "single"] == ["2026-11-16"]
+
+
+def test_a_lone_exit_counts_for_the_day_its_shift_began():
+    assert at.exit_day(dt("2026-12-16", "08:25"), 20 * 60, 720) == date(2026, 12, 15)          # nights
+    assert at.exit_day(dt("2026-12-07", "00:12"), 15 * 60, 540) == date(2026, 12, 6)           # 15:00 - 00:00 (SB-FR008, 6/12/2026)
+    assert at.exit_day(dt("2026-12-16", "11:59"), 0, 720) == date(2026, 12, 16)                # the midnight crew: its own date
+    assert at.exit_day(dt("2026-12-16", "06:10"), 0, 720) == date(2026, 12, 16)                # ... an early leave too
+    assert at.exit_day(dt("2026-12-16", "17:02"), 8 * 60, 540) == date(2026, 12, 16)           # a day shift
+    # 15:00 - 00:00 with no IN on the 6th: the 00:12 of the 7th is the 6th's
+    late = {**emp(E1, "SB-FR008", position="หัวหน้างาน"), "shift_start": "15:00", "shift_end": "00:00"}
+    stamps = [dt("2026-12-05", "14:47"), dt("2026-12-06", "00:09"), dt("2026-12-07", "00:12"), dt("2026-12-07", "14:45"), dt("2026-12-08", "00:20")]
+    got, days = _dec(stamps, worker=late)
+    assert [(k, d["flag"]) for k, d in days.items()] == [("12-05", "ok"), ("12-06", "single"), ("12-07", "ok")] and days["12-06"]["shifts"][0]["exit_next"]
+    # a day shift's exit alone is marked as the exit, on its own date
+    day_ = {**emp(E1, "SB-FR001"), "shift_start": "08:00", "shift_end": "17:00"}
+    got, days = _dec(day_punches("2026-12-01", "2026-12-02", start="08:00", end="17:00") + [dt("2026-12-03", "17:05")], worker=day_)
+    assert days["12-03"]["shifts"] == [{"in": "17:05", "out": None, "next_day": False, "minutes": 0, "exit": True, "exit_next": False}]
+    # no set shift (a driver back after midnight, a ช่าง): the end of the day is not known, the scan stays where it was
+    driver = emp(E1, "SB-PD001", position="พนักงานขับรถหน้าโรง")
+    stamps = day_punches("2026-12-01", "2026-12-02", start="05:00", end="15:00") + [dt("2026-12-03", "20:10")]
+    got, days = _dec(stamps, worker=driver)
+    assert days["12-03"]["flag"] == "single" and "exit" not in days["12-03"]["shifts"][0]
