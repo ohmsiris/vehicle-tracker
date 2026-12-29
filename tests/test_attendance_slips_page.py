@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="Node is not installed")
 # a DOM just big enough for atsDraw: el() builds plain objects, the tab keeps what replaceChildren was given
 PRELUDE = r"""
 function el(tag, attrs, ...kids) {
-  const n = { tag, attrs: attrs || {}, kids: [], open: false, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } };
+  const n = { tag, attrs: attrs || {}, kids: [], open: false, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; }, focus() {} };
   n.kids.push(...kids);
   return n;
 }
@@ -217,3 +217,64 @@ def test_the_marks_slip_is_drawn_as_date_buttons_not_as_a_table_of_times(tmp_pat
       return [text(block).includes("มา 2 วัน · หยุด 1 วัน"), text(block).includes("ยืนยันวันตามนี้"), text(block).includes("มาทุกวัน"), sums.includes("เบี้ยขยัน")];
     }})()""", tmp_path)
     assert got == [True, True, True, True]
+
+
+def test_the_totals_line_compares_the_rows_with_the_box(tmp_path):
+    """Owner, 29 Dec 2026: "this note should check if the total matches ... if it doesnt match show red"."""
+    got = run("""(() => {
+      const t = (more) => ({ days: 31, ot: 78, open: 0, box_days: 31, box_ot: 78, days_ok: true, ot_ok: true, marks: false, ...more });
+      return [atsTotalsOf({ totals: t({}) }), atsTotalsOf({ totals: t({ ot: 75, ot_ok: false, open: 1 }) }),
+              atsTotalsOf({ totals: t({ days: 30.5, days_ok: false, box_ot: null, ot_ok: null }) }), atsTotalsOf({}),
+              atsTotalsOf({ totals: t({ marks: true, marks_confirmed: false, days: 18, box_days: 18, ot: 0, box_ot: null, ot_ok: null }) })];
+    })()""", tmp_path)
+    assert got == [
+        [{"text": "วันทำงาน: นับจากตาราง 31 · ช่องสรุป 31 — ตรงกัน", "tone": "ok"}, {"text": "OT: รวมจากตาราง 78 · ช่องสรุป 78 — ตรงกัน", "tone": "ok"}],
+        [{"text": "วันทำงาน: นับจากตาราง 31 · ช่องสรุป 31 — ตรงกัน", "tone": "ok"}, {"text": "OT: รวมจากตาราง 75 · ช่องสรุป 78 — ไม่ตรง (ต่าง 3)", "tone": "bad"},
+         {"text": "ยังมี 1 ช่องที่ยังไม่ได้ยืนยัน — ยอดอาจเปลี่ยน", "tone": "muted"}],
+        [{"text": "วันทำงาน: นับจากตาราง 30.5 · ช่องสรุป 31 — ไม่ตรง (ต่าง 0.5)", "tone": "bad"}, {"text": "OT: รวมจากตาราง 78 · ช่องสรุปว่างหรืออ่านไม่ได้", "tone": "muted"}],
+        [],
+        [{"text": "OT: รวมจากตาราง 0 · ช่องสรุปว่างหรืออ่านไม่ได้", "tone": "muted"}],
+    ]
+
+
+def test_a_row_whose_ot_does_not_follow_its_hours_is_red_and_said_before_the_check(tmp_path):
+    got = run("""(() => {
+      const cell = (value, more) => ({ value, sure: true, why: null, a: value, b: value, edited: false, ...more });
+      const day = { day: 13, date: "2026-12-13", status: "written", open: [], remark_class: "none",
+        cells: { d_in: cell("08:00"), d_out: cell("17:00", { settled: true, a: "17:00", b: "11:00" }), n_in: cell(""), n_out: cell(""), ot: cell("3"), remark: cell("") },
+        ot_check: { ok: false, expect: 0, ot: 3, words: "08:00–17:00 = 9 ชม. ควรได้ OT 0 แต่เขียน 3" } };
+      const x = { id: 5, state: "read", variant: "shift12", days: [day], problems: [], checkable: true, sum: {}, marks: { on: false },
+        flags: ["วันที่ 13: 08:00–17:00 = 9 ชม. ควรได้ OT 0 แต่เขียน 3"] };
+      const ot = atsCell(x, day, "ot"), out = atsCell(x, day, "d_out"), side = text(atsAsk(x));
+      return [ot.attrs.class.includes("bad"), out.attrs.class.includes("settled"), text(atsDays(x)).includes("ควรได้ OT 0 แต่เขียน 3"),
+              side.includes("สีแดง 1 รายการ"), side.includes("วันที่ 13: 08:00–17:00 = 9 ชม. ควรได้ OT 0 แต่เขียน 3"), side.includes("ตรวจใบนี้แล้ว")];
+    })()""", tmp_path)
+    assert got == [True, True, True, True, True, True]
+
+
+def test_a_box_figure_read_clearly_can_still_be_corrected(tmp_path):
+    """29 Dec 2026: he set a row's OT to 0 (13/12, 08:00-17:00 with OT 3) and the box still said 76 -- pay takes the box, and a box
+    both reads agreed on was plain text with no way to correct it."""
+    got = run("""(() => {
+      const x = { id: 5, state: "checked", sum: { total_days: { value: "31", sure: true }, total_ot_row: { value: "", sure: true },
+        total_ot_box: { value: "76", sure: true } }, totals: { days: 31, ot: 73, open: 0, box_days: 31, box_ot: 76, days_ok: true, ot_ok: false } };
+      const find = (n, ok) => (n && typeof n === "object" ? (ok(n) ? [n] : []).concat(...(n.kids || []).map((k) => find(k, ok))) : []);
+      const btn = find(atsSums(x), (n) => n.tag === "button" && n.attrs.text === "76")[0];
+      btn.attrs.onclick();
+      const inputs = find(atsSums(x), (n) => n.tag === "input");
+      return [!!btn, ats_.edit, inputs.length, inputs[0] && inputs[0].attrs.value, text(atsSums(x)).includes("OT: รวมจากตาราง 73 · ช่องสรุป 76 — ไม่ตรง (ต่าง 3)")];
+    })()""", tmp_path)
+    assert got == [True, "5:sum:total_ot_box", 1, "76", True]
+
+
+def test_a_note_written_in_the_box_stands_out(tmp_path):
+    """SB-KK055, Dec 2026: "ไปเป็นเด็กรถ CP ... 200 บาท" in the สรุป box stood in small grey letters."""
+    got = run("""(() => {
+      const find = (n, ok) => (n && typeof n === "object" ? (ok(n) ? [n] : []).concat(...(n.kids || []).map((k) => find(k, ok))) : []);
+      const x = (remark) => ({ id: 5, state: "read", sum: { remark } });
+      const note = (r) => find(atsSums(x(r)), (n) => (n.attrs.class || "").includes("ats-boxnote")).map(text).join("");
+      return [note({ value: "ไปเป็นเด็กรถ CP 200 บาท", sure: true, both: true }), note({ value: "ying", sure: true, both: false }),
+              text(atsSums(x({ value: "ying", sure: true, both: false }))).includes("ying")];
+    })()""", tmp_path)
+    assert got[0].replace("  ", " ").strip() == "หมายเหตุในช่องสรุป: ไปเป็นเด็กรถ CP 200 บาท — ใบลงเวลาจ่ายเฉพาะวันและ OT · เงินตามหมายเหตุนี้ดูที่หน้าคำนวณเงินเดือน"
+    assert got[1:] == ["", True]

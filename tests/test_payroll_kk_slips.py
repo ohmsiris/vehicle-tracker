@@ -228,3 +228,21 @@ def test_someone_who_fills_a_trip_sheet_is_never_missing_a_production_slip():
                        advance_files=[kk_file(SUMMARY)], kk_slips=got(slip("SB-KK060", 31, 0, sid=12))), MONTH, TODAY)
     assert "ใบลงเวลา ผลิต" not in one(out, "SB-KK006")["cells"]["days"]["note"]
     assert "ไม่มีใบลงเวลา ผลิต ของคนนี้" in one(out, "SB-KK013")["cells"]["days"]["note"]
+
+
+def test_a_note_written_in_the_slips_box_is_said_beside_the_summarys_trip_money():
+    """SB-KK055, Dec 2026: the สรุป box's หมายเหตุ says he went as เด็กรถ for CP, 4 trips, 200 baht. The slip pays days and OT, the
+    ค่าเที่ยว stays the summary's (paid once): the note is said with whether the summary carries that money -- amber when it does not."""
+    note = "วันที่ 16 ธ.ค. 69 → ไปเป็นเด็กรถ CP ค่าเที่ยว 50 บาท 4 เที่ยว 200 บาท."
+
+    def row_of(trip, text=note, both=True):
+        s = slip("SB-KK013", 30, 48, off=OFF1, ot=OT48)
+        s["summary"].update(remark=text, remark_both=both)
+        table = pw.work_records([kk_file(kk_page([("SB-KK013", "นายอาซู", "30", "48", trip, "", False)]))])["SB-KK013"]
+        return pw.kk_slip_row(table, pw.slip_records(got(s))["by_code"]["SB-KK013"])
+    w = row_of("200")
+    assert w["trip"] == 200 and (f"หมายเหตุในใบลงเวลา: {note} — บันทึกการทำงานมีค่าเที่ยว 200.00 ตรงกับในหมายเหตุ (จ่ายครั้งเดียว ตามบันทึกการทำงาน)", False) in w["extra"]
+    assert (f"หมายเหตุในใบลงเวลา: {note} — บันทึกการทำงานมีค่าเที่ยว 150.00 ไม่ตรงกับในหมายเหตุ — ตรวจกระดาษ", True) in row_of("150")["extra"]
+    assert (f"หมายเหตุในใบลงเวลา: {note} — บันทึกการทำงานไม่มีค่าเที่ยว — ตรวจกระดาษ", True) in row_of("")["extra"]
+    assert ("หมายเหตุในใบลงเวลา: ลากิจ 2 วัน", False) in row_of("", "ลากิจ 2 วัน")["extra"]             # no money in it: only said
+    assert not [t for t, _ in row_of("200", "ying", both=False)["extra"] if t.startswith("หมายเหตุ")]  # one read's scribble: nothing

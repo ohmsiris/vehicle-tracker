@@ -89,7 +89,10 @@ KK = "แก่งคอย"
 KK_NOT_HERE = "ใบนี้ไม่ใช่ของ แก่งคอย"
 TRIP_SHEET_POSITIONS = ("พนักงานขับรถ", "เด็กรถ")       # แก่งคอย's drivers and helpers fill a trip sheet (app/payroll.py trip_records), no slip
 SITES = {BRANCH: {"prefix": "FR", "bare": False, "not_here": NOT_HERE, "first": FIRST_MONTH},
-         KK: {"prefix": "KK", "bare": True, "not_here": KK_NOT_HERE, "first": "2026-12"}}
+         # day_minutes: แก่งคอย's slip rule -- 9 hours are the day, every hour past them OT (08:00-20:00 = OT 3); 680 of the 692 clear
+         # one-shift rows of ธ.ค. 2569 follow it. สระบุรี's rule is not known: no check there.
+         # box_pays: แก่งคอย is paid the slip's สรุป box (payroll.slip_records) -- a box figure not read clearly is asked before the check
+         KK: {"prefix": "KK", "bare": True, "not_here": KK_NOT_HERE, "first": "2026-12", "day_minutes": 9 * 60, "box_pays": True}}
 NOT_HERE_ALL = tuple(x["not_here"] for x in SITES.values())
 NAMED_AT_MOST = 4                                  # "ชื่อ … ใกล้เคียงหลายคน: …": so many are named, the rest counted
 NAME_CLOSE = 0.6                                   # a handwritten name read a letter or two off is still the code's person
@@ -479,8 +482,92 @@ def identify(read: dict, employees: list[dict], month: str, branch: str = BRANCH
 
 
 # --------------------------------------------------------------------------------------------- one slip from its two reads (pure)
+SHORT_SLACK = 30                                    # minutes under the day's hours that still pass as a day
+
+
+def _hours(minutes: int) -> str:
+    return str(minutes // 60) if minutes % 60 == 0 else f"{minutes // 60}:{minutes % 60:02d}"
+
+
+def ot_verdict(v: dict, day_minutes: int) -> Optional[dict]:
+    """A row's OT against its own hours, where the site has the rule (SITES day_minutes; owner, 29 Dec 2026: "you should know better by
+    subtracting the hour to cross check with ot" / "the OT should be checked as well if it doesnt match show red"). v = {field: value
+    as normalised}. -> {"ok", "expect", "ot", "words"} or None when there is nothing to judge: no shift, a time alone, an OT that is
+    not a number, 2 แรง with OT written (no rule known). One shift: OT = the hours past the day's (half an hour over passes as 0 or
+    1); under the day's hours (SHORT_SLACK) it is not a day: flagged, "short". Both pairs a full shift each = 2 แรง: no OT. A short second pair beside a shift is the OT itself (08-17 then 21-23 = OT 2)."""
+    t = {f: ("" if v.get(f) in (None, "–") else str(v.get(f))) for f in TIME_FIELDS}
+    if bool(t["d_in"]) != bool(t["d_out"]) or bool(t["n_in"]) != bool(t["n_out"]):
+        return None
+    d, n = shift_length(t["d_in"], t["d_out"]), shift_length(t["n_in"], t["n_out"])
+    if (t["d_in"] and d is None) or (t["n_in"] and n is None) or (d is None and n is None):
+        return None
+    raw = "" if v.get("ot") in (None, "–") else str(v.get("ot")).strip()
+    if raw and not raw.isdigit():
+        return None
+    ot = int(raw) if raw else 0
+    if d is not None and n is not None and d >= day_minutes and n >= day_minutes:
+        return {"ok": True, "expect": 0, "ot": 0, "words": ""} if ot == 0 else None
+    total = (d or 0) + (n or 0)
+    if total == 0:
+        return None
+    over = max(0, total - day_minutes)
+    lo, hi = over // 60, -(-over // 60)
+    spans = " + ".join(f"{t[i]}–{t[o]}" for i, o in (("d_in", "d_out"), ("n_in", "n_out")) if t[i])
+    if total < day_minutes - SHORT_SLACK:              # counted as a day, and not a day's hours: his to ask about (never "fits OT 0")
+        return {"ok": False, "expect": 0, "ot": ot, "short": True,
+                "words": f"{spans} = {_hours(total)} ชม. ไม่ถึง {_hours(day_minutes)} ชม. ของหนึ่งวัน" + (f" และเขียน OT {ot}" if ot else "")}
+    if lo <= ot <= hi:
+        return {"ok": True, "expect": ot, "ot": ot, "words": ""}
+    return {"ok": False, "expect": lo, "ot": ot,
+            "words": f"{spans} = {_hours(total)} ชม. ควรได้ OT {lo} แต่" + (f"เขียน {ot}" if ot else "ไม่ได้เขียน")}
+
+
+def row_worth(v: dict, status: str = "written") -> float:
+    """The shifts a slip's day is worth: a day confirmed มา on a slip of marks = 1; else a shift pair with a time in it is a shift, both
+    pairs = "2 แรง" = 2 -- but a second pair shorter than MIN_SHIFT beside a shift is OT time written there (08-17 then 21-23), not
+    a second shift. The ใบลงเวลา page's totals and the pay page (payroll.slip_records) count the same way."""
+    if status == "marked":
+        return 1.0
+    t = {f: ("" if v.get(f) in (None, "–") else str(v.get(f))) for f in TIME_FIELDS}
+    pairs = [(t["d_in"], t["d_out"]), (t["n_in"], t["n_out"])]
+    filled = [p for p in pairs if p[0] or p[1]]
+    if len(filled) == 2:
+        short = [p for p in filled if (shift_length(*p) or MIN_SHIFT) < MIN_SHIFT]
+        if len(short) == 1:
+            return 1.0
+    return float(len(filled))
+
+
+_SOFT = ("อ่านสองครั้งไม่ตรงกัน", "ไม่ชัด หรือมีขีดฆ่า")
+
+
+def _settle_cell(cells: dict, a: Optional[dict], b: Optional[dict], day_minutes: int) -> None:
+    """One or two cells of the row unclear (the two reads differ, or a read was not sure) and exactly ONE way of reading them makes the
+    hours and the OT agree: that reading is taken, and the cells are not asked. Never a struck-through value (the checker's red pen is
+    not overruled), never when no reading or more than one fits, never a day under its hours, never a value he typed."""
+    if a is None or b is None:
+        return
+    fields = TIME_FIELDS + ("ot",)
+    todo = [f for f in fields if not cells[f]["sure"]]
+    if not 1 <= len(todo) <= 2:
+        return
+    if any(cells[f]["why"] not in _SOFT or any(f in ((r or {}).get("crossed") or []) for r in (a, b)) for f in todo):
+        return
+    values = {x: cells[x]["value"] for x in fields}
+    ways = [{}]
+    for f in todo:
+        ways = [{**w, f: x} for w in ways for x in dict.fromkeys([cells[f]["a"], cells[f]["b"]])]
+    fits = [w for w in ways if (ot_verdict({**values, **w}, day_minutes) or {}).get("ok")]
+    if len(fits) == 1:
+        for f in todo:
+            cells[f].update(value=fits[0][f], sure=True, why=None, settled=True)
+
+
 def _flagged(read: Optional[dict], field: str) -> bool:
     return bool(read) and (field in (read.get("unsure") or []) or field in (read.get("crossed") or []))
+
+
+_TWO_SHIFTS = re.compile(r"(2|สอง)\s*แรง")
 
 
 def _remark_of(read: Optional[dict]) -> tuple[str, str]:
@@ -489,6 +576,8 @@ def _remark_of(read: Optional[dict]) -> tuple[str, str]:
         return "none", ""
     cls = read.get("remark_class") if read.get("remark_class") in REMARK_CLASSES else "other"
     text = re.sub(r"\s+", " ", str(read.get("remark") or "")).strip()
+    if _TWO_SHIFTS.search(digits(text)):             # "2 แรง": the plant's word for both shifts on one date, whatever a read made of it
+        cls = "double_shift"
     if read.get("off") and cls in ("none", "other") and not text:
         cls = "off"
     if cls == "none" and text:
@@ -514,7 +603,7 @@ def _one_class(ca: str, cb: str) -> str:
     return "other"
 
 
-def cell_view(row: dict, edits: dict, unread: bool, month: str) -> dict:
+def cell_view(row: dict, edits: dict, unread: bool, month: str, day_minutes: Optional[int] = None) -> dict:
     """One day of a slip as it now stands: {day, date, status written | blank | off | unread, cells {field: {value, sure, why, a, b,
     edited}}, remark_class, open = the fields not sure}. Per cell (advances.disagree, per cell instead of per line): sure only when both
     reads give the same clean value and neither marks it unsure or crossed, a shift is 4-16 hours, the day exists. The bookkeeper's
@@ -550,10 +639,18 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str) -> dict:
         elif _flagged(a, f) or _flagged(b, f):
             why = "ไม่ชัด หรือมีขีดฆ่า"
         cells[f] = {"value": na if (a is not None or nb == "") else nb, "sure": why is None, "why": why, "a": na, "b": nb, "edited": False}
+    if day_minutes and not unread:
+        _settle_cell(cells, a, b, day_minutes)
+    # where the site has the hours rule, a short pair beside a shift is OT time written there (08-17 then 21-23, OT 2): not an odd
+    # shift -- its hours are judged with the OT (ot_verdict)
+    lens = [shift_length(cells[i]["value"], cells[o]["value"]) for i, o in (("d_in", "d_out"), ("n_in", "n_out"))]
+    ot_pair = bool(day_minutes) and None not in lens and min(lens) < MIN_SHIFT <= max(lens)
     for i, o in (("d_in", "d_out"), ("n_in", "n_out")):
         x, y = cells[i], cells[o]
         if x["sure"] and y["sure"]:
             n = shift_length(x["value"], y["value"])
+            if n is not None and ot_pair and n < MIN_SHIFT:
+                continue
             if n is not None and not MIN_SHIFT <= n <= MAX_SHIFT:
                 for c in (x, y):
                     if not c["edited"]:
@@ -567,6 +664,13 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str) -> dict:
         rc = ca
         why = None if ca == cb and not _flagged(a, "remark") and not _flagged(b, "remark") else "อ่านหมายเหตุสองครั้งไม่ตรงกัน"
         cells["remark"] = {"value": ta or tb, "sure": why is None, "why": why, "a": ta, "b": tb, "edited": False}
+        # two full shifts on the date, every time clear: the row itself says "2 แรง" (owner, 29 Dec 2026: "2 แรง mark will it know?")
+        # -- its remark, read as "2 แกร" / "2 เวร" / "2 แถว", is not asked. One a read took for leave, absence ... still is.
+        plain = ("none", "other", "double_shift", "swap_shift")
+        if (why and day_minutes and not unread and None not in lens and min(lens) >= day_minutes and ca in plain and cb in plain
+                and all(cells[f]["sure"] for f in TIME_FIELDS) and not any("remark" in ((r or {}).get("crossed") or []) for r in (a, b))):
+            rc = "double_shift"
+            cells["remark"].update(sure=True, why=None, settled=True)
     if when is None:
         for c in cells.values():
             if not c["edited"]:
@@ -588,8 +692,12 @@ def cell_view(row: dict, edits: dict, unread: bool, month: str) -> dict:
         status = "blank"
     else:
         status = "written"
-    return {"day": day, "date": when.isoformat() if when else None, "status": status, "cells": cells, "remark_class": rc,
-            "open": [f for f in FIELDS if not cells[f]["sure"]], "edited": bool(mine)}
+    out = {"day": day, "date": when.isoformat() if when else None, "status": status, "cells": cells, "remark_class": rc,
+           "open": [f for f in FIELDS if not cells[f]["sure"]], "edited": bool(mine)}
+    if day_minutes:                                  # the OT against the hours: judged only once every cell of it is clear
+        clear = status == "written" and all(cells[f]["sure"] for f in TIME_FIELDS + ("ot",))
+        out["ot_check"] = ot_verdict({f: cells[f]["value"] for f in TIME_FIELDS + ("ot",)}, day_minutes) if clear else None
+    return out
 
 
 def slip_days(slip: dict, month: str) -> list[dict]:
@@ -607,7 +715,7 @@ def slip_days(slip: dict, month: str) -> list[dict]:
         if row is None and day not in unread and day not in edited_days:
             out.append({"day": day, "date": when.isoformat(), "status": "blank", "cells": {}, "remark_class": "none", "open": [], "edited": False})
             continue
-        v = cell_view(row or {"day": day}, edits, day in unread, month)
+        v = cell_view(row or {"day": day}, edits, day in unread, month, slip.get("_day_minutes"))
         if v["date"] is None and v["status"] in ("blank",) and not v["edited"]:
             continue
         out.append(v)
@@ -626,11 +734,14 @@ def sum_view(slip: dict) -> dict:
         na, oka = norm_count((s.get("a") or {}).get(f))
         nb, okb = norm_count((s.get("b") or {}).get(f))
         out[f] = {"value": na or nb, "sure": oka and okb and na == nb}
-    out["remark"] = {"value": (s.get("a") or {}).get("remark_box") or (s.get("b") or {}).get("remark_box") or "", "sure": True}
+    ra, rb = ((s.get(r) or {}).get("remark_box") or "" for r in ("a", "b"))
+    # both: the two reads each saw a note there -- a real one (a checker's signature beside the box is taken for a note by one read)
+    out["remark"] = {"value": ra or rb, "sure": True, "both": bool(str(ra).strip() and str(rb).strip())}
     out["bonus"] = {"value": any(bonus_word((s.get(r) or {}).get(k)) for r in ("a", "b") for k in ("total_days", "remark_box")), "sure": True}
     return out
 
 
+BOX_TODO = "ช่องสรุปอ่านไม่ตรงกัน — พิมพ์ตัวเลขตามรูป"
 MARKS = ("work", "off")
 MARKS_TODO = "ใบนี้ขีดที่ตัวเลขวันที่ — ยืนยันวันมา / หยุด"
 
@@ -829,6 +940,47 @@ def retake_now(slip: dict, days: list[dict]) -> bool:
     return total >= 4 and bad / total > RETAKE_SHARE and any(d["open"] for d in days)
 
 
+def totals_view(slip: dict, days: list[dict]) -> dict:
+    """The rows added up beside the สรุป box (owner, 29 Dec 2026: "this note should check if the total matches"): {days (shifts, 2 แรง
+    = 2; a slip of marks: the dates มา), ot (the OT cells), open (cells and unread rows not settled yet -- the totals may still move),
+    box_days, box_ot (None: blank or not read; the box's OT, else the paper's รวม row: ot_from box | row), days_ok, ot_ok (None: no
+    figure to hold against)}."""
+    marks = marks_view(slip, days)
+    dated = [d for d in days if d.get("date")]
+
+    def val(d, f):
+        return ((d.get("cells") or {}).get(f) or {}).get("value")
+    worth = marks["count"] if marks["on"] else sum(row_worth({f: val(d, f) for f in TIME_FIELDS}, d["status"])
+                                                   for d in dated if d["status"] in ("written", "marked"))
+    ot = sum(int(val(d, "ot")) for d in dated if d["status"] == "written" and str(val(d, "ot") or "").isdigit())
+    sums = sum_view(slip)
+
+    def box(f):
+        x = sums[f]
+        return int(x["value"]) if x["sure"] and str(x["value"]).isdigit() else None
+    box_days, box_ot, ot_from = box("total_days"), box("total_ot_box"), "box"
+    if box_ot is None and box("total_ot_row") is not None:          # as the pay page takes it: the box, else the paper's รวม row
+        box_ot, ot_from = box("total_ot_row"), "row"
+    worth = int(worth) if worth == int(worth) else worth
+    return {"days": worth, "ot": ot, "open": sum(len(d["open"]) for d in dated), "box_days": box_days, "box_ot": box_ot, "ot_from": ot_from,
+            "days_ok": None if box_days is None else box_days == worth,
+            "ot_ok": None if box_ot is None else box_ot == ot, "marks": marks["on"], "marks_confirmed": marks["confirmed"]}
+
+
+def flags_of(slip: dict, days: list[dict]) -> list[str]:
+    """What is RED on a slip: a row whose OT does not follow from its hours, and -- once no cell is open -- a total of the rows that is
+    not the สรุป box's. A flag for the owner to ask about; the paper's figures stay, the slip can still be checked, pay is not touched."""
+    out = [f"วันที่ {d['day']}: {d['ot_check']['words']}" for d in days if (d.get("ot_check") or {}).get("ok") is False]
+    t = totals_view(slip, days)
+    if t["open"] or (t["marks"] and not t["marks_confirmed"]):
+        return out
+    if t["days_ok"] is False:
+        out.append(f"วันทำงานนับจากตาราง {t['days']:g} วัน แต่ช่องสรุปเขียน {t['box_days']}")
+    if t["ot_ok"] is False:
+        out.append(f"OT รวมจากตาราง {t['ot']} ชม. แต่{'แถวรวม' if t['ot_from'] == 'row' else 'ช่องสรุป'}เขียน {t['box_ot']}")
+    return out
+
+
 def problems(slip: dict, days: list[dict]) -> list[str]:
     """What the bookkeeper still has to do on a slip (Thai, short); [] = ready to be checked."""
     out = []
@@ -848,6 +1000,10 @@ def problems(slip: dict, days: list[dict]) -> list[str]:
     unread = sum(1 for d in days if d["status"] == "unread")
     if unread:
         out.append(f"อ่านไม่ได้ {unread} วัน")
+    if slip.get("_box_pays"):                         # where pay takes the box: a figure the two reads give differently is his to type
+        sums = sum_view(slip)
+        if not (sums["total_days"]["sure"] and sums["total_ot_box"]["sure"]):
+            out.append(BOX_TODO)
     marks = marks_view(slip, days)
     if marks["on"] and not marks["confirmed"]:
         out.append(MARKS_TODO)                        # its odd cells (a circle read as a remark) go with the marks: not asked one by one
@@ -870,6 +1026,7 @@ def public_slip(slip: dict, month: str, people: dict) -> dict:
             "variant": slip.get("variant"), "why": s.get("why"), "held": s.get("held"), "retake": retake_now(slip, days),
             "twin_of": s.get("twin_of"), "uniform": bool(slip.get("uniform")), "problems": todo,
             "checkable": slip.get("state") == "read" and not todo, "sum": sum_view(slip), "days": days, "marks": marks_view(slip, days),
+            "totals": totals_view(slip, days), "flags": flags_of(slip, days),
             "updated_by": slip.get("updated_by"), "updated_at": slip.get("updated_at")}
 
 
@@ -896,7 +1053,8 @@ def plain_slip(slip: dict, month: str, people: dict) -> dict:
                      "d_in": val("d_in"), "d_out": val("d_out"), "n_in": val("n_in"), "n_out": val("n_out"),
                      "ot": (int(ot) if ot.isdigit() else ot) if ot else 0,
                      "remark": val("remark"), "remark_class": d["remark_class"],
-                     "marked_off": d["status"] == "off", "sure": sure, "unsure": list(d["open"])})
+                     "marked_off": d["status"] == "off", "sure": sure, "unsure": list(d["open"]),
+                     "worth": row_worth({f: val(f) for f in TIME_FIELDS}, d["status"]) if d["status"] in ("written", "marked") else 0.0})
     sums = sum_view(slip)
 
     def num(f):
@@ -906,7 +1064,7 @@ def plain_slip(slip: dict, month: str, people: dict) -> dict:
             "name": p.get("name") or slip.get("name_read"), "page": slip.get("page"), "pos": slip.get("pos"),
             "state": slip.get("state"), "variant": slip.get("variant"), "uniform": bool(slip.get("uniform")),
             "summary": {"total_days": num("total_days"), "total_ot": num("total_ot_box"), "total_ot_row": num("total_ot_row"),
-                        "remark": sums["remark"]["value"]},
+                        "remark": sums["remark"]["value"], "remark_both": sums["remark"]["both"]},
             "rows": days, "days": days}
 
 
@@ -1009,13 +1167,14 @@ RULES = """Rules:
 - Read exactly what is written; never add anything up and never fill a cell from the rows around it.
 - Times as written ("7.00", "07:00", "7", "19.30"); Myanmar ၀-၉ and Thai ๐-๙ digits -> 0-9. A tick or "/" -> "✓"; a ditto mark -> "〃".
 - A checker's tick or slash beside a value (often in red, after every cell she checked) is not part of the value: give the value alone.
-  A figure of the สรุป box that was corrected (struck through with another beside it, often in red): give the corrected figure.
+  A figure of the สรุป box that was corrected: one figure is struck through and another stands beside it (either may be in red).
+  Give the figure left standing, never the struck-through one.
 - A blank cell is "". A dash "–" in a cell is "–" (marked off), not blank. หยุด written across a row: off = true, the cells "".
 - Text running across the time cells (ลา, ป่วย, ขาด ...) is the row's remark, not a time: put it in remark, leave the cells "".
 - A night shift stays on the row it is written on (in 19:00 on one row, out 07:00 on the same row).
 - remark: verbatim in its own language. remark_class from its meaning in any language: leave_sick (ลาป่วย / sick), leave_personal
   (ลากิจ), leave (ลา, ลาครึ่งวัน), absent (ขาด), off (หยุด / day off), forgot_scan (ลืมสแกน / สแกนไม่ติด), machine_fault (เครื่องเสีย),
-  double_shift (ควบกะ / ต่อกะ / แทน), swap_shift (แลกกะ / สลับกะ), late (มาสาย), left_early (กลับก่อน / ออกก่อน), truck (ขึ้นรถ / ตามรถ),
+  double_shift (ควบกะ / ต่อกะ / แทน / 2 แรง), swap_shift (แลกกะ / สลับกะ), late (มาสาย), left_early (กลับก่อน / ออกก่อน), truck (ขึ้นรถ / ตามรถ),
   other (anything else), none (no remark).
 - unsure: the fields of the row you cannot read with confidence -- any digit that could be 1/7, 4/9, 3/8, 0/6, or is written over.
 - crossed: the fields with a value struck through; give what remains (a new value beside it, or "").
@@ -1299,15 +1458,25 @@ def _sheet(sheet_id: int) -> dict:
     return got[0]
 
 
+def _ruled(slips: list[dict], sheet_id) -> list[dict]:
+    """The slips as loaded, each carrying its site's hours rule (SITES day_minutes) for slip_days: "_day_minutes" and "_box_pays" are never columns
+    and never written (every write names its columns)."""
+    try:
+        mine = site(branch_of(_sheet(sheet_id)))
+    except Exception:                                   # noqa: BLE001 -- no rule: the slips are shown without the hours check
+        mine = {}
+    return [{**s, "_day_minutes": mine.get("day_minutes"), "_box_pays": bool(mine.get("box_pays"))} for s in slips]
+
+
 def _slips(sheet_id: int) -> list[dict]:
-    return _sb().select_all("timeslip_slips", {"select": "*", "sheet_id": f"eq.{int(sheet_id)}", "order": "id.asc"})
+    return _ruled(_sb().select_all("timeslip_slips", {"select": "*", "sheet_id": f"eq.{int(sheet_id)}", "order": "id.asc"}), sheet_id)
 
 
 def _slip(slip_id: int) -> dict:
     got = _sb().select("timeslip_slips", {"select": "*", "id": f"eq.{int(slip_id)}", "limit": "1"})
     if not got:
         raise TimeslipError("ไม่พบใบนี้")
-    return got[0]
+    return _ruled(got[:1], got[0].get("sheet_id"))[0]
 
 
 def _find_sheet(month: str, branch: str = BRANCH) -> Optional[dict]:

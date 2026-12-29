@@ -1860,6 +1860,20 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .ats-days .ats-edit { display: inline-block; min-width: 2.2em; min-height: 1.4em; color: inherit; text-decoration: none; }
 .ats-days .ats-edit:hover, .ats-days .ats-edit:focus-visible { text-decoration: underline; }
 .ats-sums label.unsure { background: var(--warn-soft); padding: 0 4px; border-radius: 4px; }
+/* RED on a slip: a row whose OT does not follow from its hours, a total that is not the สรุป box's (owner, 29 Dec 2026) */
+.atslips .bad-text { color: var(--bad); font-weight: 650; }
+.ats-days td.bad { background: var(--bad-soft); }
+.ats-days td.bad .ats-edit { color: var(--bad); font-weight: 700; }
+.ats-days td.settled .ats-edit { text-decoration: underline dotted; text-underline-offset: 3px; }
+.ats-days tr.ats-badrow td { border-top: 0; padding: 1px 6px 3px; text-align: left; color: var(--bad); font-size: .82rem; font-weight: 600; background: var(--bad-soft); }
+.ats-days tr.ats-badrow td:first-child { background: none; border-color: transparent var(--line) transparent transparent; }
+.ats-sumbox { display: grid; gap: 4px; }
+.ats-boxnote { margin: 0; padding: 6px 10px; border: 1px solid var(--flag-line); background: var(--flag-bg); border-radius: var(--radius-sm); }
+.ats-totals { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.ats-red { border: 1px solid var(--bad); background: var(--bad-soft); border-radius: var(--radius-sm); padding: 8px 10px; margin-bottom: 8px; }
+.atslips .ats-red h4 { color: var(--bad); margin: 0 0 4px; }
+.ats-red ul { margin: 0; padding-left: 18px; }
+.ats-red li { margin: 2px 0; }
 @media (max-width: 1700px) { .ats-slipview { grid-template-columns: minmax(200px, 340px) minmax(0, 1fr); } .ats-ask { grid-column: 1 / -1; grid-row: 1; position: static; } .ats-daywrap { overflow-x: auto; } }
 @media (max-width: 767px) { .ats-slipview { grid-template-columns: 1fr; } .ats-photo { position: static; } .ats-daywrap { overflow-x: auto; } }
 .atline { border-color: var(--warn-line); margin-top: -4px; }
