@@ -2584,6 +2584,51 @@ def rate_cell(rates: list[dict], first: date, last: date, rule: Optional[dict]) 
     return cell(state, value, text, " · ".join(notes)), r, spans
 
 
+def group_numbers(rows: list[dict], ctx: dict) -> dict:
+    """{group: {pct, bag, rate}}: a pay group's normal commission %, baht per ซอง and daily wage -- what the rule form fills in when a
+    group is chosen, and what a wage is held against (owner, 29 Dec 2026, SB-PD004 moved from DRV-A to DRV-E: "almost made a mistake it
+    didnt auto adjust commision for me"). The number more than half of the group's people have, when they are 3 or more (he raised a
+    whole group's wage: no code to change), else the workbook's (GROUP_DEFAULTS). None: the group has no normal one (each his own)."""
+    out = {}
+    for g in GROUP_ORDER:
+        like = [p for p in rows if p["group"] == g and p["status"]["key"] != "left_before" and p["id"] not in ctx["off_rule"]]
+        out[g] = {}
+        for key, of in (("pct", lambda p: (p["rule"] or {}).get("commission_pct")), ("bag", lambda p: (p["rule"] or {}).get("bag_rate")),
+                        ("rate", lambda p: ctx["base_rate"].get(p["id"]))):
+            normal = GROUP_DEFAULTS.get(g, {}).get(key)
+            got = [round(_f(v), 2) if (v := of(p)) not in (None, "") else None for p in like]
+            most = max(set(got), key=got.count) if got else None
+            if normal is not None and most and len(got) >= 3 and got.count(most) * 2 > len(got):
+                normal = most
+            out[g][key] = normal
+    return out
+
+
+def wage_facts(p: dict, rule: Optional[dict], rates: list[dict], start: date, end: date, today: date) -> Optional[dict]:
+    """What the page needs to say that a wage does not go with the pay group, or starts only after the pay month: {rates: the daily rates of
+    this period, from: the date a new one must start on to count for all of it, later: {rate, from, look} | None}. later = the next wage,
+    starting after the period's last day; look = worth saying by itself: it has started, and not on the first day of the next pay month
+    (owner, 29 Dec 2026: 350 saved as starting 29/12, and 12/2026 still counted 120). None: nothing to hold against -- HQ's month, someone
+    who left, a probation wage, a route that ended, a month more than one behind. A notice only: no figure and no export reads it."""
+    if (p.get("money") or {}).get("source") == "hq" or p["status"]["key"] == "left_before" or today > period_bounds(_next_month(end))[1]:
+        return None
+    spans = [s for s in p.get("_spans") or [] if s[0] is not None]
+    now = rate_on(rates or [], spans[-1][2]) if spans else None
+    if not now or now.get("kind") == "probation" or _d((rule or {}).get("route_until")):
+        return None
+    after = sorted(((d, r) for r in rates if (d := _d(r.get("effective_from"))) and end < d <= period_bounds(_next_month(end))[1]), key=lambda x: x[0])
+    later = next(({"rate": _f(r["daily_rate"]), "from": d.isoformat(), "look": d <= today and d != end + timedelta(days=1)}
+                  for d, r in after if _f(r["daily_rate"]) != spans[-1][0]), None)
+    if p["status"]["key"] == "resigned":
+        later = None
+    return {"rates": [s[0] for s in spans], "from": max(start, p.get("_first") or start).isoformat(), "later": later}
+
+
+def _next_month(end: date) -> str:
+    """The pay month after the one that ends on `end` ("2027-01" for 25/12/2026)."""
+    return f"{end.year + (end.month == 12)}-{end.month % 12 + 1:02d}"
+
+
 def plus_months(d: date, n: int) -> date:
     """d moved n months on, the day kept where the month has it (31/10 + 4 -> 28/02)."""
     y, m = divmod(d.month - 1 + n, 12)
@@ -4871,6 +4916,7 @@ def build(src: dict, month: str, today: date) -> dict:
                                                    "bonus_off": p.get("_bonus_off")})
         # leaving, and a loan will still be owed after this pay: said, never taken (owner, 29 Dec 2026)
         p["owes"] = pm.leaver_owes(p, src.get("loans"), src.get("loan_entries"), ctx["loans"], month, end)
+        p["wage_facts"] = wage_facts(p, rule, rates.get(p["id"], []) if rates else [], start, end, today)
         for k in [k for k in p if k.startswith("_")]:        # what only the money needed: never in the answer
             del p[k]
     paid = [p for p in rows if p["status"]["key"] != "left_before"]              # everyone being paid this month
@@ -4891,7 +4937,7 @@ def build(src: dict, month: str, today: date) -> dict:
     hq = hq_months(src, rows)                                  # per form: HQ's months of it (its สะสมยกไป is final)
     return {"ready": True, **frame(month, today), "hq_done": ctx["hq_done"], "hold_branches": list(HOLD_BRANCHES),
             "summary": {"people": len(worked), **n, "hq_paid": hq_paid, "worked": len(worked), "left_before": len(rows) - len(paid), "hold": len(paid) - len(worked)},
-            "rules": build_rules(rows, ctx),
+            "rules": build_rules(rows, ctx), "group_numbers": group_numbers(rows, ctx),
             "files": build_files(rows, src, ctx, month), "kinds": build_kinds(rows, kind_notes(ctx), sources),
             "columns": [{"key": k[0], "label": k[1], "short": k[2]} for k in KINDS], "people": rows,
             "advance_unmatched": advance_unmatched(ctx["advance"], rows, employees) if not ctx["hq_done"] else [],
