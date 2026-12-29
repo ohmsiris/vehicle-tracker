@@ -4011,6 +4011,35 @@ def api_payroll_export(body: dict = Body(...), x_app_token: str = Header(default
                                                             "Cache-Control": "no-store"})
 
 
+@app.get("/api/payroll/bank")
+def api_payroll_bank(month: str = Query(default=""), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ไฟล์โอนธนาคาร: may the bank's transfer file of the month be made, and what stops it (names only, never an account number). The owner
+    only. app/payroll_bank.py."""
+    from app import mgr, payroll_bank
+    _check_owner(x_app_token, token)
+    return _pw_call(payroll_bank.look, month, mgr.today_th())
+
+
+@app.post("/api/payroll/bank/template")
+def api_payroll_bank_template(file: UploadFile = File(...), save: bool = Form(default=False), x_app_token: str = Header(default=""),
+                              token: str = Query(default="")) -> dict:
+    """The last file sent to the bank: what it holds that IceBox does not, by name; save = keep it (only accounts that are empty). The owner only."""
+    from app import payroll_bank
+    _check_owner(x_app_token, token)
+    return _pw_call(payroll_bank.upload, file.file.read(payroll_bank.MAX_BYTES + 1), file.filename or "", save, _who(x_app_token or token))
+
+
+@app.post("/api/payroll/bank/export")
+def api_payroll_bank_export(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
+    """The bank's transfer file of a pay month {month, date, fingerprint}: the owner only. Makes a file; sends no money."""
+    from urllib.parse import quote
+    from app import mgr, payroll_bank
+    _check_owner(x_app_token, token)
+    data, name = _pw_call(payroll_bank.export, body.get("month"), body.get("date"), body.get("fingerprint"), _who(x_app_token or token), mgr.today_th())
+    return Response(content=data, media_type=payroll_bank.XLS, headers={"Content-Disposition": f"attachment; filename=\"bank.xls\"; filename*=UTF-8''{quote(name)}",
+                                                                       "Cache-Control": "no-store"})
+
+
 @app.get("/api/payables")
 def api_payables(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """Every shop: what it is owed, its bills (wherever they were recorded) and its payments."""
