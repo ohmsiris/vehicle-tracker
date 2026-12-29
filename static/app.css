@@ -3789,6 +3789,13 @@ main:has(#inboxCheckView:not([hidden])) { max-width: 1840px; }
 .ibx-sw.head { font-weight: 600; color: var(--muted); }
 .ibx-sw .num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) { .ibx-sw { grid-template-columns: 1fr 1fr; } }
+.ibx-sso { display: grid; grid-template-columns: 22px 28px minmax(200px, 1.6fr) 110px 110px 110px minmax(130px, 1fr); gap: 8px; align-items: center; padding: 5px 4px; border-bottom: 1px dashed var(--line); font-size: 14px; }
+.ibx-sso .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ibx-sso.check { background: var(--warn-soft); }
+.ibx-sso.head, .ibx-sso.total { border-bottom: 1px solid var(--line-strong); }
+.ibx-sso select { width: 100%; }
+.ibx-sso-missing { margin-top: 10px; }
+@media (max-width: 700px) { .ibx-sso { grid-template-columns: 22px minmax(0, 1fr) 84px 84px; } .ibx-sso > :nth-child(2), .ibx-sso > :nth-child(4) { display: none; } .ibx-sso > :nth-child(7) { grid-column: 2 / -1; } }
 
 /* คำนวณเงินเดือน: each cell's "แก้ที่ ... →" links, the person's pay rule form, and the way back from the page a link opened (29 Nov 2026) */
 .pw-go { margin-top: 3px; line-height: 1.6; }

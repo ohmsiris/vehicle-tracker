@@ -330,6 +330,8 @@ def hide_pay(preview: dict) -> dict:
     For a person who can open ลงข้อมูล but not รายชื่อพนักงาน (รวมค่าจ้าง)."""
     def cut(p: dict) -> dict:
         out = {**p, "batches": []}
+        if "sso" in out:                                     # สปส.1-10: every line is a person's wage (29 Dec 2026)
+            out.update(sso=None, sso_done=None)
         for b in p.get("batches") or []:
             rows = b.get("rows") or []
             people = [r for r in rows if r.get("role") == "wages" and r.get("code")]
@@ -394,7 +396,11 @@ def papers_state(preview: dict) -> Optional[dict]:
     """The list's label of a file of papers ({"label", "tone"}; owner, 28 Dec 2026, on "เก็บไว้ ไม่ลงบัญชี" beside a scan whose every
     card he had recorded: "if its like this id say something like บันทึกแล้ว would be better"): what still waits first -- staff matters
     not yet recorded or turned down, ผลิต slips not yet handed to the ใบลงเวลา page -- and only then that it is done. None: not such a
-    file, or nothing in it to record (the status's own words stay)."""
+    file, or nothing in it to record (the status's own words stay). A สปส.1-10 form (29 Dec 2026): were its ปกส. figures used yet?"""
+    if isinstance(preview.get("sso"), dict):
+        if preview["sso"].get("bad"):
+            return {"label": "ฟอร์มไม่ครบ ต้องตรวจ", "tone": "urgent"}
+        return {"label": "ใช้ยอด ปกส. แล้ว", "tone": "ok"} if preview.get("sso_done") else {"label": "อ่านแล้ว ยังไม่ใช้ยอด", "tone": "warn"}
     if not is_papers(preview):
         return None
     items = [it for it in preview.get("hr_items") or [] if isinstance(it, dict)]
@@ -620,14 +626,18 @@ def _store_new(name: str, data: bytes, sha: str, who: str, readers: list) -> dic
     return {**v, "message": f"{name}: {msg}"}
 
 
+PAY_KINDS = ("payroll", "sso")                 # HQ's payroll sheets; the สปส.1-10 list (names, wages, ID-card numbers)
+
+
 def _is_payroll(row: dict) -> bool:
-    return row.get("kind") == "payroll" or (pending_of(row) or {}).get("kind") == "payroll"
+    return row.get("kind") in PAY_KINDS or (pending_of(row) or {}).get("kind") in PAY_KINDS
 
 
-def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
+def get(file_id: str, see_pay: bool = True, hr: str = "none", owner: bool = False) -> dict:
     """One file with its full preview (the preview dialog) and the role names. see_pay False (no employees menu): a payroll file shows
     its totals only. hr: may the caller record in พนักงาน -- "ok" / "locked" (HR PIN not given) / "none" -- for the check page's
-    บันทึกในพนักงาน (app/inbox_hr.view: what is there now is only worked out for "ok"; owner, 28 Nov 2026)."""
+    บันทึกในพนักงาน (app/inbox_hr.view: what is there now is only worked out for "ok"; owner, 28 Nov 2026). owner: may the caller put
+    a สปส.1-10 form's figures on the pay page (sso_apply)?"""
     row = _get(file_id)
     preview = row.get("preview") or {}
     if not see_pay and _is_payroll(row):
@@ -641,6 +651,9 @@ def get(file_id: str, see_pay: bool = True, hr: str = "none") -> dict:
             out["pick_accounts"] = acc_cheques.pick_accounts()
         except Exception:                              # noqa: BLE001 -- the list is an extra: the preview still opens without it
             logger.exception("inbox: pick accounts")
+    if see_pay and isinstance(out["preview"].get("sso"), dict):      # สปส.1-10 beside what the pay page deducts now (29 Dec 2026)
+        from app import inbox_r_sso
+        out["sso"] = inbox_r_sso.view(out["preview"], owner)
     if out["preview"].get("acc_docs_batch"):          # ตรวจเอกสารก่อนลงบัญชี: the pick lists of its line editor (28 Nov 2026)
         ai = _optional("inbox_ai")
         if ai is not None:
@@ -938,6 +951,32 @@ def reread(file_id: str) -> dict:
         return _reprocess(row, (pend.get("choices") if pend else None) or row.get("choices") or {}, {row["id"]})[0]
 
 
+def sso_apply(file_id: str, picks, who: str = "") -> dict:
+    """ใช้ยอดนี้ในหน้าเงินเดือน on a สปส.1-10 form (owner, 29 Dec 2026): the ticked people's ปกส. become the form's (app/inbox_r_sso.apply);
+    the file remembers that it was used. Nothing is booked. Returns what get() does."""
+    from app import inbox_r_sso
+    with _busy(file_id):
+        row = _get(file_id)
+        p = base_preview(row)
+        try:
+            done = inbox_r_sso.apply(p, picks, who)
+        except inbox_r_sso.SsoError as exc:
+            raise InboxError(str(exc))
+        _save(row["id"], {"preview": {**p, "sso_done": done}})
+    return get(file_id, True, "none", True)
+
+
+def _exact_now(row: dict) -> Optional[tuple]:
+    """read_file's answer when an exact reader now claims a file the AI read and that booked nothing (a kind of form the app learned
+    since: สปส.1-10, 29 Dec 2026); None = it stays the AI's. A scan has no text to claim, so papers with matters recorded stay."""
+    p = base_preview(row)
+    if row.get("status") != "stored" or not p.get("store_only") or _ext(row.get("file_name") or "") != ".pdf":
+        return None
+    data = _download(row)
+    reader, _score = choose_reader(ic.sniff_file(row["file_name"], data), _readers())
+    return None if reader is None or _is_scan(reader) else read_file(row["file_name"], data, {})
+
+
 def _ai_read(row: dict) -> bool:
     """Was this file's preview made by the AI? (Then re-reading does not run the AI again: choices are applied to what it read.)"""
     p = base_preview(row)
@@ -946,6 +985,8 @@ def _ai_read(row: dict) -> bool:
 
 def _carry(base: dict, new: dict) -> dict:
     """What a new read keeps from the old preview: which of its keys newer files took over."""
+    if base.get("sso_done") and new.get("sso"):
+        new = {**new, "sso_done": base["sso_done"]}         # its ปกส. figures were used: still true after อ่านใหม่
     if base.get("superseded_by"):
         return {**new, "superseded_by": base["superseded_by"], "superseded_keys": list(base.get("superseded_keys") or [])}
     return new
@@ -962,9 +1003,12 @@ def _reprocess(row: dict, choices: dict, visited: set, fresh: Optional[dict] = N
     the new read and its tokens are parked beside the booking (pending status "read") before the refusal is raised."""
     was_booked = row.get("status") == "booked"
     base = base_preview(row)
+    exact = _exact_now(row) if fresh is None and _ai_read(row) else None
     if fresh is not None:
         preview = _normal(fresh, None)
         kind, error = row.get("kind") or preview.get("kind"), None
+    elif exact is not None:
+        kind, preview, error = exact
     elif _ai_read(row):
         ai = _optional("inbox_ai")
         fn = getattr(ai, "apply_choices", None) if ai else None
@@ -981,7 +1025,10 @@ def _reprocess(row: dict, choices: dict, visited: set, fresh: Optional[dict] = N
     preview = _carry(base, {k: v for k, v in preview.items() if k != "pending"})
     values = {**file_values(kind, preview, error), "choices": choices, "ai_usage": row.get("ai_usage") or preview.get("ai_usage")}
     if not was_booked:
-        return row_view(_save(row["id"], values), _running_ids()), False
+        saved = _save(row["id"], values)
+        if exact is not None and not error:                 # the AI's page pictures: nothing points at them any more
+            _delete_ai_images(ai_image_paths(base))
+        return row_view(saved, _running_ids()), False
     if error:                                              # keep what is booked rather than lose it to a failed read
         raise InboxError(f"{error} — ของที่ลงบัญชีไว้ยังอยู่เหมือนเดิม")
     spent = {"ai_usage": values["ai_usage"]} if fresh is not None else {}           # the tokens of a paid re-read are saved with it

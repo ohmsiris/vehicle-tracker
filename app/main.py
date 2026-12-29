@@ -75,12 +75,15 @@ def _check_token(header_token: str, query_token: str) -> None:
     raise HTTPException(403, "missing or incorrect token")
 
 
+def _owner_caller(supplied: str) -> bool:
+    return _is_owner(supplied) or (supplied.startswith("u_") and users.is_owner_user(users.session_user(supplied)))
+
+
 def _check_owner(header_token: str, query_token: str) -> None:
     """Only the owner: the access code, or a person signed in with the owner role (the page of people and their menus)."""
     if not settings.app_token:
         raise HTTPException(503, "APP_TOKEN is not configured on the server")
-    supplied = header_token or query_token
-    if not (_is_owner(supplied) or (supplied.startswith("u_") and users.is_owner_user(users.session_user(supplied)))):
+    if not _owner_caller(header_token or query_token):
         raise HTTPException(403, "เฉพาะเจ้าของ")
 
 
@@ -1583,7 +1586,16 @@ def api_inbox_one(file_id: str, x_app_token: str = Header(default=""), token: st
     now" only someone with the HR section's access gets)."""
     from app import inbox
     _check_token(x_app_token, token)
-    return _inbox_call(inbox.get, file_id, _sees_pay(x_app_token or token), _hr_access(x_app_token or token, x_hr_pin))
+    return _inbox_call(inbox.get, file_id, _sees_pay(x_app_token or token), _hr_access(x_app_token or token, x_hr_pin), _owner_caller(x_app_token or token))
+
+
+@app.post("/api/accounts/inbox/{file_id}/sso/apply")
+def api_inbox_sso_apply(file_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """ใช้ยอดนี้ในหน้าเงินเดือน on a dropped สปส.1-10 form: the ticked people's ปกส. on the pay page -- the owner only, exactly like
+    PATCH /api/payroll/rules. {"picks": [{"n", "employee_id", "seen"}]}; the figures are the form's (app/inbox_r_sso.py)."""
+    from app import inbox
+    _check_owner(x_app_token, token)
+    return _inbox_call(inbox.sso_apply, file_id, body.get("picks"), _who(x_app_token or token))
 
 
 @app.get("/api/accounts/inbox/{file_id}/file")

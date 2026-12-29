@@ -266,7 +266,8 @@ function ibxRow(f, month) {
   if (f.status === "needs_choice" || (f.pending && f.pending.status === "needs_choice")) acts.push(btn(ibxChoiceLabel(f), () => ibxPreview(f.id), "btn small primary"));
   if (["read", "booked", "stored", "needs_choice"].includes(f.status) || (f.batches || []).length) {
     // staff papers on their own (27 Dec 2026): the button says how many of their matters still wait on the check page
-    if (f.papers) acts.push(btn(f.hr_pending ? `ตรวจ · เรื่องพนักงาน (${f.hr_pending})` : "ตรวจเอกสาร", look, f.hr_pending ? "btn small primary" : "btn small"));
+    if (f.kind === "sso") acts.push(btn("ดู ปกส. รายคน", look, f.papers_state && f.papers_state.tone === "warn" ? "btn small primary" : "btn small"));
+    else if (f.papers) acts.push(btn(f.hr_pending ? `ตรวจ · เรื่องพนักงาน (${f.hr_pending})` : "ตรวจเอกสาร", look, f.hr_pending ? "btn small primary" : "btn small"));
     else acts.push(btn(f.status === "read" && !sup ? "ดูก่อนลงบัญชี" : "ดูรายการ", look));
   }
   if (f.status === "read" && !sup) acts.push(btn("ลงบัญชี", () => ibxBook(f), "btn small primary"));
@@ -519,11 +520,71 @@ async function ibxPreview(id) {
     f.pending ? el("p", { class: "small warn-text", text: `อ่านใหม่แล้ว ${f.pending.message || "ต้องเลือกก่อน"} — รายการเดิมของไฟล์นี้ยังอยู่ในบัญชี` }) : null,
     sup ? el("p", { class: "small warn-text", text: `ไฟล์นี้ถูกแทนที่ด้วย ${sup.by || "ไฟล์ที่ส่งทีหลัง"} — รายการของไฟล์นั้นอยู่ในบัญชีแทน ไฟล์นี้เก็บไว้เฉย ๆ` })
       : f.error ? el("p", { class: "small warn-text", text: f.error }) : null,
-    ...conflicts, chooseBtn, flags, swaps, ai,
+    ...conflicts, chooseBtn, flags, swaps, ai, f.sso ? ibxSso(f) : null,
     ...(p.batches || []).map((b) => ibxBatch(b, roles, (f.batches || []).find((x) => x.key === b.key), f.status === "booked",
       (f.pick_accounts || []).length && !ibxSuperseded(f) ? { fileId: f.id, accounts: f.pick_accounts } : null)),
     !(p.batches || []).length && !conflicts.length ? el("p", { class: "muted small", text: p.store_only ? "ไฟล์นี้เก็บไว้กับเดือน ไม่ลงบัญชี" : "ไม่มีรายการที่จะลงบัญชี" }) : null,
     err, el("div", { class: "dialog-actions" }, el("span", { class: "grow" }), el("button", { class: "btn", type: "button", text: "ปิด", onclick: () => dlg.close() }), bookBtn));
+}
+
+// สปส.1-10 (app/inbox_r_sso.py; owner, 29 Dec 2026): each person on the form beside the ปกส. the pay page deducts now. Only the ticked
+// ones change, only when he presses; "ต่าง" rows first to the eye (coloured), a person the form does not have is said, never zeroed.
+const IBX_SSO = { same: ["ตรงกัน", "ok"], done: ["ตรงกัน", "ok"], change: ["ยอดต่าง", "warn"], new: ["ยังไม่มียอด", "warn"], owner: ["ตั้งเอง", ""],
+  newer: ["มีฟอร์มใหม่กว่า", ""], unknown: ["ไม่รู้ว่าใคร", "urgent"], no_rule: ["ยังไม่มีกติกา", "urgent"] };
+function ibxSso(f) {
+  const s = f.sso, usable = s.can_apply && !s.bad.length;
+  const name = (p) => `${p.code} ${p.name}${p.nickname && p.nickname !== p.name ? ` (${p.nickname})` : ""}`;
+  const err = el("p", { class: "error", hidden: true });
+  const lines = s.rows.map((r) => {
+    const line = { r, id: r.who ? r.who.id : "", seen: r.now };
+    line.tick = usable && r.state !== "no_rule" ? el("input", { type: "checkbox", "aria-label": `ใช้ยอดของ ${r.name}`, onchange: () => count() }) : null;
+    if (line.tick) { line.tick.checked = !!r.tick; line.tick.disabled = !line.id; }
+    const now = el("span", { class: "num", text: ibxMoney(r.now) });
+    let who = r.who ? el("span", { text: name(r.who) }) : el("span", { class: "muted", text: "–" });
+    if (!r.who && usable) {
+      who = el("select", { "aria-label": `${r.name} คือใคร`, onchange: () => {
+        const p = s.people.find((x) => x.id === who.value);
+        line.id = p ? p.id : ""; line.seen = p ? p.now : null;
+        now.textContent = ibxMoney(line.seen);
+        line.tick.disabled = !p; line.tick.checked = !!p;
+        count();
+      } }, el("option", { value: "", text: "— เลือกชื่อ —" }), ...s.people.map((p) => el("option", { value: p.id, text: name(p) })));
+    }
+    const [word, tone] = IBX_SSO[r.state] || [r.state, ""];
+    line.node = el("div", { class: `ibx-sso${tone === "warn" || tone === "urgent" ? " check" : ""}` }, el("span", {}, line.tick), el("span", { class: "muted", text: String(r.n) }),
+      el("span", {}, who, el("div", { class: "small muted", text: r.name })), el("span", { class: "num", text: fmtMoney(r.wage) }),
+      el("strong", { class: "num", text: fmtMoney(r.sso) }), now,
+      el("span", {}, el("span", { class: `badge ${tone}`.trim(), text: word }), r.why ? el("div", { class: "small muted", text: r.why }) : null));
+    return line;
+  });
+  const chosen = () => lines.filter((x) => x.tick && x.tick.checked && x.id);
+  const go = usable ? el("button", { class: "btn primary", type: "button", "data-ibx-file": f.id, onclick: async () => {
+    const picks = chosen();
+    const diff = picks.filter((x) => x.seen == null || Math.abs(x.seen - x.r.sso) > 0.005).length;
+    if (!confirm(`ใช้ยอด ปกส. ค่าจ้างเดือน ${ibxMonth(s.month)} กับ ${picks.length} คนในหน้าคำนวณเงินเดือน (ยอดเปลี่ยน ${diff} คน) ไหม?`)) return;
+    err.hidden = true;
+    let ok = false;
+    const ran = await ibxRun(f.id, async () => {
+      try { await api(`/api/accounts/inbox/${f.id}/sso/apply`, jsonOpts("POST", { picks: picks.map((x) => ({ n: x.r.n, employee_id: x.id, seen: x.seen })) })); ok = true; }
+      catch (e) { err.textContent = e.message; err.hidden = false; }
+    });
+    if (ran && ok) { await ibxPreview(f.id); loadAccounts(); }
+  } }) : null;
+  const count = () => { if (go) { const n = chosen().length; go.textContent = `ใช้ยอดนี้ในหน้าคำนวณเงินเดือน (${n} คน)`; go.disabled = !n; } };
+  count();
+  const differ = s.rows.filter((r) => !["same", "done"].includes(r.state)).length;
+  return el("div", { class: "ibx-batch" },
+    el("div", { class: "ibx-batch-head" }, el("strong", { text: `ปกส. รายคน เทียบกับหน้าคำนวณเงินเดือน` }),
+      el("span", { class: `badge ${differ ? "warn" : "ok"}`, text: differ ? `ต้องดู ${differ} คน` : `ตรงกันทั้ง ${s.rows.length} คน` })),
+    s.done ? el("p", { class: "small ok-text", text: `ใช้ยอดแล้ว ${s.done.n} คน · ${ibxWhen(s.done.on)}${s.done.by ? ` (${s.done.by})` : ""}` }) : null,
+    s.bad.length ? el("p", { class: "small warn-text", text: "ฟอร์มอ่านได้ไม่ครบ จึงยังใช้ยอดไม่ได้" }) : null,
+    el("div", { class: "ibx-sso head small muted" }, ...["", "ที่", "พนักงาน / ชื่อในฟอร์ม", "ค่าจ้างในฟอร์ม", "ปกส. ในฟอร์ม", "หักอยู่ตอนนี้", ""].map((t, i) => el("span", { class: i > 2 && i < 6 ? "num" : "", text: t }))),
+    ...lines.map((x) => x.node),
+    el("div", { class: "ibx-sso total" }, el("span"), el("span"), el("strong", { text: `รวม ${s.rows.length} คน` }), el("strong", { class: "num", text: ibxMoney(s.total_wage) }),
+      el("strong", { class: "num", text: ibxMoney(s.total_sso) }), el("span"), el("span")),
+    s.missing.length ? el("div", { class: "ibx-sso-missing small" }, el("strong", { class: "warn-text", text: `หัก ปกส. อยู่ แต่ไม่มีชื่อในฟอร์มนี้ ${s.missing.length} คน (ยอดไม่ถูกแก้)` }),
+      ...s.missing.map((p) => el("div", { text: `${name(p)} · ${fmtMoney(p.now)}${p.source ? ` · ${p.source}` : ""}` }))) : null,
+    err, go ? el("div", { class: "dialog-actions" }, el("span", { class: "grow" }), go) : null);
 }
 
 function ibxRoleBadge(role, roles) {

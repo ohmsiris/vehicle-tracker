@@ -62,7 +62,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 BRANCHES = ("สระบุรี", "แก่งคอย")
-READERS = ("inbox_r_pea", "inbox_r_cheques", "inbox_r_payroll", "inbox_r_fuel", "inbox_r_sales", "inbox_r_scan")   # app.<name>; missing ones are skipped
+READERS = ("inbox_r_pea", "inbox_r_cheques", "inbox_r_payroll", "inbox_r_fuel", "inbox_r_sales", "inbox_r_sso", "inbox_r_scan")   # app.<name>; missing ones are skipped
 MIN_SNIFF = 0.5                    # below this, no exact reader claims the file: it goes to inbox_r_scan (AI, if the owner asks)
 
 ROLES = {
