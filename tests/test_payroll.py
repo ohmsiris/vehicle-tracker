@@ -2174,3 +2174,17 @@ def test_an_approved_long_day_is_one_day_not_kuab_ka():
     undecided = pw.count_attendance({"expected": 540, "days": [dict(day, review=None)]}, _date(2026, 10, 26), _date(2026, 11, 25))
     approved = pw.count_attendance({"expected": 540, "days": [dict(day, review={"decision": "approve"})]}, _date(2026, 10, 26), _date(2026, 11, 25))
     assert undecided["total"] == 2 and approved["total"] == 1 and approved["double"] == 0
+
+
+def test_a_route_that_ended_before_the_month_in_a_group_with_no_commission_asks_no_sales():
+    """Owner, 29 Dec 2026 (SB-PD011 จำเนียน): DRV-F "ไม่มีค่าคอม", off the route on 17/11, still asked for the sales HQ's old sheet had."""
+    def sales(until="2026-10-20", group="DRV-F", route=(), **kw):
+        s = src(employees=[emp("D1", position="พนักงานขับรถหน้าโรง")], rules=[rule("D1", group, route_until=until, **kw)], rates=[rate("D1", 400)],
+                pay_prev=[prev("D1", parts={"commission": 970}, sales=38808)], route=route)
+        p = one(pw.build(s, MONTH, TODAY), "D1")
+        return p["cells"]["sales"]["state"], p["money"]["items"]["commission"]["state"]
+    assert sales() == ("na", "na")
+    assert sales(route=drove("D1", date(2026, 10, 1), date(2026, 10, 20))) == ("na", "na")                   # figures of the month before only
+    assert sales(route=drove("D1", date(2026, 11, 2), date(2026, 11, 2)))[0] == "miss"                       # he sold in the month: still asked
+    assert sales(route=None)[0] == "miss" and sales(until=None)[0] == "miss" and sales(until="2026-11-05")[0] == "miss"
+    assert sales(group="DAY")[0] == "miss" and sales(commission_pct=2)[0] == "miss"

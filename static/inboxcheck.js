@@ -190,6 +190,7 @@ function ickPages(f) {
       written: c.written_total ?? null, read_total: c.read_total ?? null, status: c.status || null, summary: c.summary || null,
       person: c.person || null, rows: rs, image: !!(imgs[String(n)] || imgs[n]),
       money: ICK_MONEY.has(kind) || rs.some((r) => ICK_LINE.has(r.dest_kind)), canAdd: ICK_ADDABLE.has(k.kind),
+      wait: ickPayWaitOn(f, n),
       warn: todo ? todo.has(n) : c.status === "mismatch" || rs.some((r) => r.flag), books,
       // an advance list: its per-person table as read (rows null = read before the reader returned it) and which booked line each row is
       adv: (k.kind || kind) === "advance" ? ickAdvOf(reads.get(n), pairs[String(n)]) : null,
@@ -484,6 +485,26 @@ const ickCanReread = (n) => ickRowsEd() || (!((ick.saved || {}).rows || {})[n] &
 // as ickAdvView: v the values shown, chg the cells typed and not saved, edited a fix is saved, unsure read unsure (or made from the
 // page's description: derived) and nobody saved a fix, ok ถูกแล้ว pressed and not saved, state row / new / deleted; code = the staff
 // code the server matched the row to, compare = the other paper's figures for him (differ: they disagree).
+// how the pay page reads a แก่งคอย person's papers (pay_watch.people: app/payroll.py watch_rows), by staff code
+const ickPayWho = (code) => ((((ick.f || {}).pay_watch || {}).people) || {})[code] || null;
+
+// His written days against the days left once his days off are taken from the period (owner, 29 Dec 2026, สมชาย: 30 written, 5 days off
+// listed): the pay page's kk_days, worked out again as the owner types. One ถูกแล้ว confirms the days written -- days_ok keeps which two
+// figures it was pressed on (app/payroll.py days_asked), so either one edited later asks again. A press made before this was shown does not
+// count. -> null (they agree / nothing to compare) | { sig, ok, split, text }. Pure.
+function ickDaysGap(v, who, okSig) {
+  if (!who || !who.first || who.src === "slip") return null;
+  const off = ickOffText(v.off), days = ickRowNorm("amount", v.days);
+  if (off === "" || typeof days !== "number") return null;
+  const gone = new Set(off === "0" ? [] : off.split(", ").map(Number));
+  let left = 0, span = 0;
+  for (let d = new Date(`${who.first}T00:00:00Z`); d <= new Date(`${who.last}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + 1)) { span++; if (!gone.has(d.getUTCDate())) left++; }
+  if (left === days || (off === "0" && days > span)) return null;
+  const sig = `${days}|${off}`, ok = okSig === sig && !who.split;
+  return { sig, ok, split: !!who.split, text: ok ? `ยืนยันแล้ว ${days} วัน (วันหยุด ${off} เหลือ ${left} วัน)`
+    : `เขียน ${days} วัน แต่หักวันหยุด (${off}) เหลือ ${left} วัน — ${who.split ? "อัตราเปลี่ยนกลางงวด ต้องแก้ วัน หรือ วันหยุด ให้ตรงกัน" : `ถ้า ${days} วันถูก กด ถูกแล้ว · ถ้าไม่ใช่ แก้ วัน หรือ วันหยุด`}` };
+}
+
 function ickWorkView(n, wp, draft, saved) {
   const d = draft || ickEmpty(), s = saved || ick.saved || ickEmpty();
   const dp = ((d.work || {})[n]) || {}, sp = ((s.work || {})[n]) || {};
@@ -500,9 +521,12 @@ function ickWorkView(n, wp, draft, saved) {
     const dE = (dp.edits || {})[String(i)], sE = (sp.edits || {})[String(i)];
     const v = { ...base };
     for (const f of ICK_WORK_FIELDS) if (dE && dE[f] !== undefined) v[f] = dE[f];
-    out.push({ key: String(i), i, added: false, base, v, chg: fieldsOf(base, dE, sE), edited: ickLive(sE), ok: !!(dE && dE.ok),
-      unsure: (!!r.unsure || !!r.derived || !!r.bonus_unsure) && !ickLive(sE), derived: !!r.derived, state: dE && dE.delete ? "deleted" : "row",
-      code: ((wp.codes || [])[i]) || "", compare: (wp.compare || {})[String(i)] || "", differ: !!(wp.differ || {})[String(i)] });
+    const code = ((wp.codes || [])[i]) || "", who = ickPayWho(code), gap = ickDaysGap(v, who, dE && dE.days_ok);
+    // read unsure, yet pay asks nothing of this row (its figures agree with the other paper, or his time card is what is paid): said nowhere
+    const quiet = !!who && (wp.kind === "trip" ? who.src === "trip" && !who.press : who.src !== "table");
+    out.push({ key: String(i), i, added: false, base, v, chg: fieldsOf(base, dE, sE), edited: ickLive(sE), ok: !!(dE && dE.ok) && !(gap && !gap.ok), gap,
+      unsure: (!!r.unsure || !!r.derived || !!r.bonus_unsure) && !ickLive(sE) && !quiet, derived: !!r.derived, state: dE && dE.delete ? "deleted" : "row",
+      code: ((wp.codes || [])[i]) || "", compare: (wp.compare || {})[String(i)] || "", differ: !!(wp.differ || {})[String(i)], copied: !!(wp.copied || {})[String(i)] });
   });
   const savedAdded = (sp.added || []).filter((a) => a && typeof a === "object");
   const seen = new Set();
@@ -517,7 +541,7 @@ function ickWorkView(n, wp, draft, saved) {
     out.push({ key: k, id: a.id, added: true, saved: sa, base: sa ? { ...blank, ...sa } : blank, v,
       chg: sa ? fieldsOf({ ...blank, ...sa }, a, sa) : new Set(ICK_WORK_FIELDS), edited: !!sa, ok: false, unsure: false, derived: false,
       state: a._gone ? "deleted" : sa ? "row" : "new", code: sa ? (((wp || {}).added || {})[a.id] || "") : "",
-      compare: sa ? (((wp || {}).compare || {})[k] || "") : "", differ: !!(sa && ((wp || {}).differ || {})[k]) });
+      compare: sa ? (((wp || {}).compare || {})[k] || "") : "", differ: !!(sa && ((wp || {}).differ || {})[k]), copied: !!(sa && ((wp || {}).copied || {})[k]) });
   }
   for (const sa of savedAdded) {
     if (seen.has(sa.id)) continue;
@@ -560,6 +584,7 @@ function ickWorkFlag(n, view, flag, on) {
   const pe = ickWorkPage(n);
   const e = { ...(pe.edits[view.key] || {}) };
   if (on) e[flag] = true; else delete e[flag];
+  if (flag === "ok") { if (on && view.gap && !view.gap.split) e.days_ok = view.gap.sig; else delete e.days_ok; }
   if (Object.keys(e).length) pe.edits[view.key] = e; else delete pe.edits[view.key];
   ickWorkTidy(n);
 }
@@ -893,7 +918,7 @@ function ickPayWatch(f) {
   if (!f || !f.pay_watch || typeof pwWatchEl !== "function") return null;
   ick.watchOpen = ick.watchOpen || {};
   const want = Object.prototype.hasOwnProperty.call(ick.watchOpen, f.id) ? ick.watchOpen[f.id] : null;
-  const card = pwWatchEl(f.pay_watch, f.pay_watch.month || f.month || "", want, (open) => { ick.watchOpen[f.id] = open; }, { branchTitles: true });
+  const card = pwWatchEl(ickWatchNow(f), f.pay_watch.month || f.month || "", want, (open) => { ick.watchOpen[f.id] = open; }, { branchTitles: true });
   // a link to a page of THIS file turns the page here, as the strip does, keeping the fixes not yet saved (review, 29 Nov 2026: the hash
   // change opened the file afresh and its unsaved วันหยุด / figures were gone with no question); another file's link leaves as usual
   // (ickMayLeave asks first)
@@ -910,6 +935,39 @@ function ickPayWatch(f) {
 function ickSameFilePage(href, id) {
   const to = ickParseHash(String(href || "").replace(/^#/, ""));
   return to && id && to.id.toLowerCase() === String(id).toLowerCase() ? (to.page || "first") : null;
+}
+
+// The slip pages pay still waits on (owner, 29 Dec 2026: "if I havent pressed ถูกแล้ว since its required for the salary to work then warn me
+// with the yellow dot"): the "paper" lines of pay_watch, the pay page's own test (app/payroll.py paper_waits). A line that ถูกแล้ว settles
+// is done here from the press on, not from the save: {...line, pressed}. Pure but for the draft.
+function ickPressed(f, x) {
+  if (!x.press || !x.at || x.at.file !== f.id) return false;
+  const rows = ickWorkView(x.at.n, ickWorkOf(f, x.at.n), ick.draft).filter((v) => !v.added), mine = rows.filter((v) => v.code && v.code === x.code);
+  return (mine.length ? mine : rows.length === 1 ? rows : []).some((v) => {
+    const of = (le) => ((((le || {}).work || {})[x.at.n] || {}).edits || {})[v.key], d = of(ick.draft);
+    return ickLive(d) && JSON.stringify(ickWorkCanon({ 1: { edits: { 0: d } } })) !== JSON.stringify(ickWorkCanon({ 1: { edits: { 0: of(ick.saved) || {} } } })) && !(v.gap && !v.gap.ok);
+  });
+}
+const ickPayWaits = (f) => (((f || {}).pay_watch || {}).branches || []).flatMap((b) => b.lines || [])
+  .filter((x) => x && x.kind === "paper" && x.state === "carry" && x.at && x.at.file === f.id && !ickPressed(f, x));
+const ickPayWaitOn = (f, n) => ickPayWaits(f).filter((x) => x.at.n === n).map((x) => x.text).join(" · ");
+// pay_watch with the pressed ones said as waiting for the save, no longer counted
+const ickWatchNow = (f) => ({ ...f.pay_watch, branches: (f.pay_watch.branches || []).map((b) => {
+  const lines = (b.lines || []).map((x) => (x && x.kind === "paper" && x.state === "carry" && ickPressed(f, x) ? { ...x, state: "info", text: "ตรวจแล้ว — รอกด บันทึกการแก้" } : x));
+  return { ...b, lines, amber: (b.amber || 0) - lines.filter((x, i) => x !== b.lines[i]).length };
+}) });
+
+// a press or a fix on a slip: its page's dot and the ต้องตรวจก่อนสรุปเงินเดือน line follow at once (drawn again only when they change)
+function ickWaitRefresh() {
+  const f = ick.f;
+  if (!f || !f.pay_watch) return;
+  const now = ickPayWaits(f).map((x) => `${x.at.n}:${x.code}`).join(" ");
+  if (now === ick.waitSig) return;
+  ick.waitSig = now;
+  const strip = document.querySelector("#inboxCheckView .ick-strip");
+  if (strip) { ick.stripX = strip.scrollLeft; strip.replaceWith(ickStrip(ickPages(f))); ickStripRestore(); }
+  const old = document.querySelector("#inboxCheckView .pw-watch"), fresh = old ? ickPayWatch(f) : null;
+  if (old && fresh) old.replaceWith(fresh);
 }
 
 // the page shown turned to n, as the strip turns it: drawn again from the draft (nothing fetched, nothing lost)
@@ -994,13 +1052,13 @@ function ickFlagsEl(f) {
 }
 
 function ickStrip(pages) {
-  const chip = (key, label, sub, warn, hrN) => el("button", { class: "ick-chip", type: "button", "aria-pressed": String(ick.page === key),
+  const chip = (key, label, sub, warn, hrN, wait) => el("button", { class: "ick-chip", type: "button", "aria-pressed": String(ick.page === key),
     onclick: (e) => { const nav = e.currentTarget.closest(".ick-strip"); if (nav) ick.stripX = nav.scrollLeft; ick.page = key; ickRender(); window.scrollTo(0, 0); } },
-    el("span", { text: label }), sub ? el("small", { text: sub }) : null, warn ? el("span", { class: "ick-dot", title: "มีจุดที่ควรตรวจ" }) : null,
+    el("span", { text: label }), sub ? el("small", { text: sub }) : null, warn || wait ? el("span", { class: "ick-dot", title: wait ? `เงินเดือนยังรอหน้านี้: ${wait}` : "มีจุดที่ควรตรวจ" }) : null,
     hrN ? el("span", { class: "ick-hrn", title: `เรื่องพนักงานรอบันทึก ${hrN} รายการ`, text: String(hrN) }) : null);
   const allHr = ickHrItems(ick.f).filter((it) => it.status === "pending").length;
   const nav = el("nav", { class: "ick-strip", "aria-label": "หน้าในไฟล์" },
-    ...pages.map((pg) => chip(pg.n, `หน้า ${pg.n}`, pg.kind_th, pg.warn, ickHrPendingOn(ick.f, pg.n))), chip("all", "ทุกหน้า", `${pages.length} หน้า`, false, allHr));
+    ...pages.map((pg) => chip(pg.n, `หน้า ${pg.n}`, pg.kind_th, pg.warn, ickHrPendingOn(ick.f, pg.n), pg.wait)), chip("all", "ทุกหน้า", `${pages.length} หน้า`, false, allHr));
   // the strip stays where it was slid to when a page is opened (owner, 28 Nov 2026: it went back to หน้า 1 every time): its position is
   // kept when a chip is pressed and put back by ickStripRestore once the new strip is on the page
   nav.addEventListener("scroll", () => { ick.stripX = nav.scrollLeft; }, { passive: true });
@@ -1314,8 +1372,8 @@ function ickWorkEl(pg) {
     view.length ? table : el("p", { class: "small muted", text: ickRowsEd() ? "ไม่มีแถว — กด + เพิ่มคน" : "ไม่มีแถว" }),
     el("div", { class: "ick-footbtns" }, allOk, add, offBtn),
     wp.unused ? el("p", { class: "small warn-text", text: wp.unused }) : el("p", { class: "small muted", text: kind === "trip"
-      ? "หน้าคำนวณเงินเดือนใช้ใบลงเวลานี้เป็นหลักสำหรับ พขร. แก่งคอย (กลุ่ม KK-DRV; บันทึกการทำงานไว้เทียบ ไม่ตรงกัน = ให้ตรวจ · คนกลุ่มอื่นใช้บันทึกการทำงาน ใบลงเวลาไว้เทียบ) · เบี้ยขยัน ตามติ๊ก ถ้าไม่ได้ติ๊ก หยุดได้ 4 วัน"
-      : "หน้าคำนวณเงินเดือนใช้ตารางนี้ (พขร. ที่มีใบลงเวลา ใช้ใบลงเวลาเป็นหลัก ตารางนี้ไว้เทียบ)" }),
+      ? "เงินเดือนจ่ายตามใบลงเวลานี้ (บันทึกการทำงานคัดลอกจากใบนี้ ไม่ตรงกันก็จ่ายตามใบนี้) · ไม่ต้องกด ถูกแล้ว ยกเว้นหน้าที่มีจุดเหลือง · เบี้ยขยัน ตามติ๊ก ถ้าไม่ได้ติ๊ก หยุดได้ 4 วัน"
+      : "เงินเดือนจ่ายตามใบลงเวลาของแต่ละคน ตารางนี้คัดลอกมา ไม่ตรงกันก็ไม่ต้องแก้ (คนที่ไม่มีใบลงเวลา และค่าเที่ยวที่อยู่ในตารางนี้อย่างเดียว ใช้ตารางนี้)" }),
     el("p", { class: "small muted", text: ickRowsEd() ? (ick.workable ? "แก้แล้วกด บันทึกการแก้ (Ctrl+S) · บันทึกการทำงานอยู่ในเอกสารสิ้นเดือน แก้ที่หน้าตรวจของไฟล์นั้น"
       : "แก้แล้วกด บันทึกการแก้ (Ctrl+S) · ตัวเลขที่ไม่ตรงกับอีกใบ แก้ได้ที่นี่ทั้งสองใบ")
       : ick.editable || ick.workable ? "แก้ตารางนี้ได้เฉพาะผู้มีเมนูรายชื่อพนักงาน (รวมค่าจ้าง)" : "" }), again);
@@ -1327,13 +1385,30 @@ function ickWorkEl(pg) {
 // typing in it never loses the cursor -- but it goes the moment it has no row to write to (a code retyped), and once the two agree it
 // keeps its ปิดช่องแก้ button until it is closed or the page is drawn again (review, 29 Nov 2026: it stayed open with no way to close it).
 // -> { box, paint }
+// The checked ใบลงเวลา ผลิต of a summary row's person beside the row (owner, 29 Dec 2026: "have you checked the prod ppl against the table
+// cards if yes then why doesnt it show here"; pay_watch.slips from app/payroll.py slip_beside): compared as the pay page does
+// (kk_slip_row: days as they are, a blank OT = 0), again as the owner types. -> null | { cls: "ok-text" | "warn-text", text }. Pure.
+function ickSlipBeside(v, x) {
+  if (!x || !v || v.state === "deleted") return null;
+  const paper = "ใบลงเวลา ผลิต";
+  if (x.state !== "checked") return { cls: "warn-text", text: x.state === "pending" ? `${paper} ของคนนี้ยังไม่ได้ตรวจ` : x.state === "failed" ? `โหลด${paper} ไม่สำเร็จ` : `ไม่มี${paper} ของคนนี้` };
+  const amt = (f) => { const n = ickRowAmt(v.v[f]); return Number.isFinite(n) ? n : null; };
+  const days = amt("days"), ot = amt("ot"), blank = days === null && ot === null && amt("trip") === null;
+  const off = blank ? [] : [["days", days], ["ot", ot || 0]].filter(([f, n]) => n !== null && x[f] !== null && x[f] !== undefined && n !== x[f]);
+  const slip = `${paper} หน้า ${x.page}: ${ickWorkFig("days", x.days)} · ${ickWorkFig("ot", x.ot)}`;
+  const own = (x.only || []).map((t) => ` · ${t}`).join("");
+  if (off.length) return { cls: own ? "warn-text" : "muted", text: `จ่ายตาม ${slip} · แถวนี้คัดลอกไม่ตรง: ${off.map(([f, n]) => ickWorkFig(f, n)).join(" · ")}${own}` };
+  return { cls: own ? "warn-text" : "ok-text", text: `${slip}${blank ? "" : " · ตรงกัน"}${own}` };
+}
+
 function ickWorkCrossEl(pg, wp, getV, onChange) {
   const ed = ickRowsEd();
   const trip = wp.kind === "trip";
   ick.workOpen = ick.workOpen || new Set();
   const openKey = () => `${pg.n}:${getV().key}`;
   const isOpen = () => ick.workOpen.has(openKey());
-  const state = () => { const v = getV(); const o = ickWorkOther(pg.n, v); return { v, o, warn: o ? o.fields.length > 0 : !!(v.differ && v.compare) }; };
+  const state = () => { const v = getV(); const o = ickWorkOther(pg.n, v), x = slipOf(v);
+    return { v, o, warn: (!!x && x.cls === "warn-text") || !!(v.gap && !v.gap.ok) || (!o && !!(v.differ && !v.copied && v.compare)) }; };
   const toggle = (o) => el("button", { class: "linkbtn small ick-wk-edtoggle", type: "button", text: isOpen() ? `ปิดช่องแก้หน้า ${o.n}` : `แก้หน้า ${o.n}`,
     "aria-expanded": String(isOpen()), onclick: () => {
       if (isOpen()) ick.workOpen.delete(openKey()); else ick.workOpen.add(openKey());
@@ -1342,9 +1417,16 @@ function ickWorkCrossEl(pg, wp, getV, onChange) {
       const back = box.querySelector ? box.querySelector(".ick-wk-edtoggle") : null;
       if (first) first.focus(); else if (back) back.focus();
     } });
-  const kids = ({ v, o }) => {
-    if (!o) return v.compare && v.state !== "deleted" ? [el("span", { class: `ick-work-cmp small ${v.differ ? "warn-text" : /ตรงกัน$/.test(v.compare) ? "ok-text" : "muted"}`,
-      text: `${v.differ ? "ไม่ตรงกับ " : ""}${v.compare}` })] : [];
+  const slipOf = (v) => (trip ? null : ickSlipBeside(v, ((((ick.f || {}).pay_watch || {}).slips) || {})[ickWorkNorm("code", v.v.code)]));
+  const kids = (s) => {
+    const x = slipOf(s.v), href = `#attendance/${((ick.f || {}).pay_watch || {}).month}/slips=kk`;
+    const g = s.v.state !== "deleted" ? s.v.gap : null;
+    return [...(g ? [el("div", { class: `ick-work-cmp small ${g.ok ? "ok-text" : "warn-text"}`, text: g.text })] : []), ...(x ? [el("div", { class: "ick-work-cmp small" }, el("span", { class: x.cls, text: x.text }), x.cls !== "warn-text" ? null : " · ",
+      x.cls !== "warn-text" ? null : el("a", { class: "small", href, text: "เปิดใบลงเวลา" }))] : []), ...paperKids(s)];
+  };
+  const paperKids = ({ v, o }) => {
+    if (!o) return v.compare && v.state !== "deleted" ? [el("span", { class: `ick-work-cmp small ${v.copied ? "muted" : v.differ ? "warn-text" : /ตรงกัน$/.test(v.compare) ? "ok-text" : "muted"}`,
+      text: v.copied ? `${v.compare} · ${trip ? "คัดลอกไม่ตรง จ่ายตามใบนี้" : "แถวนี้คัดลอกไม่ตรง จ่ายตามใบลงเวลา"}` : `${v.differ ? "ไม่ตรงกับ " : ""}${v.compare}` })] : [];
     const open = el("button", { class: "linkbtn small", type: "button", text: `เปิดหน้า ${o.n}`, title: `ดู${o.say} หน้า ${o.n} กับรูป`,
       onclick: () => ickWorkGoRow(o.n, o.key) });
     if (!o.fields.length) return [el("span", { class: "small" }, el("span", { class: "ok-text", text: `ตรงกับ${o.say} หน้า ${o.n}${o.pending ? " (รอบันทึก)" : ""}` }),
@@ -1361,7 +1443,7 @@ function ickWorkCrossEl(pg, wp, getV, onChange) {
       if (back) back.focus();
     };
     return [
-      el("span", { class: "small warn-text", text: `ไม่ตรงกับ ${o.say} หน้า ${o.n} อ่านได้ ${theirs} — ${here}: ${mine}` }),
+      el("span", { class: "small muted", text: `${o.say} หน้า ${o.n}: ${theirs} — ${here}: ${mine} · ${trip ? "คัดลอกไม่ตรง จ่ายตามใบนี้" : "แถวนี้คัดลอกไม่ตรง จ่ายตามใบลงเวลา"}` }),
       el("div", { class: "ick-wk-x-acts" }, ed ? el("button", { class: "btn small", type: "button", text: `ใช้ของ${here} (${mine}) ที่${there} ด้วย`, onclick: go(true),
         title: `แก้${o.say} หน้า ${o.n} ให้เป็นตัวเลขของ${here} — บันทึกการแก้แล้ว หน้าคำนวณเงินเดือนจะตรงกัน` }) : null,
       ed ? el("button", { class: "btn small", type: "button", text: `ใช้ของ${there} (${theirs}) ที่${here}`, onclick: go(false),
@@ -1512,7 +1594,7 @@ function ickWorkRowEl(pg, wp, v0) {
     const o = (wp.other || {})[v.key];
     if (o && o.n !== pg.n && $(`ickP${o.n}`)) ickRepaint(o.n);
   });
-  if (okBtn) okBtn.onclick = () => { ickWorkFlag(pg.n, v, "ok", !v.ok); refresh(); paint(); ickRefresh(); };
+  if (okBtn) okBtn.onclick = () => { ickWorkFlag(pg.n, v, "ok", !v.ok); refresh(); paint(); cross.paint(false); ickRefresh(); };
   del.onclick = () => { ickWorkToggle(pg.n, v); ickRepaint(pg.n); };
   paint();
   return row;
@@ -1542,14 +1624,27 @@ async function ickReread(pg, what = "ช่องส่วนกลาง / ค�
   ickRender();
 }
 
+const ICK_SCAN_WAITS = [2000, 4000, 8000, 15000, 30000];      // about a minute: longer than a new version takes to come up
 function ickScan(pg) {
   const box = el("div", { class: "ick-scan" });
   const none = () => fill(box, el("p", { class: "ick-noimg", text: "ไม่มีรูปหน้านี้" }));
   if (!pg.image) { none(); return box; }
-  const img = el("img", { alt: `หน้า ${pg.n}`, loading: "lazy", src: `/api/accounts/inbox/${ick.id}/page/${pg.n}?token=${encodeURIComponent(state.token)}` });
-  img.onerror = none;
-  img.onclick = () => img.classList.toggle("zoom");
-  fill(box, img, el("p", { class: "muted small ick-hint", text: "กดที่รูปเพื่อขยาย" }));
+  // the picture is there but did not come (owner, 29 Dec 2026, หน้า 26 opened in the seconds a new version was being put up: "why no
+  // photo" -- the page said there was none): asked for again by itself, then by a button; ไม่มีรูปหน้านี้ only when the file has none
+  const src = `/api/accounts/inbox/${ick.id}/page/${pg.n}?token=${encodeURIComponent(state.token)}`;
+  let tries = 0;
+  const load = () => {
+    const img = el("img", { alt: `หน้า ${pg.n}`, loading: "lazy", src: tries ? `${src}&again=${tries}` : src });
+    img.onerror = () => {
+      const wait = ICK_SCAN_WAITS[tries++];
+      fill(box, el("div", { class: "ick-noimg" }, el("p", { text: wait ? "โหลดรูปไม่สำเร็จ กำลังลองใหม่…" : "โหลดรูปไม่สำเร็จ" }),
+        el("button", { class: "btn small", type: "button", text: "โหลดรูปอีกครั้ง", onclick: load })));
+      if (wait) setTimeout(() => { if (box.isConnected && !box.querySelector("img")) load(); }, wait);
+    };
+    img.onclick = () => img.classList.toggle("zoom");
+    fill(box, img, el("p", { class: "muted small ick-hint", text: "กดที่รูปเพื่อขยาย" }));
+  };
+  load();
   return box;
 }
 
@@ -1841,6 +1936,7 @@ function ickRefresh() {
       ? el("span", { class: ibxSame(ft, rows + cf) ? "ok-text" : "warn-text", text: `ยอดในไฟล์ ${ibxMoney(ft)} · รวมแถว ${ibxMoney(rows)}${cfText} · ต่าง ${ibxMoney(Math.abs(ft - rows - cf))} ฿` })
       : el("span", { class: "muted", text: `ไฟล์ไม่มียอดรวม · รวมแถว ${ibxMoney(rows)}${cfText} ฿` }));
   }
+  ickWaitRefresh();
   ickSay(ick.msg ? ick.msg.text : "", ick.msg ? ick.msg.bad : false);
 }
 

@@ -1447,10 +1447,11 @@ def clean_row_edits(preview: dict, rows) -> dict:
 
 # the work rows of a work page -- the summary table (บันทึกการทำงาน) or a driver's trip sheet (ใบลงเวลา); owner, 29 Nov 2026: "there's no
 # place for me to edit what if it's wrong?": line_edits["work"] = {"<page>": {"edits": {"<row index>": {code?, name?, days?, ot?, trip?,
-# note?, bonus?, off?, ok?, delete?}}, "added": [{"id": "w1", code, name, days, ot, trip, note, bonus, off}]}}, by the row's place in the page's
+# note?, bonus?, off?, ok?, days_ok?, delete?}}, "added": [{"id": "w1", code, name, days, ot, trip, note, bonus, off}]}}, by the row's place in the page's
 # rows as read (app/payroll.py work_rows_of -- a trip sheet with none has one, made from what the reader found), laid over them by
 # app/payroll.py edit_work_rows for the pay page. Pay data: only who may see pay saves them (app/inbox.py save_edits).
-_WORK_EDIT_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus", "off", "ok", "delete"}
+_WORK_EDIT_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus", "off", "ok", "days_ok", "delete"}
+_DAYS_OK_RE = re.compile(r"^\d{1,2}(\.\d{1,2})?\|\d{1,2}(, \d{1,2}){0,30}$")          # app/payroll.py days_asked
 _WORK_ADD_FIELDS = {"code", "name", "days", "ot", "trip", "note", "bonus", "off"}
 _WORK_ID_RE = re.compile(r"^w[0-9a-z]{1,12}$")
 _WORK_NUM = {"days": ("วันทำงาน", 62), "ot": ("ชม. OT", 1000), "trip": ("ค่าเที่ยว", MAX_ROW_AMOUNT - 1)}
@@ -1464,7 +1465,8 @@ def clean_off(v, where: str, period: Optional[tuple] = None):
     """วันหยุด as the owner types it (owner, 29 Nov 2026): day numbers of the pay period, "11, 12, 13", ranges "11-13" (in the period's
     order: "30-2" = 30, 31, 1, 2), "0" = no day off, "" = not known -- or a list of numbers (a fix saved before, sent back). -> the day
     numbers in the period's order, each once ([] for "0"), or "" (ValueError in Thai: not a number, a day the period has not, a range
-    that runs backwards). period = (first, last) of the file's pay period, when known."""
+    that runs backwards). period = (first, last) of the file's pay period, when known: a 29 / 30 / 31 it has not is left out, not refused
+    (the printed form's blank row, payroll.BLANK_ROWS; owner, 29 Dec 2026)."""
     from app import payroll
     if isinstance(v, (list, tuple)):
         items = [str(x).strip() for x in v]
@@ -1489,7 +1491,7 @@ def clean_off(v, where: str, period: Optional[tuple] = None):
         for n in (a, b) if b is not None else (a,):
             if not 1 <= n <= 31:
                 raise ValueError(f"{where}: วันหยุด {n} ไม่ใช่วันที่ (1-31)")
-            if period and payroll.period_day(n, *period) is None:
+            if period and n not in payroll.BLANK_ROWS and payroll.period_day(n, *period) is None:
                 raise ValueError(f"{where}: วันที่ {n} ไม่อยู่ในงวด {payroll.dmy(period[0])} - {payroll.dmy(period[1])}")
         if b is None:
             days.append(a)
@@ -1549,6 +1551,10 @@ def _work_fields(e, where: str, allowed: set, period: Optional[tuple] = None) ->
         out["off"] = clean_off(e["off"], where, period)
     if e.get("ok"):
         out["ok"] = True
+        if e.get("days_ok"):                           # ถูกแล้ว pressed while the page said the days off do not give the days
+            if not _DAYS_OK_RE.match(str(e["days_ok"])):
+                raise ValueError(f"{where}: ข้อมูลไม่ถูกต้อง")
+            out["days_ok"] = str(e["days_ok"])
     if e.get("delete"):
         out["delete"] = True
     return out
