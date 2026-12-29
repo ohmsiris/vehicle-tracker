@@ -1,8 +1,8 @@
 """แก่งคอย's drivers' trip sheets (ใบลงเวลา – พนักงานขับรถ), the owner's decisions of 29 Nov 2026:
 
 1. "data on the smaller pages are usually the correct one": for a KK driver the trip sheet is the MAIN source of his days and ค่าเที่ยว
-   (and OT when written there); the summary (บันทึกการทำงาน) is the cross-check -- where they disagree the sheet is paid and the cell
-   is amber with both figures and a link to both pages (app/payroll.py kk_row, apply_work).
+   (and OT when written there); the summary (บันทึกการทำงาน) is a copy of it -- where they disagree the sheet is paid and the note says
+   both figures, holding nothing (owner, 29 Dec 2026: "the copying is the problem not the card"; app/payroll.py kk_row, apply_work).
 2. "kk is different bc we allow for 4 rest days per month": the ได้ / ไม่ได้ tick decides เบี้ยขยัน; with no tick, days >= period - 4
    (kk_bonus); the summary's word only compared. The งดเบี้ยขยัน line words it (no_bonus_words).
 3. "there's no place for me to edit what if it's wrong?": the work rows of both kinds of page are fixed on the check page
@@ -119,14 +119,14 @@ def test_the_drivers_trip_sheet_is_paid_and_the_summary_is_the_cross_check():
     out = pw.build(kk_src(SUMMARY, trip_page(12, "016", "ไม", "31", "7458", bonus="yes")), MONTH, TODAY)
     p = one(out, "SB-KK016")
     t, d = p["cells"]["trip"], p["cells"]["days"]
-    assert (t["state"], t["value"]) == ("carry", 7458)
-    assert "ไม่ตรงกัน: ใบลงเวลา หน้า 12: 7,458 · บันทึกการทำงาน หน้า 7: 4,458 (ใช้ใบลงเวลา)" in t["note"] and t["note"].startswith("ตามใบลงเวลา (เอกสาร 340 หน้า 12)")
-    assert (d["state"], d["value"]) == ("ok", 31)                                    # the days agree: only ค่าเที่ยว is in doubt
+    assert (t["state"], t["value"]) == ("ok", 7458)
+    assert "บันทึกการทำงานคัดลอกไม่ตรง: ใบลงเวลา หน้า 12: 7,458 · บันทึกการทำงาน หน้า 7: 4,458 — จ่ายตามใบลงเวลา" in t["note"] and t["note"].startswith("ตามใบลงเวลา (เอกสาร 340 หน้า 12)")
+    assert (d["state"], d["value"]) == ("ok", 31)                                    # the days agree
     assert p["go"]["trip"] == [{"to": "check", "file": "f340", "n": 12, "say": "ใบลงเวลา"}, {"to": "check", "file": "f340", "n": 7, "say": "บันทึกการทำงาน"}]
     assert p["money"]["items"]["trip"]["value"] == 7458
     f = file(out, "kk_work")
     assert f["state"] == "bad" and "ใบลงเวลา พขร. 1 ใบ (เอกสาร 340 หน้า 12)" in f["summary"]          # bad: SB-KK057 is on no paper
-    assert "ใบลงเวลาไม่ตรงกับบันทึกการทำงาน 1 คน (ใช้ใบลงเวลา): SB-KK016" in f["summary"]
+    assert "บันทึกการทำงานคัดลอกไม่ตรง 1 คน (จ่ายตามใบลงเวลา): SB-KK016" in f["summary"]
 
 
 def test_a_sheet_without_a_summary_row_is_fine_and_a_summary_row_without_a_sheet_is_amber():
@@ -154,30 +154,27 @@ def test_a_sheets_blank_figure_takes_the_summarys_and_ot_hours_come_from_the_she
     assert (w["ot"], w["cross"]["ot"]) == (50, "ใบลงเวลา หน้า 12: 50 ชม. · บันทึกการทำงาน หน้า 7: 48 ชม.")
 
 
-def test_a_non_driver_with_a_trip_sheet_is_paid_from_the_summary_and_the_sheet_is_compared():
-    """Owner, 29 Nov 2026: "KK non-drivers: summary only" -- SB-KK013 (KK-PROD) with a driver's sheet that says other figures (review:
-    SB-KK022 / 028 / 029 / 033 are DAY with sheets): the summary is paid, the cell amber with both figures, and the note says to set
-    his group to KK-DRV if he drives."""
+def test_a_non_driver_with_a_trip_sheet_is_paid_from_the_sheet_too():
+    """Owner, 29 Dec 2026: "you should refer to the time cards instead of the summary" (until then "KK non-drivers: summary only"): SB-KK013
+    (KK-PROD) with a driver's sheet that says other figures is paid the sheet's; the note says to set his group to KK-DRV if he drives."""
     s = kk_page([("SB-KK013", "นายอาซู", "24", "48", "4600", "", False)])
-    out = pw.build(kk_src(s, trip_page(14, "013", "อาซู", "27", "7600", ot="50")), MONTH, TODAY)
-    p = one(out, "SB-KK013")
+    p = one(pw.build(kk_src(s, trip_page(14, "013", "อาซู", "27", "7600", ot="50")), MONTH, TODAY), "SB-KK013")
     c = p["cells"]
-    assert (c["days"]["value"], c["ot"]["value"], c["days"]["state"], c["ot"]["state"]) == (24, 48, "carry", "carry")
-    assert c["days"]["note"].startswith("ตามบันทึกการทำงาน (เอกสาร 340 หน้า 7)")
-    assert "ไม่ตรงกัน: ใบลงเวลา หน้า 14: 27 วัน · บันทึกการทำงาน หน้า 7: 24 วัน (ใช้บันทึกการทำงาน)" in c["days"]["note"]
+    assert (c["days"]["value"], c["ot"]["value"], c["trip"]["value"], c["days"]["state"], c["ot"]["state"]) == (27, 50, 7600, "ok", "ok")
+    assert "คัดลอกไม่ตรง: ใบลงเวลา หน้า 14: 27 วัน · บันทึกการทำงาน หน้า 7: 24 วัน — จ่ายตามใบลงเวลา" in c["days"]["note"]
     assert "กลุ่มนี้ไม่ใช่ พขร. (KK-DRV) — ถ้าเป็นคนขับ ตั้งกลุ่มเป็น KK-DRV" in c["days"]["note"]
-    assert p["go"]["days"][:2] == [{"to": "check", "file": "f340", "n": 7, "say": "บันทึกการทำงาน"}, {"to": "check", "file": "f340", "n": 14, "say": "ใบลงเวลา"}]
-    assert "ใบลงเวลาไม่ตรงกับบันทึกการทำงาน 1 คน (ใช้บันทึกการทำงาน): SB-KK013" in file(out, "kk_work")["summary"]
-    # the same figures: green, said
-    same = pw.build(kk_src(s, trip_page(14, "013", "อาซู", "24", "4600", ot="48")), MONTH, TODAY)
-    d = one(same, "SB-KK013")["cells"]["days"]
-    assert d["state"] == "ok" and "ตรงกับใบลงเวลา (เอกสาร 340 หน้า 14) · กลุ่มนี้ไม่ใช่ พขร. (KK-DRV) ใช้บันทึกการทำงาน" in d["note"]
-    # no summary figures: the sheet's, amber, with what to do
     w = pw.kk_row(None, pw.trip_records([kk_file(trip_page(14, "013", "อาซู", "27", "7600"))])["by_code"]["SB-KK013"], driver=False)
-    assert (w["days"], w["trip"], w["use"], w["sheet"]) == (27, 7600, "ใบลงเวลา", None)
-    assert [t for t, amber in w["extra"] if amber] == ["ไม่มีในบันทึกการทำงาน — ใช้ใบลงเวลา แต่กลุ่มนี้ไม่ใช่ พขร. (KK-DRV): ถ้าเป็นคนขับ ตั้งกลุ่มเป็น KK-DRV ถ้าไม่ใช่ เพิ่มในบันทึกการทำงาน"]
-    # a driver still gets the sheet
-    assert pw.kk_row(pw.work_records([kk_file(s)])["SB-KK013"], w["compared"], driver=True)["days"] == 27
+    assert (w["days"], w["trip"], w["use"]) == (27, 7600, "ใบลงเวลา") and not [t for t, amber in w["extra"] if amber]
+
+
+def test_a_card_the_summary_repeats_asks_nothing_and_a_pale_one_it_does_not_repeat_still_asks():
+    """Owner, 29 Dec 2026: "i shouldnt have had to click ถูกแล้ว when you have all the data"."""
+    def cells(trip, name="วิน เตีย", **kw):
+        return one(pw.build(kk_src(kk_page([("SB-KK016", "โม", "31", "", "4458", "", False)]), trip_page(12, "016", name, "31", trip, **kw)), MONTH, TODAY), "SB-KK016")["cells"]
+    assert [cells("4458", unsure=True)[k]["state"] for k in ("days", "trip")] == ["ok", "ok"]          # misread name, unsure: same figures
+    odd = cells("4450", unsure=True)
+    assert odd["days"]["state"] == "carry" and "อ่านไม่ชัด" in odd["days"]["note"] and "ชื่อในกระดาษ" in odd["days"]["note"]
+    assert cells("4450", name="โม")["trip"]["state"] == "ok"                                           # read clearly: the copy is off
 
 
 def test_an_old_read_and_two_sheets_read_alike_are_amber():
@@ -199,7 +196,7 @@ def test_an_old_read_and_two_sheets_read_alike_are_amber():
     ("no", "31", "", 0, "ok", "ใบลงเวลาติ๊ก ไม่ได้"),
     ("", "27", "", 1000, "ok", ""),                               # no tick: 31 - 4 = 27 days is enough
     ("", "26", "", 0, "ok", "หยุดเกิน 4 วัน (หยุด 5 วัน)"),
-    ("no", "31", "เบี้ยขยัน", 0, "carry", "ใบลงเวลาติ๊ก ไม่ได้"),      # the summary says otherwise: to check
+    ("no", "31", "เบี้ยขยัน", 0, "ok", "ใบลงเวลาติ๊ก ไม่ได้"),         # the summary says otherwise: the card's tick stands
     ("yes", "31", "เบี้ยขยัน", 1000, "ok", ""),
     ("", "26", "เบี้ยขยัน", 0, "carry", "หยุดเกิน 4 วัน (หยุด 5 วัน)"),
 ])

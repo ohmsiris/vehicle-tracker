@@ -160,7 +160,7 @@ const pwGoLinks = (p, key, month) => (((p && p.go) || {})[key] || []).map((r) =>
 // drawn by the same code. Open by default when anything is amber or a line asks to be looked at; folded otherwise. A line is "carry" (to
 // fix: amber), "ok" (checked and right), "info" (a notice: a rate change, a leaver) -- review, 29 Nov 2026: notices were drawn as a green
 // ตรวจแล้ว nobody did -- and "look" marks a notice to look at (SB-KK073: a 400 that starts before his probation's end).
-const PW_WATCH_KINDS = [["probation", "ครบทดลองงาน"], ["rate", "อัตราเปลี่ยน"], ["new", "เริ่มงาน"], ["left", "ลาออก"], ["undated", "แยกค่าแรงตามวันที่"]];
+const PW_WATCH_KINDS = [["paper", "รอตรวจกระดาษ"], ["probation", "ครบทดลองงาน"], ["rate", "อัตราเปลี่ยน"], ["new", "เริ่มงาน"], ["left", "ลาออก"], ["undated", "แยกค่าแรงตามวันที่"]];
 
 // The panel as plain data (Node tests): { amber, look, info, open, say, chips: [{ kind, label, n }], branches: [{ branch, amber, rows: [{ state
 // (carry | look | info | ok), kind, label, who, text, links: [{ href, label }] }] }] }. null: nothing to show (no answer). want = the viewer's

@@ -1,8 +1,8 @@
 """แก่งคอย's ผลิต time slips on the pay page (owner, 27 Dec 2026: "Pay from the time sheets"):
 
 1. A แก่งคอย person who is not paid from a driver's trip sheet (ผลิต, ช่าง, ล้างกระสอบ, เสมียน) is paid the days and OT of his CHECKED
-   slip (the ใบลงเวลา page, app/timeslip.py -- a slip counts only once a person has checked it); the summary (บันทึกการทำงาน) is the
-   cross-check: a figure the two write differently is amber with both, the slip's paid -- as a driver's trip sheet works since 29 Nov.
+   slip (the ใบลงเวลา page, app/timeslip.py -- a slip counts only once a person has checked it); the summary (บันทึกการทำงาน) is its
+   copy: a figure the two write differently is said with both, the slip's paid, nothing held (owner, 29 Dec 2026).
 2. The figure paid is the slip's own สรุป box (the checker's); the rows are counted beside it and a difference is amber, never explained.
 3. The slip's rows give his dates (a day with both shifts filled is "2 แรง" = 2), so a rate that changes inside the period is split.
 4. Someone with no checked slip is paid from the summary as before -- amber once the month has a แก่งคอย slip sheet (his slip is
@@ -92,10 +92,10 @@ def test_a_non_driver_is_paid_from_his_checked_slip_and_the_summary_is_the_cross
     out = month(got(slip("SB-KK013", 29, 50, off=(*OFF1, "2026-11-11"), ot={"2026-10-27": 25, "2026-10-28": 25}), slip("SB-KK060", 31, 0, sid=12, pos=2)))
     p = one(out, "SB-KK013")
     d, o = p["cells"]["days"], p["cells"]["ot"]
-    assert (d["state"], d["value"], o["state"], o["value"]) == ("carry", 29, "carry", 50)
+    assert (d["state"], d["value"], o["state"], o["value"]) == ("ok", 29, "ok", 50)
     assert d["note"].startswith("ตามใบลงเวลา ผลิต ที่ตรวจแล้ว (หน้า 3)")
-    assert "ไม่ตรงกัน: ใบลงเวลา หน้า 3: 29 วัน · บันทึกการทำงาน หน้า 7: 30 วัน (ใช้ใบลงเวลา)" in d["note"]
-    assert "ไม่ตรงกัน: ใบลงเวลา หน้า 3: 50 ชม. · บันทึกการทำงาน หน้า 7: 48 ชม. (ใช้ใบลงเวลา)" in o["note"]
+    assert "คัดลอกไม่ตรง: ใบลงเวลา หน้า 3: 29 วัน · บันทึกการทำงาน หน้า 7: 30 วัน — จ่ายตามใบลงเวลา" in d["note"]
+    assert "คัดลอกไม่ตรง: ใบลงเวลา หน้า 3: 50 ชม. · บันทึกการทำงาน หน้า 7: 48 ชม. — จ่ายตามใบลงเวลา" in o["note"]
     assert p["go"]["days"][:2] == [SLIPS, TABLE] and p["go"]["ot"][:2] == [SLIPS, TABLE]
     assert p["money"]["items"]["wage"]["value"] == 29 * 325 and p["money"]["items"]["ot"]["value"] == 50 * 40
     # the two papers agree: green, said
@@ -103,13 +103,13 @@ def test_a_non_driver_is_paid_from_his_checked_slip_and_the_summary_is_the_cross
     assert (q["state"], q["value"]) == ("ok", 31) and "ตรงกับบันทึกการทำงาน (เอกสาร 340 หน้า 7)" in q["note"]
     f = file(out, "kk_work")
     assert "ใบลงเวลา ผลิต ที่ตรวจแล้ว 2 ใบ" in f["summary"]
-    assert "ใบลงเวลาไม่ตรงกับบันทึกการทำงาน 1 คน (ใช้ใบลงเวลา): SB-KK013" in f["summary"] and f["state"] != "ok"
+    assert "บันทึกการทำงานคัดลอกไม่ตรง 1 คน (จ่ายตามใบลงเวลา): SB-KK013" in f["summary"] and f["state"] != "ok"
 
 
-def test_one_hour_of_ot_apart_is_a_difference():
+def test_one_hour_of_ot_apart_is_said():
     out = month(got(slip("SB-KK013", 30, 49, off=OFF1, ot={"2026-10-27": 25, "2026-10-28": 24})))
     o = one(out, "SB-KK013")["cells"]["ot"]
-    assert (o["state"], o["value"]) == ("carry", 49) and "ใบลงเวลา หน้า 3: 49 ชม. · บันทึกการทำงาน หน้า 7: 48 ชม." in o["note"]
+    assert (o["state"], o["value"]) == ("ok", 49) and "ใบลงเวลา หน้า 3: 49 ชม. · บันทึกการทำงาน หน้า 7: 48 ชม." in o["note"]
 
 
 def test_the_box_and_the_rows_are_compared_and_never_explained():

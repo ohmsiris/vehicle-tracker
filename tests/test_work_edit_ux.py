@@ -159,17 +159,17 @@ def test_the_mismatch_note_offers_both_ways_and_the_other_pages_editor(data, tmp
       return out;
     })()""", data, tmp_path)
     s = got["sheet"]
-    assert "ไม่ตรงกับ บันทึกการทำงาน หน้า 7 อ่านได้ 24 วัน · ค่าเที่ยว 9,195.00 — ใบนี้: 27 วัน · ค่าเที่ยว 9,175.00" in s
+    assert "บันทึกการทำงาน หน้า 7: 24 วัน · ค่าเที่ยว 9,195.00 — ใบนี้: 27 วัน · ค่าเที่ยว 9,175.00 · คัดลอกไม่ตรง จ่ายตามใบนี้" in s
     assert "ใช้ของใบนี้ (27 วัน · ค่าเที่ยว 9,175.00) ที่หน้า 7 ด้วย" in s and "ใช้ของหน้า 7 (24 วัน · ค่าเที่ยว 9,195.00) ที่ใบนี้" in s
     assert "แก้หน้า 7" in s and "เปิดหน้า 7" in s
     m = got["summary"]
-    assert "ไม่ตรงกับ ใบลงเวลา หน้า 15 อ่านได้ 27 วัน · ค่าเที่ยว 9,175.00 — แถวนี้: 24 วัน · ค่าเที่ยว 9,195.00" in m
+    assert "ใบลงเวลา หน้า 15: 27 วัน · ค่าเที่ยว 9,175.00 — แถวนี้: 24 วัน · ค่าเที่ยว 9,195.00 · แถวนี้คัดลอกไม่ตรง จ่ายตามใบลงเวลา" in m
     assert "ใช้ของแถวนี้ (24 วัน · ค่าเที่ยว 9,195.00) ที่ใบลงเวลา หน้า 15 ด้วย" in m and "ใช้ของใบลงเวลา หน้า 15 (27 วัน · ค่าเที่ยว 9,175.00) ที่แถวนี้" in m
     assert "ตรงกับใบลงเวลา หน้า 12" in got["fine"] and "ใช้ของ" not in got["fine"]
     assert got["boxes"] == [["วัน บันทึกการทำงาน หน้า 7", "24"], ["ค่าเที่ยว บันทึกการทำงาน หน้า 7", "9195"], ["OT ชม. บันทึกการทำงาน หน้า 7", ""]]
     assert "บันทึกการทำงาน หน้า 7 (วิน เตีย):" in got["editor"][0]
     # who may not fix pay sees what differs and the page link, no buttons
-    assert "อ่านได้ 24 วัน" in got["ro"] and "ใช้ของ" not in got["ro"] and "แก้หน้า 7" not in got["ro"] and "เปิดหน้า 7" in got["ro"]
+    assert "หน้า 7: 24 วัน" in got["ro"] and "ใช้ของ" not in got["ro"] and "แก้หน้า 7" not in got["ro"] and "เปิดหน้า 7" in got["ro"]
 
 
 def test_copying_across_writes_the_other_pages_row_by_the_persons_code(data, tmp_path):
@@ -212,10 +212,10 @@ def test_copying_across_writes_the_other_pages_row_by_the_persons_code(data, tmp
     assert inbox_ai.clean_work_edits(pv, got["there"]) == {"7": {"edits": {"1": {"days": 27.0, "trip": 9175.0}}, "added": []}}
 
 
-def test_the_sheets_figures_copied_to_the_summary_clear_the_pay_pages_amber():
+def test_the_sheets_figures_copied_to_the_summary_clear_the_pay_pages_note():
     before = one(pay(), "SB-KK022")["cells"]
-    assert (before["days"]["state"], before["trip"]["state"]) == ("carry", "carry")
-    assert "ไม่ตรงกัน: ใบลงเวลา หน้า 15: 9,175 · บันทึกการทำงาน หน้า 7: 9,195 (ใช้ใบลงเวลา)" in before["trip"]["note"]
+    assert (before["days"]["state"], before["trip"]["state"]) == ("ok", "ok")
+    assert "คัดลอกไม่ตรง: ใบลงเวลา หน้า 15: 9,175 · บันทึกการทำงาน หน้า 7: 9,195 — จ่ายตามใบลงเวลา" in before["trip"]["note"]
     fix = inbox_ai.clean_work_edits({"ai_pages": pages()}, {"7": {"edits": {"1": {"days": 27, "trip": 9175}}, "added": []}})
     after = one(pay(fix), "SB-KK022")["cells"]
     assert (after["days"]["state"], after["days"]["value"], after["trip"]["state"], after["trip"]["value"]) == ("ok", 27, "ok", 9175)
@@ -277,7 +277,7 @@ def test_the_other_rows_code_retyped_offers_no_copy(data, tmp_path):
       return out;
     })()""", data, tmp_path)
     assert got["other"] is None and got["copied"] == []
-    assert "ใช้ของ" not in got["sheet"] and "แก้หน้า" not in got["sheet"] and "ไม่ตรงกับ บันทึกการทำงาน หน้า 7" in got["sheet"]
+    assert "ใช้ของ" not in got["sheet"] and "แก้หน้า" not in got["sheet"] and "บันทึกการทำงาน หน้า 7: 24 วัน" in got["sheet"]
     assert got["work"] == {"7": {"edits": {"1": {"code": "SB-KK023"}}, "added": []}}           # only the retyped code, no figures
 
 

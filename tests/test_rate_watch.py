@@ -217,9 +217,7 @@ def test_days_off_typed_are_day_numbers_and_ranges(typed, got):
 
 
 @pytest.mark.parametrize("typed, says, month", [("13-11", "ช่วงวันหยุด 13-11 ย้อนกลับ", MONTH), ("32", "วันหยุด 32 ไม่ใช่วันที่ (1-31)", MONTH),
-                                               ("สิบเอ็ด", "อ่านไม่ได้: สิบเอ็ด", MONTH), ("1.5", "อ่านไม่ได้: 1.5", MONTH),
-                                               ("29", "วันที่ 29 ไม่อยู่ในงวด 26/02/2027 - 25/03/2027", "2027-03"),
-                                               ("26-31", "วันที่ 31 ไม่อยู่ในงวด 26/02/2027 - 25/03/2027", "2027-03")])
+                                               ("สิบเอ็ด", "อ่านไม่ได้: สิบเอ็ด", MONTH), ("1.5", "อ่านไม่ได้: 1.5", MONTH)])
 def test_days_off_out_of_the_period_are_refused(typed, says, month):
     pv = {"month": month, "ai_pages": [sheet18()]}
     with pytest.raises(ValueError, match=re.escape(says)):
@@ -231,6 +229,10 @@ def test_days_off_out_of_the_period_are_refused(typed, says, month):
 def test_a_range_over_a_short_february_keeps_only_its_days():
     feb = pw.period_bounds("2027-03")
     assert inbox_ai.clean_off("27-2", "x", feb) == [27, 28, 1, 2]
+    # the form's blank rows 29 - 31 are left out, never refused (a box read "31, 23" before 29 Dec 2026 still saves); a 31 the period has stays
+    assert inbox_ai.clean_off("29", "x", feb) == [] and inbox_ai.clean_off("26-31", "x", feb) == [26, 27, 28]
+    assert inbox_ai.clean_off("31, 23", "x", pw.period_bounds("2026-12")) == [23]
+    assert inbox_ai.clean_off("31, 23", "x", pw.period_bounds("2027-01")) == [31, 23]
     assert inbox_ai.clean_off("29", "x", None) == [29]                               # no month known: the number only
 
 
@@ -262,7 +264,7 @@ def test_the_panel_lists_what_changes_in_the_period_per_branch():
         ("probation", "carry", KK073, "ทดลองงานถึง 12/11/2026 — ยังไม่มีอัตราหลังทดลองงาน: ใส่ในหน้าพนักงาน"),
         ("new", "carry", "SB-KK090", "เริ่มงาน 10/11/2026 · ยังไม่มีอัตราค่าแรง · ยังไม่ได้ตั้งกลุ่มคิดเงิน"),
         ("left", "info", "SB-KK091", "ลาออก วันสุดท้าย 05/11/2026")]
-    assert kkb["counts"] == {"probation": 1, "rate": 0, "new": 1, "left": 1, "undated": 0} and (kkb["amber"], sb["amber"], w["amber"]) == (2, 1, 3)
+    assert kkb["counts"] == {"paper": 0, "probation": 1, "rate": 0, "new": 1, "left": 1, "undated": 0} and (kkb["amber"], sb["amber"], w["amber"]) == (2, 1, 3)
     assert kkb["lines"][0]["go"] == [{"to": "employee", "emp": KK073, "part": "rates"}, {"to": "pay-row", "emp": KK073}]
     assert kkb["lines"][1]["go"] == [{"to": "employee", "emp": "SB-KK090"}, {"to": "employee", "emp": "SB-KK090", "part": "rates"},
                                      {"to": "pay-row", "emp": "SB-KK090"}]
@@ -526,3 +528,99 @@ def test_the_check_page_keeps_its_fixes_on_a_link_to_its_own_page_and_knows_when
              "ickWorkOffShown('table', {v: {off: '0'}, chg: new Set()}, false)", "ickWorkOffShown('table', {v: {off: ''}, chg: new Set(['off'])}, false)"]
     got = ick_run("[" + ", ".join(calls) + "]", {}, tmp_path)
     assert got == [18, "first", None, None, 7, True, False, True, True, True, True]
+
+
+# --------------------------------------------------------------------------------------------- a slip pay still waits for (29 Dec 2026)
+# owner: "if I havent pressed ถูกแล้ว since its required for the salary to work then warn me with the yellow dot"
+def paper_lines(people, pages, rules, slips=None, table=None):
+    trips = pw.kk_match(pw.trip_records([kk_file(*pages)]), people)["by_code"]
+    rates = {p["id"]: [rate(p["id"], 400, "2025-01-01")] for p in people}
+    w = pw.month_watch(people, rates, rules, START, END, table or {}, trips, slips)
+    return [x for b in w["branches"] for x in b["lines"] if x["kind"] == "paper"], w
+
+
+def test_a_slip_waiting_for_its_press_is_on_the_panel_exactly_when_the_pay_page_is_amber():
+    p = kk("SB-KK022", "เตี้ย(วิน)", position="พนักงานขับรถ", start_date="2025-01-01")
+    rules = {p["id"]: rule(p["id"], "KK-DRV")}
+    named = trip_page(22, "022", "วิน เตีย", "31", "5375", bonus="yes")
+    lines, w = paper_lines([p], [named], rules)
+    assert [(x["state"], x["press"], x["at"]) for x in lines] == [("carry", True, {"file": "f340", "n": 22})] and w["amber"] == 1
+    assert "กด ถูกแล้ว" in lines[0]["text"] and lines[0]["go"][0] == {"to": "check", "file": "f340", "n": 22, "say": "ใบลงเวลา"}
+    unsure = trip_page(22, "022", "เตี้ย", "31", "5375", bonus="yes", unsure=True)
+    assert paper_lines([{**p, "nickname": "เตี้ย"}], [unsure], rules)[0][0]["text"] == "อ่านไม่ชัด ดูกระดาษ · กด ถูกแล้ว ถ้าตรงกับรูป"
+    # pressed: nothing waits, on either page
+    w22 = pw.trip_records([{**kk_file(named), "work_edits": {"22": {"edits": {"0": {"ok": True}}, "added": []}}}])["by_code"]
+    assert pw.paper_waits(pw.kk_row(None, w22["SB-KK022"]), p, rules[p["id"]], START, END, START, END, False) is None
+    # read clearly, his own name: no line and no dot
+    assert paper_lines([{**p, "nickname": "เตี้ย"}], [trip_page(22, "022", "เตี้ย", "31", "5375", bonus="yes")], rules)[0] == []
+
+
+def test_days_off_that_do_not_give_the_days_wait_until_one_press_confirms_them():
+    p = kk("SB-KK006", "จำเริญ เพ็ชรมาลี", position="พนักงานขับรถ", start_date="2025-01-01")
+    pg = trip_page(20, "006", "จำเริญ", "26", "5000", bonus="no")
+    pg["work_rows"][0]["off"] = [28, 29, 5, 6, 13, 20]
+    lines, _w = paper_lines([p], [pg], {p["id"]: rule(p["id"], "KK-DRV")})
+    assert [(x["press"], x["at"]["n"]) for x in lines] == [(True, 20)] and "เหลือวันทำงาน 25 วัน แต่กระดาษเขียน 26 วัน" in lines[0]["text"]
+    # ถูกแล้ว pressed before the page showed it does not count; pressed on these two figures it does; either one edited later asks again
+    def state(**e):
+        fix = inbox_ai.clean_work_edits({"month": MONTH, "ai_pages": [pg]}, {"20": {"edits": {"0": {"ok": True, **e}}}})
+        row = pw.trip_records([{**kk_file(pg), "work_edits": fix}])["by_code"]["SB-KK006"]
+        kd = pw.kk_days(row, START, END, START, END)
+        return kd["state"], kd["confirmed"], pw.paper_waits(pw.kk_row(None, row), p, None, START, END, START, END, False) is None
+    sure = "26|28, 29, 5, 6, 13, 20"
+    assert state() == ("mismatch", False, False) and state(days_ok=sure) == ("mismatch", True, True)
+    assert state(days_ok=sure, days=27) == ("mismatch", False, False) and state(days_ok=sure, off="28, 29") == ("mismatch", False, False)
+    out = pw.build(month_src(FIXED, [sheet18(off=[11])]), MONTH, AFTER)                        # his rate changes inside: the dates are needed
+    assert one(out, KK073)["cells"]["days"]["state"] == "carry"
+    with pytest.raises(ValueError):
+        state(days_ok="<b>")
+
+
+def test_the_days_off_box_has_no_31_when_the_period_has_none():
+    pv = {"month": "2026-12", "half": "end", "ai_pages": [sheet18(off=[31, 23]), {**sheet18(off=[31]), "n": 19}]}
+    v = pw.work_pages_view(pv, ["แก่งคอย"])
+    assert v["18"]["rows"][0]["off"] == [23] and v["19"]["rows"][0]["off"] == []
+    assert pv["ai_pages"][0]["work_rows"][0]["off"] == [31, 23]                          # what was read is kept as read
+    jan = pw.work_pages_view({**pv, "month": "2027-01"}, ["แก่งคอย"])                     # 26/12 - 25/01 has a 31
+    assert jan["18"]["rows"][0]["off"] == [31, 23]
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_yellow_dot_leaves_with_the_press(tmp_path):
+    from tests.test_inbox_check_page import run as ick_run
+    line = {"kind": "paper", "state": "carry", "code": "SB-KK022", "text": "กด ถูกแล้ว", "press": True, "at": {"file": FILE, "n": 22}}
+    f = {"id": FILE, "preview": {"page_kinds": [{"page": 20}, {"page": 22}, {"page": 23}]},
+         "work_pages": {str(n): {"kind": "trip", "rows": [{"code": c[-3:]}], "codes": [c]} for n, c in ((20, "SB-KK006"), (22, "SB-KK022"), (23, "SB-KK033"))},
+         "pay_watch": {"amber": 2, "branches": [{"branch": "แก่งคอย", "amber": 2, "lines": [
+             line, {**line, "code": "SB-KK006", "press": False, "at": {"file": FILE, "n": 20}},
+             {**line, "code": "SB-KK001", "at": {"file": "other", "n": 23}}]}]}}
+    got = ick_run("""(() => {
+      const dots = () => ickPages(DATA).filter((p) => p.wait).map((p) => p.n), amber = () => ickWatchNow(DATA).branches[0].amber;
+      ick.saved = ickEmpty(); ick.draft = ickEmpty();
+      const out = [[dots(), amber()]];
+      ick.draft.work = { 22: { edits: { 0: { ok: true } }, added: [] }, 20: { edits: { 0: { ok: true } }, added: [] } };
+      out.push([dots(), amber(), ickWatchNow(DATA).branches[0].lines[0].state]);
+      ick.draft.work = {};
+      return [...out, [dots(), amber()]];
+    })()""", f, tmp_path)
+    assert got == [[[20, 22], 2], [[20], 1, "info"], [[20, 22], 2]]
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_the_check_page_shows_the_days_that_do_not_add_up_and_the_slip_beside_a_row(tmp_path):
+    from tests.test_inbox_check_page import run as ick_run
+    who = {"src": "trip", "press": False, "first": "2026-11-26", "last": "2026-12-25", "split": False}
+    got = ick_run("""(() => {
+      const v = (days, off) => ({ days, off }), g = (...a) => { const x = ickDaysGap(...a); return x && [x.sig, x.ok, x.text]; };
+      const row = (days, ot, trip = "") => ({ state: "row", v: { days, ot, trip } }), slip = { state: "checked", page: 6, days: 29, ot: 73, only: [] };
+      const s = (r, x) => { const y = ickSlipBeside(r, x); return y && [y.cls, y.text]; };
+      return { gap: g(v("30", [29, 5, 6, 13, 20]), DATA), sure: g(v("30", [29, 5, 6, 13, 20]), DATA, "30|29, 5, 6, 13, 20")[1],
+        later: g(v("29", [29, 5, 6, 13, 20]), DATA, "30|29, 5, 6, 13, 20")[1], fits: g(v("25", "29, 5, 6, 13, 20"), DATA), zero: g(v("30", "0"), DATA),
+        blank: g(v("30", ""), DATA), split: g(v("30", "5"), { ...DATA, split: true }, "30|5")[1],
+        same: s(row("29", "73"), slip), differ: s(row("29", "76"), slip), none: s(row("28", "0"), { ...slip, days: 28, ot: 0 }), wait: s(row("29", "73"), { state: "pending" }) };
+    })()""", who, tmp_path)
+    assert got["gap"] == [pw.days_asked(30, [29, 5, 6, 13, 20]), False, "เขียน 30 วัน แต่หักวันหยุด (29, 5, 6, 13, 20) เหลือ 25 วัน — ถ้า 30 วันถูก กด ถูกแล้ว · ถ้าไม่ใช่ แก้ วัน หรือ วันหยุด"]
+    assert (got["sure"], got["later"], got["fits"], got["zero"], got["blank"], got["split"]) == (True, False, None, None, None, False)
+    assert got["same"] == ["ok-text", "ใบลงเวลา ผลิต หน้า 6: 29 วัน · OT 73 ชม. · ตรงกัน"] and got["none"][0] == "ok-text"
+    assert got["differ"] == ["muted", "จ่ายตาม ใบลงเวลา ผลิต หน้า 6: 29 วัน · OT 73 ชม. · แถวนี้คัดลอกไม่ตรง: OT 76 ชม."]
+    assert got["wait"] == ["warn-text", "ใบลงเวลา ผลิต ของคนนี้ยังไม่ได้ตรวจ"]
