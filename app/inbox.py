@@ -447,6 +447,25 @@ def row_view(row: dict, running: Optional[set] = None) -> dict:
             "rows_total": round(sum(x for x in rt if x is not None), 2) if any(x is not None for x in rt) else None}
 
 
+def file_batches(rows: list[dict]) -> list[dict]:
+    """Every batch of the dropped files that still stands (not failed / stored, not replaced by a later file), for the board of
+    papers (acc_board): [{id, file_name, status, feed, key, branch, booked, lo, hi}]."""
+    out = []
+    for r in rows:
+        if r.get("status") in ("failed", "ai_running", "needs_ai", "stored"):
+            continue
+        owned = set(r.get("batches") or [])
+        p = base_preview(r)
+        taken = set(p.get("superseded_keys") or [])
+        for b in p.get("batches") or []:
+            if not b.get("feed") or b.get("key") in taken:
+                continue
+            out.append({"id": r["id"], "file_name": r.get("file_name"), "status": r.get("status"), "feed": b["feed"], "key": b.get("key"),
+                        "branch": b.get("branch"), "booked": r.get("status") == "booked" and b.get("key") in owned,
+                        "lo": b.get("lo"), "hi": b.get("hi")})
+    return out
+
+
 def files_by_feed(rows: list[dict], branch: str = "") -> dict:
     """{feed: [{id, file_name, status, booked}]} -- the checklist says which dropped file(s) each row came from. A file counts for a
     feed through its batches (their branch must match when one branch is shown); booked = that batch is booked by this file.
@@ -1164,10 +1183,13 @@ def list_files(month: str = "") -> dict:
             "readers": [getattr(r, "LABEL", getattr(r, "KIND", "")) for r in _readers() if not _is_scan(r)]}
 
 
+def feed_file_rows(month: str) -> list[dict]:
+    return supabase.select_all(TABLE, {"select": "id,file_name,status,batches,preview,month", "month": f"eq.{month}", "order": "uploaded_at.asc"})
+
+
 def feed_files(month: str, branch: str = "") -> dict:
     """For the checklist (accounting.report): {feed: [dropped files]} of a company month."""
-    rows = supabase.select_all(TABLE, {"select": "id,file_name,status,batches,preview,month", "month": f"eq.{month}", "order": "uploaded_at.asc"})
-    return files_by_feed(rows, branch)
+    return files_by_feed(feed_file_rows(month), branch)
 
 
 # ------------------------------------------------------------------ AI (phase 2): only on the owner's click, in the background

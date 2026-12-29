@@ -77,6 +77,10 @@ FEED_PARTS = {
     "hq_salary": [("FAC", "ช่าง / ออฟฟิศ / ฝ่ายผลิต สระบุรี", "สระบุรี", ""), ("DRV", "พนักงานขับรถ สระบุรี", "สระบุรี", ""),
                   ("KK", "พนักงานแก่งคอย", "แก่งคอย", "")],
 }
+# เงินเดือน (owner, 29 Dec 2026: "เงินเดือน from hq not needed anymore looks like im the one doing from now on"): from this pay month
+# the three sheets come from his own pay page (acc_app_payroll books each exported form), not from a file of HQ's. The row still
+# waits for all three; it is his, not HQ's. (HQ goes on paying two people itself: they are on no sheet of ours.)
+PAY_PAGE_FROM = "2026-12"
 # rows each branch hands in its own papers for (every month since May 2026 has both): on the page of both branches they wait for both
 BRANCH_FEEDS = ("midmonth", "endmonth", "electricity", "hq_cheques", "sales_program")
 _FUEL_KEY = re.compile(r"^fuel:(pt|bangchak):\d{4}-\d{2}:(.*)$")
@@ -372,6 +376,8 @@ def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: 
             continue
         if branch and f.get("branch") and f["branch"] != branch:
             continue
+        if f["key"] == "hq_salary" and month and month >= PAY_PAGE_FROM:
+            f = {**f, "from": "you", "en": "Salaries (pay page)", "th": "เงินเดือน (หน้าคำนวณเงินเดือน)"}
         n, total = 0, 0.0
         for src in feed_sources(f["key"]):
             a, b = counts.get(src, (0, 0.0))
@@ -598,6 +604,65 @@ def _missing_amount(start: date, end: date) -> int:
 INTERNAL = ("4150", "5060")
 
 
+def _per_entry(rows: list[dict], accounts: dict) -> dict:
+    """entry id -> (entry, the cost it books, or for a sales entry the revenue)."""
+    per: dict = {}
+    for r in rows:
+        kind = accounts.get(r["account"], {}).get("kind")
+        e, total = per.get(r["entry"]["id"], (r["entry"], 0.0))
+        if kind in ("cogs", "expense"):
+            total += _money(r["debit"])
+        elif kind == "income":
+            total += _money(r["credit"]) - _money(r["debit"])
+        per[e["id"]] = (e, total)
+    return per
+
+
+def board_figures(rows: list[dict], accounts: dict, month: str) -> dict:
+    """What acc_board.build needs from the period's lines of BOTH branches (pure): papers (this month's papers, part_counts), strays
+    (lines of another month's mid / end-of-month papers dated here, by whose paper), loose (entries that are none of their row's
+    papers: typed card fuel / pay, and every entry of a row that is one paper) and prog ((source | "cashfuel", branch that carries
+    the cost) -> (entries, total)) for the rows the app books itself."""
+    per = list(_per_entry(rows, accounts).values())
+    src_feed = {src: f["key"] for f in FEEDS for src in feed_sources(f["key"])}
+    strays: dict = {}
+    loose: dict = {}
+    for e, total in per:
+        key = src_feed.get(e.get("source"))
+        if not key or str(e.get("source_id") or "").startswith(CASH_FUEL_PREFIX) or entry_parts(key, e, month):
+            continue
+        owner = entry_parts(key, e)                       # another month's paper of a branch, or nobody's
+        if owner and key in BRANCH_FEEDS:
+            n, t = strays.setdefault(key, {}).get(owner[0], (0, 0.0))
+            strays[key][owner[0]] = (n + 1, round(t + total, 2))
+        else:
+            n, t = loose.get(key, (0, 0.0))
+            loose[key] = (n + 1, round(t + total, 2))
+    prog: dict = {}
+    for r in rows:
+        e = r["entry"]
+        k = "cashfuel" if str(e.get("source_id") or "").startswith(CASH_FUEL_PREFIX) else e.get("source")
+        kind = accounts.get(r["account"], {}).get("kind")
+        amount = _money(r["debit"]) if kind in ("cogs", "expense") else _money(r["credit"]) - _money(r["debit"]) if kind == "income" else None
+        if amount is None:
+            continue
+        ids, t = prog.setdefault((k, r.get("branch")), (set(), 0.0))
+        ids.add(e["id"])
+        prog[(k, r.get("branch"))] = (ids, t + amount)
+    return {"papers": part_counts(per, month), "strays": strays, "loose": loose,
+            "prog": {k: (len(ids), round(t, 2)) for k, (ids, t) in prog.items()}}
+
+
+def _board(month: str, half: Optional[int], company: list[dict], accounts: dict, missing_amount: int, route: Optional[dict],
+           inbox_rows: list[dict]) -> dict:
+    from app import acc_board, inbox
+    fig = board_figures(company, accounts, month)
+    files = inbox.file_batches(inbox_rows)
+    marks = {(m["feed"], m["branch"]): m["status"] for m in supabase.select_all("acc_feed_marks", {
+        "select": "feed,branch,status", "period": f"eq.{month}-0", "order": "feed.asc"})}
+    return acc_board.build(month, half, fig["papers"], fig["strays"], fig["loose"], fig["prog"], files, marks, route, missing_amount)
+
+
 def report(month: str, half: Optional[int] = None, branch: str = "") -> dict:
     """The page: the checklist and the P&L for a company month (or one half), one branch or both."""
     _require()
@@ -611,24 +676,15 @@ def report(month: str, half: Optional[int] = None, branch: str = "") -> dict:
     entries = {e["id"]: e for e in supabase.select_all("acc_entries", {"select": "id,entry_date,branch,source,source_id,party,description,doc_type,doc_no",
                                                                        "entry_date": f"gte.{start.isoformat()}", "and": f"(entry_date.lte.{end.isoformat()})", "order": "id.asc"})}
     ids = list(entries)
-    rows = []
+    every = []                    # the lines of both branches: the board of papers shows both, whatever branch the page is on
     for i in range(0, len(ids), 100):
         params = {"select": "entry_id,account,debit,credit,branch", "entry_id": f"in.({','.join(ids[i:i + 100])})", "order": "id.asc"}
-        if branch:
-            params["branch"] = f"eq.{branch}"
-        rows += [{**r, "entry": entries[r["entry_id"]]} for r in supabase.select_all("acc_lines", params)]
-    if not branch:      # both branches together: ice one branch sold the other is not a sale of the company (5060 / 4150)
-        rows = [r for r in rows if r["account"] not in INTERNAL]
+        every += [{**r, "entry": entries[r["entry_id"]]} for r in supabase.select_all("acc_lines", params)]
+    # both branches together: ice one branch sold the other is not a sale of the company (5060 / 4150)
+    company = [r for r in every if r["account"] not in INTERNAL]
+    rows = [r for r in every if r.get("branch") == branch] if branch else company
     counts: dict = {}
-    per_entry: dict = {}          # entry id -> (entry, the cost it books, or for a sales entry the revenue)
-    for r in rows:
-        kind = accounts.get(r["account"], {}).get("kind")
-        e, total = per_entry.get(r["entry"]["id"], (r["entry"], 0.0))
-        if kind in ("cogs", "expense"):
-            total += _money(r["debit"])
-        elif kind == "income":
-            total += _money(r["credit"]) - _money(r["debit"])
-        per_entry[e["id"]] = (e, total)
+    per_entry = _per_entry(rows, accounts)
     for e, total in per_entry.values():
         key = e["source"]
         if str(e.get("source_id") or "").startswith(CASH_FUEL_PREFIX):
@@ -653,9 +709,11 @@ def report(month: str, half: Optional[int] = None, branch: str = "") -> dict:
         if not half or int(fl["period"][-1]) in (half, 0):
             file_counts[fl["feed"]] = file_counts.get(fl["feed"], 0) + 1
     dropped: dict = {}
+    inbox_rows: list = []
     try:
         from app import inbox
-        dropped = inbox.feed_files(month, branch)
+        inbox_rows = inbox.feed_file_rows(month)
+        dropped = inbox.files_by_feed(inbox_rows, branch)
     except supabase.SupabaseError:          # schema_v92 (inbox_files) not applied yet
         pass
     try:
@@ -665,13 +723,20 @@ def report(month: str, half: Optional[int] = None, branch: str = "") -> dict:
     except supabase.SupabaseError:          # schema_v42 not applied yet: the page works without the documents
         pass
     route = None
-    if (not half or half == 2) and branch in ("", "สระบุรี"):
+    if not half or half == 2:
         try:                                  # ยอดขายสายรถ (โปรแกรม): what is not typed / changed since booking, and whether ลงยอดใหม่ applies
             from app import acc_route_sales
             route = acc_route_sales.checklist(month)
         except Exception:                     # the checklist note is a help, never a reason for the page to fail
             route = None
-    return {"month": month, "half": half, "branch": branch, "start": start.isoformat(), "end": end.isoformat(), "docs": docs, "fuel": fuel, "files": files, "electricity": elec,
+    board = None
+    try:
+        board = _board(month, half, company, accounts, _missing_amount(start, end), route, inbox_rows)
+    except Exception:                         # the board is one card of the page: the P&L must not fail with it
+        logger.exception("accounting: the board of papers")
+    if branch == "แก่งคอย":
+        route = None
+    return {"board": board, "month": month, "half": half, "branch": branch, "start": start.isoformat(), "end": end.isoformat(), "docs": docs, "fuel": fuel, "files": files, "electricity": elec,
             "pnl": pnl_tree(rows, accounts), "feeds": feed_status(half, counts, marks, _missing_amount(start, end), file_counts, dropped, branch, route,
                                                                     part_counts(per_entry.values(), month), month),
             "accounts": [{"code": a["code"], "en": a["name_en"], "th": a["name_th"], "kind": a["kind"], "section": a["section"]} for a in accounts.values() if a["active"]],
@@ -700,7 +765,9 @@ def mark_feed(data: dict) -> dict:
     """"ไม่มีงวดนี้" / "ใส่ครบแล้ว" for a feed in a period (or undo)."""
     _require()
     feed, period, branch, status = data.get("feed"), str(data.get("period") or ""), data.get("branch") or "all", data.get("status")
-    if feed not in FEED_BY_KEY or not re.fullmatch(r"\d{4}-\d{2}-[012]", period):
+    base, _, part = str(feed or "").partition(":")      # the board marks one paper of a row: "fuel_card:NM", "hq_salary:KK"
+    if (base not in FEED_BY_KEY or (part and part not in [k for k, *_ in FEED_PARTS.get(base, [])]) or branch not in ("all", *BRANCHES)
+            or not re.fullmatch(r"\d{4}-\d{2}-[012]", period)):
         raise InvalidEntry("ข้อมูลไม่ถูกต้อง")
     if status in (None, ""):
         supabase.delete("acc_feed_marks", {"feed": f"eq.{feed}", "period": f"eq.{period}", "branch": f"eq.{branch}"})
