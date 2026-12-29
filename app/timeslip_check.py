@@ -378,13 +378,10 @@ def _compare(sd: dict, d: Optional[dict], p: dict, ctx: dict, expected: int) -> 
         return _res("away_scanned", "info", f"ใบเขียน {sd['label'] or sd['remark']}",
                     f"สแกนครบแต่ใบลงเวลาเขียนว่า {sd['label'] or sd['remark']}: อาจเขียนผิดแถว หรือสแกนแทนกัน", ack=True)
     if flag == "ok":
-        pay_two = two_shifts(d, expected)
-        if sd["double"] and d.get("ask_two"):                      # both say two shifts, but his is not a role that doubles by itself
+        if sd["double"] and d.get("ask_two"):                      # both say two shifts: still the owner's press
             return _res("double_ask", "info", "ใบเขียนควบกะ", "ใบเขียนควบกะ และสแกนยาว 2 กะ: นับ 1 วันจนกว่าคุณจะกด ควบกะ", ack=True)
-        if sd["double"] and not pay_two:
+        if sd["double"]:
             return _res("double_slip", "info", "ใบเขียนควบกะ", "ใบเขียนควบกะ สแกนกะเดียว: นับ 1 วันตามสแกน", ack=True)
-        if pay_two and not sd["double"] and sd["worked"]:
-            return _res("double_scan", "info", "ใบเขียนกะเดียว", "สแกน 2 กะ (นับ 2 วัน) แต่ใบลงเวลาเขียนกะเดียว", ack=True)
     gap = _time_gap(sd, d)
     if gap and gap[0] > TOLERANCE:
         return _res("time", "info", "เวลาไม่ตรง", f"{gap[1]} (ห่าง {gap[0]} นาที) · นับตามสแกน", ack=True)
