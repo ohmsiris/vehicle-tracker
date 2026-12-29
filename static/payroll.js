@@ -402,9 +402,10 @@ function pwTotalsText(t, key) {
 }
 
 // One form's export status (the server's export_status) -> what its part of the card shows: { enabled, button, say, tone, mark, rows,
-// more, n, notes }. rows: what is to be cleared, in the server's order (the month's own blockers, then the people: red, then amber), the
+// more, n, notes, owes }. rows: what is to be cleared, in the server's order (the month's own blockers, then the people: red, then amber), the
 // first `max`; a person's row has his id (the jump to his row). A form of a month HQ worked out is a copy of HQ's figures: always
-// enabled; notes = its people HQ's sheet does not have whose figures are not final (nothing to clear, said only). mark = what the
+// enabled; notes = its people HQ's sheet does not have whose figures are not final (nothing to clear, said only); owes = leavers who
+// will still owe on a loan after this pay (owner, 29 Dec 2026): beside the button, which stays on. mark = what the
 // heading's mark says to a screen reader. Pure (Node tests).
 function pwExportRow(u) {
   return { kind: u.kind || "", id: u.kind === "person" && typeof u.id === "string" && u.id ? u.id : null, who: u.who || "",
@@ -422,7 +423,7 @@ function pwExportView(st, max) {
   const tone = s.hq ? "info" : !enabled ? "miss" : s.changed ? "carry" : "ok";
   const mark = s.hq ? "สำเนาตามใบ HQ" : !enabled ? "ยังส่งออกไม่ได้" : s.changed ? "มีการแก้หลังส่งออก" : s.exported ? "ส่งออกแล้ว" : "พร้อมแล้ว";
   const label = s.label || "";
-  return { enabled, n, tone, mark, rows: rows.slice(0, cap), more: Math.max(0, rows.length - cap), notes,
+  return { enabled, n, tone, mark, rows: rows.slice(0, cap), more: Math.max(0, rows.length - cap), notes, owes: list(s.owes),
     button: enabled ? s.button || `ดาวน์โหลด Excel ${label}`.trim() : s.button || `ยังส่งออกไม่ได้ — เคลียร์ ${pwN(n)} รายการก่อน`,
     say: s.say || (enabled ? "พร้อมแล้ว — ยังไม่ได้ส่งออก" : "") };
 }
@@ -632,6 +633,9 @@ function pwExportCard(d) {
     const notes = v.notes.length ? el("details", { class: "pw-exp-more" },
       el("summary", { class: "small", text: `ไม่อยู่ในใบ HQ ตัวเลขยังไม่ครบ ${pwN(v.notes.length)} คน` }),
       el("ul", { class: "pw-who pw-exp-list" }, ...v.notes.map(item))) : null;
+    const owes = v.owes.length ? el("div", { class: "pw-exp-owes" },
+      el("p", { class: "small warn-text", text: `ลาออกแต่ยังค้างเงินกู้ ${pwN(v.owes.length)} คน — ส่งออกได้ แต่ควรดูก่อน` }),
+      el("ul", { class: "pw-who pw-exp-list" }, ...v.owes.map(item))) : null;
     // one download at a time (review, 29 Nov 2026): while one runs every button is off, and the one running says so
     const on = v.enabled && !pw_.exporting;
     return el("div", { class: `pw-exp ${v.tone}`.trim() },
@@ -642,7 +646,7 @@ function pwExportCard(d) {
         title: v.enabled ? `ชุดเต็มตามแบบ HQ (${d.forms[f].label || f}): ${inside} · กดแล้วบันทึกว่าส่งออก` : null,
         onclick: v.enabled ? (e) => pwDownload(f, e.currentTarget) : null }) : v.enabled ? null : el("p", { class: "muted small", text: v.button }),
       owner ? el("p", { class: "muted small pw-exp-tabs", text: `ในไฟล์: ${inside}` }) : null,
-      list, rest, notes);
+      owes, list, rest, notes);
   });
   return parts.length ? el("div", { class: "pw-export" }, ...parts) : null;
 }
@@ -1080,6 +1084,19 @@ function pwCell(c, col) {
   return el("td", { class: `pw-in ${st}`, title: c && c.note ? `${col.label || col.key}: ${c.note}` : null }, pwMark(st), text ? el("span", { class: "pw-v", text }) : null);
 }
 
+// A leaver who will still owe on a loan after this pay (payroll_money.leaver_owes, owner 29 Dec 2026): what is left and what would take it
+// all this month, with the way to the loan. A notice: nothing on this page changes by it.
+function pwOwesEl(p) {
+  const o = p.owes;
+  if (!o) return null;
+  const month = (pw_.data || {}).month;
+  const links = (o.loans || []).map((x) => pwGoHref({ to: "loan", id: x.id }, month)).filter((g) => g && g.href && !(isStaff() && !staffMayOpen(g.href.slice(1))));
+  return el("div", { class: "pw-owes small" }, pwMark("carry", "ควรตรวจ"),
+    el("div", {}, el("b", { class: "warn-text", text: o.text }), o.how ? el("div", { text: o.how }) : null,
+      links.length ? el("div", { class: "pw-go" }, ...links.flatMap((g, i) => [i ? " · " : null,
+        el("a", { class: "pw-go-a", href: g.href, text: `${g.label}${links.length > 1 ? ` ${pwBaht(o.loans[i].amount)}` : ""} →`, onclick: () => pwRemember(month, p, g.href) })])) : null));
+}
+
 // What the unfolded row shows: every input this person needs as "label: value: note", then the ones with nothing in this period.
 function pwDetail(p, cols) {
   const cells = p.cells || {};
@@ -1098,6 +1115,7 @@ function pwDetail(p, cols) {
     // this person's own rule, in the workbook's words with his numbers, above the notes
     p.formula ? el("p", { class: "pw-formula" }, el("span", { class: "pw-formula-k", text: "คิดอย่างไร" }), ...pwFormula(p.formula)) : null,
     missing.length ? el("p", { class: "small pw-lack", text: `ขาด: ${missing.join(", ")}` }) : null,
+    pwOwesEl(p),
     pwMoneyBlock(p),
     used.length ? el("dl", { class: "pw-notes" }, ...used.flatMap((c) => {
       const x = cells[c.key], xs = pwCellState(x), text = pwCellText(x);
@@ -1387,6 +1405,7 @@ function pwPersonRows(p, cols, ins, fc, starts, ncol) {
     el("td", { class: "pw-c-pos", title: p.position || null, text: p.position || "" }),
     el("td", { class: "pw-c-st" }, el("span", { class: `lc-badge ${PW_STATUS_TONE[st.key] || ""}`.trim(), text: st.label || "–" }),
       p.pay_hold ? el("span", { class: "lc-badge bad pw-held", title: p.pay_hold.why || null, text: PW_HOLD_PAY }) : null,
+      p.owes ? el("span", { class: "lc-badge warn pw-held", title: p.owes.text, text: `ยังค้างเงินกู้ ${pwBaht(p.owes.amount)}` }) : null,
       st.detail ? el("div", { class: "muted pw-st-d", text: st.detail }) : null),
     ...ins.map((c) => pwCell(cells[c.key], c)),
     ...(fc ? fc.inputs : []).map((c) => el("td", { class: "pw-in pw-c-inp", text: pwInputText(c.key, ((m && m.inputs) || {})[c.key]) })),

@@ -4481,7 +4481,7 @@ def _split_words(dated: list[tuple], spans: list[tuple]) -> str:
 
 
 def month_watch(employees: list[dict], rates: Optional[dict], rules: Optional[dict], start: date, end: date,
-                work: Optional[dict] = None, trips: Optional[dict] = None, slips: Optional[dict] = None) -> dict:
+                work: Optional[dict] = None, trips: Optional[dict] = None, slips: Optional[dict] = None, owing: Optional[list] = None) -> dict:
     """ต้องตรวจก่อนสรุปเงินเดือน: per branch, the people of the pay period whose pay changes inside it -- probation ending (with the rate
     after it, or amber: probation_flag), a rate that changes (old -> new, from which date), who starts and who leaves (his last day),
     and a แก่งคอย person whose days come as a count while his rate changes (amber until his วันหยุด gives the dates: kk_days). rates =
@@ -4491,13 +4491,21 @@ def month_watch(employees: list[dict], rates: Optional[dict], rules: Optional[di
     (a notice: a rate change, a leaver, a starter with all he needs -- review, 29 Nov 2026: these were drawn as a green ตรวจแล้ว that
     nobody did); look = a notice to look at (a rate that starts before the probation's end: SB-KK073 11/2026), which opens the panel.
     "paper" (paper_waits) also carries at {"file", "n"} -- the page of the check page that gets the yellow dot -- and press: ถูกแล้ว alone
-    settles it. go = the refs of person_go plus {"to": "pay-row", "emp"} (his row on the pay page). -> {"start", "end", "failed", "amber", "look",
+    settles it. owing = the page's own rows of leavers who will still owe on a loan after this pay (payroll_money.leaver_owes): their
+    "left" line says it, as a notice to look at -- never amber, it holds nothing up. go = the refs of person_go plus {"to": "pay-row", "emp"} (his row on the pay page). -> {"start", "end", "failed", "amber", "look",
     "branches": [{"branch", "lines", "counts": {kind: n}, "amber", "look"}]}, branches in BRANCHES order, only those with a line. Pure."""
     out = {"start": start.isoformat(), "end": end.isoformat(), "failed": rates is None, "amber": 0, "look": 0, "branches": []}
     if rates is None:
         return out
     people, _hq = roster(employees, start, end)
     by_branch: dict = {}
+    owes = {p["id"]: p for p in owing or []}
+    loan_go = lambda o: [{"to": "loan", "id": x["id"]} for x in o["loans"]]
+    for pid, p in owes.items():                              # paid the savings back after the month they left: in no other line
+        if p["status"]["key"] == "left_before":
+            by_branch.setdefault(p.get("branch") or "", []).append(
+                {"id": pid, "code": p.get("code") or "", "who": who(p), "kind": "left", "state": "info", "look": True,
+                 "text": f"{p['owes']['text']} — {p['owes']['how']}", "go": [*loan_go(p["owes"]), {"to": "pay-row", "emp": pid}]})
     for p in people:
         if p["left_before"] or p["first"] > p["last"]:
             continue
@@ -4558,7 +4566,9 @@ def month_watch(employees: list[dict], rates: Optional[dict], rules: Optional[di
             lack = [x for x in ("ยังไม่มีอัตราค่าแรง" if not r else "", "ยังไม่ได้ตั้งกลุ่มคิดเงิน" if not rule else "") if x]
             add("new", "carry" if lack else "info", " · ".join(bits + lack), [emp_go, rates_go if not r else None, pay])
         if ed and start <= ed <= end:
-            add("left", "info", f"ลาออก วันสุดท้าย {dmy(ed)}", [emp_go, pay])
+            o = (owes.get(pid) or {}).get("owes")
+            add("left", "info", f"ลาออก วันสุดท้าย {dmy(ed)}" + (f" · {o['text']} — {o['how']}" if o else ""), [*(loan_go(o) if o else [emp_go]), pay],
+                look=bool(o))
         # ---- แก่งคอย: days as a count while the rate changes -- the split needs his dates
         w = None
         if p.get("branch") in WORK_BRANCHES:
@@ -4859,6 +4869,8 @@ def build(src: dict, month: str, today: date) -> dict:
             owe = None if ledger is None else ledger.get(p["id"], {"bf": 0.0, "cf": 0.0, "state": "ok", "why": ""})
             p["money"] = pm.person_money(p, rule, {"start": start, "end": end, "bf": ctx["save_bf"].get(p["id"]), "owe": owe, "paid_by": paid_by,
                                                    "bonus_off": p.get("_bonus_off")})
+        # leaving, and a loan will still be owed after this pay: said, never taken (owner, 29 Dec 2026)
+        p["owes"] = pm.leaver_owes(p, src.get("loans"), src.get("loan_entries"), ctx["loans"], month, end)
         for k in [k for k in p if k.startswith("_")]:        # what only the money needed: never in the answer
             del p[k]
     paid = [p for p in rows if p["status"]["key"] != "left_before"]              # everyone being paid this month
@@ -4885,7 +4897,8 @@ def build(src: dict, month: str, today: date) -> dict:
             "advance_unmatched": advance_unmatched(ctx["advance"], rows, employees) if not ctx["hq_done"] else [],
             "decisions": build_decisions(rows, ctx), "failed": list(src.get("failed") or []),
             # ต้องตรวจก่อนสรุปเงินเดือน (owner, 29 Nov 2026): what changes inside the period, per branch
-            "watch": month_watch(employees, rates, rules, start, end, ctx["work"], ctx["trip"], ctx["kk_slip"]),
+            "watch": month_watch(employees, rates, rules, start, end, ctx["work"], ctx["trip"], ctx["kk_slip"],
+                                 [p for p in rows if p["owes"]]),
             # the money: the pay forms (สระบุรี's two, แก่งคอย's one) with their columns and totals, and per form whether it may be
             # exported (export_status)
             "money_columns": pm.columns(), "forms": pm.forms(rows),
@@ -5024,6 +5037,9 @@ def export_status(month: str, today: date, form: str, rows: list[dict], closings
     if not ok:
         say += f" · ยังส่งออกไม่ได้ — เคลียร์ {n:,} รายการก่อน"
     out = {**base, "hq": False, "ok": ok, "undone": undone, "notes": [], "n": n, "exported": exported, "changed": changed,
+           # leavers who will still owe on a loan after this pay: said beside the button, nothing to clear (owner, 29 Dec 2026)
+           "owes": [{"kind": "person", "id": p["id"], "code": p.get("code") or "", "who": who(p), "state": "carry",
+                     "why": p["owes"]["text"]} for p in mine if p.get("owes")],
            "button": f"ดาวน์โหลด Excel {label}" if ok else f"ยังส่งออกไม่ได้ — เคลียร์ {n:,} รายการก่อน", "say": say}
     if need:
         out["need"] = need

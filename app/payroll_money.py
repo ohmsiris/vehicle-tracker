@@ -587,6 +587,75 @@ def loan_ledger(loans: Optional[list[dict]], entries: Optional[list[dict]], dues
                   "state": r["state"], "why": " · ".join(r["why"])} for pid, r in out.items()}
 
 
+# --------------------------------------------------------------------------------------------- a leaver who will still owe
+def payoff_plan(loan: dict, entries: list[dict], month: str) -> Optional[dict]:
+    """The กำหนดเองทีละเดือน plan that takes all that is left of a loan from the pay month `month`: {amounts, first}. amounts = what was
+    really paid back in each month since the first, then everything left; first = the month to start from when the plan starts only
+    after this month (None: the first month stays). None when it cannot be typed so: a month with nothing paid back, a repayment of no
+    pay month (cash), more borrowed since. Raising ยอดหักต่อเดือน instead takes nothing: the new, bigger instalments are laid over
+    the past months too, what was paid no longer fills them, and the rest reads as ค้างจากเดือนก่อน with nothing due this month."""
+    total = loan_rules.cents(loan.get("amount") or 0) + sum(loan_rules.cents(e["amount"]) for e in entries if e.get("kind") in ("add", "adjust"))
+    first = str(loan.get("first_month") or "")[:7]
+    late = not first or first > month
+    by_month: dict = {}
+    for e in entries:
+        if e.get("kind") == "repay":
+            m = str(e.get("pay_month") or "")[:7]
+            by_month[m] = by_month.get(m, 0) + loan_rules.cents(e["amount"])
+    past, m = [], month if late else first
+    while m < month:
+        past.append(by_month.pop(m, 0))
+        m = loan_rules.add_month(m, 1)
+    by_month.pop(month, None)
+    left = total - sum(past)
+    if by_month or any(c <= 0 for c in past) or left <= 0 or total > loan_rules.cents(loan.get("amount") or 0):
+        return None
+    return {"amounts": [loan_rules.baht(c) for c in [*past, left]], "first": month if late else None}
+
+
+def leaver_owes(p: dict, loans: Optional[list[dict]], entries: Optional[list[dict]], dues: dict, month: str, end: date) -> Optional[dict]:
+    """Someone in the month they leave (or paid their savings back after it) who will still owe on a loan once this pay is out (owner,
+    29 Dec 2026, SB-FR053: 11,000 savings paid back, 1,500 of the loan left owed -- "should warn"): {amount, loans: [{id, amount}],
+    text, how}; None when nothing is left. p = the built person with his money. A notice only: it is read by no figure and no export
+    status. Per loan the balance is loan_ledger's ค้างยกไป; nothing is taken from someone who left before the period or whose pay is
+    held, so then no instalment counts as taken. A loan ผ่อนไม่ตายตัว with no figure yet is not in it: its own cell is red."""
+    m = p.get("money") or {}
+    gone = p["status"]["key"] == "left_before"
+    if not (gone or p["status"]["key"] == "resigned") or m.get("source") == "hq" or loans is None or entries is None:
+        return None
+    unpaid = gone or bool(p.get("hold"))
+    rows, plans = [], []
+    for loan in loans:
+        if loan.get("employee_id") != p["id"]:
+            continue
+        left = ((loan_ledger([loan], entries, {} if unpaid else dues, month, end) or {}).get(p["id"]) or {}).get("cf")
+        if left and left > 0:
+            rows.append({"id": loan["id"], "amount": left})
+            plans.append((loan, payoff_plan(loan, [e for e in entries if e.get("loan_id") == loan["id"]], month)))
+    if not rows:
+        return None
+    b2 = lambda x: f"{float(x):,.2f}"
+    typed = lambda x: f"{x:.2f}".removesuffix(".00")            # no thousands comma: the box splits the months at commas
+    amount = loan_rules.baht(sum(loan_rules.cents(r["amount"]) for r in rows))
+    refund, net = m["items"]["refund"]["value"], None if p.get("hold") else m["net"]["value"]
+    text = " · ".join(x for x in (f"หลังจ่ายงวดนี้ยังค้างเงินกู้ {b2(amount)} บาท", f"งวดนี้คืนสะสม {b2(refund)} บาท" if refund else "",
+                                  f"รับสุทธิ {b2(net)} บาท" if net is not None else "") if x)
+    if gone:
+        how = "ลาออกก่อนงวดนี้ ระบบไม่หักเงินกู้จากเงินที่คืน"
+    elif p.get("hold"):
+        how = "งวดนี้ไม่ได้จ่าย จึงไม่มีการหักเงินกู้"
+    elif net is not None and net < amount:
+        how = "รับสุทธิไม่พอหักทั้งหมด"
+    elif all(plan for _l, plan in plans):
+        say = [(f"(เงินกู้ {b2(loan['amount'])}) " if len(plans) > 1 else "") + "ใส่ " + ", ".join(typed(a) for a in plan["amounts"])
+               + (f" เดือนที่เริ่มหัก {pw.my(plan['first'])}" if plan["first"] else "") for loan, plan in plans]
+        how = ("ถ้าจะหักให้หมดงวดนี้: แก้เงินกู้ วิธีคืน กำหนดเองทีละเดือน " + " · ".join(say)
+               + (f" (รับสุทธิจะเหลือ {b2(net - amount)} บาท)" if net is not None else ""))
+    else:
+        how = "ถ้าจะหักให้หมดงวดนี้: แก้แผนการคืนที่หน้าเงินกู้"
+    return {"amount": amount, "loans": rows, "text": text, "how": how}
+
+
 def _balance(value, state: str, why: str = "", **more) -> dict:
     return {"value": None if value is None or state == "miss" else baht(dec(value)), "state": state if value is not None else "miss",
             "why": why, **more}
