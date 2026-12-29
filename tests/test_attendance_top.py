@@ -108,3 +108,32 @@ def test_the_page_has_one_branch_switch_and_its_parts():
     hidden = hidden[:hidden.index("</div>")]
     assert all(f'id="{i}"' in hidden for i in ("atShow", "atBranch", "atKind"))
     assert html.index("/static/attendance_slips.js") < html.index("/static/attendance_top.js")
+
+
+# --------------------------------------------------------------------------------------------- the order of the steps
+# Owner, 29 Dec 2026: he checks the ใบลงเวลา first and decides on the scan table after ("do the summary table first then do the timetable
+# after bc at that point i have all the necessary info"), so the tabs follow that order on both branches.
+@node
+def test_the_slips_are_step_one_and_the_scans_step_two(tmp_path):
+    got = js("return [atTabList(true), atTabList(false)];", tmp_path=tmp_path)
+    assert got == [[["slips", "ใบลงเวลา", 1], ["scan", "ตรวจสแกน", 2], ["files", "ไฟล์ · ตั้งเวลากะ", None]],
+                   # a month before the slips began, or a branch that hands none in: the scans are the only step
+                   [["scan", "ตรวจสแกน", 1], ["files", "ไฟล์ · ตั้งเวลากะ", None]]]
+
+
+@node
+def test_a_visit_opens_on_the_first_step_that_still_has_work(tmp_path):
+    got = js("""
+      const b = (text, tone) => ({ text, tone });
+      const open = (o) => atOpenStep({ key: "2026-12|แก่งคอย", done: "", tab: "scan", slipsOn: true, known: true, badge: null, ...o });
+      return { waits: [b("รอตรวจ 3 ใบ", "warn"), b("รอกด ตรวจครบ", "warn"), b("อ่านไม่ได้", "urgent"), b("กำลังอ่าน", "shop")].map((x) => open({ badge: x })),
+               quiet: [b("ตรวจครบแล้ว", "ok"), b("ยังไม่มีใบ", ""), null].map((x) => open({ badge: x })),
+               none: open({ slipsOn: false, known: false }), loading: open({ known: false }),
+               once: open({ done: "2026-12|แก่งคอย", badge: b("รอตรวจ 3 ใบ", "warn") }), other: open({ done: "2026-12|สระบุรี", badge: b("รอตรวจ 3 ใบ", "warn") }),
+               files: open({ tab: "files", badge: b("รอตรวจ 3 ใบ", "warn") }), failed: open({ failed: true, badge: b("โหลดไม่ได้", "urgent") }) };""", tmp_path=tmp_path)
+    assert got["waits"] == ["slips"] * 4                       # slips to check, to confirm, to read again, being read: step 1 first
+    assert got["quiet"] == ["scan"] * 3                        # all checked, or none handed in (สระบุรี today): nothing waits there
+    assert got["none"] == "scan" and got["loading"] is None    # no slips step at all; still loading: not chosen yet
+    assert got["once"] is None and got["other"] == "slips"     # chosen once for a month and branch: he is never moved again
+    assert got["files"] is None
+    assert got["failed"] == "scan"                             # the slips could not be loaded: nothing to do there, the scans are shown

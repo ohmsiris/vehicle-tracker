@@ -4,7 +4,8 @@
 // for both saraburi and kk when we already have the change branch button above"). Three things, drawn by atRenderTop (attendance.js):
 //   the bar    ONE branch switch -- the grid, the counts, the LINE list and the ใบลงเวลา card all follow it (at.branch); each branch says
 //              how many cells still wait, so the other one is never forgotten
-//   the tabs   the page's steps: 1 ตรวจสแกน (the grid), 2 ใบลงเวลา (the branch's paper slips), and the rarely used (the scanner's files,
+//   the tabs   the page's steps: 1 ใบลงเวลา (the branch's paper slips), 2 ตรวจสแกน (the grid) -- the order he works in since 29 Dec 2026,
+//              the slip checked first and the scans decided with it beside them -- and the rarely used (the scanner's files,
 //              each worker's own shift times) -- one of them shown at a time (at.tab)
 //   the line   what waits in the branch, in place of the nine tiles: the count, how far the deciding is, and a chip per kind of flag that
 //              limits the grid to it (the old ประเภทธง list), LINE ไม่ตรง unfolding its list, the half-day suggestions' one button
@@ -12,7 +13,7 @@
 
 const AT_BRANCHES = ["สระบุรี", "แก่งคอย"];
 const AT_BRANCH_KEY = "vt_at_branch";
-const AT_TABS = [["scan", "ตรวจสแกน"], ["slips", "ใบลงเวลา"], ["files", "ไฟล์ · ตั้งเวลากะ"]];
+const AT_TABS = [["slips", "ใบลงเวลา"], ["scan", "ตรวจสแกน"], ["files", "ไฟล์ · ตั้งเวลากะ"]];
 const atBranchLabel = (b) => (b === "—" ? "ไม่ระบุสาขา" : b);
 
 // ------------------------------------------------------------------ pure helpers (Node tests)
@@ -116,20 +117,56 @@ function atRenderBar() {
 // ใบลงเวลา is a step only from the month the slips began, for a branch that hands them in (attendance_slips.js)
 const atSlipsTabOn = () => typeof ATS_FIRST !== "undefined" && !!at.data && at.data.month >= ATS_FIRST && ATS_BRANCHES.some(([b]) => b === at.branch);
 
+// The tabs in their order, each step with its number: [[key, label, n | null]]. Without the ใบลงเวลา step the scans are step 1. Pure.
+function atTabList(slipsOn) {
+  let n = 0;
+  return AT_TABS.filter(([k]) => k !== "slips" || slipsOn).map(([k, label]) => [k, label, k === "files" ? null : ++n]);
+}
+
+// The step a visit opens on (owner, 29 Dec 2026: the slips first, the scan table after): ใบลงเวลา while its slips wait for someone (to
+// be checked, confirmed, read again, or still being read), else ตรวจสแกน -- a branch with no slip handed in has nothing waiting on step
+// 1. Chosen once for a month and branch (s.done = the key it was chosen for), never while the slips are still loading (known), never
+// off the files tab; slips that could not be loaded (failed) have nothing to do on them. -> "slips" | "scan" | null (not to be chosen
+// now). Pure.
+function atOpenStep(s) {
+  if (s.done === s.key || s.tab === "files") return null;
+  if (!s.slipsOn) return "scan";
+  if (!s.known) return null;
+  return !s.failed && s.badge && ["warn", "urgent", "shop"].includes(s.badge.tone) ? "slips" : "scan";
+}
+
+const atTabKey = () => `${at.data.month}|${at.branch}`;
+
+// Opens the page on that step, once per month and branch. A step he picked himself, a link to one person or to a branch's slips, and
+// a cell he already opened are never moved (at.tabDone). -> true when it changed the tab (and drew it).
+function atAutoTab() {
+  if (!at.data) return false;
+  const key = atTabKey(), slipsOn = atSlipsTabOn();
+  if (at.tabHold || at.sel || at.only) { at.tabHold = false; at.tabDone = key; return false; }
+  const to = atOpenStep({ key, done: at.tabDone, tab: at.tab, slipsOn, known: typeof atsKnown === "function" && atsKnown(),
+    badge: slipsOn && typeof atsBadge === "function" ? atsBadge() : null, failed: typeof ats_ !== "undefined" && !!ats_.err });
+  if (!to) return false;
+  at.tabDone = key;
+  if (to === at.tab) return false;
+  atSetTab(to, true);
+  return true;
+}
+
 function atRenderTabs() {
   const box = $("atTabs");
   if (!box || !at.data) return;
   const slips = atSlipsTabOn();
   if (at.tab === "slips" && !slips) at.tab = "scan";
+  if (atAutoTab()) return;                                   // it drew the tabs itself, on the step it opened
   const t = atBranchTally(at.data.people, at.branch);
   const badge = { scan: t.open ? { text: `ค้าง ${t.open}`, tone: "urgent" } : t.people ? { text: "ครบแล้ว", tone: "ok" } : null,
     slips: slips && typeof atsBadge === "function" ? atsBadge() : null };
   const had = box.contains(document.activeElement) ? document.activeElement.dataset.tab : "";
   box.hidden = false;
-  box.replaceChildren(...AT_TABS.filter(([k]) => k !== "slips" || slips).map(([k, label], i) => {
+  box.replaceChildren(...atTabList(slips).map(([k, label, n]) => {
     const on = k === at.tab, b = badge[k];
     return el("button", { class: `attab${on ? " on" : ""}${k === "files" ? " quiet" : ""}`, type: "button", role: "tab", "aria-selected": String(on), "data-tab": k, onclick: () => atSetTab(k) },
-      k === "files" ? null : el("i", { "aria-hidden": "true", text: String(i + 1) }), el("span", { text: label }),
+      n == null ? null : el("i", { "aria-hidden": "true", text: String(n) }), el("span", { text: label }),
       b ? el("span", { class: `badge ${b.tone}`.trim(), text: b.text }) : null);
   }));
   if (had) { const n = box.querySelector(`[data-tab="${had}"]`); if (n) n.focus({ preventScroll: true }); }
@@ -140,9 +177,10 @@ function atShowTab() {
   for (const [id, k] of [["atTabScan", "scan"], ["atTabSlips", "slips"], ["atTabFiles", "files"]]) $(id).hidden = at.tab !== k;
 }
 
-function atSetTab(k) {
+function atSetTab(k, auto) {
   if (k === at.tab || !at.data) return;
   at.tab = k;
+  if (!auto) at.tabDone = atTabKey();                        // his own pick: the page never moves him off it
   if (k === "scan") { renderAttendance(); return; }          // the grid measures its room: drawn once it is shown again
   atRenderTabs();
   atFitGrid();                                               // no room kept under the page for the grid's panel

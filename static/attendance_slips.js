@@ -108,11 +108,14 @@ function atsBadgeOf(sh, slip, kk, err) {
   return open ? { text: `ต้องดู ${open}`, tone: "warn" } : { text: "ตรวจครบแล้ว", tone: "ok" };
 }
 const atsBadge = () => atsBadgeOf(ats_.sheet, at.data && at.data.slip, atsKK(), ats_.err);
+// the slips of the month and branch on screen have been read (or could not be): the page can choose its opening step (atAutoTab)
+const atsKnown = () => !!at.data && ats_.month === at.data.month && ats_.branch === at.branch && !!(ats_.sheet || ats_.err);
 
 function atsDraw() {
   const box = $("atSlips");
   if (!box || box.hidden) return;
   // another tab is shown (attendance_top.js): only this tab's badge follows -- the slip's photo is not fetched for a tab nobody sees
+  if (typeof atAutoTab === "function" && atAutoTab()) return;      // the visit opens on this step or the other: drawn there
   if (at.tab && at.tab !== "slips") { if (typeof atRenderTabs === "function") atRenderTabs(); return; }
   const sh = ats_.sheet, s = at.data.slip;
   const old = box.querySelector ? box.querySelector(".ats-list") : null, top = old ? old.scrollTop : 0;      // the list stays where she scrolled it
