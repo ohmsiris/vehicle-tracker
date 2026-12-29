@@ -324,6 +324,8 @@ def read_page(jpeg: bytes, n: int, total: int) -> tuple[dict, list[dict]]:
             out = json.loads(next(b.text for b in r.content if b.type == "text"))
             if out.get("page_kind") not in PAGE_KINDS or not isinstance(out.get("lines"), list):
                 raise ValueError("no page_kind / lines")
+            if out["page_kind"] == "advance" and _whole_month(out):
+                out["month_only"] = True               # kept on the read: a page read before 29 Dec 2026 has no mark and keeps its date
             return out, usages
         except Exception as exc:                       # noqa: BLE001 -- retried once, then the page is reported, the file goes on
             last = exc
@@ -335,6 +337,12 @@ def read_page(jpeg: bytes, n: int, total: int) -> tuple[dict, list[dict]]:
     err = InboxAIError(f"อ่านหน้า {n} ไม่สำเร็จ ({last})")
     err.usages = usages                                # a failed page still cost tokens: they are counted
     raise err from last
+
+
+def _whole_month(read: dict) -> bool:
+    """The page's period is one whole calendar month: a title that says only "เดือน ธันวาคม 2569" is returned as 1/12 - 31/12."""
+    a, b = _day(read.get("date_from")), _day(read.get("date_to"))
+    return bool(a and b and a.day == 1 and (a.year, a.month) == (b.year, b.month) and (b + timedelta(days=1)).day == 1)
 
 
 def _is_bad_request(exc: Exception) -> bool:
@@ -1934,6 +1942,10 @@ def _batch(reads: list[dict], name: str, key: str, month: str, branch: str, half
                 flags.append(f"หน้า {n} (เบิกกลางเดือน): อ่านรายชื่อไม่ได้ ใช้ยอดที่เขียนไว้ {amount:,.0f}")
             days = [d for ln in r.get("lines") or [] for d in [_day(ln.get("date"))] if d]
             d = Counter(days).most_common(1)[0][0] if days else (_day(r.get("date_to")) or h_to)
+            # a list titled with only its month: the month's last day is the NEXT pay month (31/12 put December's advances in January's
+            # books, 29 Dec 2026) -- it is dated the last day of the mid-month half instead. New reads only (read_page marks them).
+            if r.get("month_only") and d == _day(r.get("date_to")) and not h_from <= d <= h_to:
+                d = h_to
             who = f" ({len(amounts)} คน)" if len(amounts) > 1 else ""
             batch["pages"].append({"page": n, "file": "f", "file_page": n, "feed": feed, "kind": "advance", "title": r.get("title") or "เบิกกลางเดือน",
                                    "written_total": r.get("written_total"),
