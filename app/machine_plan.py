@@ -171,6 +171,22 @@ def machine_rate(machine: dict, readings: list[dict]) -> dict:
     return {"per_day": hpd * dpw / 7.0, "source": "สมมติ", "assumed": f"{hpd:g} ชม. × {dpw:g} วัน/สัปดาห์"}
 
 
+def with_visit_hours(readings: list[dict], events: list[dict]) -> list[dict]:
+    """The machine's meter figures, newest first: the readings typed on their own plus the figure written on a service visit
+    (owner, 29 Dec 2026: "like trucks" -- a truck's bill km counts as an odometer reading). One per day and figure; a visit's figure
+    that was also typed as a reading that day is listed once, as the reading."""
+    seen = {(str(r.get("read_on"))[:10], float(r["hours"])) for r in readings if r.get("read_on") is not None and r.get("hours") is not None}
+    extra = []
+    for e in events:
+        if e.get("hours_at") is None or not e.get("event_date"):
+            continue
+        key = (str(e["event_date"])[:10], float(e["hours_at"]))
+        if key not in seen:
+            seen.add(key)
+            extra.append({"id": None, "machine_id": e.get("machine_id"), "read_on": key[0], "hours": key[1], "notes": None, "from_visit": True})
+    return sorted([*readings, *extra], key=lambda r: (str(r.get("read_on"))[:10], float(r.get("hours") or 0)), reverse=True)
+
+
 def hours_now(readings: list[dict], rate_per_day: float, today: date) -> Optional[dict]:
     """The hour meter today: the latest reading plus the running since."""
     pts = [(_as_date(r["read_on"]), float(r["hours"])) for r in readings if r.get("read_on") is not None and r.get("hours") is not None]
@@ -209,7 +225,8 @@ def job_status(job: dict, machine: dict, events: list[dict], rate_per_day: float
                 out.update(hours_since=round(now_hours), hours_estimated=True)
         return out
     last_d = _as_date(last["event_date"])
-    out.update(last_date=last_d.isoformat(), last_note=last.get("summary"), last_job=last.get("job_key"))
+    out.update(last_date=last_d.isoformat(), last_note=last.get("summary"), last_job=last.get("job_key"),
+               last_hours_at=float(last["hours_at"]) if last.get("hours_at") is not None else None)
     due: list[date] = []
     if job["months"]:
         due.append(add_months(last_d, job["months"]))
@@ -251,42 +268,93 @@ def oil_visit(statuses: list[dict], jobs: list[dict], rate_per_day: float) -> Op
     return {"date": oil["due_date"], "days_left": oil["days_left"], "state": oil["state"], "together": together, "maybe": maybe}
 
 
-def build_chart(statuses: list[dict], jobs: list[dict], rate_per_day: float, step_months: float, today: date, rounds: int = CHART_ROUNDS) -> dict:
-    """The truck-style chart for one machine. Columns: "ตอนนี้", then the next rounds, `step_months` apart. Rows: the jobs.
-    Column 0 says how the job stands today: done (within the last round), overdue / never done, or no record. The later
-    columns put a dot in the round each job falls due -- counted from its due date, or from today when it is overdue or
-    has no record (as if it were done now) -- and again every interval after that."""
-    step_days = step_months * DAYS_PER_MONTH
-    ends = [today + timedelta(days=round(n * step_days)) for n in range(1, rounds + 1)]
-    columns = [{"n": 0, "label": "ตอนนี้", "date": today.isoformat()}] + \
-              [{"n": n, "label": "รอบถัดไป" if n == 1 else f"อีก {n} รอบ", "date": e.isoformat()} for n, e in enumerate(ends, 1)]
+def chart_start(statuses: list[dict], round_key: Optional[str]) -> Optional[date]:
+    """Where the chart counts from: the last time the round's job (the compressor oil change) was done, else the latest thing done."""
+    lead = next((s for s in statuses if s["key"] == round_key), None)
+    if lead and lead.get("last_date") and lead.get("due_date"):
+        return _as_date(lead["last_date"])
+    dated = [_as_date(s["last_date"]) for s in statuses if s.get("last_date")]
+    return max(dated) if dated else None
+
+
+def round_job(jobs: list[dict], rate_per_day: float) -> Optional[dict]:
+    """The job that sets the chart's rounds: the compressor oil change; in a program without one, the job done most often."""
+    timed = [j for j in jobs if interval_days(j, rate_per_day)]
+    oil = next((j for j in timed if j["key"] == "oil"), None)
+    return oil or (min(timed, key=lambda j: interval_days(j, rate_per_day)) if timed else None)
+
+
+def build_chart(statuses: list[dict], jobs: list[dict], rate_per_day: float, step_months: float, today: date, rounds: int = CHART_ROUNDS,
+                *, now_hours: Optional[float] = None) -> dict:
+    """The chart for one machine, laid out like a truck's (owner, 29 Dec 2026: "isnt it supposed to be like trucks where you get 10k km").
+    EVERY ROUND IS AN OIL CHANGE: column 0 is the last one ("ครั้งล่าสุด": what was done then), and each column after it is the next
+    compressor oil change, one interval of running hours apart at this machine's pace -- so no column is ever empty. The head of a
+    column says when (a date) and at what hour-meter figure. An oil change already late, or with no record, is the next round: today.
+    A job falls in the first round that reaches its due date (a quarter of a round's grace). One that came due before that round
+    waits for it and is red there ("overdue": late, done with that oil change), and after a round it counts again from that round.
+    A job with no record is "?" in the next round; a compressor never overhauled is "✕" there. A machine with no record at all
+    counts from today: column 0 is "ตอนนี้ (ไม่ทราบประวัติ)", every job "?".
+    A program with no oil change takes the job done most often as its round; one with no timed job at all, `step_months`."""
     by_key = {j["key"]: j for j in jobs}
+    lead_job = round_job(jobs, rate_per_day)
+    lead = next((s for s in statuses if lead_job and s["key"] == lead_job["key"]), None)
+    every = interval_days(lead_job, rate_per_day) if lead_job else step_months * DAYS_PER_MONTH
+    step = timedelta(days=every)
+    grace = timedelta(days=max(ALONG_SLACK_DAYS, int(every / 4)))
+    start = chart_start(statuses, lead_job["key"] if lead_job else None)
+    no_history = start is None
+    t0 = start or today
+    lead_due = _as_date(lead["due_date"]) if lead and lead.get("last_date") and lead.get("due_date") else None
+    on_time = lead_due is not None and lead_due >= today
+    first = lead_due if on_time else (today + step if no_history else today)
+    visits = [first + timedelta(days=round(n * every)) for n in range(rounds)]
+    # the hour meter at each round: the last oil change's figure plus one interval a round; a late one counts from the meter today
+    per_round = lead_job["hours"] if lead_job and lead_job.get("hours") and rate_per_day > 0 and interval_days(lead_job, rate_per_day) == lead_job["hours"] / rate_per_day else None
+    anchor, estimated = None, True
+    if lead and lead.get("last_hours_at") is not None:
+        anchor, estimated = lead["last_hours_at"], False
+    elif now_hours is not None and not no_history:
+        anchor = max(0.0, now_hours - (today - t0).days * rate_per_day)
+    columns = [{"n": 0, "label": "ตอนนี้ (ไม่ทราบประวัติ)" if no_history else "ครั้งล่าสุด", "date": t0.isoformat(),
+                "hours": round(now_hours) if no_history and now_hours is not None else round(anchor) if anchor is not None else None, "hours_estimated": estimated, "plus_hours": None}]
+    for n, v in enumerate(visits, 1):
+        at = None
+        if per_round:
+            if on_time and anchor is not None:
+                at = anchor + n * per_round
+            elif not on_time and now_hours is not None:
+                at = now_hours + (n if no_history else n - 1) * per_round
+        columns.append({"n": n, "label": "รอบถัดไป" if n == 1 else f"อีก {n} รอบ", "date": v.isoformat(), "hours": round(at) if at is not None else None,
+                        "hours_estimated": estimated or not on_time,
+                        # no meter figure to show: the running hours from the last oil change (a late one: from today)
+                        "plus_hours": (n if on_time or no_history else n - 1) * per_round if per_round else None})
     rows = []
     for s in statuses:
-        job = by_key[s["key"]]
+        own = interval_days(by_key[s["key"]], rate_per_day)
         cells: list[Optional[str]] = [None] * (rounds + 1)
         last = _as_date(s["last_date"])
-        if s["state"] in ("late", "never"):
-            cells[0] = "overdue" if s["state"] == "late" else "never"
-        elif s["state"] == "none":
-            cells[0] = "unknown"
-        elif last and (today - last).days <= step_days:
-            cells[0] = "done"
-        every = interval_days(job, rate_per_day)
-        if every:
-            # counted from the due date, or from today (as if done now); no rounding carried over, so a 6-month job sits on every 2nd 3-month round
-            first = _as_date(s["due_date"]) if s["state"] in ("ok", "soon") else None
-            base, k = (first, 0) if first else (today, 1)
-            while True:
-                nxt = base + timedelta(days=round(k * every))
-                if nxt > ends[-1]:
-                    break
-                n = next(i for i, e in enumerate(ends, 1) if e >= nxt)
-                cells[n] = cells[n] or "due"
-                k += 1
+        due: Optional[date] = None
+        at = 0                                                    # the last round this job was put in
+        if no_history:
+            cells[0] = "never" if s["state"] == "never" else "unknown"
+            due = t0 + timedelta(days=own) if own else None       # counting from today, as if it were all done now
+        elif s["state"] in ("none", "never"):
+            cells[1], at = ("never" if s["state"] == "never" else "unknown"), 1
+            due = visits[0] + timedelta(days=own) if own else None
+        else:
+            if last and (t0 - last).days <= grace.days:
+                cells[0] = "done"
+            due = _as_date(s["due_date"]) if own else None
+        while due is not None and at < rounds:
+            n = next((i for i, v in enumerate(visits, 1) if i > at and v >= due - grace), None)
+            if n is None:
+                break
+            cells[n] = "overdue" if due < today or due < visits[n - 1] - grace else "due"      # it waited for this oil change: late
+            due, at = visits[n - 1] + timedelta(days=own), n                                  # done at that round: counts from it
         rows.append({"key": s["key"], "name": s["name"], "months": s["months"], "hours": s["hours"], "hours_months": s["hours_months"], "level": s["level"], "state": s["state"],
                      "last_date": s["last_date"], "last_job": s["last_job"], "due_date": s["due_date"], "days_left": s["days_left"], "cells": cells})
-    return {"columns": columns, "rows": rows, "step_months": step_months}
+    return {"columns": columns, "rows": rows, "step_months": step_months, "no_history": no_history,
+            "round": {"key": lead_job["key"], "name": lead_job["name"], "hours": per_round, "months": round(every / DAYS_PER_MONTH, 1)} if lead_job else None}
 
 
 def most_due(statuses: list[dict]) -> Optional[dict]:
@@ -321,6 +389,7 @@ def attention(machines: list[dict]) -> dict:
 
 
 def plan_for_machine(machine: dict, program: dict, events: list[dict], readings: list[dict], today: date, *, with_chart: bool = False) -> dict:
+    readings = with_visit_hours(readings, events)
     rate = machine_rate(machine, readings)
     now = hours_now(readings, rate["per_day"], today)
     jobs = jobs_for(program)
@@ -333,7 +402,7 @@ def plan_for_machine(machine: dict, program: dict, events: list[dict], readings:
            "program": {"code": program["code"], "label": program["label"], "step_months": program["step_months"]},
            "visit": oil_visit(statuses, jobs, rate["per_day"]), "on_demand": on_demand_for(machine, events), "due": most_due(statuses)}
     if with_chart:
-        out["chart"] = build_chart(statuses, jobs, rate["per_day"], program["step_months"], today)
+        out["chart"] = build_chart(statuses, jobs, rate["per_day"], program["step_months"], today, now_hours=now["hours"] if now else None)
     return out
 
 
@@ -386,7 +455,7 @@ def clean_jobs_done(data: dict, program_jobs: list[dict], *, today: date) -> dic
         raise InvalidMachinery(f"วันที่: ปี {d.year} ดูเหมือนเป็น พ.ศ. แต่ช่องนี้ต้องเป็น ค.ศ. (ปี {d.year - 543})")
     if d > today:
         raise InvalidMachinery("วันที่เป็นวันในอนาคต")
-    known = {j["key"] for j in program_jobs} | set(JOB_BY_KEY) | set(ON_DEMAND_BY_KEY)
+    known = {j["key"] for j in program_jobs} | set(JOB_BY_KEY) | set(ON_DEMAND_BY_KEY) | set(RETIRED)
     keys = []
     for k in data.get("job_keys") or []:
         if k not in known:
@@ -465,9 +534,9 @@ def machine_plan(machine_id: str, today: Optional[date] = None) -> dict:
         return {"ready": False, "machine": machine, "plan": None, "readings": []}
     programs = _programs()
     program = programs[program_code_for(machine, programs)]
-    readings = _readings(machine["id"])
-    plan = plan_for_machine(machine, program, _events(machine["id"]), readings, today, with_chart=True)
-    return {"ready": True, "machine": machine, "plan": plan, "readings": readings[:8]}
+    readings, events = _readings(machine["id"]), _events(machine["id"])
+    plan = plan_for_machine(machine, program, events, readings, today, with_chart=True)
+    return {"ready": True, "machine": machine, "plan": plan, "readings": with_visit_hours(readings, events)[:8]}
 
 
 def programs_view() -> dict:
@@ -557,24 +626,118 @@ def assign_programs(data: dict) -> dict:
     return programs_view()
 
 
+def _job_event(key: str) -> dict:
+    """What a job's report says: its name and kind (a retired job keeps its name)."""
+    job = JOB_BY_KEY.get(key) or ON_DEMAND_BY_KEY.get(key)
+    return {"summary": job["name"], "kind": job["event_kind"]} if job else {"summary": RETIRED.get(key, key), "kind": "ตรวจเช็ค"}
+
+
+def _day_rows(machine_id: str, day: str) -> list[dict]:
+    """The planned-job reports of one machine on one day = one service visit (machinery.visit_of)."""
+    rows = supabase.select_all("machine_events", {"select": "*", "machine_id": f"eq.{machine_id}", "event_date": f"eq.{day}", "job_key": "not.is.null",
+                                                  "order": "created_at.asc,id.asc"})
+    return [r for r in rows if machinery.is_planned(r)]
+
+
+def _day(value) -> str:
+    try:
+        return date.fromisoformat(str(value or "")[:10]).isoformat()
+    except ValueError:
+        raise NotFound()
+
+
+def check_meter(points: list[tuple[str, float]], day: str, hours: float) -> None:
+    """A meter figure never runs backwards: not below a figure of an earlier day, not above one of a later day."""
+    for d, h in points:
+        if d < day and h > hours:
+            raise InvalidMachinery(f"มิเตอร์ต้องไม่น้อยกว่าครั้งก่อน ({h:g} ชม. เมื่อ {d})")
+        if d > day and h < hours:
+            raise InvalidMachinery(f"มิเตอร์มากกว่าครั้งหลัง ({h:g} ชม. เมื่อ {d})")
+
+
+def _meter_points(machine_id: str, skip_events: tuple = ()) -> list[tuple[str, float]]:
+    """Every meter figure of a machine: the readings and the figures written on its visits (not the visit being saved)."""
+    pts = [(str(r["read_on"])[:10], float(r["hours"])) for r in supabase.select_all("machine_readings", {"select": "read_on,hours", "machine_id": f"eq.{machine_id}", "order": "read_on.asc"})]
+    for e in supabase.select_all("machine_events", {"select": "id,event_date,hours_at", "machine_id": f"eq.{machine_id}", "hours_at": "not.is.null", "order": "id.asc"}):
+        if e["id"] not in skip_events:
+            pts.append((str(e["event_date"])[:10], float(e["hours_at"])))
+    return pts
+
+
+def get_visit(machine_id: str, day: str) -> dict:
+    machine = machinery.get_machine(machine_id)
+    rows = _day_rows(machine["id"], _day(day)) if machinery.has_v33() else []
+    if not rows:
+        raise NotFound()
+    return {**machinery.visit_of(rows), "machine_name": machine["name"]}
+
+
+def visit_changes(rows: list[dict], clean: dict) -> dict:
+    """What saving a visit does to its job rows: every job kept gets the visit's date, meter figure and who; the cost and the notes are
+    written once, on the first row; a job newly ticked is added; a job unticked goes."""
+    rows = sorted(rows, key=lambda e: (e.get("created_at") or "", str(e.get("id"))))
+    keep = [r for r in rows if r["job_key"] in clean["job_keys"]]
+    have = {r["job_key"] for r in keep}
+    shared = {"event_date": clean["done_date"], "hours_at": clean["hours_at"], "performed_by": clean["performed_by"]}
+    once = {"cost": clean["cost"], "notes": clean["notes"]}
+    update = [(r["id"], {**shared, **(once if i == 0 else {"cost": None, "notes": None})}) for i, r in enumerate(keep)]
+    add = [{"job_key": k, **_job_event(k), **shared, **(once if not keep and i == 0 else {"cost": None, "notes": None})}
+           for i, k in enumerate(k for k in clean["job_keys"] if k not in have)]
+    return {"update": update, "add": add, "remove": [r["id"] for r in rows if r["job_key"] not in clean["job_keys"]]}
+
+
+def save_visit(machine_id: str, day: str, data: dict, today: Optional[date] = None) -> dict:
+    """Edit a service visit as one event: its date, hour-meter figure, who, cost, notes and which jobs were done."""
+    today = today or date.today()
+    if not machinery.has_v33():
+        raise InvalidMachinery(machinery.NEEDS_V33)
+    machine = machinery.get_machine(machine_id)
+    day = _day(day)
+    rows = _day_rows(machine["id"], day)
+    if not rows:
+        raise NotFound()
+    programs = _programs()
+    clean = clean_jobs_done(data, jobs_for(programs[program_code_for(machine, programs)]), today=today)
+    if clean["done_date"] != day and _day_rows(machine["id"], clean["done_date"]):
+        d = date.fromisoformat(clean["done_date"])
+        raise InvalidMachinery(f"วันที่ {d.day:02d}/{d.month:02d}/{d.year} มีงานของเครื่องนี้บันทึกไว้แล้ว — เปิดรายการของวันนั้นแล้วติ๊กงานเพิ่มแทน")
+    if clean["hours_at"] is not None:
+        check_meter(_meter_points(machine["id"], tuple(r["id"] for r in rows)), clean["done_date"], clean["hours_at"])
+    ch = visit_changes(rows, clean)
+    for eid, values in ch["update"]:
+        supabase.update("machine_events", {"id": f"eq.{eid}"}, values)
+    ids = [eid for eid, _ in ch["update"]]
+    for values in ch["add"]:
+        ids.append(machinery.create_event({"machine_id": machine["id"], **values})["event_id"])
+    if ch["remove"]:
+        supabase.delete("machine_events", {"id": f"in.({','.join(str(i) for i in ch['remove'])})"})
+    return {"event_ids": ids, "removed": len(ch["remove"])}
+
+
 def jobs_done(machine_id: str, data: dict, today: Optional[date] = None) -> dict:
-    """One maintenance report per job ticked; the cost goes on the first one (the notes say it covers them all)."""
+    """"บันทึกว่าทำแล้ว": the jobs ticked are one service visit -- a report per job (the plan counts from each), with one date, one
+    meter figure and one person; the cost and the notes are written once. A day that already has a visit of this machine gets the
+    jobs added to it."""
     today = today or date.today()
     if not machinery.has_v33():
         raise InvalidMachinery(machinery.NEEDS_V33)
     machine = machinery.get_machine(machine_id)
     programs = _programs()
     clean = clean_jobs_done(data, jobs_for(programs[program_code_for(machine, programs)]), today=today)
+    rows = _day_rows(machine["id"], clean["done_date"])
+    if rows:
+        was = machinery.visit_of(rows)
+        return save_visit(machine["id"], clean["done_date"], {
+            "done_date": clean["done_date"], "job_keys": [*was["job_keys"], *clean["job_keys"]], "performed_by": clean["performed_by"] or was["performed_by"],
+            "hours_at": clean["hours_at"] if clean["hours_at"] is not None else was["hours_at"],
+            "cost": round((was["cost"] or 0) + (clean["cost"] or 0), 2) if was["cost"] is not None or clean["cost"] is not None else None,
+            "notes": " · ".join(filter(None, [was["notes"], clean["notes"]]))[:500] or None}, today)
+    if clean["hours_at"] is not None:
+        check_meter(_meter_points(machine["id"]), clean["done_date"], clean["hours_at"])
     ids = []
-    many = len(clean["job_keys"]) > 1
     for i, key in enumerate(clean["job_keys"]):
-        job = JOB_BY_KEY.get(key) or ON_DEMAND_BY_KEY[key]
-        notes = clean["notes"]
-        if many and clean["cost"] and i == 0:
-            notes = " · ".join(filter(None, [notes, f"ค่าใช้จ่ายรวมทุกงานที่ทำวันนี้ ({len(clean['job_keys'])} งาน)"]))
-        res = machinery.create_event({"machine_id": machine["id"], "event_date": clean["done_date"], "kind": job["event_kind"], "summary": job["name"],
-                                      "job_key": key, "hours_at": clean["hours_at"], "performed_by": clean["performed_by"],
-                                      "cost": clean["cost"] if i == 0 else None, "notes": notes})
+        res = machinery.create_event({"machine_id": machine["id"], "event_date": clean["done_date"], **_job_event(key), "job_key": key, "hours_at": clean["hours_at"],
+                                      "performed_by": clean["performed_by"], "cost": clean["cost"] if i == 0 else None, "notes": clean["notes"] if i == 0 else None})
         ids.append(res["event_id"])
     return {"event_ids": ids}
 
@@ -597,11 +760,7 @@ def add_reading(machine_id: str, data: dict, today: Optional[date] = None) -> di
     hours = machinery._number(data.get("hours"), "ชั่วโมงที่มิเตอร์", maximum=1e7)
     if hours is None:
         raise InvalidMachinery("ใส่ชั่วโมงที่อ่านได้จากมิเตอร์ด้วย")
-    for r in supabase.select_all("machine_readings", {"select": "read_on,hours", "machine_id": f"eq.{machine['id']}", "order": "read_on.asc,created_at.asc"}):
-        if r["read_on"] < d.isoformat() and float(r["hours"]) > hours:
-            raise InvalidMachinery(f"มิเตอร์ต้องไม่น้อยกว่าครั้งก่อน ({float(r['hours']):g} ชม. เมื่อ {r['read_on']})")
-        if r["read_on"] > d.isoformat() and float(r["hours"]) < hours:
-            raise InvalidMachinery(f"มิเตอร์มากกว่าครั้งหลัง ({float(r['hours']):g} ชม. เมื่อ {r['read_on']})")
+    check_meter(_meter_points(machine["id"]), d.isoformat(), hours)
     notes = machinery._clean(data.get("notes"), 200) or None
     return {"reading_id": supabase.insert("machine_readings", [{"machine_id": machine["id"], "read_on": d.isoformat(), "hours": hours, "notes": notes}])[0]["id"]}
 

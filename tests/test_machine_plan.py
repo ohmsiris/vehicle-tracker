@@ -92,7 +92,8 @@ def test_an_exact_meter_reading_beats_the_estimate():
     events = [ev("grease", "2026-06-17", hours_at=10000)]                       # grease is hours only (4000 h)
     j = status("grease", events, readings=[{"read_on": "2026-10-30", "hours": 12000}])[0]
     assert j["hours_since"] == 2000 and not j["hours_estimated"]
-    assert j["days_left"] == 83                                                 # 2000 h left at 24 h a day
+    # the visit's own figure is a meter reading too (29 Dec 2026): 2,000 h in the 135 days between the two = the real rate, so 2,000 h left = 135 days
+    assert j["days_left"] == 135
 
 
 def test_the_brine_pond_machines_run_six_days_a_week():
@@ -172,24 +173,57 @@ def test_the_oil_change_sets_the_visit_and_the_rest_rides_along():
 
 
 # ------------------------------------------------------------------------ chart
-def test_the_chart_marks_today_and_the_rounds_each_job_falls_due():
-    p = plan(events=[ev("cooling", "2026-09-30"), ev("condenser", "2025-03-31"), ev("oil", "2026-10-20")], chart=True)
+def test_every_round_of_the_chart_is_an_oil_change():
+    """Owner, 29 Dec 2026: the rounds were a fixed 3 months, so with a 4,000 h oil change every other column was empty --
+    "isnt it supposed to be like trucks where you get 10k km"."""
+    p = plan(events=[ev("cooling", "2026-09-30"), ev("condenser", "2025-03-31"), ev("oil", "2026-10-20", hours_at=50000)],
+             readings=[{"read_on": "2026-10-20", "hours": 50000}], chart=True)
     c = p["chart"]
-    assert len(c["columns"]) == mp.CHART_ROUNDS + 1 and c["columns"][0]["label"] == "ตอนนี้"
-    assert c["columns"][1]["date"] == "2027-01-29"                               # 3 months on (rounded days)
+    assert len(c["columns"]) == mp.CHART_ROUNDS + 1 and c["columns"][0]["label"] == "ครั้งล่าสุด" and c["columns"][0]["date"] == "2026-10-20"
+    assert c["round"]["key"] == "oil" and c["round"]["hours"] == 4000
+    oil = next(j for j in p["jobs"] if j["key"] == "oil")
+    assert c["columns"][1]["date"] == oil["due_date"]                           # the next round IS the next oil change
+    assert [col["hours"] for col in c["columns"][:4]] == [50000, 54000, 58000, 62000]          # the meter figure of each round, like a truck's km
     rows = {r["key"]: r for r in c["rows"]}
-    cooling = rows["cooling"]["cells"]                                          # done 30 Sep, 4000 h at 24 h a day: due mid-March, then every ~167 days
-    assert cooling[0] == "done" and cooling[1] is None and cooling[2] == "due"
-    condenser = rows["condenser"]["cells"]                                      # overdue: red now, then a year from today
-    assert condenser[0] == "overdue" and condenser[1:4] == [None, None, None] and condenser[4] == "due"
-    assert rows["freezer_wash"]["cells"][0] == "unknown"                        # no record
-    assert rows["oil"]["cells"][0] == "done"
+    assert rows["oil"]["cells"] == ["done"] + ["due"] * mp.CHART_ROUNDS         # so no column is ever empty
+    assert all(any(r["cells"][n] for r in c["rows"]) for n in range(1, mp.CHART_ROUNDS + 1))
+    assert rows["cooling"]["cells"][:3] == ["done", "due", "due"]              # done 3 weeks before the oil change: the same round, then every round
+    assert rows["headwash"]["cells"][:5] == [None, "unknown", None, "due", None]          # no record: "?" in the next round, then every 2nd
+    assert rows["condenser"]["cells"][:4] == [None, "overdue", None, "due"]      # a year, long past: red in the next round, then about a year after it
 
 
-def test_the_chart_shows_a_never_overhauled_compressor():
+def test_a_late_job_waits_for_the_next_oil_change_and_is_red_there():
+    """Owner, 29 Dec 2026: "if its later then put it to the next round of oil change to reset and put the overdue in that round in red just like trucks"."""
+    today = date(2026, 12, 29)
+    c = plan(SONG, [ev("oil", "2026-01-16"), ev("cooling", "2026-12-28"), ev("grease", "2026-12-28"), ev("headwash", "2026-04-24")], today=today, chart=True)["chart"]
+    rows = {r["key"]: r for r in c["rows"]}
+    assert c["columns"][1]["date"] == today.isoformat()                         # the oil change is late: the next round is now
+    assert rows["oil"]["cells"][:3] == ["done", "overdue", "due"]
+    assert rows["cooling"]["cells"][:3] == ["done", None, "due"]               # done yesterday: not again now, with the oil change after
+    assert rows["headwash"]["cells"][:4] == ["done", None, "overdue", None]     # due between two oil changes: waits for the later one, red
+    assert rows["belts"]["cells"][:3] == [None, "unknown", "due"]
+    assert c["columns"][1]["hours"] is None and c["columns"][2]["plus_hours"] == 4000          # no meter figure yet: the hours from now
+
+
+def test_a_machine_with_no_record_counts_from_today():
     c = plan({**M, "never_overhauled": True}, chart=True)["chart"]
-    row = next(r for r in c["rows"] if r["key"] == "overhaul")
-    assert row["cells"][0] == "never" and row["cells"][1:] == [None] * mp.CHART_ROUNDS     # 24,000 h is longer than 2 years of rounds
+    assert c["no_history"] and c["columns"][0]["label"] == "ตอนนี้ (ไม่ทราบประวัติ)"
+    rows = {r["key"]: r for r in c["rows"]}
+    assert rows["overhaul"]["cells"][0] == "never" and rows["oil"]["cells"] == ["unknown"] + ["due"] * mp.CHART_ROUNDS
+    assert rows["overhaul"]["cells"][1:7] == [None] * 5 + ["due"]               # every 6th oil change
+
+
+def test_the_hours_written_on_a_visit_count_as_a_meter_reading():
+    """Owner, 29 Dec 2026: every machine has an hour meter now, and the figure is typed with the service -- like a truck bill's km."""
+    events = [ev(k, "2026-10-01", hours_at=1200) for k in ("oil", "grease")]
+    p = plan(SONG, events, today=date(2026, 10, 11))
+    assert p["hours_now"]["reading"] == 1200 and p["hours_now"]["read_on"] == "2026-10-01"
+    merged = mp.with_visit_hours([{"id": "r1", "read_on": "2026-10-01", "hours": 1200}, {"id": "r0", "read_on": "2026-09-01", "hours": 600}], events)
+    assert [(r["read_on"], r["hours"], r.get("from_visit", False)) for r in merged] == [("2026-10-01", 1200, False), ("2026-09-01", 600, False)]
+    assert [r["from_visit"] for r in mp.with_visit_hours([], events)] == [True]                    # two jobs of one visit: one figure
+    # two figures a week apart give the real running rate
+    later = plan(SONG, events + [ev("cooling", "2026-10-11", hours_at=1400)], today=date(2026, 10, 11))
+    assert later["rate"]["source"] == "มิเตอร์" and later["rate"]["per_day"] == 20
 
 
 # -------------------------------------------------------------- "ทำแล้ว" form

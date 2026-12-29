@@ -357,7 +357,26 @@ async function loadEvents(reset) {
   $("mlMore").textContent = `แสดงเพิ่ม (อีก ${left} รายการ)`;
 }
 
+// a service visit: the planned jobs done on one machine that day, as ONE entry (owner, 29 Dec 2026) -- its date, the hour meter, who,
+// and the jobs as tags. A click opens the whole visit to edit (machplan.js openVisit).
+function visitRow(e) {
+  const d = beDate(e.event_date).split(" ");
+  const meta = [e.performed_by_all && e.performed_by_all.length ? `โดย ${e.performed_by_all.join(", ")}` : null, e.notes].filter(Boolean).join(" · ");
+  return el("button", { class: "logrow done visit", type: "button", onclick: () => openVisit(e) },
+    el("div", { class: "evdate" }, el("div", { class: "evday", text: d[0] }), el("div", { class: "evmon", text: `${d[1]} ${d[2]}` })),
+    el("div", { class: "evmain" },
+      el("div", { class: "evtitle" }, el("strong", { text: e.machine_name || "ทั่วไป" }),
+        el("span", { class: "badge shop", text: `ซ่อมบำรุง ${e.jobs.length} งาน` }),
+        el("span", { class: `vs-meter${e.hours_at === null || e.hours_at === undefined ? " none" : ""}`,
+          text: e.hours_at === null || e.hours_at === undefined ? "ยังไม่ได้ใส่มิเตอร์" : `มิเตอร์ ${Number(e.hours_at).toLocaleString("en-US")} ชม.` }),
+        e.branch ? el("span", { class: "muted small", text: e.branch }) : null),
+      el("div", { class: "vs-jobs" }, ...e.jobs.map((j) => el("span", { class: "vs-job", text: j.summary }))),
+      meta ? el("div", { class: "muted small", text: meta }) : null),
+    el("div", { class: "evtotal", text: e.cost ? `${fmtMoney(e.cost)} ฿` : "–" }));
+}
+
 function eventRow(e) {
+  if (e.visit) return visitRow(e);
   const d = beDate(e.event_date).split(" ");
   const where = e.machine_name || e.area || "ทั่วไป";
   const meta = [e.performed_by ? `โดย ${e.performed_by}` : null, e.vendor ? `ร้าน ${e.vendor}` : null, [e.brand, e.model].filter(Boolean).join(" ") || null, e.serial_number ? `S/N ${e.serial_number}` : null].filter(Boolean).join(" · ");

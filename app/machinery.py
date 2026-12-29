@@ -334,6 +334,56 @@ def filter_events(events: list[dict], machines: dict[str, dict], *, q: str = "",
     return out
 
 
+# ---- a service visit: the planned jobs done on one machine on one day, read as ONE event (owner, 29 Dec 2026: "prefer an event over
+# line item ... Make it more like car maintenance"). Each job stays its own row (the plan counts from them), so nothing recorded before
+# is changed: rows of the same machine and day simply read, and are edited, together. A repair with a bill keeps its own entry.
+_LEGACY_COST_NOTE = re.compile(r"\s*(?:·\s*)?ค่าใช้จ่ายรวมทุกงานที่ทำวันนี้ \(\d+ งาน\)")
+
+
+def is_planned(e: dict) -> bool:
+    return bool(e.get("job_key") and e.get("machine_id") and not e.get("purchase_bill_id"))
+
+
+def visit_of(rows: list[dict]) -> dict:
+    """One visit from its job rows. The meter figure is the one typed last; the cost is the rows' sum; who and the notes are each said once."""
+    rows = sorted(rows, key=lambda e: (e.get("created_at") or "", str(e.get("id"))))
+    first = rows[0]
+
+    def once(key, clean=lambda v: v):
+        out = []
+        for r in rows:
+            v = clean(str(r.get(key) or "")).strip()
+            if v and v not in out:
+                out.append(v)
+        return out
+    hours = [float(r["hours_at"]) for r in rows if r.get("hours_at") is not None]
+    costs = [float(r["cost"]) for r in rows if r.get("cost") is not None]
+    who = once("performed_by")
+    return {**first, "visit": True, "ids": [r["id"] for r in rows], "job_keys": [r["job_key"] for r in rows],
+            "jobs": [{"id": r["id"], "job_key": r["job_key"], "summary": r.get("summary"), "kind": r.get("kind")} for r in rows],
+            "summary": " · ".join(once("summary")), "hours_at": hours[-1] if hours else None, "hours_mixed": len(set(hours)) > 1 or 0 < len(hours) < len(rows),
+            "performed_by": who[0] if who else None, "performed_by_all": who, "cost": round(sum(costs), 2) if costs else None,
+            "notes": " · ".join(once("notes", lambda v: _LEGACY_COST_NOTE.sub("", v))) or None}
+
+
+def group_visits(events: list[dict]) -> list[dict]:
+    """The list as it is shown: every machine-and-day's planned jobs as one visit, where its first row stood; everything else as it is."""
+    groups: dict[tuple, list[dict]] = {}
+    for e in events:
+        if is_planned(e):
+            groups.setdefault((e["machine_id"], str(e["event_date"])[:10]), []).append(e)
+    out, done = [], set()
+    for e in events:
+        if not is_planned(e):
+            out.append(e)
+            continue
+        key = (e["machine_id"], str(e["event_date"])[:10])
+        if key not in done:
+            done.add(key)
+            out.append(visit_of(groups[key]))
+    return out
+
+
 def facet_counts(values) -> list[dict]:
     c: dict[str, int] = {}
     for v in values:
@@ -472,8 +522,10 @@ def list_events(*, q: str = "", machine_id: str = "", area: str = "", kind: str 
     events = supabase.select_all("machine_events", {"select": "*", "order": "event_date.desc,created_at.desc,id.asc"})
     hits = filter_events(events, machines, q=q, machine_id=machine_id, area=area, kind=kind, branch=branch, date_from=date_from, date_to=date_to)
     limit = max(1, min(int(limit), MAX_LIMIT))
-    page = [{**e, "machine_name": (machines.get(e.get("machine_id") or "") or {}).get("name")} for e in hits[max(0, int(offset)):max(0, int(offset)) + limit]]
-    return {"total": len(hits), "rows": page, "stats": {"count": len(hits), "total_cost": round(sum(float(e.get("cost") or 0) for e in hits), 2)},
+    hit_ids = {e["id"] for e in hits}
+    shown = [r for r in group_visits(events) if hit_ids.intersection(r["ids"] if r.get("visit") else [r["id"]])]      # a visit is listed whole when one of its jobs fits
+    page = [{**e, "machine_name": (machines.get(e.get("machine_id") or "") or {}).get("name")} for e in shown[max(0, int(offset)):max(0, int(offset)) + limit]]
+    return {"total": len(shown), "rows": page, "stats": {"count": len(shown), "total_cost": round(sum(float(e.get("cost") or 0) for e in hits), 2)},
             "facets": {"areas": facet_counts(e.get("area") for e in events), "kinds": facet_counts(e.get("kind") for e in events)}}
 
 
