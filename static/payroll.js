@@ -577,6 +577,7 @@ function pwRender() {
     pwPeriodNote(d),
     pwWatchEl(d.watch, d.month || "", pw_.watch && pw_.watch.month === d.month ? pw_.watch.open : null, (open) => { pw_.watch = { month: d.month, open }; }),
     pwExportCard(d),
+    typeof pwTransferBox === "function" ? pwTransferBox(d) : null,          // ไฟล์โอนธนาคาร: static/paytransfer.js
     el("div", { class: "pw-two" }, pwRulesCard(d), pwFilesCard(d), pwDecisionsCard(d)),       // side by side on a 2560 screen
     pwKindsCard(d),
     pwPeopleCard(d),

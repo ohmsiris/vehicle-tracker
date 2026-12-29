@@ -3945,6 +3945,12 @@ button.pw-go-a { text-decoration: none; font-weight: 600; }
 .pw-exp-who { font-weight: 600; }
 .pw-exp-more { width: 100%; }
 .pw-exp-more > summary { cursor: pointer; color: var(--text-2); padding: 2px 0; }
+.pw-bank:empty { display: none; }
+.pw-bank .pw-exp p { margin: 0; }
+.pw-bank-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.pw-bank-go label { display: inline-flex; align-items: center; gap: 8px; margin: 0; white-space: nowrap; }
+.pw-bank-check { width: 100%; display: grid; gap: 8px; justify-items: start; }
+.pw-bank-check:empty { display: none; }
 @media (max-width: 760px) {
   .pw-form .pw-table .pw-c-code { width: 136px; min-width: 136px; max-width: 136px; }
   .pw-exp > .btn { align-self: stretch; }

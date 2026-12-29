@@ -41,8 +41,8 @@ only the part that is known; such a person gets no slip. Amber (to check) keeps 
 
 Column widths are worked out here from the text each cell will show (fit.py of the drafts ran LibreOffice; the server has none).
 
-bank_account: accounts() is the ONLY reader of it in the app, called only by the owner's download (the pay page, its cache and the
-export record never carry it). Nothing here logs or returns it anywhere but the slip cell.
+bank_account: accounts() and bank_rows() are the ONLY readers of it in the app, called only by the owner's downloads (the slips here, the
+bank's transfer file of app/payroll_bank.py); the pay page, its cache and the export record never carry it. Nothing here logs or returns it anywhere but the slip cell.
 """
 from __future__ import annotations
 
@@ -1358,6 +1358,25 @@ def accounts() -> dict:
             return {}
         raise
     return {str(r["employee_id"]): str(r["bank_account"]).strip() for r in rows if str(r.get("bank_account") or "").strip()}
+
+
+def bank_rows() -> dict:
+    """{employee id: {account, holder, paid_by}} for the bank's transfer file (app/payroll_bank.py): the owner's file and its upload check
+    only, never an answer of the pay page. holder = the name the account is in (schema_v151)."""
+    from app import supabase
+    rows = supabase.select_all("employee_pay_rules", {"select": "employee_id,paid_by,bank_account,bank_account_name", "order": "employee_id.asc"})
+    return {str(r["employee_id"]): {"account": str(r.get("bank_account") or "").strip(), "holder": str(r.get("bank_account_name") or "").strip(),
+                                    "paid_by": r.get("paid_by")} for r in rows}
+
+
+def fill_bank(employee_id: str, account: Optional[str], holder: str) -> bool:
+    """What the owner's uploaded bank file says of one person: the account only where none is on file (the filter says so to the database
+    too, so one typed meanwhile is never written over), the account's name. Never logged, never echoed."""
+    from app import supabase
+    if account is None:
+        return bool(supabase.update("employee_pay_rules", {"employee_id": f"eq.{employee_id}"}, {"bank_account_name": holder}))
+    return bool(supabase.update("employee_pay_rules", {"employee_id": f"eq.{employee_id}", "or": "(bank_account.is.null,bank_account.eq.)"},
+                                {"bank_account": account, "bank_account_name": holder}))
 
 
 def set_account(employee_id: str, account: str) -> bool:
