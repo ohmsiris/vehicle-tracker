@@ -64,6 +64,96 @@ FEED_SOURCES = {"fuel_card": ("fuel_card", "card_fuel"), "hq_salary": ("hq_salar
 
 def feed_sources(key: str) -> tuple:
     return FEED_SOURCES.get(key, (key,))
+
+
+# A row that is SEVERAL papers in one (owner, 29 Dec 2026: "you should wait before green tick bangchak isnt in yet" -- น้ำมันบัตร of
+# ธ.ค. 2569 was ticked with only PT's file booked). Such a row ticks only when every paper it stands for is in the books; until then
+# it is "partial" and says what is in and what is still missing. (part key, label on the page, the branch whose page waits for it,
+# first company month it exists). The fuel stations are inbox_r_fuel.BC_STATIONS (a test keeps the two lists the same); the pay
+# sheets are acc_payroll.GROUPS.
+FEED_PARTS = {
+    "fuel_card": [("pt", "PT", "สระบุรี", ""), ("NM", "บางจาก NM", "สระบุรี", ""), ("ห้วยบง", "บางจาก ห้วยบง", "สระบุรี", ""),
+                  ("แก่งคอย", "บางจาก แก่งคอย", "แก่งคอย", "2026-11")],
+    "hq_salary": [("FAC", "ช่าง / ออฟฟิศ / ฝ่ายผลิต สระบุรี", "สระบุรี", ""), ("DRV", "พนักงานขับรถ สระบุรี", "สระบุรี", ""),
+                  ("KK", "พนักงานแก่งคอย", "แก่งคอย", "")],
+}
+# rows each branch hands in its own papers for (every month since May 2026 has both): on the page of both branches they wait for both
+BRANCH_FEEDS = ("midmonth", "endmonth", "electricity", "hq_cheques", "sales_program")
+_FUEL_KEY = re.compile(r"^fuel:(pt|bangchak):\d{4}-\d{2}:(.*)$")
+_PAY_KEY = re.compile(r"^payroll:\d{4}-\d{2}:([A-Z]+)")
+_BRANCH_IN_KEY = re.compile(r"สระบุรี|แก่งคอย|saraburi|kaengkhoi")
+_BRANCH_NAME = {"saraburi": "สระบุรี", "kaengkhoi": "แก่งคอย"}
+
+
+def feed_parts(key: str, month: str = "", branch: str = "") -> list[tuple]:
+    """[(part key, label)] the row waits for in a company month, on one branch's page or (branch "") the page of both."""
+    if key in FEED_PARTS:
+        return [(k, label) for k, label, b, since in FEED_PARTS[key] if (not branch or b == branch) and not (since and month and month < since)]
+    if key in BRANCH_FEEDS:
+        return [(b, b) for b in BRANCHES if not branch or b == branch]
+    return []
+
+
+def entry_parts(key: str, entry: dict, month: str = "") -> list[str]:
+    """Which paper(s) of its row an entry is. Card fuel and pay: from the key it was booked under (the scripts' old Bangchak entries,
+    "fuel:bangchak:<month>:<plate>", are both Saraburi stations in one). The branches' own papers: WHOSE paper it is -- the branch
+    named in its key ("docs:<month>:<branch>:end...", "cheque-<month>-<branch>", "sales:<branch>:...") -- not who carries the cost: a
+    line of Saraburi's papers charged to Kaeng Khoi is still Saraburi's paper. No key (typed with "+ ใส่"): the entry's branch; for
+    card fuel and pay nobody knows which bill it was, so it fills none. A line of ANOTHER month's mid / end-of-month papers that is
+    dated in this one (ธ.ค. 2569 held three advance sheets of พ.ย.'s mid-month papers, dated 30/11) is not this month's papers."""
+    sid = str(entry.get("source_id") or "")
+    if key == "fuel_card":
+        m = _FUEL_KEY.match(sid)
+        if not m:
+            return []
+        if m.group(1) == "pt":
+            return ["pt"]
+        first = m.group(2).split(":")[0]
+        stations = [k for k, *_ in FEED_PARTS["fuel_card"] if k != "pt"]
+        return [first] if first in stations else ["NM", "ห้วยบง"]
+    if key == "hq_salary":
+        m = _PAY_KEY.match(sid)
+        return [m.group(1)] if m else []
+    if key in BRANCH_FEEDS:
+        if key in ("midmonth", "endmonth") and month:
+            km = re.search(r"\d{4}-\d{2}", sid)
+            if km and km.group(0) != month:
+                return []
+        m = _BRANCH_IN_KEY.search(sid)
+        own = _BRANCH_NAME.get(m.group(0), m.group(0)) if m else entry.get("branch")
+        return [own] if own in BRANCHES else []
+    return []
+
+
+def part_counts(per_entry, month: str = "") -> dict:
+    """{feed: {part: (entries, total)}} from [(entry, the cost / revenue it books)]. An entry that is two papers in one (the old
+    combined Bangchak entries) is counted under the first and only marks the second as there. The bookkeeper's cash fuel (booked
+    under the half's papers) is not the papers."""
+    src_feed = {src: f["key"] for f in FEEDS for src in feed_sources(f["key"])}
+    out: dict = {}
+    for e, total in per_entry:
+        key = src_feed.get(e.get("source"))
+        if not key or str(e.get("source_id") or "").startswith(CASH_FUEL_PREFIX):
+            continue
+        for i, part in enumerate(entry_parts(key, e, month)):
+            n, t = out.setdefault(key, {}).get(part, (0, 0.0))
+            out[key][part] = (n + 1, round(t + total, 2)) if i == 0 else (n, t)
+    return out
+
+
+def half_gap(month: str, lo: str, hi: str) -> Optional[str]:
+    """A station file whose fills start after the 10th or stop by the 10th is one half of the month (the stations bill 26-10 and
+    11-25): what to say on the checklist, or None when it reaches into both halves."""
+    try:
+        a, b = date.fromisoformat(str(lo)[:10]), date.fromisoformat(str(hi)[:10])
+    except ValueError:
+        return None
+    mid = date(int(month[:4]), int(month[5:7]), 10)
+    if a > mid:
+        return f"มีแค่ {a:%d/%m}–{b:%d/%m} ยังขาดครึ่งแรก (26–10)"
+    if b <= mid:
+        return f"มีแค่ {a:%d/%m}–{b:%d/%m} ยังขาดครึ่งหลัง (11–25)"
+    return None
 _probe = {"at": 0.0, "ok": False}
 
 
@@ -261,7 +351,8 @@ def pnl_tree(rows: list[dict], accounts: dict) -> dict:
 
 
 def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: int = 0, files: Optional[dict] = None,
-                dropped: Optional[dict] = None, branch: str = "", route: Optional[dict] = None) -> list[dict]:
+                dropped: Optional[dict] = None, branch: str = "", route: Optional[dict] = None, parts: Optional[dict] = None,
+                month: str = "") -> list[dict]:
     """The checklist: for each expected feed, whether this period has it. counts = {source: (entries, total)} (summed over the feed's
     sources, FEED_SOURCES); marks = {feed: status}; files = {feed: number of files attached the old way (แนบไฟล์)}; dropped = {feed:
     [{id, file_name, status, booked}]} from the drop box (inbox.feed_files). A row turns done by itself from booked data -- entries of
@@ -269,7 +360,11 @@ def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: 
     A row of one branch (route_sales: Saraburi) is left out when the page shows the other branch; a "booked_only" program row is
     "auto" once it has entries and "pending" (the app books it itself, not yet) until then.
     route = acc_route_sales.checklist() for the route_sales row: {note (what is not typed / changed since booking), partial (a route
-    with no figure at all: booked but not complete -> state "partial"), rebook (the owner's ลงยอดใหม่ applies to this month)}."""
+    with no figure at all: booked but not complete -> state "partial"), rebook (the owner's ลงยอดใหม่ applies to this month)}.
+    parts = part_counts() of the period, month = the company month: a row of several papers (feed_parts) is "done" only when each
+    of them is in (and no Bangchak station file is half a month, from the dropped files' "spans"); with some in it is "partial" and
+    carries "parts": [{key, label, entries, total, state done / missing / half, note}]. mark "done" (ครบแล้ว) ticks it anyway.
+    parts None = the caller did not count them: every row as a row of one paper."""
     files, dropped, route = files or {}, dropped or {}, route or {}
     out = []
     for f in FEEDS:
@@ -287,6 +382,21 @@ def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: 
         state = (("auto" if n or not f.get("booked_only") else "pending") if f["from"] == "program"
                  else "done" if n or booked or mark == "done" else "none" if mark == "none"
                  else "received" if files.get(f["key"]) or drops else "missing")
+        plist = None
+        expected = feed_parts(f["key"], month, branch) if parts is not None and f["from"] != "program" else []
+        if expected:
+            got = parts.get(f["key"], {})
+            plist = []
+            for pk, label in expected:
+                pn, pt = got.get(pk, (0, 0.0))
+                gap = None
+                if f["key"] == "fuel_card" and pk != "pt" and pk in got and month:
+                    span = next((d["spans"][k] for d in drops for k in [f"fuel:bangchak:{month}:{pk}"] if d.get("booked") and k in (d.get("spans") or {})), None)
+                    gap = half_gap(month, *span) if span else None
+                plist.append({"key": pk, "label": label, "entries": pn, "total": round(pt, 2),
+                              "state": "missing" if pk not in got else "half" if gap else "done", "note": gap})
+            if state == "done" and mark != "done" and any(p["state"] != "done" for p in plist):
+                state = "partial"
         extra = None
         if f["key"] == "route_sales":
             extra = route.get("note")
@@ -298,7 +408,7 @@ def feed_status(half: Optional[int], counts: dict, marks: dict, missing_amount: 
         cf_n, cf_total = counts.get(CASH_FUEL_PREFIX + f["key"], (0, 0.0))     # owner, 27 Nov 2026: the row said booked when only her fuel was
         out.append({**f, "entries": n, "total": round(total, 2), "state": state, "mark": mark, "files": files.get(f["key"], 0), "dropped": drops,
                     "cash_fuel": {"entries": cf_n, "total": round(cf_total, 2)} if cf_n else None, "note": note,
-                    **({"rebook": bool(route.get("rebook"))} if f["key"] == "route_sales" else {})})
+                    **({"rebook": bool(route.get("rebook"))} if f["key"] == "route_sales" else {}), **({"parts": plist} if plist else {})})
     return out
 
 
@@ -562,7 +672,8 @@ def report(month: str, half: Optional[int] = None, branch: str = "") -> dict:
         except Exception:                     # the checklist note is a help, never a reason for the page to fail
             route = None
     return {"month": month, "half": half, "branch": branch, "start": start.isoformat(), "end": end.isoformat(), "docs": docs, "fuel": fuel, "files": files, "electricity": elec,
-            "pnl": pnl_tree(rows, accounts), "feeds": feed_status(half, counts, marks, _missing_amount(start, end), file_counts, dropped, branch, route),
+            "pnl": pnl_tree(rows, accounts), "feeds": feed_status(half, counts, marks, _missing_amount(start, end), file_counts, dropped, branch, route,
+                                                                    part_counts(per_entry.values(), month), month),
             "accounts": [{"code": a["code"], "en": a["name_en"], "th": a["name_th"], "kind": a["kind"], "section": a["section"]} for a in accounts.values() if a["active"]],
             "branches": list(BRANCHES)}
 

@@ -505,6 +505,7 @@ def read_bangchak(f: Dropped) -> dict:
                               f"จากไฟล์บางจาก {d['station']}", d["file_total"], sub=d["station"],
                               payer=BC_PAYER.get(d["station"], PAYER), prefer=BC_TRUCKS.get(d["station"]),
                               by_plate_sub=d["per_sub"], counts_sub=d["counts_sub"])
+        batch.update(lo=d["lo"].isoformat(), hi=d["hi"].isoformat())      # the checklist: a station file of half a month does not tick
         p["batches"].append(batch)
         p["flags"] += flags
     for payer in dict.fromkeys(BC_PAYER.get(d["station"], PAYER) for d in done):
