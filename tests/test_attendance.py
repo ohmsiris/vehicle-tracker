@@ -258,6 +258,71 @@ def test_a_decision_is_saved_replaced_and_taken_back(db):
     assert at.set_review({**base, "decision": ""}) == {"review": None} and db.t["attendance_reviews"] == []
 
 
+def test_a_day_added_by_hand_answers_with_that_person_read_alone(db, monkeypatch):
+    """Owner, 29 Dec 2026: "why เพิ่ม เต็มวัน button is so slow" -- the page read the whole month again after it (about 40 reads of the
+    database, 3 to 4 seconds). The answer now carries that one person as build_month gives him, read for him alone; a plain decision
+    carries nobody (the page has his day already)."""
+    asked = []
+    real = db.select
+
+    def select(table, params=None):
+        asked.append((table, dict(params or {})))
+        return real(table, params)
+    monkeypatch.setattr(at.supabase, "select", select)
+    monkeypatch.setattr(at.supabase, "select_all", lambda table, params, **kw: select(table, params))
+    db.t["line_people"] = []
+    db.t["employees"].append(emp(E2, "SB-FR002"))
+    db.t["attendance_punches"] = [{"employee_id": e, "punched_at": f"2026-09-02T{t}:00"} for e in (E1, E2) for t in ("07:00", "19:05")]
+    add = {"employee_id": E1, "work_date": "2026-09-05", "decision": "approve", "manual": True}
+    assert "person" not in at.set_review(add)                                    # only when the page asks for him
+    del asked[:]
+    got = at.set_review({**add, "with_person": True})
+    person = got["person"]
+    whole = at.build_month("2026-09", {E1: emp(E1, "SB-FR001")}, {E1: [dt("2026-09-02", "07:00"), dt("2026-09-02", "19:05")]},
+                           [dict(r) for r in db.t["attendance_reviews"]])["people"][0]
+    whole.pop("edge_starts")
+    assert person == whole and [(d["date"], d["flag"]) for d in person["days"]] == [("2026-09-02", "ok"), ("2026-09-05", "manual")]
+    assert got["review"]["decision"] == "approve" and person["days"][1]["review"] == got["review"]
+    scans = [params for table, params in asked if table == "attendance_punches"]
+    assert scans and all(params.get("employee_id") == f"eq.{E1}" or params.get("limit") == "1" for params in scans)       # never everyone's scans
+    assert "person" not in at.set_review({"employee_id": E1, "work_date": "2026-09-02", "decision": "half", "with_person": True})
+
+
+def test_a_day_added_by_hand_is_saved_even_when_reading_him_again_fails(db, monkeypatch):
+    def boom(*a, **k):
+        raise at.supabase.SupabaseError("HTTP 500")
+    monkeypatch.setattr(at, "load_person", boom)
+    got = at.set_review({"employee_id": E1, "work_date": "2026-09-05", "decision": "half", "manual": True, "with_person": True})
+    assert set(got) == {"review"} and got["review"]["decision"] == "half" and len(db.t["attendance_reviews"]) == 1     # the page reads the month itself
+
+
+def test_a_schema_that_is_there_is_never_asked_about_again(monkeypatch):
+    """Each of these questions is a read of the database before the real work (four of them every 30 seconds on a decision): a yes
+    stays yes -- a schema file is never taken back; a no is asked again after 30 seconds, as before."""
+    asked = []
+    monkeypatch.setattr(at.supabase, "select", lambda table, params=None: asked.append(table) or [])
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(at.time, "time", lambda: clock["now"])
+    for probe, fn, n in ((at._probe, at.has_v26, 3), (at._probe27, at.has_v27, 1), (em._probe, em.has_v21, 1)):
+        monkeypatch.setitem(probe, "at", 0.0)
+        monkeypatch.setitem(probe, "ok", False)
+        del asked[:]
+        assert fn() is True and len(asked) == n
+        clock["now"] += 3600
+        assert fn() is True and len(asked) == n
+
+    def boom(table, params=None):
+        asked.append(table)
+        raise at.supabase.SupabaseError("HTTP 404")
+    monkeypatch.setattr(at.supabase, "select", boom)
+    monkeypatch.setitem(at._probe27, "at", 0.0)
+    monkeypatch.setitem(at._probe27, "ok", False)
+    del asked[:]
+    assert at.has_v27() is False and at.has_v27() is False and len(asked) == 1
+    clock["now"] += 31
+    assert at.has_v27() is False and len(asked) == 2
+
+
 def test_applying_the_suggestions_decides_only_the_open_ones(db, monkeypatch):
     punches = {E1: [dt(f"2026-09-{d:02d}", "07:00") for d in (2, 4, 6, 8)]}
     reviews = [{"employee_id": E1, "work_date": "2026-09-02", "decision": "unpaid", "deduct_amount": 0, "manual": False}]

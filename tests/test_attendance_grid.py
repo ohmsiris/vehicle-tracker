@@ -574,3 +574,49 @@ def test_the_way_back_from_his_page_is_the_place_that_was_left(tmp_path):
     list_ = {"href": "#employees", "text": "← พนักงาน"}
     assert got[4:] == [{"href": "#attendance/2026-11", "text": "← เวลาทำงาน"}, list_, list_]     # another person's page: back to the list as ever
 
+
+@node
+def test_a_day_added_by_hand_takes_the_person_from_the_answer_and_never_reads_the_month_again(tmp_path):
+    """Owner, 29 Dec 2026: "why เพิ่ม เต็มวัน button is so slow" -- after the save the page read the whole month again (about 40 reads of
+    the database, 3 to 4 seconds). The save now answers with that one person (app/attendance.py set_review) and the page takes him:
+    one call. Somebody whose ใบลงเวลา is laid on the month is still read whole (the slips are compared over everyone), and so is an
+    answer with nobody in it (the read of him failed)."""
+    got = js("""
+      const calls = [], drawn = [];
+      globalThis.showErr = () => {};
+      globalThis.atAfter = (p, date, was) => drawn.push(["after", p.employee_id, date, was]);
+      globalThis.renderAttendance = () => drawn.push(["whole"]);
+      globalThis.atLoad = async (m) => { calls.push(["GET month", m]); return true; };
+      const added = { ...DATA.day, review: { decision: "approve", label: "อนุมัติ", deduct_amount: 0, note: "", manual: true } };
+      const answer = (p) => ({ review: added.review, person: { ...p, days: [...p.days, added], counts: { ...p.counts, days: p.days.length + 1 }, line: DATA.line } });
+      let reply = answer;
+      globalThis.api = async (path, opts) => {
+        calls.push([opts ? opts.method : "GET", path, opts && opts.body ? JSON.parse(opts.body) : null]);
+        return path.startsWith("/api/attendance/truck/") ? { truck: null } : reply(who);
+      };
+      let who = { ...DATA.b, days: [...DATA.b.days], counts: { ...DATA.b.counts } };
+      at.data = { ...at.data, month: "2026-11", people: [who] };
+      at.view = "grid";
+      return (async () => {
+        await atAddManual(who, "2026-11-21", "approve");
+        const fast = { calls: calls.splice(0), drawn: drawn.splice(0), days: who.days.map((d) => d.date), flag: who.days[2].flag, line: who.line, same: at.data.people[0] === who };
+        who = { ...DATA.a, days: [...DATA.a.days], slip: { items: [], extra: [] } };                   // a ใบลงเวลา laid on him: the whole month
+        at.data.people = [who];
+        await atAddManual(who, "2026-11-21", "half");
+        const slip = { calls: calls.splice(0).map((c) => c[0]), drawn: drawn.splice(0), days: who.days.length };
+        who = { ...DATA.b, days: [...DATA.b.days] };
+        reply = () => ({ review: added.review });                                                      // nobody in the answer: the whole month, as before
+        await atAddManual(who, "2026-11-21", "approve");
+        const none = { calls: calls.splice(0).map((c) => c[0]), drawn: drawn.splice(0) };
+        const other = { ...DATA.b, days: [...DATA.b.days] };
+        return { fast, slip, none, wrong: atTakePerson(other, { ...DATA.c }), kept: other.days.length, nothing: atTakePerson(other, null) };
+      })();""", {"day": day("2026-11-21", "manual", 0, []), "line": {"counts": {"match": 1, "unknown": 0, "mismatch": 0}, "days": [], "mismatch": []}}, tmp_path)
+    fast = got["fast"]
+    assert [c[:2] for c in fast["calls"]] == [["PUT", "/api/attendance/review"]]                       # one call: no month read again
+    assert fast["calls"][0][2] == {"employee_id": "W2", "work_date": "2026-11-21", "decision": "approve", "manual": True, "with_person": True}
+    assert fast["days"] == ["2026-10-26", "2026-11-20", "2026-11-21"] and fast["flag"] == "manual" and fast["same"] is True
+    assert fast["line"]["counts"]["match"] == 1 and fast["drawn"] == [["after", "W2", "2026-11-21", False]]
+    assert got["slip"] == {"calls": ["PUT", "GET month"], "drawn": [["whole"]], "days": len(A_DAYS)}
+    assert got["none"] == {"calls": ["PUT", "GET month"], "drawn": [["whole"]]}
+    assert got["wrong"] is False and got["kept"] == 2 and got["nothing"] is False                      # somebody else's answer changes nothing
+

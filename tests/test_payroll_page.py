@@ -26,7 +26,7 @@ const ctx = vm.createContext({ console, JSON, Date, Promise, Intl, Number, Math,
   DATA: JSON.parse(fs.readFileSync(data, "utf8")) });
 ctx.globalThis = ctx;
 for (const p of pages) vm.runInContext(fs.readFileSync(p, "utf8"), ctx, { filename: p });
-process.stdout.write(JSON.stringify(vm.runInContext(fs.readFileSync(test, "utf8"), ctx)));
+Promise.resolve(vm.runInContext(fs.readFileSync(test, "utf8"), ctx)).then((v) => process.stdout.write(JSON.stringify(v)));    // a test may be async
 """
 PAGES = ("payroll.js", "loans.js", "documents.js", "attendance.js", "attendance_grid.js", "attendance_top.js", "employees.js", "inboxcheck.js")
 EMP = "0b6f7c1e-3c3a-4d1e-9b1a-2f4c5d6e7f80"
