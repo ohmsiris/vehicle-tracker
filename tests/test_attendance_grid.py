@@ -327,7 +327,7 @@ def test_a_one_person_visit_with_no_day_says_so_and_offers_the_way_back(tmp_path
     assert got["noteNone"] == " · แสดงทุกคน"                          # the grid (or list) says why, once
     assert got["nameless"].startswith("คนนี้ ไม่มีเวลาทำงานในงวดนี้")
     assert got["here"] == " · แสดงเฉพาะ สมชาย แสดงทุกคน" and got["href"] == "#attendance/2026-11"
-    assert got["plain"] == "ไม่มีวันที่ค้างตัดสิน — เลือก “ทุกคนที่มีเวลาทำงาน” เพื่อดูทั้งหมด"
+    assert got["plain"] == "ไม่มีวันที่ค้างตัดสิน — เอาเครื่องหมาย “เฉพาะคนที่ค้าง” ออกเพื่อดูทุกคน"
 
 
 @node

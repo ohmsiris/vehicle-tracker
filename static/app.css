@@ -1580,8 +1580,6 @@ dialog.lndialog { max-width: 720px; width: calc(100vw - 32px); }
 .atmonth input[type="month"] { min-width: 150px; }
 .atnote { margin: 10px 0 0; font-size: 14px; }
 .atnote details { margin: 2px 0 6px; }
-.atsuggest { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--warn-soft); border-color: var(--warn-line); }
-.atsuggest p { margin: 0; flex: 1 1 320px; }
 .atcard { padding: 0; margin-bottom: 10px; }
 .atcard.hasopen { border-left: 4px solid var(--warn); }
 .athead { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; width: 100%; padding: 12px 16px; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
@@ -1636,14 +1634,113 @@ input[type=date]::-webkit-calendar-picker-indicator:hover, input[type=month]::-w
 .atsched[open] > summary { border-bottom: 1px solid var(--line); }
 .atsched > :not(summary) { margin-left: 16px; margin-right: 16px; }
 .atschedbar { margin-top: 12px; }
+/* its search box is a type=search, which the shared text box rule does not reach: same box as the dropdown beside it */
+.atschedbar input[type=search] { font: inherit; color: inherit; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.atschedbar input[type=search]:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 .atsched .tablewrap { margin-bottom: 14px; }
 
+/* ---- เวลาทำงาน, the top of the page (owner, 29 Dec 2026; static/attendance_top.js): one bar with ONE branch switch, the steps as tabs,
+   one line of what waits in place of the tiles ---- */
+.athead-page { margin-bottom: 8px; }
+#atBar { padding: 12px 18px; margin-bottom: 0; }
+.attop { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.atgrow { flex: 1 1 0; }
+.atbranch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.atbr { font: inherit; font-size: 15px; font-weight: 600; border: 0; background: transparent; color: var(--text-2); padding: 9px 18px; display: inline-flex; gap: 10px; align-items: center; cursor: pointer; }
+.atbr + .atbr { border-left: 1px solid var(--line-strong); }
+.atbr:hover:not(.on) { background: var(--surface-2); }
+.atbr:focus-visible { outline: none; box-shadow: inset 0 0 0 3px rgba(47, 91, 234, .35); }
+.atbr.on { background: var(--accent); color: var(--accent-text); }
+.atbr .n { font-size: 12px; font-weight: 650; padding: 1px 8px; border-radius: 999px; background: var(--bad-soft); color: var(--bad); font-variant-numeric: tabular-nums; }
+.atbr .n.ok { background: var(--ok-soft); color: var(--ok); }
+.atbr.on .n, .atbr.on .n.ok { background: rgba(255, 255, 255, .22); color: #fff; }
+.attabs { display: flex; align-items: flex-end; gap: 4px; margin: 14px 0 12px; border-bottom: 1px solid var(--line-strong); flex-wrap: wrap; }
+.attab { font: inherit; font-size: 15px; border: 1px solid transparent; border-bottom: 0; background: transparent; padding: 9px 18px; border-radius: 10px 10px 0 0; color: var(--text-2);
+  display: inline-flex; gap: 9px; align-items: center; cursor: pointer; margin-bottom: -1px; }
+.attab:hover:not(.on) { color: var(--text); background: rgba(27, 31, 39, .04); }
+.attab:focus-visible { outline: none; box-shadow: var(--ring); }
+.attab.on { background: var(--surface); border-color: var(--line-strong); color: var(--text); font-weight: 650; }
+.attab > i { font-style: normal; width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--line); color: var(--text-2); }
+.attab.on > i { background: var(--accent); color: var(--accent-text); }
+.attab.quiet { margin-left: auto; font-size: 13px; color: var(--muted); }
+.attab.quiet.on { color: var(--text); }
+.atsum { padding: 12px 18px; margin-bottom: 10px; }
+.atsum > p { margin: 8px 0 0; }
+.atsum > p:first-child { margin: 0; }
+.atsum-row { display: flex; align-items: center; gap: 10px 22px; flex-wrap: wrap; }
+.atsum-big { display: flex; align-items: baseline; gap: 8px; }
+.atsum-big b { font-size: 30px; line-height: 1; color: var(--bad); font-variant-numeric: tabular-nums; }
+.atsum-big.ok b { color: var(--ok); }
+.atsum-big span { font-size: 13px; color: var(--text-2); }
+.atsum-meter { width: 240px; max-width: 100%; }
+.atsum-meter > div:first-child { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text-2); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.atsum-track { height: 8px; border-radius: 999px; background: var(--bad-soft); overflow: hidden; }
+.atsum-track i { display: block; height: 100%; background: var(--ok); border-radius: 999px; }
+.atsum-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.atchip { font: inherit; font-size: 13px; border: 1px solid var(--line-strong); background: var(--surface); border-radius: 999px; padding: 4px 12px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.atchip:hover:not(.on) { border-color: var(--accent); }
+.atchip:focus-visible { outline: none; box-shadow: var(--ring); }
+.atchip b { color: var(--warn); font-variant-numeric: tabular-nums; }
+.atchip.info b { color: var(--text-2); }
+.atchip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.atchip.on b { color: var(--accent); }
+/* the grid's own bar: who is shown (search, position, only those with something waiting) in front of the halves and the legend */
+.atgbar { display: flex; align-items: flex-start; gap: 8px 14px; flex-wrap: wrap; }
+.atgbar #atGridTools { flex: 1 1 520px; min-width: 0; }
+.atfind { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.atfind input[type="search"] { width: 200px; height: 33px; padding: 0 10px; font-size: 13px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
+.atfind input[type="search"]:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.atfind select { width: auto; max-width: 220px; height: 33px; min-height: 0; padding: 0 30px 0 10px; font-size: 13px; }      /* as tall as the small buttons beside it */
+.atfind .atonly { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--text-2); white-space: nowrap; cursor: pointer; }
+.atfind .atonly input { width: auto; margin: 0; }
+.atfilesnote { margin: 0 0 12px; }
+@media (max-width: 767px) {
+  .atbr { padding: 8px 12px; font-size: 14px; }
+  /* a phone: the three tabs stay on one line and slide sideways rather than stack */
+  .attabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .attab { padding: 8px 9px; font-size: 14px; gap: 6px; flex: none; }
+  .attab.quiet { margin-left: 0; }
+  .atfind input[type="search"] { width: 100%; }
+  .atsum-meter { width: 100%; }
+}
+
+/* ---- ใบลงเวลา as a tab (owner, 29 Dec 2026): the slips grouped by what each one needs, beside ONE slip against its photo ---- */
+.atslips > .card { margin-bottom: 12px; }
+.ats-top { padding: 12px 18px; }
+.ats-top > p { margin: 8px 0 0; }
+.ats-ownercard { padding: 12px 18px; }
+.ats-ownercard h3 { margin: 0 0 4px; font-size: 1rem; }
+.ats-two { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.ats-list { padding: 0; overflow: auto; position: sticky; top: calc(var(--topbar-h, 58px) + 8px); max-height: calc(100vh - var(--topbar-h, 58px) - 24px); }
+.atslips .ats-list h4 { margin: 0; padding: 8px 14px; font-size: 13px; background: var(--surface-2); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between;
+  gap: 8px; color: var(--text-2); position: sticky; top: 0; z-index: 1; }
+.atslips .ats-list h4:first-child { border-top: 0; }
+.atslips .ats-list h4 b { color: var(--warn); font-variant-numeric: tabular-nums; }
+.atslips .ats-list h4.done b { color: var(--ok); }
+.atslips .ats-list h4.gone b { color: var(--muted); }
+.ats-rowbtn { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: baseline; gap: 8px; padding: 7px 14px; font-size: 13px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.ats-rowbtn:hover { background: var(--surface-2); }
+.ats-rowbtn:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.ats-rowbtn.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.ats-rowbtn strong { font-weight: 600; white-space: nowrap; }
+.ats-rowname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 2.5em; }
+.ats-rownote { flex: 1 1 0; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ats-listmore { display: block; padding: 8px 14px; }
+.ats-detail { padding: 14px 18px; min-width: 0; }
+.ats-dhead { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.ats-dhead h3 { margin: 0; font-size: 17px; }
+.ats-check { min-width: 0; }
+.ats-ask { position: sticky; top: calc(var(--topbar-h, 58px) + 8px); border: 1px solid var(--flag-line); background: var(--flag-bg); border-radius: var(--radius-sm); padding: 10px 12px; min-width: 0; }
+.ats-ask:empty { display: none; }
+.ats-ask.calm { border-color: var(--line); background: var(--surface-2); }
+.atslips .ats-ask h4 { margin: 0 0 6px; font-size: .92rem; }
+.ats-ask p { margin: 6px 0; }
+.ats-askrow { padding: 6px 0; border-top: 1px solid var(--flag-line); }
+.ats-askrow .btn { min-width: 3.2em; font-variant-numeric: tabular-nums; background: var(--surface); }
+.ats-okline { color: var(--ok); font-weight: 600; }
+@media (max-width: 1100px) { .ats-two { grid-template-columns: 1fr; } .ats-list { position: static; max-height: 320px; } }
+
 /* เวลาทำงาน as one grid (owner, 29 Nov 2026): a row per person, the dates across, one panel under it (static/attendance_grid.js) */
-.atviewbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
-.atviews { display: inline-flex; }
-.atviews .btn { border-radius: 0; }
-.atviews .btn:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
-.atviews .btn:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; margin-left: -1px; }
 .atgtools { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 10px; }
 .atseg { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .atseg .btn { font-variant-numeric: tabular-nums; }
@@ -1727,15 +1824,9 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .ats-item { margin: 6px 0; }
 .ats-item.differ { list-style-type: square; }
 .ats-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
-.ats-clerk { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
-.ats-clerk > summary { cursor: pointer; font-weight: 600; }
 .ats-roll { margin: 6px 0; }
 .ats-roll > div { margin: 2px 0; }
-.ats-slips { list-style: none; margin: 6px 0; padding: 0; }
-.ats-slip { border-top: 1px solid var(--line); padding: 4px 0; }
-.ats-sliphead { all: unset; cursor: pointer; display: block; padding: 4px 0; }
-.ats-sliphead:focus-visible { outline: 2px solid var(--accent); }
-.ats-slipview { display: grid; grid-template-columns: minmax(200px, 340px) 1fr; gap: 12px; align-items: start; margin: 6px 0 10px; }
+.ats-slipview { display: grid; grid-template-columns: minmax(220px, 380px) max-content minmax(220px, 340px); gap: 16px; align-items: start; justify-content: start; margin: 6px 0 0; }
 .ats-photo { margin: 0; position: sticky; top: calc(var(--topbar-h, 58px) + 8px); }
 .ats-photo img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .ats-days { border-collapse: collapse; font-size: .85rem; }
@@ -1745,11 +1836,19 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 .ats-days td.unsure { background: var(--warn-soft); }
 .ats-days td.edited { color: var(--accent); }
 .ats-in { width: 5.2em; }
+/* a cell to look at: its box and its ✓ on one line, no taller than the rows around it */
+.ats-days th { white-space: nowrap; }
+.ats-days td.unsure, .ats-days td.edited { white-space: nowrap; }
+.ats-days .ats-in { display: inline-block; width: 4.6em; padding: 2px 6px; font-size: inherit; min-height: 0; border-radius: 6px; }
+.ats-days td .btn.small { padding: 2px 8px; }
+.ats-days td select { display: inline-block; width: auto; min-height: 0; padding: 2px 24px 2px 6px; font-size: inherit; }
+.ats-check .ats-row select { width: auto; max-width: 320px; --sel-pad: 5px; padding-top: 5px; padding-bottom: 5px; font-size: 13px; }
 .ats-days .ats-edit { display: inline-block; min-width: 2.2em; min-height: 1.4em; color: inherit; text-decoration: none; }
 .ats-days .ats-edit:hover, .ats-days .ats-edit:focus-visible { text-decoration: underline; }
 .ats-sums label.unsure { background: var(--warn-soft); padding: 0 4px; border-radius: 4px; }
+@media (max-width: 1700px) { .ats-slipview { grid-template-columns: minmax(200px, 340px) minmax(0, 1fr); } .ats-ask { grid-column: 1 / -1; grid-row: 1; position: static; } .ats-daywrap { overflow-x: auto; } }
 @media (max-width: 767px) { .ats-slipview { grid-template-columns: 1fr; } .ats-photo { position: static; } .ats-daywrap { overflow-x: auto; } }
-.atline { border-color: var(--warn-line); }
+.atline { border-color: var(--warn-line); margin-top: -4px; }
 .stline-table { width: 100%; border-collapse: collapse; }
 .stline-table td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
 .stline-table select, .stline-table input[type="text"] { max-width: 100%; }
@@ -3125,7 +3224,7 @@ main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* t
 /* คำนวณเงินเดือน (#payroll), payroll.js (26 Nov 2026): step one, the checklist of what the pay calculation needs.
    Marks are drawn (tick / dot / cross / dash), coloured only with the tokens; the per-person table scrolls inside its own box. */
 main:has(#payrollView:not([hidden])) { max-width: 1480px; }
-main:has(#attendanceView:not([hidden])) { max-width: 1480px; }      /* the grid: half a month of days side by side */
+main:has(#attendanceView:not([hidden])) { max-width: 1840px; }      /* the grid: half a month of days side by side (a whole month on 2560); a slip beside its list */
 .pw-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
 .pw-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pw-bar select { width: auto; max-width: 100%; }

@@ -895,7 +895,7 @@ def api_attendance_schedule(body: dict = Body(...), x_app_token: str = Header(de
 @app.post("/api/attendance/apply-suggestions")
 def api_attendance_apply(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     _check_token(x_app_token, token)
-    return _hr_call(x_hr_pin, attendance.apply_suggestions, body.get("month") or "")
+    return _hr_call(x_hr_pin, attendance.apply_suggestions, body.get("month") or "", str(body.get("branch") or ""))
 
 
 # ------------------------------------------------------------- ใบลงเวลา (app/timeslip.py, owner 7 Dec 2026): the bookkeeper's side, same lock as เวลาทำงาน

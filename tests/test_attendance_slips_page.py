@@ -1,4 +1,4 @@
-"""static/attendance_slips.js (the ใบลงเวลา card on เวลาทำงาน): its pure helpers, run in Node with the page's globals stubbed.
+"""static/attendance_slips.js (the ใบลงเวลา tab of เวลาทำงาน): its pure helpers, run in Node with the page's globals stubbed.
 
 Skipped when Node is not installed. Each test sends a small script that runs after the page script in the same context and prints JSON.
 """
@@ -13,10 +13,10 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="Node is not installed")
 
-# a DOM just big enough for atsDraw: el() builds plain objects, the card keeps what replaceChildren was given
+# a DOM just big enough for atsDraw: el() builds plain objects, the tab keeps what replaceChildren was given
 PRELUDE = r"""
 function el(tag, attrs, ...kids) {
-  const n = { tag, attrs: attrs || {}, kids: [], open: false, append(...k) { this.kids.push(...k); } };
+  const n = { tag, attrs: attrs || {}, kids: [], open: false, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } };
   n.kids.push(...kids);
   return n;
 }
@@ -52,36 +52,102 @@ def run(test: str, tmp_path):
 
 SHEET = """{ id: 1, status: "draft", period_text: "รอบ 26 พฤศจิกายน ถึง 25 ธันวาคม พ.ศ. 2569", roll: { text: "ได้ใบลงเวลา 0 จาก 29 คน" },
   counts: { slips: 0, checked: 0, left: 0, ready: 0 }, slips: [], read: null }"""
+SLIP = """{ id: 5, page: 1, pos: 0, state: "read", match: "code", employee_id: "e5", code: "SB-KK060", name: "สรินทร์", variant: "shift12",
+  problems: [], checkable: true, days: [], sum: {} }"""
 
 
-def test_the_card_never_prints_the_word_null(tmp_path):
+def test_the_tab_never_prints_the_word_null(tmp_path):
     """Owner, 28 Dec 2026: a bare "null" stood under the card's head (an empty message handed to replaceChildren)."""
     got = run(f"""(() => {{
       ats_.branch = "แก่งคอย"; ats_.month = "2026-12"; ats_.sheet = {SHEET}; ats_.said = "";
       atsDraw();
-      return [box.given.some((k) => k === null || k === undefined), box.given.length > 2];
+      const empty = box.given.slice();
+      ats_.sheet = {{ ...{SHEET}, counts: {{ slips: 1, checked: 0, left: 1, ready: 1 }}, slips: [{SLIP}] }};
+      atsDraw();
+      const bad = (k) => k === null || k === undefined;
+      return [empty.some(bad), empty.length, box.given.some(bad), box.given.length];
     }})()""", tmp_path)
-    assert got == [False, True]
+    assert got == [False, 1, False, 2]          # no slip yet: the head alone; with slips: the head and the list beside one slip
 
 
-def test_the_checking_part_opens_once_the_sheet_is_there(tmp_path):
-    """It stayed folded: the card is drawn once before its sheet arrives, and "closed" was decided on that empty draw."""
+def test_another_tab_draws_nothing(tmp_path):
+    """The ใบลงเวลา tab is not shown: nothing is built (a slip's photo is not fetched for a tab nobody sees)."""
     got = run(f"""(() => {{
-      const open = () => box.given.find((k) => k && k.tag === "details").open;
-      ats_.branch = "แก่งคอย"; ats_.month = "2026-12"; ats_.sheet = null; ats_.clerk = null;
-      atsDraw();                                             // the switch to แก่งคอย: nothing loaded yet
-      const before = open();
-      ats_.sheet = {SHEET};
-      atsDraw();
-      const after = open();
-      ats_.clerk = null; ats_.sheet = {{ ...{SHEET}, status: "checked" }};
-      atsDraw();
-      const checked = open();
-      atsWant("แก่งคอย");                                    // sent here from the pay page or the drop box: the part to work in is open
-      atsDraw();
-      return [before, after, checked, open()];
+      ats_.branch = "แก่งคอย"; ats_.month = "2026-12"; ats_.sheet = {SHEET};
+      at.tab = "scan"; atsDraw();
+      const hidden = box.given;
+      at.tab = "slips"; atsDraw();
+      return [hidden, box.given.length];
     }})()""", tmp_path)
-    assert got == [False, True, False, True]
+    assert got == [None, 1]
+
+
+def test_the_page_branch_switch_moves_the_slips_too(tmp_path):
+    """Owner, 29 Dec 2026: "why ... when we already have the change branch button above" -- one switch, and the slips follow it."""
+    got = run(f"""(() => {{
+      ats_.branch = "สระบุรี"; ats_.month = "2026-12"; ats_.sheet = {SHEET}; ats_.open = 7;
+      atsFollow("แก่งคอย");
+      const moved = [ats_.branch, ats_.month, ats_.sheet, ats_.open];
+      ats_.month = "2026-12"; ats_.sheet = {SHEET};
+      atsFollow("แก่งคอย");                                  // the same branch again: nothing is thrown away
+      atsFollow("ลพบุรี");                                   // a branch with no slips sheet: it stays where it was
+      return [moved, ats_.branch, ats_.month];
+    }})()""", tmp_path)
+    assert got == [["แก่งคอย", None, None, None], "แก่งคอย", "2026-12"]
+
+
+def test_slips_are_grouped_by_what_each_needs(tmp_path):
+    got = run("""(() => {
+      const s = (id, page, more) => ({ id, page, pos: 0, state: "read", match: "code", employee_id: "e" + id, problems: [], ...more });
+      const slips = [
+        s(1, 5, {}), s(2, 4, { problems: ["ช่องที่ต้องตรวจ 2 ช่อง"] }), s(3, 3, { match: "name" }), s(4, 2, { state: "clash" }),
+        s(5, 1, { state: "held" }), s(6, 9, { match: "none", employee_id: null }), s(7, 8, { state: "checked" }), s(8, 7, { state: "twin" }),
+        s(9, 6, { state: "replaced" }), s(10, 1, { problems: ["x"], pos: 1 }), s(11, 1, { problems: ["x"] }),
+      ];
+      const order = atsOrder(slips, false), all = atsOrder(slips, true);
+      return { groups: slips.map(atsGroupOf), order: order.map((o) => o.x.id), all: all.map((o) => o.x.id),
+        shown: [atsPickShown(order, 7).x.id, atsPickShown(order, 99).x.id, atsPickShown(atsOrder([slips[6]], false), null).x.id, atsPickShown([], 1)],
+        next: [atsNextWait(order, 6), atsNextWait(order, 1), atsNextWait(order, 7), atsNextWait(atsOrder([slips[0], slips[6]], false), 1)] };
+    })()""", tmp_path)
+    assert got["groups"] == ["ready", "fix", "name", "clash", "held", "who", "done", "gone", "gone", "fix", "fix"]
+    # who, held, clash, name, fix (as they lie in the scan: page, then place on the page), ready, done -- the set-aside ones only when asked
+    assert got["order"] == [6, 5, 4, 3, 11, 10, 2, 1, 7]
+    assert got["all"] == [6, 5, 4, 3, 11, 10, 2, 1, 7, 9, 8]
+    # the one picked while it is listed; else the first that waits; a list of checked ones still shows one; no slip, nothing
+    assert got["shown"] == [7, 6, 7, None]
+    # after a slip is checked the next waiting one opens: on down the list, round the end past the checked ones, none when it was the last
+    assert got["next"] == [5, 6, 6, None]
+
+
+def test_a_row_says_in_few_words_what_the_slip_needs(tmp_path):
+    got = run("""(() => {
+      const o = (g, x) => atsRowNote({ g, x });
+      return [
+        o("who", { problems: ["ไม่รู้ว่าเป็นใคร: ไม่มีรหัส", "ช่องที่ต้องตรวจ 4 ช่อง"] }),
+        o("fix", { problems: ["ช่องที่ต้องตรวจ 2 ช่อง"] }),
+        o("ready", { problems: [] }),
+        o("done", { sum: { total_days: { value: "30" }, total_ot_box: { value: "71" } } }),
+        o("done", { sum: {} }),
+        o("gone", { state: "twin" }) !== "",
+      ];
+    })()""", tmp_path)
+    assert got == ["ไม่มีรหัส · 4 ช่อง", "2 ช่อง", "ไม่มีอะไรค้าง", "30 วัน · OT 71", "— วัน", True]
+
+
+def test_the_cells_to_look_at_come_with_what_the_two_reads_gave(tmp_path):
+    """One press settles a cell the two reads disagree on: each clean read is a button, a messy read is not offered."""
+    got = run("""(() => atsAskList({ variant: "shift12", days: [
+      { day: "2026-12-04", status: "ok", open: ["ot"], cells: { ot: { a: "3", b: "4", why: "อ่านสองครั้งไม่ตรงกัน" } } },
+      { day: "2026-12-05", status: "unread", open: ["d_in"], cells: {} },
+      { day: "2026-12-06", status: "ok", open: ["d_out", "remark", "ot"], cells: { d_out: { a: "20:00", b: "2O:00" }, remark: { a: "ลา", b: "สา" }, ot: { a: 3, b: "3" } } },
+      { day: "2026-12-07", status: "ok", open: [], cells: {} },
+    ] }).map((q) => [q.day.slice(8), q.field, q.why, q.reads]))()""", tmp_path)
+    assert got == [
+        ["04", "ot", "อ่านสองครั้งไม่ตรงกัน", ["3", "4"]],
+        ["06", "d_out", "ไม่ชัด", ["20:00"]],           # "2O:00" is not a time: only the clean read is offered
+        ["06", "remark", "ไม่ชัด", []],                 # words are typed, never pressed
+        ["06", "ot", "ไม่ชัด", ["3"]],                  # the same value twice is one button
+    ]
 
 
 def test_the_head_says_in_plain_words_where_the_slips_stand(tmp_path):
@@ -104,10 +170,10 @@ def test_the_head_says_in_plain_words_where_the_slips_stand(tmp_path):
         None,
         {"text": "กำลังอ่านใบลงเวลา 3 จาก 15 หน้า — ยังตรวจไม่ได้", "tone": "shop"},
         {"text": "กำลังอ่านใบลงเวลา — ยังตรวจไม่ได้", "tone": "shop"},
-        {"text": "อ่านไม่สำเร็จ — กด อ่านใหม่ ด้านล่าง", "tone": "urgent"},
-        {"text": "ยังไม่มีใบลงเวลา — อัปโหลดด้านล่าง", "tone": ""},
+        {"text": "อ่านไม่สำเร็จ — กด อ่านใหม่", "tone": "urgent"},
+        {"text": "ยังไม่มีใบลงเวลา — กด + รูป / สแกนใบลงเวลา", "tone": ""},
         {"text": "อ่านแล้ว รอตรวจ 30 ใบ (ต้องแก้ 4)", "tone": "warn"},
-        {"text": "อ่านไม่ได้ 1 หน้า — กด อ่านใหม่ ด้านล่าง · รอตรวจ 28 ใบ", "tone": "urgent"},
+        {"text": "อ่านไม่ได้ 1 หน้า — กด อ่านใหม่ · รอตรวจ 28 ใบ", "tone": "urgent"},
         {"text": "ตรวจทุกใบแล้ว — กด ตรวจใบลงเวลาครบ", "tone": "warn"},
         {"text": "ตรวจครบแล้ว", "tone": "ok"},
     ]
@@ -115,7 +181,7 @@ def test_the_head_says_in_plain_words_where_the_slips_stand(tmp_path):
 
 def test_the_head_shows_that_status(tmp_path):
     got = run(f"""(() => {{
-      ats_.branch = "แก่งคอย"; ats_.month = "2026-12"; ats_.clerk = null;
+      ats_.branch = "แก่งคอย"; ats_.month = "2026-12";
       ats_.sheet = {{ ...{SHEET}, read: {{ state: "reading", done: 3, total: 15 }} }};
       atsDraw();
       return text(box.given[0]);
