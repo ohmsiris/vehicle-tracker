@@ -30,6 +30,7 @@ const FC_MARKS = [
   ["", "none", "ยังไม่ตัดสิน"],
 ];
 const FC_FROM = { post: "เวลาโพสต์", owner: "เจ้าของแก้", ai: "AI" };
+const FC_SORTED = { ice: "รูปน้ำแข็ง", sheet: "รูปเอกสาร" };          // what the photo sorter took off a waiting record (photo.sorted_out)
 const FC_FLAGS = { caption_unsent: "ข้อความถูกยกเลิกในไลน์", photo_unsent: "มีรูปถูกยกเลิกในไลน์" };
 const FC_LINE_SINCE = "2026-12-01";                // the group is recorded from 01/12/2026 (foh_clean.LINE_SINCE)
 const FC_NO_FILE = "ไฟล์ยังไม่มา";
@@ -427,6 +428,8 @@ function fcRecHead(r, withTask = true) {
   if (r.no_photo && r.source === "line") badges.push(["warn", "แจ้งไม่มีรูป"]);
   if (r.waiting_file) badges.push(["", "รอไฟล์จากไลน์"]);
   if (r.source === "photo_ai") badges.push(["", "AI เห็น"]);
+  const sorted = r.status === "pending" ? (r.photos || []).filter((p) => p.sorted_out).length : 0;
+  if (sorted) badges.push(["", `AI เอาออก ${sorted} รูป`]);
   if (r.task_key && r.area_unknown) badges.push(["warn", "ไม่รู้ว่าจุดไหน"]);
   if (r.task_status && r.task_status !== "now") badges.push(["", `${r.task_status_label} (ไม่นับขาด)`]);
   for (const f of r.flags || []) badges.push(["bad", FC_FLAGS[f] || f]);
@@ -607,7 +610,8 @@ function fcQueuePhotos(r, act) {
   const items = photos.map((p) => el("div", { class: `fc-ph${p.detached ? " fc-detached" : ""}` }, fcThumb(p),
     el("label", { class: "fc-check fc-use small", title: p.detached ? "ใส่รูปนี้คืน" : "ติ๊กออกเพื่อเอารูปนี้ออกจากรายการ" },
       el("input", { type: "checkbox", checked: !p.detached, onchange: (e) => act(e.target.checked ? "attach" : "detach", { line_row_id: p.line_row_id }) }),
-      p.unsent ? "ถูกยกเลิกในไลน์" : p.attached_by === "owner" ? "เพิ่มเอง" : "")));
+      p.unsent ? "ถูกยกเลิกในไลน์" : p.sorted_out ? "AI เอาออก" : p.attached_by === "owner" ? "เพิ่มเอง" : ""),
+    p.sorted_out ? el("span", { class: "muted small fc-sorted", text: FC_SORTED[p.sorted_out] || "" }) : null));
   const add = el("button", { class: "btn small", type: "button", text: "+ เพิ่มรูปจากวันนี้", onclick: () => {
     picker.hidden = !picker.hidden;
     if (!picker.hidden) fcLoadPicker(r, picker, act);
@@ -756,6 +760,11 @@ function fcSettingsCard() {
   const from = el("input", { type: "date", value: s.count_from || "", min: FC_LINE_SINCE, "aria-label": "เริ่มนับ" });
   const since = el("input", { type: "date", value: FC_LINE_SINCE, min: FC_LINE_SINCE, "aria-label": "อ่านย้อนหลังตั้งแต่" });
   const scanLine = el("p", { class: "small", id: "fcScanLine", text: fcScanText(s.scan) });
+  const ps = s.photo_sort || {};
+  const sortBox = el("input", { type: "checkbox", checked: !!ps.on, disabled: !ps.ready || !ps.key, onchange: async (e) => {
+    try { fc.settings = await api("/api/foh-clean/settings", jsonOpts("PUT", { photo_sort: e.target.checked })); fc.queue = null; fcPaintSettings(); }
+    catch (er) { e.target.checked = !e.target.checked; fail(er); }
+  } });
   return el("section", { class: "card fc-card" },
     el("div", { class: "fc-field" }, el("b", { text: "เริ่มนับ" }),
       el("span", { class: "muted small", text: "ก่อนวันนี้แสดงเฉพาะที่มีบันทึก ไม่นับขาด · ตั้งแต่วันนี้ ขาด, คำเตือนหน้าแรก และ X ในใบพิมพ์ เริ่มพร้อมกัน" }),
@@ -777,7 +786,18 @@ function fcSettingsCard() {
           fcPoll(0);
         } })),
       scanLine),
+    el("div", { class: "fc-field" }, el("b", { text: "AI คัดรูป" }),
+      el("span", { class: "muted small", text: "AI ดูรูปของรายการที่รอตรวจ แล้วเอารูปน้ำแข็งขึ้นรถ และรูปเอกสารการโหลด (ใบเบิก ใบสั่งขาย) ออกจากรายการ · รูปที่เอาออกยังอยู่ ติ๊กกลับได้ · ไม่ยืนยันรายการแทน" }),
+      el("label", { class: "fc-check small" }, sortBox, "เปิดใช้"),
+      el("span", { class: "small", text: fcSortText(ps) })),
     err);
+}
+
+function fcSortText(ps) {
+  if (!ps.ready) return "ยังใช้ไม่ได้ — ต้องรันไฟล์ schema_v144.sql ใน Supabase ก่อน";
+  if (!ps.key) return "ยังใช้ไม่ได้ — ยังไม่ได้ตั้ง ANTHROPIC_API_KEY";
+  const m = ps.month || {};
+  return `เดือนนี้ดูแล้ว ${m.looked || 0} รูป · เอาออก ${m.taken_off || 0} รูป`;
 }
 
 // ตั้งค่า › ทำความสะอาดหน้าโรง (#settings/clean, on the รายการงาน tab of this page until 22 Dec 2026): settings.js shows the section and
