@@ -112,6 +112,7 @@ function atCell(p, d, date) {
   else if (r === "approve") Object.assign(c, { l3: AT_SHORT.approve, tone: "ok" });
   else if (r === "double") Object.assign(c, { l3: AT_SHORT.double, tone: "ok" });
   else if (atDouble(d)) c.l3 = "ควบกะ";
+  else if (atAskTwo(d)) c.l3 = "2 กะ?";                       // one day in pay until he presses ควบกะ
   else c.l3 = sh.some((s) => s.out) ? atHM(d.minutes) : "";
   c.st = r === "unpaid" ? "unpaid" : flagOpen ? "need" : tAuto ? "tauto" : truck ? "truck" : "norm";
   const said = [!sh.length ? (d.flag === "noscan" ? "ไม่มีสแกน" : "เพิ่มเอง ไม่มีสแกน")
@@ -119,7 +120,7 @@ function atCell(p, d, date) {
       : `เข้า ${c.l1}${last.out ? ` ออก ${last.out}${last.next_day ? " วันถัดไป" : ""}` : " สแกนขาเดียว"}`,
     sh.some((s) => s.out) ? `${atHM(d.minutes)} ชม.` : "",
     flagOpen ? (d.flag === "single" ? "สแกนขาเดียว รอตัดสิน" : d.flag === "noscan" ? "ใบลงเวลาว่ามา ไม่มีสแกน รอตัดสิน" : d.flag === "twice" ? "2 กะในวันเดียว รอตัดสิน" : `${c.l3} ชม. รอตัดสิน`) : d.review ? (d.review.label || AT_SHORT[r] || "") : "",
-    tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", atDouble(d) ? "ควบกะ" : "", lnSaid, slSaid];
+    tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", atDouble(d) ? "ควบกะ" : atAskTwo(d) ? "อาจทำ 2 กะ นับ 1 วัน" : "", lnSaid, slSaid];
   return { ...c, label: `${when}: ${said.filter(Boolean).join(" · ")}` };
 }
 
@@ -149,7 +150,7 @@ function atKindMatch(p, d, date, kind) {
   if (!kind) return true;
   if (kind === "truck") { const x = atTruckDay(p, date); return x.on || !!x.cand; }
   if (!d) return false;
-  return kind === "double" ? atDouble(d) : d.flag === kind;
+  return kind === "double" ? atTwo(d) : d.flag === kind;
 }
 
 // the person's first waiting date of the month (the pay page's link opens the grid on it), or ""
@@ -513,7 +514,7 @@ function atDayPanel(p, date) {
   }
   const hours = d.shifts.some((s) => s.out) ? `${atHM(d.minutes)} ชม.${d.need ? ` (ใบลงเวลา ${atHM(d.need)} ชม.)` : p.fixed && !p.slipread ? ` (กะ ${atHM(p.expected)} ชม.)` : ""}` : "";
   const facts = el("div", { class: "atp-facts" }, el("strong", { text: atTimesText(d) }), hours ? el("span", { text: hours }) : null,
-    atDayStatus(p, d), atLineBadge(d.line), atSecondBadge(d),
+    atDayStatus(p, d), atLineBadge(d.line), atSecondBadge(d), atAskTwoBadge(d),
     atDouble(d) ? el("span", { class: "badge", title: d.double ? "ทำ 2 กะในวันเดียว หรือกะเดียวยาวเกิน 1.5 เท่า" : "คุณตัดสินเป็นควบกะ (นับ 2 วัน)", text: "ควบกะ" }) : null,
     d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null,
     d.suggest && !d.review ? el("span", { class: "badge warn", text: "ข้อเสนอ: ครึ่งวัน" }) : null);
@@ -527,7 +528,7 @@ function atDayPanel(p, date) {
       payHint ? el("p", { class: "muted small", text: payHint }) : null, el("div", { class: "atp-row" }, atControls(p, d)))
     : p.slipread ? el("div", {}, d.review ? null : el("p", { class: "muted small", text: d.double ? "ใบลงเวลาเขียน 2 แรง (นับ 2 วัน) — สแกนครบ" : "ไม่ต้องตัดสิน" }),
       el("div", { class: "atp-row" }, atOkControls(p, d)))
-    : el("div", {}, d.double ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
+    : el("div", {}, atAskTwo(d) ? el("p", { class: "muted small", text: AT_ASK_TWO }) : d.double && !d.ask_two ? el("p", { class: "muted small", text: "สแกนอ่านเป็นควบกะ (นับ 2 วัน) — ถ้าเป็นสแกนเช้าของกะคืนก่อน กด อนุมัติ = นับ 1 วัน" })
         : second || (d.review ? null : el("p", { class: "muted small", text: "วันปกติ — ไม่ต้องตัดสิน" })),
         el("div", { class: "atp-row" }, atOkControls(p, d)));
   const truck = p.truck ? atTruckControls(p, d) : null;

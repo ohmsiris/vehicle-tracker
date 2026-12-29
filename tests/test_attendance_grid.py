@@ -486,6 +486,27 @@ def _leader(days):
 
 
 @node
+def test_a_long_day_outside_the_double_rule_is_one_day_until_he_presses(tmp_path):
+    # owner, 29 Dec 2026 (SB-FR013): "no other person other than หัวหน้างาน or kk prod ... should be allowed that unless i tick"
+    two = [shift("07:59", "21:37", 818)]
+    p = {**_leader([day("2026-12-02", minutes=818, shifts=two, double=True, ask_two=True),
+                    day("2026-12-03", minutes=818, shifts=two, double=True, ask_two=True, review=rv("double")),
+                    day("2026-12-18", minutes=818, shifts=two, double=True, ask_two=True, review=rv("approve"))]), "position": "อีเวนต์"}
+    got = js(EL + """
+      const p = DATA.p, [ask, yes, no] = p.days;
+      return { dbl: p.days.map(atDouble), ask: p.days.map(atAskTwo), list: p.days.map((d) => atKindMatch(p, d, d.date, "double")), days: atDaysText(p),
+               l3: p.days.map((d) => atCell(p, d, d.date).l3), wait: atCell(p, ask, ask.date).wait, said: atCell(p, ask, ask.date).label,
+               badge: [atAskTwoBadge(ask).textContent, atAskTwoBadge(yes), atAskTwoBadge(no)], press: flat(atOkControls(p, ask)).includes("ควบกะ (2 วัน)") };""",
+             {"p": p}, tmp_path=tmp_path)
+    assert got["dbl"] == [False, True, False] and got["ask"] == [True, False, False]
+    assert got["list"] == [True, True, False]                       # the ควบกะ chip lists the ones to look at too
+    assert got["days"] == "4 วัน (ควบกะ 1)"                           # three dates, only the one he pressed counted twice
+    assert got["l3"] == ["2 กะ?", "ควบกะ ×2", "อนุมัติ"] and got["wait"] is False      # asked quietly: pay does not wait for it
+    assert "อาจทำ 2 กะ นับ 1 วัน" in got["said"]
+    assert got["badge"] == ["อาจควบกะ — นับ 1 วัน", None, None] and got["press"] is True
+
+
+@node
 def test_a_normal_day_can_be_marked_a_double_shift(tmp_path):
     # owner, 29 Dec 2026 (SB-FR014 21/12, scanned 06:56 -> 16:15, worked on to midnight): "she worked two shifts ... and I cant add double
     # shift too" -- a normal day said "วันปกติ — ไม่ต้องตัดสิน" and had no button at all

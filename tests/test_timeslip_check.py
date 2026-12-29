@@ -189,14 +189,21 @@ def test_double_shift_disagreements_are_information_and_agreement_is_quiet():
     punches = (shifts("2026-12-08")                                                 # one shift, slip writes both bands
                + [dt("2026-12-11", "07:00"), dt("2026-12-11", "19:00"), dt("2026-12-11", "19:30"), dt("2026-12-12", "07:00")]   # two shifts
                + [dt("2026-12-15", "07:00"), dt("2026-12-15", "19:00"), dt("2026-12-15", "19:30"), dt("2026-12-16", "07:00")])
-    out = attach(month({E1: punches}), [slip([row("2026-12-08", "07:00", "19:00", "19:00", "07:00"),
-                                              row("2026-12-11", "07:00", "19:00"),
-                                              row("2026-12-15", "07:00", "19:00", "19:30", "07:00")])])
+    rows = [row("2026-12-08", "07:00", "19:00", "19:00", "07:00"), row("2026-12-11", "07:00", "19:00"),
+            row("2026-12-15", "07:00", "19:00", "19:30", "07:00")]
+    leader = {E1: emp(E1, "SB-FR001", position="หัวหน้างาน")}      # counted 2 by the scans alone
+    out = attach(month({E1: punches}, emps=leader), [slip(rows)])
     assert payroll.two_shifts(day(out, "2026-12-11"), 720)
     one, two = day(out, "2026-12-08")["slip"], day(out, "2026-12-11")["slip"]
     assert one["kind"] == "double_slip" and one["why"] == "ใบเขียนควบกะ สแกนกะเดียว: นับ 1 วันตามสแกน" and one["rec"] is None
     assert two["kind"] == "double_scan" and two["ack"] and two["rec"] is None
     assert day(out, "2026-12-15")["slip"]["status"] == "match"
+    # anyone else (owner, 29 Dec 2026): one day until he presses ควบกะ -- the slip writing two shifts is said; one
+    # shift on it is what pay counts, so only its time out is said
+    out = attach(month({E1: punches}), [slip(rows)])
+    assert day(out, "2026-12-11")["slip"]["kind"] == "time"
+    ask = day(out, "2026-12-15")["slip"]
+    assert ask["kind"] == "double_ask" and ask["ack"] and ask["rec"] is None and "นับ 1 วันจนกว่าคุณจะกด ควบกะ" in ask["why"]
     assert all(i["rec"] is None for i in items(out))                                # scans primary: no review writes
 
 

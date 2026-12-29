@@ -26,7 +26,7 @@ function atBranchNames(people) {
 // one branch's counts (branch null: everyone), from the days as they stand now:
 //   open     cells that wait -- a flag nobody decided, and an automatic เด็กรถ day not checked yet (a day that is both counts once), as
 //            the old ค้างตัดสิน tile; single / short / twice: the waiting flags of each kind; truck: the เด็กรถ days waiting
-//   decided  flags decided; double: ควบกะ days (shown, never asked); suggested: half-day suggestions not applied; line: LINE ไม่ตรง days
+//   decided  flags decided; double: ควบกะ days and the "2 กะ?" ones (shown, never asked); suggested: half-day suggestions not applied; line: LINE ไม่ตรง days
 function atBranchTally(people, branch) {
   const t = { people: 0, days: 0, open: 0, decided: 0, single: 0, short: 0, twice: 0, noscan: 0, truck: 0, truck_people: 0, double: 0, suggested: 0, ot_minutes: 0, line: 0 };
   for (const p of people || []) {
@@ -35,7 +35,7 @@ function atBranchTally(people, branch) {
     for (const d of p.days || []) {
       t.days += 1;
       if (atIsFlag(d)) { if (d.review) t.decided += 1; else { t.open += 1; t[d.flag] += 1; } }
-      if (atDouble(d)) t.double += 1;
+      if (atTwo(d)) t.double += 1;
       if (d.suggest && !d.review) t.suggested += 1;
       t.ot_minutes += d.ot_minutes || 0;
     }
