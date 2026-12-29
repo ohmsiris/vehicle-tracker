@@ -1057,6 +1057,28 @@ def row_changes(row: dict, info: Optional[dict], body: dict, owner: bool) -> dic
     return values
 
 
+def tick_word(sheet: dict, row: dict, info: Optional[dict], values: dict, owner: bool) -> Optional[dict]:
+    """The owner's อนุญาต on someone who may not draw yet is also his word that the typed amount was paid (owner, 29 Dec 2026: "when I tick
+    เจ้าของอนุญาตให้เบิก you clear it for me"): the tick on an amount, or the amount he types on a ticked row, settles a difference with the
+    drop box's paper like ได้รับจริง (paper_ok). {} = take an earlier word back (the tick is gone); None = nothing to say: not him, someone who
+    may draw anyway (ได้รับจริง on the pay page is for those), no amount, no paper, the same figure on it. Only on his own change now -- a
+    tick made before says nothing."""
+    if not owner or "paper_ok" in values or not ({"allowed", "amount"} & set(values)):
+        return None
+    if not values.get("allowed", bool(row.get("allowed"))):
+        return {} if row.get("paper_ok") else None
+    amount = values["amount"] if "amount" in values else row.get("amount")
+    if (info or {}).get("eligible") or not amount:
+        return None
+    try:
+        from app import payroll
+        paper = payroll.paper_says(sheet["month"], row["employee_id"])
+    except Exception:                                   # noqa: BLE001 -- the change itself is saved; the pay page then still asks
+        logger.exception("advances: the paper's figure for row %s", row.get("id"))
+        return None
+    return {"amount": float(amount), "paper": paper} if paper is not None and abs(paper - float(amount)) > 0.005 else None
+
+
 @_guard
 def update_row(row_id: int, body: dict, who: str, today: date, owner: bool) -> dict:
     """PATCH /api/advances/rows/{id}: one change, saved at once. A sheet confirmed while the change was on its way gets the row back as
@@ -1069,6 +1091,9 @@ def update_row(row_id: int, body: dict, who: str, today: date, owner: bool) -> d
         raise AdvanceError(CONFIRMED)
     info = form_infos(context(sheet["month"], today), sheet["form"]).get(row.get("employee_id"))
     values = row_changes(row, info, body or {}, owner)
+    tick = tick_word(sheet, row, info, values, owner)
+    if tick is not None:
+        values["paper_ok"] = tick or None
     if values.get("paper_ok"):
         values["paper_ok"].update({"by": who, "on": today.isoformat()})
     values.update({"updated_by": who, "updated_at": _now()})
@@ -1076,8 +1101,13 @@ def update_row(row_id: int, body: dict, who: str, today: date, owner: bool) -> d
         got = sb.update("advance_rows", {"id": f"eq.{int(row_id)}"}, values)
     except sb.SupabaseError as exc:
         if "paper_ok" in values and "paper_ok" in str(exc):
-            raise AdvanceError("ฐานข้อมูลยังไม่มีช่อง ได้รับจริง — ต้องรัน schema_v148.sql ก่อน")
-        raise
+            if word is False:                           # only the tick's extra word: her change itself is saved without it
+                values.pop("paper_ok")
+                got = sb.update("advance_rows", {"id": f"eq.{int(row_id)}"}, values)
+            else:
+                raise AdvanceError("ฐานข้อมูลยังไม่มีช่อง ได้รับจริง — ต้องรัน schema_v148.sql ก่อน")
+        else:
+            raise
     if not got:
         raise AdvanceError("ไม่พบแถวนี้")
     if not word and _sheet(row["sheet_id"]).get("status") == "confirmed":

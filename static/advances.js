@@ -492,7 +492,7 @@ function advRow(s, r, i) {
             save({ allowed: false, amount: null });
           } else save({ allowed: box.checked });
         });
-        chips.push(el("label", { class: "adv-chip adv-allow", title: "เจ้าของเท่านั้น: ให้คนนี้เบิกได้แม้ยังไม่เข้าเงื่อนไข" }, box, " อนุญาต"));
+        chips.push(el("label", { class: "adv-chip adv-allow", title: "เจ้าของเท่านั้น: ให้คนนี้เบิกได้แม้ยังไม่เข้าเงื่อนไข · ถือว่ายอดที่ใส่ถูกแล้ว แม้ไม่ตรงกับใบเบิก" }, box, " อนุญาต"));
       }
     }
     const leaveSay = r.leaving ? r.leaving_text || `ลาออก ${advDmy(r.leaving)}` : "";
