@@ -183,3 +183,87 @@ def test_a_name_that_really_is_unclear_names_the_people_it_cannot_choose_between
     two = ts.identify(hand("", "จอกู"), twins, MONTH, KK)
     assert two["employee_id"] is None and two["why"] == "ไม่มีรหัส และชื่อ จอกู ตรงหลายคน: SB-KK063 จอกู, SB-KK080 จอกู — เลือกคน"
     assert who("", "ไม่มีใครชื่อนี้")["why"] == "ไม่มีรหัส และหาชื่อ ไม่มีใครชื่อนี้ ไม่พบ"
+
+
+# --------------------------------------------------------------------------------------------- a slip marked on the date numbers
+def blank_row(off=False):
+    return {"d_in": "", "d_out": "", "n_in": "", "n_out": "", "ot": "", "remark": "", "remark_class": "none", "off": off, "unsure": [], "crossed": []}
+
+
+OFF_034 = (29, 30, 1, 2, 3, 4, 5, 6, 13, 14, 20, 21)                       # the dates circled on ช่างชำนาญ's slip of ธ.ค. 2569
+
+
+def marks_slip(db, monkeypatch, code="034", name="ชำนาญ", off=OFF_034, box="18"):
+    """A slip with no times: the worker strikes each date he worked and circles each day off (the mechanic's, the route driver's). As
+    the two reads really gave SB-KK034's: the whole-slip read saw every row, the circled ones as off; the part read only a few."""
+    sid = ts.month_view(MONTH, TODAY, KK)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [b"p1"])
+    ts.add_scan(sid, [("เอกสาร 1464.pdf", b"%PDF-1")], "เจ้าของ", start_thread=False)
+    b = hand(code, name, total_days=box)
+    b["rows"] = {d: blank_row(off=d in off) for d in ts.DAY_ORDER}
+    a = hand(code, name, total_days=box)
+    a["rows"] = {d: {**blank_row(off=True), "remark_class": "off"} for d in off[-4:]}
+    monkeypatch.setattr(ts, "read_image", reads({b"p1": [(a, b)]}))
+    ts.run_read(sid, [1])
+    return sid, ts.sheet_view(sid)["slips"][0]
+
+
+def test_a_slip_marked_on_the_dates_proposes_each_day_and_waits_for_him(db, monkeypatch):
+    """Owner, 29 Dec 2026, on SB-KK034's slip (no times; a slash on each date worked, a circle on each day off): "they mark it there.
+    on the date ... is there a tick or smth that will make my life easier". The slip is shown as a มา / หยุด mark per date, proposed
+    from what was read (a circled date = หยุด, the rest = มา), counted beside the สรุป box -- and nothing counts until he confirms."""
+    sid, s = marks_slip(db, monkeypatch)
+    m = s["marks"]
+    assert m["on"] is True and m["confirmed"] is False and len(m["days"]) == 30                # 26/11 .. 25/12: no 31st in the period
+    assert [d["day"] for d in m["days"] if d["proposed"] == "off"] == list(OFF_034)
+    assert (m["count"], m["off"], m["box"], m["same"]) == (18, 12, 18, True)
+    assert "ใบนี้ขีดที่ตัวเลขวันที่ — ยืนยันวันมา / หยุด" in s["problems"] and not s["checkable"]
+    with pytest.raises(ts.TimeslipError, match="ยังมีที่ต้องแก้"):
+        ts.update_slip(s["id"], {"checked": True}, "เจ้าของ")
+    assert ts.slips_for(MONTH, KK)["slips"] == []                                              # not paid from: not checked
+
+
+def test_he_confirms_the_marks_in_one_press_and_the_days_reach_pay(db, monkeypatch):
+    sid, s = marks_slip(db, monkeypatch)
+    marks = {str(d["day"]): d["proposed"] for d in s["marks"]["days"]}
+    marks["7"] = "off"                                                                      # he corrects one against the paper
+    got = ts.update_slip(s["id"], {"marks": marks}, "เจ้าของ")
+    m = got["marks"]
+    assert m["confirmed"] is True and (m["count"], m["off"], m["box"], m["same"]) == (17, 13, 18, False)
+    assert got["problems"] == [] and got["checkable"]                                        # the reads' odd remark cells are settled too
+    by = {d["day"]: d["status"] for d in got["days"]}
+    assert by[26] == "marked" and by[29] == "off" and by[7] == "off"
+    ts.update_slip(s["id"], {"marks": {"7": "work"}}, "เจ้าของ")                             # one date changed back
+    ts.update_slip(s["id"], {"checked": True}, "เจ้าของ")
+    (paid,) = ts.slips_for(MONTH, KK)["slips"]
+    assert paid["code"] == "SB-KK034" and paid["summary"]["total_days"] == 18
+    assert sum(1 for r in paid["rows"] if r["status"] == "marked") == 18
+    from app import payroll
+    w = payroll.slip_records({"got": ts.slips_for(MONTH, KK)})["by_code"]["SB-KK034"]
+    assert (w["days"], w["counted"], len(w["dates"])) == (18, 18, 18)                         # the box paid, the marks counted beside it
+    with pytest.raises(ts.TimeslipError, match="มา หรือ หยุด"):
+        ts.update_slip(s["id"], {"marks": {"7": "maybe"}}, "เจ้าของ")
+    with pytest.raises(ts.TimeslipError, match="วันที่"):
+        ts.update_slip(s["id"], {"marks": {"31": "work"}}, "เจ้าของ")
+
+
+def test_a_slip_with_times_is_not_a_marks_slip(db, monkeypatch):
+    sid = ts.month_view(MONTH, TODAY, KK)["id"]
+    monkeypatch.setattr(ts, "_pages_of", lambda name, raw: [b"p1"])
+    ts.add_scan(sid, [("x.pdf", b"%PDF-1")], "เจ้าของ", start_thread=False)
+    monkeypatch.setattr(ts, "read_image", reads({b"p1": [(hand("060", "สวรินทร์", total_days="4"), hand("060", "สวรินทร์", total_days="4"))]}))
+    ts.run_read(sid, [1])
+    (s,) = ts.sheet_view(sid)["slips"]
+    assert s["marks"]["on"] is False and s["checkable"]
+    with pytest.raises(ts.TimeslipError, match="ใบนี้มีเวลา"):
+        ts.update_slip(s["id"], {"marks": {"1": "work"}}, "เจ้าของ")
+
+
+def test_the_days_box_with_the_bonus_word_is_the_days_plus_the_word(db, monkeypatch):
+    """SB-KK004's box reads "30 + เบี้ยขยัน.": 30 days, and the word shown as written -- not a figure that cannot be read."""
+    assert ts.norm_count("30 + เบี้ยขยัน.") == ("30", True) and ts.norm_count("30 วัน+เบี้ยขยัน") == ("30", True)
+    assert ts.norm_count("30 + 2") == ("30 + 2", False)                                      # anything else added: still not a figure
+    sid, s = marks_slip(db, monkeypatch, code="044", name="เยซา", off=(), box="30 + เบี้ยขยัน.")
+    assert s["sum"]["total_days"] == {"value": "30", "sure": True} and s["sum"]["bonus"] == {"value": True, "sure": True}
+    assert (s["marks"]["count"], s["marks"]["box"], s["marks"]["same"]) == (30, 30, True)
+    assert ts.sum_view({"summary": {"a": {"total_days": "18"}, "b": {"total_days": "18"}}})["bonus"] == {"value": False, "sure": True}

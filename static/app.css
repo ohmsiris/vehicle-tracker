@@ -1818,6 +1818,18 @@ html:has(#attendanceView:not([hidden])) { scroll-padding-top: calc(var(--topbar-
 /* ใบลงเวลา card (static/attendance_slips.js) */
 .atslips .ats-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .atslips .ats-head h3 { margin: 0; font-size: 1rem; }
+/* a slip marked on the date numbers (29 Dec 2026): one button a date, มา / หยุด */
+.atslips .ats-marksbox { margin: 8px 0; }
+.atslips .ats-marks { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 6px; margin: 8px 0; }
+.atslips .ats-mark { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--ok-soft); color: var(--ok); font: inherit; line-height: 1.15; }
+.atslips .ats-mark strong { font-size: 1.05rem; color: var(--text); }
+.atslips .ats-mark span { font-size: 12px; font-weight: 600; }
+.atslips .ats-mark.off { background: var(--bg); color: var(--muted); border-style: dashed; }
+.atslips .ats-mark.off strong { color: var(--muted); text-decoration: line-through; }
+.atslips .ats-mark.saved { border-color: transparent; box-shadow: inset 0 0 0 2px currentColor; }
+.atslips .ats-mark:disabled { cursor: default; opacity: .7; }
+.atslips .ats-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .atslips h4 { margin: 10px 0 4px; font-size: .92rem; }
 .ats-said { margin: 6px 0; color: var(--ok); }
 .ats-group { margin: 8px 0; }

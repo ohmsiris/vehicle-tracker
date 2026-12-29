@@ -187,3 +187,33 @@ def test_the_head_shows_that_status(tmp_path):
       return text(box.given[0]);
     }})()""", tmp_path)
     assert "กำลังอ่านใบลงเวลา 3 จาก 15 หน้า" in got and "ยังตรวจไม่ครบ" not in got
+
+
+MARKS = """{ on: true, confirmed: false, box: 18, count: 18, off: 12, same: true, days: [
+  { day: 26, date: "2026-11-26", mark: null, proposed: "work", why: "" }, { day: 29, date: "2026-11-29", mark: null, proposed: "off", why: "ในรูปวงหรือขีดหยุดไว้" },
+  { day: 1, date: "2026-12-01", mark: null, proposed: "work", why: "" }] }"""
+
+
+def test_a_slip_marked_on_the_dates_is_one_press_a_date(tmp_path):
+    """Owner, 29 Dec 2026: "they mark it there. on the date ... is there a tick or smth that will make my life easier"."""
+    got = run(f"""(() => {{
+      const m = {MARKS};
+      const first = atsMarksOf(m, {{}});
+      const flipped = atsMarksOf(m, {{ 1: "off" }});
+      const saved = atsMarksOf({{ ...m, confirmed: true, box: null, days: m.days.map((d) => ({{ ...d, mark: d.proposed }})) }}, {{}});
+      return [first.days.map((d) => d.now), first.count, first.off, first.words, first.ready, first.send,
+              flipped.count, flipped.words, flipped.ready, saved.words, saved.ready];
+    }})()""", tmp_path)
+    assert got == [["work", "off", "work"], 2, 1, "มา 2 วัน · หยุด 1 วัน · ช่องสรุปในใบ 18 วัน — ไม่ตรง", True, {"1": "work", "26": "work", "29": "off"},
+                   1, "มา 1 วัน · หยุด 2 วัน · ช่องสรุปในใบ 18 วัน — ไม่ตรง", True,
+                   "มา 2 วัน · หยุด 1 วัน · ช่องสรุปในใบว่างหรืออ่านไม่ได้", False]
+
+
+def test_the_marks_slip_is_drawn_as_date_buttons_not_as_a_table_of_times(tmp_path):
+    got = run(f"""(() => {{
+      const x = {{ id: 23, state: "read", marks: {MARKS}, days: [], sum: {{ bonus: {{ value: true, sure: true }} }}, problems: [] }};
+      const block = atsMarks(x);
+      const sums = text(atsSums(x));
+      return [text(block).includes("มา 2 วัน · หยุด 1 วัน"), text(block).includes("ยืนยันวันตามนี้"), text(block).includes("มาทุกวัน"), sums.includes("เบี้ยขยัน")];
+    }})()""", tmp_path)
+    assert got == [True, True, True, True]
