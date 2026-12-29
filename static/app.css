@@ -3910,6 +3910,10 @@ button.pw-go-a { text-decoration: none; font-weight: 600; }
 .pw-table td.pw-m.miss, .pw-mt .num.miss { color: var(--bad); font-size: 12px; font-weight: 600; }
 .pw-lg-m { font-weight: 600; font-variant-numeric: tabular-nums; }
 .pw-person.hold td.pw-m { opacity: .7; }
+.pw-held { margin-left: 4px; }
+.pw-person.hold .lc-badge.pw-held { opacity: 1; }
+.pw-c-held { font-size: 12px; font-weight: 400; white-space: nowrap; color: var(--muted); }
+.pw-money .pw-refund input { width: min(360px, 100%); }
 .pw-table tfoot td { position: sticky; bottom: 0; z-index: 1; background: var(--surface-2); font-weight: 650; border-top: 2px solid var(--line-strong); border-bottom: 0; }
 .pw-table tfoot .pw-c-code, .pw-table tfoot .pw-c-name { z-index: 3; }
 .pw-table tfoot tr.hold td { bottom: auto; font-weight: 400; color: var(--muted); border-top: 1px solid var(--line); }

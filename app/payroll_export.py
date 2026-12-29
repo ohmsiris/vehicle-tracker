@@ -517,6 +517,13 @@ def people_of(answer: dict, form: str) -> list[dict]:
     return sorted(mine, key=lambda p: ((p.get("status") or {}).get("key") == "left_before", p.get("code") or ""))
 
 
+def held_of(answer: dict, form: str) -> list[dict]:
+    """The people of the form whose pay the owner held this month (payroll.hold_on, owner 29 Dec 2026): on no tab's rows, no total and no
+    slip -- only named under สรุป, so nobody reads the file as having forgotten them. The reason stays on the pay page (as ไม่คืน's)."""
+    return sorted((p for p in answer.get("people") or [] if p.get("money") and p["money"]["form"] == form and p.get("pay_hold")),
+                  key=lambda p: p.get("code") or "")
+
+
 def for_hq(p: dict) -> dict:
     """The person as HQ's copy may show him (owner, 29 Nov 2026: "the ไม่คืน reason must not be printed on HQ's copy"): savings not paid
     back say only ไม่คืน -- "ไม่คืน — <the owner's reason>" anywhere in his figures and notes becomes "ไม่คืน", and the reason is in no
@@ -564,6 +571,7 @@ class Sheet:
     values: dict = field(default_factory=dict)    # person id -> {key: what the cell shows}
     fixed: list = field(default_factory=list)     # (code, column) where the page's figure replaced a formula
     petty: dict = field(default_factory=dict)     # {branch: {expense, fuel, file, page}} the month-end papers' cover (petty_of)
+    held: list = field(default_factory=list)      # the people whose pay the owner held this month (held_of)
     back: list = field(default_factory=list)      # [(label, คำนวณ row)] the petty cash paid back (คืนสำรอง) of the payment summary
 
     def col(self, key: str) -> Col:
@@ -896,6 +904,18 @@ def _write_summary(wb: Workbook, s: Sheet) -> None:
             why = save_why(m) or m["items"]["refund"].get("how") or "ไม่มียอดจ่าย / หัก"
             S.cell(r, 1, p.get("code") or "")
             S.cell(r, 2, f"{p.get('name') or ''}: {why}")
+            _font(S.cell(r, 1), size=10)
+            _font(S.cell(r, 2), size=10)
+    if s.held:
+        r += 2
+        S.cell(r, 1, f"{pw.HOLD_PAY} {len(s.held)} คน (ไม่นับในยอดรวม ไม่ออกสลิป)")
+        _font(S.cell(r, 1), True, 12)
+        for p in s.held:
+            r += 1
+            m = p["money"]
+            net = m["net"]["value"]
+            S.cell(r, 1, p.get("code") or "")
+            S.cell(r, 2, f"{p.get('name') or ''}: รับสุทธิ {f'{net:,.2f}' if net is not None else NOT_FINAL} — ยังไม่จ่าย")
             _font(S.cell(r, 1), size=10)
             _font(S.cell(r, 2), size=10)
     S.freeze_panes = "A4"
@@ -1282,7 +1302,7 @@ def sheet(answer: dict, form: str, issued: Optional[dict] = None) -> Sheet:
     at = next(i for i, c in enumerate(cols) if c.key == "name") + 1
     cols = cols[:at] + [Col("หมายเหตุ", "note", "t", total=False)] + cols[at:]
     start, end = date.fromisoformat(answer["start"]), date.fromisoformat(answer["end"])
-    return Sheet(form, answer["month"], start, end, issued, cols, people, petty=answer.get("petty") or {})
+    return Sheet(form, answer["month"], start, end, issued, cols, people, petty=answer.get("petty") or {}, held=held_of(answer, form))
 
 
 def build(answer: dict, form: str, accounts: Optional[dict] = None, issued: Optional[dict] = None) -> tuple[Workbook, Sheet]:

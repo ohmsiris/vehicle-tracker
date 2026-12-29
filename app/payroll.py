@@ -228,8 +228,12 @@ SELECTS = {
     # savings_refund_note (schema_v102, owner 29 Nov 2026): why a leaver's savings are not paid back (savings_refund 'withheld', ไม่คืน)
     "employee_pay_rules": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
                           "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off,savings_refund_note,"
-                          "no_work",
-    # no_work (schema_v147, owner 29 Dec 2026): the pay months he pressed ไม่ได้ทำงานเลยงวดนี้ for
+                          "no_work,pay_hold",
+    # no_work (schema_v147, owner 29 Dec 2026): the pay months he pressed ไม่ได้ทำงานเลยงวดนี้ for; pay_hold (schema_v150, same day): the
+    # pay months he pressed ระงับการจ่าย for, with his reason
+    "employee_pay_rules_v147": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
+                               "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off,"
+                               "savings_refund_note,no_work",
     "employee_pay_rules_v102": "employee_id,pay_group,commission_pct,bag_rate,ot_rate,ot_auto_hours,bonus,rate2,rides_with,route_until,sso,sso_source,"
                                "savings_amount,savings_cap,savings_refund,savings_refund_month,savings_refund_on,truck_days,paid_by,bonus_off,"
                                "savings_refund_note",
@@ -3045,7 +3049,9 @@ def build_person(p: dict, ctx: dict) -> dict:
     group = (rule or {}).get("pay_group") or ""
     base = {"id": p["id"], "code": p.get("code") or "", "name": _norm(p.get("full_name")), "nickname": p.get("nickname") or "", "branch": p.get("branch") or "",
             "position": p.get("position") or "", "group": group, "group_label": GROUP_LABELS.get(group, group),
-            "hold": not p["left_before"] and held(p.get("branch")),       # set aside with his branch: listed, in no count
+            # set aside with his branch, or his own pay held by the owner (pay_hold): listed and worked out, in no count, no total, no file
+            "hold": not p["left_before"] and (held(p.get("branch")) or bool(hold_on(rule, ctx["month"]))),
+            "pay_hold": None if p["left_before"] else hold_on(rule, ctx["month"]),
             "rule": {k: rule.get(k) for k in RULE_FIELDS} if rule else None}
     cells = {k: NA for k in KEYS}
     owed = ctx["owed"].get(p["id"])
@@ -3467,6 +3473,18 @@ def no_work_on(rule: Optional[dict], month: str) -> Optional[date]:
     return _d(raw.get(month)) if isinstance(raw, dict) else None
 
 
+HOLD_PAY = "ระงับการจ่าย"
+
+
+def hold_on(rule: Optional[dict], month: str) -> Optional[dict]:
+    """The owner's ระงับการจ่าย for this pay month (employee_pay_rules.pay_hold {"YYYY-MM": {"on", "why"}}, schema_v150, owner 29 Dec 2026,
+    SB-PD049: "cant pay him at all he wrecked the truck"): {on, why}, or None. His month is worked out in full and stays on the page;
+    he is in no total, no slip and no transfer, and the export records his line as held."""
+    raw = (rule or {}).get("pay_hold")
+    x = raw.get(month) if isinstance(raw, dict) else None
+    return {"on": x.get("on"), "why": _norm(x.get("why"))} if isinstance(x, dict) else None
+
+
 # --------------------------------------------------------------------------------------------- where each value is fixed (pure)
 # owner, 29 Nov 2026: "when I want to edit เงินกู้ I have to find the page, find the person, find the field". Each cell of the unfolded
 # person names the place its value comes from, already on that person: person["go"] = {cell key: [ref]}, a ref being one of
@@ -3482,7 +3500,7 @@ def no_work_on(rule: Optional[dict], month: str) -> Optional[date]:
 # static/payroll.js pwGoHref turns a ref into the page's hash.
 RULE_FIELDS = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso", "sso_source",
                "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_on", "truck_days", "bonus_off",
-               "savings_refund_note", "no_work")
+               "savings_refund_note", "no_work", "pay_hold")
 GO_MAX = 4                                        # links of one kind a cell shows at most
 
 
@@ -4714,14 +4732,17 @@ def build(src: dict, month: str, today: date) -> dict:
     # leaver's owed savings too, once it is later than HQ's last printed one (someone paid back in an exported month is owed nothing
     # and is not listed again). Only the lines of a form whose export is recorded count (a line is written before its record). The
     # line of someone whose branch was set aside (แก่งคอย) is information only -- it is in no count, no fingerprint -- so it is never
-    # read back as a balance: HQ's own sheet keeps those (review, 29 Nov 2026).
+    # read back as a balance: HQ's own sheet keeps those (review, 29 Nov 2026). Someone whose own pay the owner held (pay_hold) is
+    # different: his figures were final and nobody else keeps them, so his balance does carry over.
+    own_hold = {r["employee_id"]: r for r in src.get("rules") or [] if r.get("pay_hold")}
     closings = src.get("closings", [])
     exports = exported_forms(closings)
     closed_lines: dict = {}
     for r in src.get("closing_lines") or [] if isinstance(src.get("closing_lines"), list) else []:
         pid = r.get("employee_id") or by_code.get((r.get("code") or "").upper())
         done = exports.get(r.get("month")) or {}
-        if pid and not r.get("held") and (r.get("form") in done or (not r.get("form") and done)) and str(r["month"]) < month:
+        aside = r.get("held") and not hold_on(own_hold.get(pid), str(r["month"]))
+        if pid and not aside and (r.get("form") in done or (not r.get("form") and done)) and str(r["month"]) < month:
             closed_lines.setdefault(pid, []).append(r)
     for pid, got in closed_lines.items():
         c = max(got, key=lambda r: str(r["month"]))
@@ -4803,7 +4824,7 @@ def build(src: dict, month: str, today: date) -> dict:
            "truck_plant": ({r["employee_id"]: r.get("truck_plant") for r in src["truck_plant"]} if isinstance(src.get("truck_plant"), list)
                            else {pid: ({m: {"no": [], "box": True} for m in r["truck_days"]} if isinstance(r.get("truck_days"), dict) else None)
                                  for pid, r in rules.items() if r} if src.get("truck_plant") == ABSENT else None),
-           "hold_ids": {p["id"] for p in people if not p["left_before"] and held(p.get("branch"))}}
+           "hold_ids": {p["id"] for p in people if not p["left_before"] and (held(p.get("branch")) or hold_on(rules.get(p["id"]), month))}}
     # สะสมยกมา of everyone on the list: one figure for the page, the savings cap and a leaver's คืนสะสม (payroll_money.savings_bf)
     # the months each of HQ's sheets is in (drivers / factory / kk -- review, 29 Nov 2026: by HQ's sheet, not by branch, as สระบุรี has two):
     # a month of HIS sheet without a row of his did not pay him (savings_bf, SB-KK061)
@@ -5098,10 +5119,10 @@ def _read(month: str) -> dict:
         return {"got": timeslip.slips_for(month, SLIP_BRANCH)}
 
     def rules_rows() -> list:
-        # the newest columns first; a schema file not run yet (v147: no_work, v102: savings_refund_note, v99: bonus_off, v96: paid_by, v98: the owner's
+        # the newest columns first; a schema file not run yet (v150: pay_hold, v147: no_work, v102: savings_refund_note, v99: bonus_off, v96: paid_by, v98: the owner's
         # settings) falls back to
         # the columns before it, and what it would carry waits
-        tiers = ("employee_pay_rules", "employee_pay_rules_v102", "employee_pay_rules_v99", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")
+        tiers = ("employee_pay_rules", "employee_pay_rules_v147", "employee_pay_rules_v102", "employee_pay_rules_v99", "employee_pay_rules_v96", "employee_pay_rules_v98", "employee_pay_rules_v94")
         for i, key in enumerate(tiers):
             try:
                 return supabase.select_all("employee_pay_rules", {"select": SELECTS[key], "order": "employee_id.asc"})

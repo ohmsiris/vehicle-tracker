@@ -28,7 +28,7 @@ from app.accounting import period_bounds
 # what the pay page may change, and nothing else
 EDITABLE = ("pay_group", "commission_pct", "bag_rate", "bonus", "rate2", "rides_with", "sso",
             "savings_amount", "savings_cap", "savings_refund", "savings_refund_month", "savings_refund_note", "truck_days", "bonus_off",
-            "no_work")
+            "no_work", "pay_hold")
 # (lowest, highest) a number may be; None = the field may be emptied
 LIMITS = {"commission_pct": (0, 100), "bag_rate": (0, 100), "rate2": (1, 2000), "sso": (0, 1000), "savings_amount": (0, 50000), "savings_cap": (0, 10000000)}
 SAY = {"pay_group": "กลุ่มคิดเงิน", "commission_pct": "ค่าคอม %", "bag_rate": "บาทต่อซอง", "bonus": "เบี้ยขยัน", "rate2": "อัตราที่สอง",
@@ -38,6 +38,8 @@ OLD_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("savings_amount")]  
 V98_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("bonus_off")]               # ... and before schema_v99.sql (งดเบี้ยขยัน)
 V99_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("savings_refund_note")]     # ... and before schema_v102.sql (ไม่คืน)
 V102_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("no_work")]                # ... and before schema_v147.sql (ไม่ได้ทำงานเลยงวดนี้)
+V147_FIELDS = payroll.RULE_FIELDS[:payroll.RULE_FIELDS.index("pay_hold")]               # ... and before schema_v150.sql (ระงับการจ่าย)
+NEED_V150 = "ฐานข้อมูลยังไม่มีช่อง ระงับการจ่าย — ต้องรัน schema_v150.sql ก่อน"
 NEED_V147 = "ฐานข้อมูลยังไม่มีช่อง ไม่ได้ทำงานเลยงวดนี้ — ต้องรัน schema_v147.sql ก่อน"
 NEED_V99 = "ฐานข้อมูลยังไม่มีช่องงดเบี้ยขยัน — ต้องรัน schema_v99.sql ก่อน"
 NEED_V102 = "ฐานข้อมูลยังไม่มีช่อง ไม่คืนสะสม — ต้องรัน schema_v102.sql ก่อน"
@@ -176,6 +178,22 @@ def _no_work(value: Any) -> dict:
         raise RuleError(f"{payroll.NO_WORK}: งวดไม่ถูกต้อง")
 
 
+def _pay_hold(value: Any) -> dict:
+    """ระงับการจ่าย for one pay month (schema_v150, owner 29 Dec 2026): {"month": "YYYY-MM", "on": true, "why": "..."} holds his pay, the
+    reason required; {"month", "on": false} gives it back."""
+    say = payroll.HOLD_PAY
+    if not isinstance(value, dict) or not isinstance(value.get("on"), bool):
+        raise RuleError(f"{say}: ไม่ถูกต้อง")
+    try:
+        month = payroll.parse_month(value.get("month"))
+    except payroll.PayrollError:
+        raise RuleError(f"{say}: งวดไม่ถูกต้อง")
+    why = payroll._norm(value.get("why")) if isinstance(value.get("why"), str) else ""
+    if value["on"] and not why:
+        raise RuleError(f"{say}: ต้องใส่เหตุผล")
+    return {"month": month, "why": why[:WHY_MAX] if value["on"] else None}
+
+
 def clean(data: Any, employee_id: str) -> dict:
     """The fields to write, checked. Pure. Raises RuleError for an unknown field, a wrong value, or nothing to change."""
     if not isinstance(data, dict) or not data:
@@ -204,6 +222,8 @@ def clean(data: Any, employee_id: str) -> dict:
             out[key] = _bonus_off(value)
         elif key == "no_work":
             out[key] = _no_work(value)
+        elif key == "pay_hold":
+            out[key] = _pay_hold(value)
         elif key == "rides_with":
             if value is None or (isinstance(value, str) and not value.strip()):
                 out[key] = None
@@ -283,7 +303,7 @@ def save(employee_id: str, data: Any, today: date) -> dict:
     if values.get("no_work", {}).get("on") and period_bounds(values["no_work"]["month"])[1] >= today:
         raise RuleError(f"{payroll.NO_WORK}: งวดนี้ยังไม่จบ")
     had = None
-    for fields, need in ((payroll.RULE_FIELDS, ""), (V102_FIELDS, NEED_V147), (V99_FIELDS, NEED_V102), (V98_FIELDS, NEED_V99), (OLD_FIELDS, NEED_V98)):
+    for fields, need in ((payroll.RULE_FIELDS, ""), (V147_FIELDS, NEED_V150), (V102_FIELDS, NEED_V147), (V99_FIELDS, NEED_V102), (V98_FIELDS, NEED_V99), (OLD_FIELDS, NEED_V98)):
         if "savings_refund_note" not in fields and values.get("savings_refund_note") is None and values.get("savings_refund") != WITHHELD:
             values.pop("savings_refund_note", None)           # before schema_v102.sql: no reason to clear (คืนในงวดนี้ / คืนแล้ว still save)
         if need and (any(k not in fields for k in values) or (values.get("savings_refund") == WITHHELD and "savings_refund_note" not in fields)):
@@ -340,6 +360,15 @@ def save(employee_id: str, data: Any, today: date) -> dict:
             months.setdefault(n["month"], today.isoformat())  # pressed again: the day it was first pressed stays
         if months != (old.get("no_work") or {}):
             values["no_work"] = months or None
+    if "pay_hold" in values:
+        h = values.pop("pay_hold")
+        months = dict(old["pay_hold"]) if isinstance(old.get("pay_hold"), dict) else {}
+        if h["why"] is None:
+            months.pop(h["month"], None)
+        else:                                                 # a reason written again: the day it was first held stays
+            months[h["month"]] = {"on": (months.get(h["month"]) or {}).get("on") or today.isoformat(), "why": h["why"]}
+        if months != (old.get("pay_hold") or {}):
+            values["pay_hold"] = months or None
     if had and not values:
         return {k: old.get(k) for k in ("employee_id",) + payroll.RULE_FIELDS}
     values["updated_at"] = datetime.now(timezone.utc).isoformat()

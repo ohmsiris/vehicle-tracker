@@ -42,7 +42,8 @@ const pwNick = (p) => { const nick = String(p.nickname || "").trim(); return nic
 const pwWho = (p) => `${p.code || ""} ${p.name || ""}${pwNick(p) ? ` (${pwNick(p)})` : ""}`.trim();
 const pwGone = (p) => !!(p.status && p.status.key === "left_before");       // left in an earlier period: on the list only for the savings refund
 // "แก่งคอยพักไว้ก่อน": the branches the server says are set aside (their people carry hold: true and are in no count)
-const pwHoldSay = () => { const b = ((pw_.data || {}).hold_branches || []).filter(Boolean); return b.length ? `${b.join(", ")}พักไว้ก่อน` : "พักไว้ก่อน"; };
+const PW_HOLD_PAY = "ระงับการจ่าย";     // one person's pay of the month held by the owner (person.pay_hold), no branch set aside
+const pwHoldSay = () => { const b = ((pw_.data || {}).hold_branches || []).filter(Boolean); return b.length ? `${b.join(", ")}พักไว้ก่อน` : PW_HOLD_PAY; };
 // where a value stands in a fixed order; anything not in it goes after, and nothing at all goes last
 const pwRank = (order, v) => (!v ? order.length + 1 : order.indexOf(v) < 0 ? order.length : order.indexOf(v));
 const pwDmy = (iso) => (/^\d{4}-\d\d-\d\d/.test(iso || "") ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
@@ -742,7 +743,7 @@ function pwRulesCard(d) {
     const n = Number(g.people || 0), hold = Number(g.hold || 0);
     return el("tr", { class: n && hold >= n ? "hold" : "" },
       el("td", { class: "pw-r-g" }, el("b", { text: g.group || "" }), g.label ? el("span", { text: g.label }) : null,
-        n && hold >= n ? el("span", { class: "pw-chip", text: "พักไว้ก่อน" }) : null),
+        n && hold >= n ? el("span", { class: "pw-chip", text: pwHoldSay() }) : null),
       el("td", { class: "pw-r-f" }, ...pwFormula(g.formula, (part) => part.startsWith("เบี้ยขยัน"))),
       el("td", { class: "pw-r-n" }, n ? `${pwN(n)} คน` : el("span", { class: "muted", text: "–" }),
         hold && hold < n ? el("span", { class: "pw-r-h", text: `(พักไว้ ${pwN(hold)})` }) : null),
@@ -866,8 +867,8 @@ function pwKindsCard(d) {
   const hold = Number((d.summary || {}).hold || 0);
   return el("div", { class: "card pw-card" },
     el("h3", { class: "pw-h" }, "ข้อมูลที่ต้องใช้คำนวณ", kinds.length ? el("span", { class: "muted small", text: ` ${kinds.length} อย่าง ตามลำดับช่องในแบบคำนวณ` }) : null),
-    hold ? el("p", { class: "muted small pw-later-say" }, el("span", { class: "pw-chip", text: "พักไว้ก่อน" }),
-      ` ตัวเลขทุกบรรทัดไม่นับ${(d.hold_branches || []).filter(Boolean).join(", ")} ${pwN(hold)} คน`) : null,
+    hold ? el("p", { class: "muted small pw-later-say" }, el("span", { class: "pw-chip", text: pwHoldSay() }),
+      ` ตัวเลขทุกบรรทัดไม่นับ ${pwN(hold)} คนนี้`) : null,
     later ? el("p", { class: "muted small pw-later-say" }, el("span", { class: "pw-later" }, el("i", { text: "รอขั้นต่อไป" })),
       " = ยังไม่มีที่ลงหรือยืนยันในระบบ อัปโหลดหรือกดอะไรในหน้านี้ก็ยังไม่เป็นสีเขียว — จะทำได้ในขั้นต่อไปของงานนี้") : null,
     kinds.length ? el("ul", { class: "pw-list pw-kinds" }, ...kinds.map((k, i) => pwKind(k, i, d))) : el("p", { class: "muted small", text: "ยังไม่มีรายการข้อมูลของงวดนี้" }));
@@ -998,19 +999,21 @@ function pwFormTable(d, f, rows, mine, cols, has) {
   const groups = new Map();           // one heading per branch + pay group; inside a group the people keep the server's order
   rows.forEach((p) => { const k = pwGone(p) ? "~gone" : `${p.branch || ""}|${p.group || ""}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); });
   // the people counted first, then those who only wait for savings, and a branch that is set aside last
-  const sorted = [...groups.values()].sort((a, b) => Number(!!a[0].hold) - Number(!!b[0].hold) || Number(pwGone(a[0])) - Number(pwGone(b[0]))
+  // (one person whose own pay is held stays in his group, in his place: the block is set aside only when everyone in it is)
+  const aside = (list) => list.every((p) => p.hold);
+  const sorted = [...groups.values()].sort((a, b) => Number(aside(a)) - Number(aside(b)) || Number(pwGone(a[0])) - Number(pwGone(b[0]))
     || pwRank(PW_BRANCHES, a[0].branch) - pwRank(PW_BRANCHES, b[0].branch)
     || String(a[0].branch || "").localeCompare(String(b[0].branch || ""), "th")
     || pwRank(PW_GROUPS, a[0].group) - pwRank(PW_GROUPS, b[0].group) || String(a[0].group || "").localeCompare(String(b[0].group || "")));
   const body = el("tbody", {});
   for (const list of sorted) {
-    const p0 = list[0], gone = pwGone(p0), hold = !!p0.hold;
-    const n = (st) => (hold ? 0 : list.filter((p) => p.state === st).length);       // a block that is set aside shows no red or amber count
+    const p0 = list[0], gone = pwGone(p0), hold = aside(list);
+    const n = (st) => list.filter((p) => !p.hold && p.state === st).length;       // a block that is set aside shows no red or amber count
     body.append(el("tr", { class: `pw-group${hold ? " hold" : ""}` }, el("th", { colspan: String(ncol), scope: "colgroup" }, el("span", { class: "pw-group-in" },
       el("b", { text: gone ? "ลาออกแล้ว · รอคืนเงินสะสม" : [p0.branch, p0.group || "ยังไม่ได้ตั้งกลุ่ม"].filter(Boolean).join(" · ") }),
       !gone && p0.group_label ? ` ${p0.group_label}` : null,
       el("span", { class: "muted", text: ` · ${pwN(list.length)} คน` }),
-      hold ? " " : null, hold ? el("span", { class: "pw-chip", text: "พักไว้ก่อน" }) : null,
+      hold ? " " : null, hold ? el("span", { class: "pw-chip", text: pwHoldSay() }) : null,
       n("miss") ? el("span", { class: "pw-n bad", text: ` · ขาด ${pwN(n("miss"))}` }) : null,
       n("carry") ? el("span", { class: "pw-n warn", text: ` · ค่าแทน ${pwN(n("carry"))}` }) : null))));
     list.forEach((p) => body.append(...pwPersonRows(p, cols, ins, fc, starts, ncol)));
@@ -1043,7 +1046,7 @@ function pwFormTable(d, f, rows, mine, cols, has) {
       Number(t.carry || 0) ? el("span", { class: "pw-n warn", text: `ค่าแทน ${pwN(t.carry)}` }) : null,
       Number(t.miss || 0) ? el("span", { class: "pw-n bad", text: `ยังไม่ครบ ${pwN(t.miss)}` }) : null,
       el("span", { class: "pw-form-net" }, "รับสุทธิรวม ", el("b", { class: net.cls ? `pw-lg-m ${net.cls}` : null, title: net.title, text: net.text || "0" }), " บาท"),
-      hold ? el("span", { class: "muted small", text: `ไม่นับ${pwHoldSay()} ${pwN(hold)} คน` }) : null),
+      hold ? el("span", { class: "muted small", text: `ไม่นับ ${pwHoldSay()} ${pwN(hold)} คน` }) : null),
     wrap,
     two ? el("p", { class: "small muted pw-form-pay" },
       pays.length ? `จ่ายโดย: ${pays.map(([, x]) => `${x.label} ${pwN(x.people)} คน ${pwBaht(x.net)} บาท${x.partial ? ` (ยังไม่ครบ ${pwN(x.partial)} คน)` : ""}`).join(" · ")}` : "",
@@ -1062,7 +1065,7 @@ function pwTotalsFoot(d, f, nInfo, fc, starts) {
       return el("td", { class: `pw-m ${x.cls}${starts.has(c.key) ? " pw-g-start" : ""}${c.key === "net" ? " net" : ""}`, title: x.title, text: x.text });
     }));
   return el("tfoot", {},
-    Number(h.people || 0) ? row("hold", (d.hold_branches || []).filter(Boolean).join(", ") || "พักไว้", `พักไว้ก่อน ${pwN(h.people)} คน ไม่นับในรวม`, h) : null,
+    Number(h.people || 0) ? row("hold", (d.hold_branches || []).filter(Boolean).join(", ") || PW_HOLD_PAY, `${pwN(h.people)} คน ไม่นับในรวม`, h) : null,
     row("pw-total", "รวม", `${pwN(t.people)} คน`, t));
 }
 
@@ -1382,10 +1385,11 @@ function pwPersonRows(p, cols, ins, fc, starts, ncol) {
     el("td", { class: "pw-c-name" }, p.name || "", nick ? el("span", { class: "muted", text: ` (${nick})` }) : null),
     el("td", { class: "pw-c-pos", title: p.position || null, text: p.position || "" }),
     el("td", { class: "pw-c-st" }, el("span", { class: `lc-badge ${PW_STATUS_TONE[st.key] || ""}`.trim(), text: st.label || "–" }),
+      p.pay_hold ? el("span", { class: "lc-badge bad pw-held", title: p.pay_hold.why || null, text: PW_HOLD_PAY }) : null,
       st.detail ? el("div", { class: "muted pw-st-d", text: st.detail }) : null),
     ...ins.map((c) => pwCell(cells[c.key], c)),
     ...(fc ? fc.inputs : []).map((c) => el("td", { class: "pw-in pw-c-inp", text: pwInputText(c.key, ((m && m.inputs) || {})[c.key]) })),
-    ...(money ? fc.money.map((c) => pwMoneyTd(m, c, starts)) : [el("td", { class: "pw-c-caret" }, btn)]));
+    ...(money ? fc.money.map((c) => (c.key === "net" && p.pay_hold && m ? pwHeldNetTd(p, c, starts) : pwMoneyTd(m, c, starts))) : [el("td", { class: "pw-c-caret" }, btn)]));
   if (pw_.people.has(id)) cell.append(pwDetail(p, cols));
   return [row, detail];
 }
@@ -1398,6 +1402,40 @@ function pwMoneyTd(m, c, starts) {
   if (c.key === "paid_by") return el("td", { class: `${cls} pay${m.paid_by ? "" : " none"}`, text: pwPaidSay(pw_.data, m.form, m.paid_by) });
   const x = pwMoneyCell(m, c.key, c.label);
   return el("td", { class: `${cls} ${x.cls}`.trim(), title: x.title, text: x.text });
+}
+
+// รับสุทธิ of someone whose pay is held: what is paid (0.00), and under it what is held
+function pwHeldNetTd(p, c, starts) {
+  const x = pwMoneyCell(p.money, "net", c.label);
+  return el("td", { class: `pw-m net sum${starts.has(c.key) ? " pw-g-start" : ""}`, title: `${PW_HOLD_PAY}: ${p.pay_hold.why || ""}` }, "0.00",
+    el("div", { class: "pw-c-held", text: `ระงับ ${x.text || "ยังไม่ครบ"}` }));
+}
+
+// ระงับการจ่าย (owner, 29 Dec 2026, SB-PD049: "cant pay him at all he wrecked the truck"): his month stays worked out, nothing of it is paid;
+// ยกเลิก counts him again. Under the money block, the owner only; a reason is asked.
+function pwPayHoldEl(p) {
+  const month = (pw_.data || {}).month || "", h = p.pay_hold;
+  const said = h ? el("p", { class: "pw-bal pw-held-say" }, el("b", { text: `${PW_HOLD_PAY}: ` }),
+    `จ่ายจริงงวดนี้ 0.00 · ${h.why || ""}${h.on ? ` (เจ้าของ ${pwDmy(h.on)})` : ""}`) : null;
+  if (!pwCanEdit() || !p.id || !PW_MONTH_RE.test(month) || pwGone(p) || !p.rule) return said;
+  const msg = el("span", { class: "small pw-rule-msg", role: "status" });
+  const why = h ? null : el("input", { name: "pay_hold_why", type: "text", autocomplete: "off", maxlength: "200", placeholder: "เหตุผลที่ระงับ (ต้องใส่)", "aria-label": "เหตุผลที่ระงับการจ่าย" });
+  const btn = el("button", { class: "btn small", type: "button", text: h ? "ยกเลิกการระงับ" : `${PW_HOLD_PAY}งวดนี้`, onclick: async () => {
+    if (!h && !why.value.trim()) { fill(msg, el("span", { class: "warn-text", text: "ใส่เหตุผลก่อน" })); why.focus(); return; }
+    btn.disabled = true;
+    fill(msg, "กำลังบันทึก…");
+    try {
+      await api(`/api/payroll/rules/${p.id}`, jsonOpts("PATCH", { pay_hold: h ? { month, on: false } : { month, on: true, why: why.value.trim() } }));
+    } catch (err) {
+      btn.disabled = false;
+      fill(msg, el("span", { class: "warn-text", text: `บันทึกไม่สำเร็จ: ${err.message}` }));
+      return;
+    }
+    pw_.people.add(p.id);
+    pw_.focus = p.id;
+    await pwLoad(month, true);
+  } });
+  return el("div", {}, said, el("div", { class: "pw-refund" }, why, btn, msg));
 }
 
 // เงินเดือนงวดนี้ of the unfolded person: each figure as it was worked out (the v9 วิธีคิด tab: how, from where, what it waits for),
@@ -1428,7 +1466,8 @@ function pwMoneyBlock(p) {
       : el("p", { class: "muted small", text: "ไม่มีรายการเงินของคนนี้ในงวดนี้" }),
     el("p", { class: "pw-bal" }, el("b", { text: "สะสม: " }), pwSaveSay(m)),
     el("p", { class: "pw-bal" }, el("b", { text: "เงินกู้ค้าง: " }), pwOweSay(m)),
-    el("p", { class: "pw-bal" }, el("b", { text: "จ่ายโดย: " }), pwPaidSay(d, m.form, m.paid_by)));
+    el("p", { class: "pw-bal" }, el("b", { text: "จ่ายโดย: " }), pwPaidSay(d, m.form, m.paid_by)),
+    pwPayHoldEl(p));
 }
 
 function pwDecisionsCard(d) {
