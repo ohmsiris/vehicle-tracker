@@ -33,6 +33,14 @@ logger = logging.getLogger("attendance")
 DECISIONS = {"approve": "อนุมัติ", "half": "ค่าแรงครึ่งวัน", "full_penalty": "ค่าแรงเต็ม + ใบเตือน + หักเงิน", "unpaid": "ไม่จ่าย",
              "double": "ควบกะ (จ่าย 2 วัน)"}     # owner, 29 Nov 2026 (SB-FR008 14/11): a ควบกะ the scans do not show -- twice the pay
 FRACTION = {"approve": 1.0, "half": 0.5, "full_penalty": 1.0, "unpaid": 0.0, "double": 2.0}      # how much of a day's wage each decision pays
+# Who gets ควบกะ (2 days) by the scans alone, from the pay month DOUBLE_SINCE on (owner, 29 Dec 2026, SB-FR013's long event days whose
+# OT was already paid in cash): "no other person other than หัวหน้างาน or kk prod on midmonth and end month should be allowed that unless
+# i tick". แก่งคอย's ผลิต teams swap day and night on the 1st and the 16th. Anyone else's long day is one day, marked d["ask_two"]
+# ("2 กะ?") for him to press ควบกะ on; his decision wins for everyone, on any day.
+DOUBLE_SINCE = "2026-12"
+DOUBLE_POSITION = "หัวหน้างาน"
+SWAP_TEAM = ("แก่งคอย", "ผลิต")
+SWAP_DAYS = (1, 16)
 FREE_HOURS = ("เด็กรถ", "พนักงานขับรถ")       # irregular hours: no shift time can be set, nothing is checked for length, no overtime
 FLAGS = ("single", "short", "twice")              # the flags the owner decides (review_flag); a day with one waits for the decision
 FIXED_POSITIONS = {"ผลิต"}                         # the roles with a fixed shift: their short days are flagged
@@ -415,6 +423,12 @@ def review_flag(shifts: list[dict], fixed: bool, expected: int = DEFAULT_SHIFT, 
     return "ok"
 
 
+def doubles_alone(month: str, branch: Optional[str], position: Optional[str], day: date) -> bool:
+    """Does a day of two shifts by this person's scans count 2 without the owner pressing ควบกะ? (DOUBLE_SINCE and the lines under it)"""
+    role = (position or "").strip()
+    return month < DOUBLE_SINCE or role == DOUBLE_POSITION or ((branch or "").strip(), role) == SWAP_TEAM and day.day in SWAP_DAYS
+
+
 def _hhmm(dt: datetime) -> str:
     return dt.strftime("%H:%M")
 
@@ -625,6 +639,8 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                          else not free and (sum(1 for x in shifts if x["out"]) >= 2 or worked >= expected * 3 // 2),
                          "single_no": singles if flag == "single" else None, "suggest": "half" if flag == "single" and singles <= FREE_SINGLES else None,
                          "review": review_card(r) if r else None})
+            if days[-1]["double"] and flag == "ok" and worked >= expected * 3 // 2 and not doubles_alone(month, e.get("branch"), e.get("position"), day):
+                days[-1]["ask_two"] = True       # one day in pay until the owner presses ควบกะ (app/payroll.py two_shifts)
         if not days:
             continue
         line_block = None
@@ -651,7 +667,7 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                        "schedule": {"start": clock_text(parse_clock(e.get("shift_start"))), "end": clock_text(parse_clock(e.get("shift_end")))} if custom is not None else None,
                        "counts": {"days": len(days), "single": sum(d["flag"] == "single" for d in days), "short": sum(d["flag"] == "short" for d in days),
                                   "twice": sum(d["flag"] == "twice" for d in days),
-                                  "minor": sum(1 for d in days if d["minor"]), "double": sum(1 for d in days if d["double"]),
+                                  "minor": sum(1 for d in days if d["minor"]), "double": sum(1 for d in days if d["double"] and not d.get("ask_two")),
                                   "open": sum(d["review"] is None for d in flagged), "decided": sum(d["review"] is not None for d in flagged),
                                   "minutes": sum(d["minutes"] for d in days), "ot_minutes": sum(d["ot_minutes"] for d in days)},
                        "deduct": round(sum(d["review"]["deduct_amount"] for d in days if d["review"]), 2), "days": days, "edge_starts": edge_starts,

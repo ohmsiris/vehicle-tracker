@@ -129,7 +129,7 @@ RULES_GENERAL = [
     " · สะสมยกมา = สะสมยกไปของงวดที่ส่งออกแล้วล่าสุด ถ้ายังไม่มี ใช้ยอดในใบ HQ ล่าสุด · ค้างยกมา / ค้างยกไป ตามตารางเงินกู้",
     # owner, 28 Nov 2026 (count_attendance)
     "วันทำงาน สระบุรี (ไม่ใช่รถสาย) ตามหน้า เวลาทำงาน: ครบกะ / อนุมัติ / เพิ่มเอง = 1 วัน · ครึ่งวัน = 0.5 · ไม่จ่าย = 0 · ค่าแรงเต็ม + หักเงิน = 1 วัน"
-    " (เงินที่หักลงช่อง เงินขาด / ความผิด) · ควบกะ = 2 วัน · วันที่ยังไม่ได้ตัดสิน ยังไม่นับ",
+    " (เงินที่หักลงช่อง เงินขาด / ความผิด) · ควบกะ = 2 วัน (นับเองเฉพาะหัวหน้างาน คนอื่นต้องกด ควบกะ) · วันที่ยังไม่ได้ตัดสิน ยังไม่นับ",
 ]
 # one more line while a branch is set aside. Savings owed to someone of that branch who left are money to pay back, not part of what
 # is set aside: they stay counted, and the line says so.
@@ -2667,7 +2667,8 @@ def build_rules(rows: list[dict], ctx: dict) -> dict:
 # --------------------------------------------------------------------------------------------- working days from เวลาทำงาน (pure)
 # Owner, 28 Nov 2026: the working days of สระบุรี's staff who are not route drivers come from the attendance page -- a day counts 1 when
 # its shift is complete or the owner approved it (or added it by hand); ค่าแรงครึ่งวัน 0.5; ไม่จ่าย 0; ค่าแรงเต็ม + หักเงิน 1, its amount a
-# fine; a ควบกะ day (two shifts) counts 2 at สระบุรี. A flagged day with no decision yet is not counted, and the cell waits for it.
+# fine; a ควบกะ day (two shifts) counts 2 at สระบุรี -- by itself for a หัวหน้างาน only since 2026-12 (attendance.doubles_alone).
+# A flagged day with no decision yet is not counted, and the cell waits for it.
 ATT_BRANCH = "สระบุรี"
 ATT_KINDS = [("ok", "ครบกะ"), ("approve", "อนุมัติ"), ("manual", "เพิ่มเอง"), ("full_penalty", "ค่าแรงเต็ม + หักเงิน"), ("half", "ครึ่งวัน"),
              ("unpaid", "ไม่จ่าย"), ("double", "ควบกะ (2 วัน)")]
@@ -2696,12 +2697,13 @@ def count_attendance(person: dict, first: date, last: date) -> Optional[dict]:
     """One person's working days from his attendance month, his own days of the period only (first..last); None when he has none
     there. {total, counts {kind: days}, double (ควบกะ days counted), open [flagged dates not decided], fines [{day, amount}],
     days [{day, worth, double, minutes, flag, kind}] (the days that count), expected (his shift in minutes), not_double (days the page
-    marks ควบกะ that are not two shifts: counted once)}. Owner, 28 Nov 2026: the decision wins, on a complete day too (a day "came,
+    marks ควบกะ that are not two shifts: counted once), ask_two [dates as long as two shifts, counted once until he presses ควบกะ:
+    attendance.doubles_alone]}. Owner, 28 Nov 2026: the decision wins, on a complete day too (a day "came,
     scanned, did not work" is ไม่จ่าย). A ควบกะ day counts 2 only when it really covers about two shifts (two_shifts): the attendance
     page marks any day with two complete scan pairs, a lunch break re-scan among them."""
     total, counts, double, open_days, fines, counted, seen = 0.0, {k: 0 for k, _ in ATT_KINDS}, 0, [], [], [], False
     expected = int(person.get("expected") or att_rules.DEFAULT_SHIFT)
-    not_double = 0
+    not_double, ask_two = 0, []
     for d in person.get("days") or []:
         day = _d(d.get("date"))
         if not day or not first <= day <= last:
@@ -2731,6 +2733,9 @@ def count_attendance(person: dict, first: date, last: date) -> Optional[dict]:
         if two:                                              # ควบกะ: two days' wage at สระบุรี (owner, 27 Nov 2026)
             worth *= 2
             double += 1 if worth else 0
+        elif d.get("ask_two"):
+            if not decision:
+                ask_two.append(day)
         elif d.get("double") and worth:
             not_double += 1
         total += worth
@@ -2746,7 +2751,7 @@ def count_attendance(person: dict, first: date, last: date) -> Optional[dict]:
             if day and first <= day <= last and x.get("status") in line:
                 line[x["status"]] += 1
     return {"total": round(total, 2), "counts": counts, "double": double, "open": open_days, "fines": fines, "days": counted,
-            "expected": expected, "not_double": not_double, **({"line": line} if line is not None else {})}
+            "expected": expected, "not_double": not_double, "ask_two": ask_two, **({"line": line} if line is not None else {})}
 
 
 def two_shifts(d: dict, expected: int) -> bool:
@@ -2754,8 +2759,8 @@ def two_shifts(d: dict, expected: int) -> bool:
     not flagged short or a single scan or added by hand, and it is at least one and a half of his shifts long -- attendance's own
     long-day measure (owner, 28 Nov 2026: a normal day with a break scan, 07:00-12:00 / 12:45-19:00, is one day, never two). A driver's
     or เด็กรถ's day of two shifts ("twice") is never one by itself: it waits for the owner, and only his ควบกะ makes it 2 (owner, 30 Nov
-    2026, SB-PD051 06/11)."""
-    return bool(d.get("double")) and d.get("flag") not in ("short", "single", "manual", "twice") and int(d.get("minutes") or 0) >= expected * 3 // 2
+    2026, SB-PD051 06/11). Nor is the long day of anyone but a หัวหน้างาน ("ask_two": attendance.doubles_alone; owner, 29 Dec 2026)."""
+    return bool(d.get("double")) and not d.get("ask_two") and d.get("flag") not in ("short", "single", "manual", "twice") and int(d.get("minutes") or 0) >= expected * 3 // 2
 
 
 def _by_person(rows: list[dict]) -> dict:
@@ -2782,6 +2787,8 @@ def attendance_words(att: dict) -> str:
         parts.append(f"ควบกะ {att['double']} วัน (นับวันละ 2)")
     if att.get("not_double"):
         parts.append(f"สแกน 2 รอบแต่ไม่ถึง 2 กะ {att['not_double']} วัน (นับวันละ 1)")
+    if att.get("ask_two"):
+        parts.append(f"สแกนยาวเหมือน 2 กะ {len(att['ask_two'])} วัน ({runs(att['ask_two'])}) นับวันละ 1 จนกว่าจะกด ควบกะ")
     return f"{ATT_SOURCE}: " + (" · ".join(parts) if parts else "ไม่มีวันที่นับ")
 
 

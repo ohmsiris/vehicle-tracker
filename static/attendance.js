@@ -42,7 +42,13 @@ const atIsFlag = (d) => (d.flag === "single" || d.flag === "short" || d.flag ===
 const atNeed = (p, d) => (d && d.need) || p.expected;
 // the ควบกะ mark: a driver's two shifts keep it while undecided or decided ควบกะ -- his อนุมัติ (one day) takes it away (review, 30 Nov 2026)
 // -- and a day he marked ควบกะ himself, which the scans do not show (owner, 29 Dec 2026, SB-FR014 21/12)
-const atDouble = (d) => (d.flag === "twice" ? !d.review || d.review.decision === "double" : !!d.double || (!!d.review && d.review.decision === "double"));
+const atDouble = (d) => (d.flag === "twice" ? !d.review || d.review.decision === "double" : (!!d.double && !d.ask_two) || (!!d.review && d.review.decision === "double"));
+// as long as two shifts, but not a หัวหน้างาน's day (nor a แก่งคอย ผลิต's on a swap day): one day in pay until he presses ควบกะ (owner,
+// 29 Dec 2026, SB-FR013; app/attendance.py doubles_alone). Shown and listed with the ควบกะ days, never waited for. Pure.
+const atAskTwo = (d) => !!d.ask_two && !d.review;
+const atTwo = (d) => atDouble(d) || atAskTwo(d);
+const AT_ASK_TWO = "สแกนยาวเหมือน 2 กะ — นับ 1 วัน จนกว่าคุณจะกด ควบกะ (2 วัน)";
+const atAskTwoBadge = (d) => (atAskTwo(d) ? el("span", { class: "badge", title: AT_ASK_TWO, text: "อาจควบกะ — นับ 1 วัน" }) : null);
 // the days "อนุมัติที่ค้างทั้งหมด" approves: never a driver's two shifts -- one day there can lose the next day's wage (SB-PD051 06/11)
 const atBulkOpen = (p) => p.days.filter((d) => atIsFlag(d) && !d.review && d.flag !== "twice");
 // what to press on a driver's two shifts: the next day's own scans tell a mixed-in start from a ควบกะ (owner, 30 Nov 2026, SB-PD051:
@@ -234,7 +240,7 @@ function atVisiblePeople() {
       if (at.keep.has(p.employee_id) && (!kind || kind === "truck")) return true;     // just switched: stays in view to see it, or undo it
       if (kind === "truck") return !!p.truck && (show !== "open" || atTruckOpen(p) > 0);
       if (!kind && atTruckOpen(p) > 0) return true;                    // an automatic เด็กรถ day not checked yet: ต้องตัดสิน like a flagged day
-      if (kind === "double") return p.days.some(atDouble) && (show !== "open" || p.days.some((d) => atIsFlag(d) && !d.review));
+      if (kind === "double") return p.days.some(atTwo) && (show !== "open" || p.days.some((d) => atIsFlag(d) && !d.review));
       const flagged = p.days.filter((d) => atIsFlag(d) && (!kind || d.flag === kind));
       if (show === "open") return flagged.some((d) => !d.review);
       if (show === "flagged") return flagged.length > 0 || p.days.some((d) => d.flag === "manual");
@@ -287,7 +293,7 @@ function atCard(p) {
 function atPaysTwice(p, d) {
   const r = d.review ? d.review.decision : "";
   if (r === "double") return true;
-  return r !== "approve" && r !== "unpaid" && !!d.double && !["short", "single", "manual", "twice"].includes(d.flag) && d.minutes >= Math.floor(((p.expected || 0) * 3) / 2);
+  return r !== "approve" && r !== "unpaid" && !!d.double && !d.ask_two && !["short", "single", "manual", "twice"].includes(d.flag) && d.minutes >= Math.floor(((p.expected || 0) * 3) / 2);
 }
 // A person's days of the month with the ควบกะ ones counted twice, and how many those are after it (owner, 29 Dec 2026: "write the total
 // days that combined ควบกะ then () after instead" -- SB-FR014: 19 dates, two of them ควบกะ = "21 วัน (ควบกะ 2)"). Pure.
@@ -316,8 +322,8 @@ function atChips(p) {
 function atBody(p) {
   const kind = $("atKind").value, all = at.allDays.has(p.employee_id);
   const tday = (d) => { const x = atTruckDay(p, d.date); return x.on || !!x.cand; };                 // a เด็กรถ day or a detected one
-  const days = p.days.filter((d) => all || atIsFlag(d) || atDouble(d) || d.flag === "manual" || tday(d))     // ควบกะ days are shown, not asked
-    .filter((d) => all || !kind || (kind === "double" ? atDouble(d) : kind === "truck" ? tday(d) : d.flag === kind) || d.flag === "manual" || tday(d));
+  const days = p.days.filter((d) => all || atIsFlag(d) || atTwo(d) || d.flag === "manual" || tday(d))     // ควบกะ days are shown, not asked
+    .filter((d) => all || !kind || (kind === "double" ? atTwo(d) : kind === "truck" ? tday(d) : d.flag === kind) || d.flag === "manual" || tday(d));
   const table = days.length
     ? el("div", { class: "tablewrap" }, el("table", { class: "emptable attable" },
         el("thead", {}, el("tr", {}, ...["วัน", "เวลาสแกน", "ชั่วโมง", "สถานะ", "ตัดสิน"].map((x) => el("th", { text: x })))),
@@ -406,7 +412,7 @@ function atDayRow(p, d) {
     el("td", { class: "nowrap", text: `${AT_DOW[dt.getDay()]} ${beDate(d.date).replace(/ \d{4}$/, "")}` }),
     el("td", { text: times }),
     el("td", { class: "r nowrap", text: d.shifts.some((s) => s.out) ? atHM(d.minutes) : "—" }),
-    el("td", {}, status, atLineBadge(d.line), atSecondBadge(d), atDouble(d) ? el("span", { class: "badge", text: "ควบกะ" }) : null,
+    el("td", {}, status, atLineBadge(d.line), atSecondBadge(d), atAskTwoBadge(d), atDouble(d) ? el("span", { class: "badge", text: "ควบกะ" }) : null,
       d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null, p.truck ? atTruckChip(p, d) : null),
     el("td", {}, d.held ? el("span", { class: "muted small", text: (d.slip || {}).why || "ตรวจใบลงเวลาก่อน" }) : d.flag === "ok" ? atOkControls(p, d) : atControls(p, d),
       p.truck ? atTruckControls(p, d) : null));
