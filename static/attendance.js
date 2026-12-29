@@ -320,7 +320,8 @@ function atBody(p) {
 
 // "07:50 → 20:00 (+1 วัน)  ·  ..." -- a day's scans as words
 const atTimesText = (d) => (d.shifts.length
-  ? d.shifts.map((s) => (s.out ? `${s.in} → ${s.out}${s.next_day ? " (+1 วัน)" : ""}${s.extra ? ` (สแกนกลางกะ ${s.extra})` : ""}` : `${s.in} (สแกนขาเดียว)`)).join("  ·  ")
+  ? d.shifts.map((s) => (s.out ? `${s.in} → ${s.out}${s.next_day ? " (+1 วัน)" : ""}${s.extra ? ` (สแกนกลางกะ ${s.extra})` : ""}`
+    : s.exit ? `ไม่มีสแกนเข้า → ${s.in}${s.exit_next ? " (+1 วัน)" : ""} (สแกนขาเดียว)` : `${s.in} (สแกนขาเดียว)`)).join("  ·  ")
   : "ไม่มีสแกน (เพิ่มโดยเจ้าของ)");
 
 function atDayStatus(p, d) {

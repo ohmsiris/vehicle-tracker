@@ -90,11 +90,12 @@ function atCell(p, d, date) {
   else if (sh.length > 1) {
     // every scan of the day, not only the first in and the last out (owner, 29 Nov 2026: "timetable only showed one scan which made it
     // difficult to see, you should show all the scans that day" -- SB-FR008 14/11: 00:01 06:49 · 16:22)
-    const times = sh.flatMap((s) => [s.in, s.out ? `${s.out}${s.next_day ? "+1" : ""}` : null]).filter(Boolean);
+    const times = sh.flatMap((s) => [s.exit ? atExitText(s) : s.in, s.out ? `${s.out}${s.next_day ? "+1" : ""}` : null]).filter(Boolean);
     c.l1 = times.slice(0, 2).join(" ");
     c.l2 = times.slice(2).join(" ") || "—";
     c.multi = true;
-  } else { c.l1 = first.in; c.l2 = last.out ? `${last.out}${last.next_day ? "+1" : ""}` : "—"; }
+  } else if (first.exit) { c.l1 = "—"; c.l2 = atExitText(first); }     // only the exit was scanned: it sits on the OUT line, like every other day's
+  else { c.l1 = first.in; c.l2 = last.out ? `${last.out}${last.next_day ? "+1" : ""}` : "—"; }
   const truck = x.on && r !== "unpaid";
   if (r === "unpaid") Object.assign(c, { l3: AT_SHORT.unpaid, tone: "strike" });
   else if (flagOpen && d.flag === "single") Object.assign(c, { l3: "ขาเดียว", tone: "warn" });
@@ -108,7 +109,9 @@ function atCell(p, d, date) {
   else if (atDouble(d)) c.l3 = "ควบกะ";
   else c.l3 = sh.some((s) => s.out) ? atHM(d.minutes) : "";
   c.st = r === "unpaid" ? "unpaid" : flagOpen ? "need" : tAuto ? "tauto" : truck ? "truck" : "norm";
-  const said = [sh.length ? `เข้า ${c.l1}${last.out ? ` ออก ${last.out}${last.next_day ? " วันถัดไป" : ""}` : " สแกนขาเดียว"}` : "เพิ่มเอง ไม่มีสแกน",
+  const said = [!sh.length ? "เพิ่มเอง ไม่มีสแกน"
+    : sh.length === 1 && first.exit ? `ไม่มีสแกนเข้า ออก ${first.in}${first.exit_next ? " วันถัดไป" : ""} สแกนขาเดียว`
+      : `เข้า ${c.l1}${last.out ? ` ออก ${last.out}${last.next_day ? " วันถัดไป" : ""}` : " สแกนขาเดียว"}`,
     sh.some((s) => s.out) ? `${atHM(d.minutes)} ชม.` : "",
     flagOpen ? (d.flag === "single" ? "สแกนขาเดียว รอตัดสิน" : d.flag === "twice" ? "2 กะในวันเดียว รอตัดสิน" : `${c.l3} ชม. รอตัดสิน`) : d.review ? (d.review.label || AT_SHORT[r] || "") : "",
     tAuto ? "เด็กรถอัตโนมัติ รอตรวจ" : truck ? `วันเด็กรถ ${atNum(p.truck.rate2)}` : "", atDouble(d) ? "ควบกะ" : "", lnSaid, slSaid];
@@ -116,6 +119,9 @@ function atCell(p, d, date) {
 }
 
 // ------------------------------------------------------------------ ใบลงเวลา on a cell (pure; app/timeslip_check.py, owner 7 Dec 2026)
+// a scan alone that closes its day's shift (no IN scanned): the time, "+1" when it was made the morning after (a night crew's 08:25)
+const atExitText = (s) => `${s.in}${s.exit_next ? "+1" : ""}`;
+
 // d.slip on a timetable day; a day only the slip has (no scans) is one of p.slip.extra -- never one of p.days
 const atSlipOf = (p, d, date) => (d && d.slip) || ((p.slip || {}).extra || []).find((x) => x.date === date) || null;
 const AT_SLIP_WORDS = { unsure: "อ่านไม่ชัด", pending: "ยังไม่ตรวจ", held: "รอเสมียน" };
