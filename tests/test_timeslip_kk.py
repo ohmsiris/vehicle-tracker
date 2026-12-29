@@ -162,3 +162,24 @@ def test_the_reader_is_told_a_drivers_trip_sheet_is_not_a_slip():
     """The bookkeeper's one PDF holds the ผลิต slips and then the drivers' trip sheets (ใบลงเวลา – พนักงานขับรถ, one a page, read by
     กล่องรับไฟล์): on the ใบลงเวลา card those pages hold no slip."""
     assert "ใบลงเวลา – พนักงานขับรถ" in ts.PROMPT_LOCATE and "is NOT this slip" in ts.PROMPT_LOCATE
+
+
+# --------------------------------------------------------------------------------------------- a name alone (owner, 29 Dec 2026)
+def test_a_name_that_is_exactly_one_person_is_not_lost_to_a_lookalike():
+    """Owner, 29 Dec 2026, on "ไม่มีรหัส และชื่อ จอกู ตรงหลายคน": "i thought theres only one จอกู". There is: SB-KK063. SB-KK052 จอซู is
+    one letter away and was counted as a second match. The exact name wins; it stays a suggestion he confirms (no number was read)."""
+    got = who("", "จอกู")
+    assert got == {"employee_id": "id-SB-KK063", "match": "name", "why": "จับคู่จากชื่อเท่านั้น — ยืนยันคน", "held": None}
+    assert who("", "Kyaw Ko Ko")["employee_id"] == "id-SB-KK063"          # his other name, exactly
+    assert who("", "จอซู")["employee_id"] == "id-SB-KK052"                # and the lookalike's own slip is his
+    assert who("", "สรินทร์")["employee_id"] == "id-SB-KK060"             # a letter lost in the reading, one person near: still suggested
+
+
+def test_a_name_that_really_is_unclear_names_the_people_it_cannot_choose_between():
+    got = who("", "จอขู")                                                  # one letter from both จอกู and จอซู, exactly neither
+    assert got["employee_id"] is None and got["match"] == "none"
+    assert got["why"] == "ไม่มีรหัส และชื่อ จอขู ใกล้เคียงหลายคน: SB-KK052 จอซู, SB-KK063 จอกู — เลือกคน"
+    twins = STAFF + [kk("SB-KK080", "จอกู")]                               # two people of the very same name: named too, never guessed
+    two = ts.identify(hand("", "จอกู"), twins, MONTH, KK)
+    assert two["employee_id"] is None and two["why"] == "ไม่มีรหัส และชื่อ จอกู ตรงหลายคน: SB-KK063 จอกู, SB-KK080 จอกู — เลือกคน"
+    assert who("", "ไม่มีใครชื่อนี้")["why"] == "ไม่มีรหัส และหาชื่อ ไม่มีใครชื่อนี้ ไม่พบ"

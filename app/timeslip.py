@@ -91,6 +91,7 @@ TRIP_SHEET_POSITIONS = ("พนักงานขับรถ", "เด็กร
 SITES = {BRANCH: {"prefix": "FR", "bare": False, "not_here": NOT_HERE, "first": FIRST_MONTH},
          KK: {"prefix": "KK", "bare": True, "not_here": KK_NOT_HERE, "first": "2026-12"}}
 NOT_HERE_ALL = tuple(x["not_here"] for x in SITES.values())
+NAMED_AT_MOST = 4                                  # "ชื่อ … ใกล้เคียงหลายคน: …": so many are named, the rest counted
 NAME_CLOSE = 0.6                                   # a handwritten name read a letter or two off is still the code's person
 
 
@@ -442,10 +443,27 @@ def identify(read: dict, employees: list[dict], month: str, branch: str = BRANCH
         return {"employee_id": e["id"], "match": "code", "why": None, "held": None}
     if not name.strip():
         return {**none, "why": "ไม่มีรหัสและชื่อ"}
-    hits = [e for e in employees if on_list(e, start, end, branch) and (name_close(name, e) if by_hand else name_same(name, e.get("full_name")))]
-    if len(hits) == 1:
-        return {"employee_id": hits[0]["id"], "match": "name", "why": "จับคู่จากชื่อเท่านั้น — ยืนยันคน", "held": None}
-    return {**none, "why": f"ไม่มีรหัส และหาชื่อ {name} ไม่พบ" if not hits else f"ไม่มีรหัส และชื่อ {name} ตรงหลายคน"}
+    # a name alone: the people it could be, the surest reading first -- the very same name, then one name inside the other, then (by
+    # hand) a letter or two off. The first reading anybody fits decides (owner, 29 Dec 2026, on จอกู "ตรงหลายคน" beside จอซู: "i thought
+    # theres only one จอกู"); one person = a suggestion to confirm, several = named, for him to pick.
+    from app import payroll
+    listed = [e for e in employees if on_list(e, start, end, branch)]
+    key = payroll.name_key(name)
+    names = (lambda e: (e.get("full_name"), e.get("nickname"))) if by_hand else (lambda e: (e.get("full_name"),))
+    readings = [("ตรง", lambda e: any(key and payroll.name_key(n) == key for n in names(e))),
+                ("ตรง", lambda e: any(name_same(name, n) for n in names(e)))]
+    if by_hand:
+        readings.append(("ใกล้เคียง", lambda e: name_close(name, e)))
+    for word, fits in readings:
+        hits = [e for e in listed if fits(e)]
+        if len(hits) == 1:
+            return {"employee_id": hits[0]["id"], "match": "name", "why": "จับคู่จากชื่อเท่านั้น — ยืนยันคน", "held": None}
+        if hits:
+            hits.sort(key=lambda e: code_key(e.get("code") or ""))
+            who = ", ".join(f"{e.get('code')} {e.get('full_name')}" for e in hits[:NAMED_AT_MOST])
+            more = f" และอีก {len(hits) - NAMED_AT_MOST} คน" if len(hits) > NAMED_AT_MOST else ""
+            return {**none, "why": f"ไม่มีรหัส และชื่อ {name} {word}หลายคน: {who}{more} — เลือกคน"}
+    return {**none, "why": f"ไม่มีรหัส และหาชื่อ {name} ไม่พบ"}
 
 
 # --------------------------------------------------------------------------------------------- one slip from its two reads (pure)
