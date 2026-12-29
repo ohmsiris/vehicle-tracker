@@ -54,15 +54,23 @@ function ddRender() {
     el("button", { class: "btn small", type: "button", title: "เดือนถัดไป", text: "›", onclick: () => ddGo(dd_.emp, ddShift(ov.month, 1)) }),
     el("span", { class: "dd-export" },
       el("button", { class: "btn small", type: "button", text: "ส่งออก Excel ทั้งเดือน", onclick: (e) => ddExport(0, e.target) })));
+  const chips = ddChips();
+  fill($("ddBody"), el("section", { class: "card dd-top" }, period, chips),
+    dd_.sheet ? ddSheet() : el("p", { class: "muted dd-pick", text: "เลือกคนขับด้านบนเพื่อกรอกยอดของเดือนนี้" }), ddFlagList(), ddSummary());
+  if (dd_.sheet) { const first = document.querySelector("#ddBody .dd-in"); if (first) first.focus(); }
+}
+
+function ddChips() {
+  const ov = dd_.ov, n = {};
+  (ov.flags || []).forEach((f) => { if (!f.checked) n[f.employee_id] = (n[f.employee_id] || 0) + 1; });
   const chips = el("div", { class: "dd-chips" }, ...ov.drivers.map((d) => el("button", {
     type: "button", class: `dd-chip${d.id === dd_.emp ? " on" : ""}`, onclick: () => ddGo(d.id, ov.month) },
     d.truck ? el("span", { class: "truckno", text: ddTruck(d) }) : null,
     el("span", { text: d.nickname || d.name.split(" ")[0] }),
-    el("span", { class: `dd-count${d.filled ? (d.filled >= ov.days ? " full" : " part") : ""}`, text: `${d.filled}/${ov.days}` }))));
+    el("span", { class: `dd-count${d.filled ? (d.filled >= ov.days ? " full" : " part") : ""}`, text: `${d.filled}/${ov.days}` }),
+    n[d.id] ? el("span", { class: "dd-flagn", title: `ควรตรวจกับใบกระดาษ ${n[d.id]} วัน`, text: `ตรวจ ${n[d.id]}` }) : null)));
   if (!ov.drivers.length) chips.append(el("p", { class: "muted small", text: "ไม่พบพนักงานตำแหน่ง “พนักงานขับรถสาย” ที่ยังทำงานอยู่" }));
-  fill($("ddBody"), el("section", { class: "card dd-top" }, period, chips),
-    dd_.sheet ? ddSheet() : el("p", { class: "muted dd-pick", text: "เลือกคนขับด้านบนเพื่อกรอกยอดของเดือนนี้" }), ddSummary());
-  if (dd_.sheet) { const first = document.querySelector("#ddBody .dd-in"); if (first) first.focus(); }
+  return chips;
 }
 
 // ใบขายมือถือ (owner, 19 Nov 2026): while the paper and the phone sheet run side by side, the phone's figures for a day are offered here --
@@ -85,6 +93,71 @@ function ddApplyPhone(r, p) {
   r.qty = Object.fromEntries(Object.entries(p.qty).map(([k, v]) => [k, String(v)]));
   if (!dd_.sheet.split && p.money != null) r.money = String(p.money);    // split drivers type ซอง / หลอด baht themselves
   r._phone = true; dd_.dirty = true;
+}
+
+// ดูแล้วน่าจะพิมพ์ผิด (owner, 29 Dec 2026: "the program should warn"): the money of a day must fit its bags, at what a bag brings this driver
+// (sheet.know, learned from his own days on the server: app/sales_check.py; the same rule here, so a row is judged as soon as it is left).
+// A warning only: saving always works. ถูกแล้ว = checked against the paper, quiet until the figures change.
+function ddJudge(r) {
+  const k = dd_.sheet.know, qty = r.qty || {};
+  if (!k || r.spare) return null;
+  let worth = 0, bags = 0;
+  dd_.sheet.products.forEach((p) => { const n = Number(ddNum(qty[p.key])) || 0; bags += n; worth += n * (k.prices[p.key] || 0); });
+  const money = ddNum(r.money);
+  if (money !== null && !Number.isFinite(money)) return null;
+  if (bags && money === null) return { kind: "no_money", expected: worth, diff: null };
+  if (bags) return Math.abs(money - worth) > Math.max(k.slack, k.part * worth) ? { kind: "off", expected: worth, diff: money - worth } : null;
+  return money ? { kind: "no_qty", expected: null, diff: null } : null;
+}
+function ddFlagText(f) {
+  if (f.kind === "no_qty") return "ลงเงินแล้ว ยังไม่มีจำนวนถุง";
+  if (f.kind === "no_money") return `ยังไม่ได้ลงเงิน ตามถุงราว ${elN(f.expected, 2)}`;
+  return `ตามถุงควรราว ${elN(f.expected, 2)} · ลง${f.diff < 0 ? "น้อย" : "มาก"}ไป ${elN(Math.abs(f.diff), 2)}`;
+}
+// half a day typed is no news while the page is being filled in: only a saved page says a figure is missing
+const ddFlagOf = (r) => { const f = ddJudge(r); return f && (f.kind === "off" || !dd_.dirty) ? f : null; };
+function ddDrawFlag(r, tr) {
+  const cell = tr.querySelector(".dd-warn"), f = ddFlagOf(r), ok = f && r.checked;
+  tr.classList.toggle("dd-off", !!f && !ok);
+  if (!f) { fill(cell, null); return; }
+  fill(cell, el("span", { class: ok ? "muted" : "dd-warntext", text: ok ? `ตรวจแล้ว · ${r.checked.by}` : ddFlagText(f), title: ok ? ddFlagText(f) : "เงินกับจำนวนถุงไม่เข้ากัน ตรวจกับใบกระดาษ" }),
+    el("button", { type: "button", tabindex: "-1", class: "btn small", text: ok ? "ยกเลิก" : "ถูกแล้ว", title: ok ? "" : "ตรวจกับใบกระดาษแล้ว ตัวเลขถูก", onclick: (e) => ddCheck(r, tr, !ok, e.target) }));
+}
+async function ddCheck(r, tr, ok, btn) {
+  if (dd_.dirty) { showErr("ddError", "บันทึกตัวเลขก่อน แล้วค่อยกด ถูกแล้ว"); return; }
+  btn.disabled = true; showErr("ddError", "");
+  try {
+    const got = await api(`/api/driver-days/${encodeURIComponent(dd_.sheet.employee_id)}/checked`, jsonOpts("PUT", { day: r.day, ok }));
+    r.checked = got.checked;
+    (dd_.ov.flags || []).forEach((f) => { if (f.employee_id === dd_.sheet.employee_id && f.day === r.day) f.checked = got.checked; });
+    ddDrawFlag(r, tr); ddFlagCount();
+    const old = document.querySelector("#ddBody .dd-chips"); if (old) old.replaceWith(ddChips());
+  } catch (err) { btn.disabled = false; showErr("ddError", `บันทึกไม่สำเร็จ: ${err.message}`); }
+}
+function ddFlagCount() {
+  const n = dd_.sheet.rows.filter((r) => ddFlagOf(r) && !r.checked).length, c = $("ddFlagN");
+  if (c) { c.hidden = !n; c.textContent = `ควรตรวจกับใบกระดาษ ${n} วัน`; }
+}
+// the month's list, every driver: shown while no driver is open (each driver's own rows carry theirs). The checked ones stay in it, with
+// who checked them, under the open ones.
+function ddFlagList() {
+  const all = dd_.ov.flags || [];
+  if (!all.length || dd_.sheet) return null;
+  const open = all.filter((f) => !f.checked), done = all.filter((f) => f.checked), prods = dd_.ov.products;
+  const row = (f) => el("tr", { class: f.checked ? "dd-done" : "", onclick: () => ddGo(f.employee_id, dd_.ov.month) },
+    el("td", { text: ddDMY(f.day) }),
+    el("td", {}, f.truck ? el("span", { class: "truckno", text: ddTruck(f) }) : null, ` ${f.nickname || f.name.split(" ")[0]}`),
+    el("td", { text: prods.filter((p) => f.qty[p.key]).map((p) => `${p.label} ${elN(f.qty[p.key])}`).join(" · ") || "ไม่มี" }),
+    el("td", { class: "r" }, el("b", { text: f.money == null ? "ไม่มี" : elN(f.money, 2) })),
+    el("td", { class: "r", text: f.expected == null ? "–" : elN(f.expected, 2) }),
+    el("td", { class: "r dd-diff", text: f.diff == null ? "–" : `${f.diff > 0 ? "+" : "−"}${elN(Math.abs(f.diff), 2)}` }),
+    el("td", { class: "muted", text: f.checked ? `ตรวจแล้ว · ${f.checked.by}` : "" }));
+  return el("section", { class: "card dd-sum dd-flags" },
+    el("h3", { text: open.length ? `ควรตรวจกับใบกระดาษ ${open.length} วัน` : "ตรวจกับใบกระดาษครบแล้ว" }),
+    el("div", { class: "lc-wrap" }, el("table", { class: "lc-table dd-sumtable" },
+      el("thead", {}, el("tr", {}, ...["วันที่", "คนขับ", "ถุงที่ลง", "เงินที่ลง", "ตามถุงควรราว", "ต่าง", ""].map((h, i) => el("th", { class: i > 2 && i < 6 ? "r" : "", text: h })))),
+      el("tbody", {}, ...open.map(row), ...done.map(row)))),
+    el("p", { class: "small muted", text: "เงินไม่เข้ากับจำนวนถุงของวันเดียวกัน (เทียบราคาต่อถุงจากวันอื่นของคนขับคนนั้น) · กดที่แถวเพื่อเปิดใบของคนขับ แล้วแก้ตัวเลข หรือกด ถูกแล้ว" }));
 }
 
 function ddSheet() {
@@ -117,7 +190,9 @@ function ddSheet() {
           const m = inp.closest("tr").querySelector("input.dd-auto"); if (m) m.value = r.money;
         } else { r.qty = { ...(r.qty || {}) }; r.qty[c.key] = inp.value; }
         inp.classList.toggle("flagged", ddBad(inp.value, c.whole));
+        r.checked = null;
         dd_.dirty = true; ddTotals(cols); ddStatus();
+        if (tr.classList.contains("dd-off")) redraw();                 // warned already: goes the moment the figures fit
       });
       inp.addEventListener("keydown", ddKey);
       inp.addEventListener("dblclick", () => { inp.dataset.edit = "1"; });      // double-clicked: edit mode (see ddKey)
@@ -129,7 +204,7 @@ function ddSheet() {
     const by = el("select", { class: `dd-by${r.spare ? " on" : ""}`, tabindex: "-1", "aria-label": `${ddDMY(r.day)} คนขับสำรอง`, title: "คนขับสำรองขับวันนี้ — ไม่นับยอด",
       onchange: () => {
         r.spare = by.value !== ""; r.spare_by = by.value && by.value !== "?" ? by.value : null;
-        by.classList.toggle("on", r.spare); tr.classList.toggle("dd-spare", r.spare); dd_.dirty = true; ddTotals(cols); ddStatus();
+        by.classList.toggle("on", r.spare); tr.classList.toggle("dd-spare", r.spare); dd_.dirty = true; ddTotals(cols); ddStatus(); redraw();
       } },
       el("option", { value: "", text: "—" }),
       el("option", { value: "?", text: "สำรอง (ไม่ระบุชื่อ)", selected: r.spare && !r.spare_by }),
@@ -144,20 +219,24 @@ function ddSheet() {
         title: `${ddPhoneText(ph)}${diff ? " — ต่างจากที่กรอก" : ""} · คลิกเพื่อใช้ตัวเลขนี้`, text: diff ? "มือถือ ≠" : "มือถือ",
         onclick: () => { ddApplyPhone(r, ph); ddRender(); } }));
     }
+    tr.append(el("td", { class: "dd-warn" }));
+    const redraw = () => { ddDrawFlag(r, tr); ddFlagCount(); };
+    tr.addEventListener("focusout", (e) => { if (!tr.contains(e.relatedTarget)) redraw(); });     // judged when the row is left, not mid-typing
+    ddDrawFlag(r, tr);
     body.append(tr);
   });
-  const foot = el("tfoot", {}, el("tr", {}, el("td", { text: "รวม (ขับเอง)" }), ...cols.map((c) => el("td", { class: "r", id: `ddT_${c.key}` }))),
-    el("tr", { class: "dd-sparerow", id: "ddSpareRow" }, el("td", { text: "สำรองขับ (ไม่นับ)" }), ...cols.map((c) => el("td", { class: "r", id: `ddS_${c.key}` }))));
-  const table = el("table", { class: "dd-grid" },
-    el("thead", {}, el("tr", {}, el("th", { text: "วันที่" }), ...cols.map((c) => el("th", { class: "r", text: c.label })))), body, foot);
+  const foot = el("tfoot", {}, el("tr", {}, el("td", { text: "รวม (ขับเอง)" }), ...cols.map((c) => el("td", { class: "r", id: `ddT_${c.key}` })), el("td", {})),
+    el("tr", { class: "dd-sparerow", id: "ddSpareRow" }, el("td", { text: "สำรองขับ (ไม่นับ)" }), ...cols.map((c) => el("td", { class: "r", id: `ddS_${c.key}` })), el("td", {})));
+  const table = el("table", { class: `dd-grid${split ? " dd-split" : ""}` },
+    el("thead", {}, el("tr", {}, el("th", { text: "วันที่" }), ...cols.map((c) => el("th", { class: "r", text: c.label })), el("th", { class: "dd-warnhead" }))), body, foot);
   const card = el("section", { class: "card dd-card" },
-    el("div", { class: "dd-head" }, el("h3", { text: `${s.name}${s.nickname ? ` (${s.nickname})` : ""}` }), el("span", { id: "ddStatus", class: "small" })),
+    el("div", { class: "dd-head" }, el("h3", { text: `${s.name}${s.nickname ? ` (${s.nickname})` : ""}` }), el("span", { id: "ddFlagN", class: "dd-flagn", hidden: true }), el("span", { id: "ddStatus", class: "small" })),
     ddPhoneBar(),
     el("div", { class: "lc-wrap" }, table),
     el("div", { class: "dd-actions" },
       el("span", { id: "ddDays", class: "muted small" }),
       el("button", { class: "btn primary", id: "ddSave", type: "button", text: "บันทึก", onclick: ddSave })));
-  queueMicrotask(() => { ddTotals(cols); ddStatus(); });
+  queueMicrotask(() => { ddTotals(cols); ddStatus(); ddFlagCount(); });
   return card;
 }
 

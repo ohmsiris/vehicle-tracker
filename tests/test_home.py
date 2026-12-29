@@ -639,7 +639,7 @@ def sources(**over):
                       "trucks": [{"vehicle_id": "v5", "truck": "5", "branch": "สระบุรี",
                                   "stops": [{"start_ts": "2026-11-20T10:15:00+07:00", "minutes": 80, "place": "x", "long": True, "off_route": None}]}]},
         "foh_clean": {"ready": False},
-        "oa": {"ready": False},
+        "oa": {"ready": False}, "sales_check": [],
         "truck_parts": {"ready": False},
         "amr_pull": {"ready": False},
         "books": books}

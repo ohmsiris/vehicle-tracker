@@ -465,6 +465,23 @@ def todo_stale_data(sales_through: Optional[date], meters: dict, today: date, sa
     return out
 
 
+# ------------------------------------------------------------------ typed sales that look wrong (pure)
+def todo_sales_check(found: list[dict]) -> list[dict]:
+    """found = driver_days.home_flags(): the days of ยอดขายรายวัน whose money does not fit the bags and nobody has checked yet (owner, 29 Dec
+    2026: "the program should warn"). One line a pay month, the biggest differences named."""
+    by: dict = {}
+    for f in found:
+        by.setdefault(f["month"], []).append(f)
+    out = []
+    for month, mine in sorted(by.items(), reverse=True):
+        mine.sort(key=lambda f: -abs(f["diff"] if f["diff"] is not None else f["expected"] or 0))
+        say = [f"{f['name']} {f['day'][8:10]}/{f['day'][5:7]} ลง {baht(f['money']) if f['money'] is not None else 'แต่ถุง'}"
+               + (f" ควรราว {baht(f['expected'])}" if f["expected"] is not None else " ไม่มีจำนวนถุง") for f in mine[:SHOWN]]
+        out.append(item("sales_check", "warn", f"ยอดขายรายวันควรตรวจกับใบกระดาษ {len(mine)} วัน ({month_text(month)})",
+                        detail=" · ".join(say + _more(_count(len(mine)), "วัน")), link=f"#driver-days//{month}", link_label="ยอดขายรายวัน"))
+    return out
+
+
 # ------------------------------------------------------------------ the morning AMR robot (pure)
 def todo_amr_pull(a: dict, now: datetime) -> list[dict]:
     """a = amr_pull.home_data(): this morning's fetch of the meter readings from PEA's AMR site (owner, 21 Dec 2026). A meter that
@@ -946,6 +963,11 @@ def _src_truck_parts(today: date, fresh: bool) -> dict:
     return _cached("truck_parts", SLOW_SECONDS, lambda: truck_parts.home_data(today), fresh)
 
 
+def _src_sales_check(today: date, fresh: bool) -> list[dict]:
+    from app import driver_days
+    return _cached("sales_check", HOME_SECONDS, lambda: driver_days.home_flags(today), fresh)
+
+
 def _src_amr_pull(today: date, fresh: bool) -> dict:
     """มิเตอร์ไฟ AMR: the morning fetch's switch, last run and gaps ({"ready": False} before schema_v131 runs)."""
     from app import amr_pull
@@ -1103,7 +1125,7 @@ HOME_SOURCES: dict[str, Callable[[date, bool], object]] = {
     "route_days": _src_route_days, "tax": _src_tax, "repair_bills": _src_repair_bills, "licences": _src_licences, "plan": _src_plan,
     "machines": _src_machines, "payables": _src_payables, "feeds": _src_feeds, "books": _src_books, "gps": _src_gps,
     "gps_stops": _src_gps_stops, "foh_clean": _src_foh_clean, "oa": _src_oa, "amr_pull": _src_amr_pull,
-    "truck_parts": _src_truck_parts}
+    "truck_parts": _src_truck_parts, "sales_check": _src_sales_check}
 TREND_SOURCES: dict[str, Callable[[date, bool], object]] = {"route_days": _src_route_days, "books": _src_books}
 
 
@@ -1173,6 +1195,7 @@ def build_home(src: dict, today: date, now: datetime) -> dict:
         ("oa", ("oa",), todo_oa),
         ("truck_parts", ("truck_parts",), todo_truck_parts),
         ("stale_data", (), lambda: todo_stale_data(sales_through, meters, today, sales_part)),
+        ("sales_check", ("sales_check",), todo_sales_check),
         ("amr_pull", ("amr_pull",), lambda a: todo_amr_pull(a, now)),
         ("next7", ("tickets", "routine", "plan", "machines"), lambda t, r, pl, m: todo_next7(t, r["rules"], r["made"], pl, m, today)),
     ]

@@ -135,6 +135,7 @@ TABLES: dict[str, str] = {
     "employee_private": "employee_id.asc",
     "route_driver_days": "id.asc",
     "route_driver_settings": "employee_id.asc",
+    "route_day_checks": "day.asc,employee_id.asc",         # ยอดขายรายวัน: days checked against the paper (schema_v152)
     "tax_invoice_customers": "code.asc",
     "tax_invoice_prices": "id.asc",
     "tax_invoices": "id.asc",
