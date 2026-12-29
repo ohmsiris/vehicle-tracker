@@ -322,11 +322,51 @@ async function renderEmployeeRates(person) {
   }
 }
 
+// The pay month (26th - 25th) a day is in: { month: "2026-12", start, end }. Pure (Node tests).
+function ratePeriod(iso) {
+  const [y, m, d] = iso.split("-").map(Number), two = (n) => String(n).padStart(2, "0");
+  const i = y * 12 + (m - 1) + (d >= 26 ? 1 : 0), key = (n) => `${Math.floor(n / 12)}-${two((n % 12) + 1)}`;
+  return { month: key(i), start: `${key(i - 1)}-26`, end: `${key(i)}-25` };
+}
+function rateBack(iso, days) {
+  const [y, m, d] = iso.split("-").map(Number), x = new Date(Date.UTC(y, m - 1, d - days));
+  return x.toISOString().slice(0, 10);
+}
+// What a new wage's start date means for pay, said under the date (owner, 29 Dec 2026, SB-PD004: 350 started 29/12 and the 12/2026 pay kept
+// 120): { text, warn }. warn: a pay month that ended in the last 10 days, still being paid, keeps the old wage -- or part of the
+// month the wage starts in does. was = the wage of today, or null. Pure (Node tests).
+function rateStartSay(from, today, was) {
+  if (!/^20\d\d-\d\d-\d\d$/.test(from || "")) return null;
+  const day = (iso) => iso.split("-").reverse().join("/");
+  const p = ratePeriod(from), paying = ratePeriod(rateBack(today, 10)), old = was == null ? "" : ` ${lnMoney(was)}`;
+  const say = [`เริ่มนับในงวด ${beMonth(p.month)} (${day(p.start)} - ${day(p.end)})`];
+  let warn = false;
+  if (was != null && from > p.start) { say.push(`วันก่อน ${day(from)} ในงวดนี้ยังคิดค่าแรงเดิม${old}`); warn = true; }
+  if (was != null && paying.end < today && paying.end < from) { say.unshift(`งวด ${beMonth(paying.month)} (ถึง ${day(paying.end)}) ไม่เปลี่ยน ยังคิดค่าแรงเดิม${old}`); warn = true; }
+  return { text: say.join("\n"), warn };
+}
+function rateFromDraw() {
+  const v = $("rateFrom").value, x = rateStartSay(v, todayISO(), emp.rateWas);
+  $("rateFromSay").hidden = !x;
+  $("rateFromSay").textContent = x ? x.text : "";
+  $("rateFromSay").classList.toggle("warn", !!(x && x.warn));
+  $("rateQuick").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.day === v)));
+}
+
 function openRateDialog(person, d) {
   emp.rateFor = person;
   $("rtTitle").textContent = `ปรับค่าจ้าง — ${person.display_name}`;
   $("rtRate").value = d.current ? d.current.daily_rate : "";
-  $("rateFrom").value = todayISO();
+  // no date is filled in: today by itself put a raise after the pay month it was meant for. One press for a pay month's first day.
+  emp.rateWas = d.current ? d.current.daily_rate : null;
+  const now = ratePeriod(todayISO()), last = ratePeriod(rateBack(now.start, 1)), dm = (iso) => iso.split("-").reverse().join("/");
+  fill($("rateQuick"), ...[[last.start, `ต้นงวด ${beMonth(last.month)}`], [now.start, `ต้นงวด ${beMonth(now.month)}`], [todayISO(), "วันนี้"]].map(([day, label]) =>
+    el("button", { class: "btn small", type: "button", "data-day": day, text: `${label} (${dm(day).slice(0, 5)})`, onclick: () => {
+      $("rateFrom").value = day;
+      $("rateFromCap").textContent = dateCaption(day);
+      rateFromDraw();
+    } })));
+  $("rateFrom").value = "";
   $("rateFrom").max = "";
   $("rateFromCap").textContent = dateCaption($("rateFrom").value);
   $("rtKind").value = d.probation && d.probation.on ? "probation" : "normal";
@@ -335,6 +375,7 @@ function openRateDialog(person, d) {
   $("rtReview").checked = false;
   $("rtReviewNote").value = "";
   showErr("rateError", "");
+  rateFromDraw();
   $("rateDialog").showModal();
 }
 
@@ -789,6 +830,7 @@ function initEmployees() {
   $("rtCancel").addEventListener("click", () => $("rateDialog").close());
   $("rtSave").addEventListener("click", saveRate);
   bindDateField($("rateFrom"), $("rateFromCap"));
+  for (const e of ["input", "change"]) $("rateFrom").addEventListener(e, rateFromDraw);
   $("emrCancel").addEventListener("click", () => $("empResignDialog").close());
   $("emrSave").addEventListener("click", submitResign);
   $("emoCancel").addEventListener("click", () => $("empRoleDialog").close());

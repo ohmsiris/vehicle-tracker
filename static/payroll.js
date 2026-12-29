@@ -636,6 +636,11 @@ function pwExportCard(d) {
     const owes = v.owes.length ? el("div", { class: "pw-exp-owes" },
       el("p", { class: "small warn-text", text: `ลาออกแต่ยังค้างเงินกู้ ${pwN(v.owes.length)} คน — ส่งออกได้ แต่ควรดูก่อน` }),
       el("ul", { class: "pw-who pw-exp-list" }, ...v.owes.map(item))) : null;
+    // whose daily wage does not go with the pay group, or starts only after this month: said, nothing to clear (owner, 29 Dec 2026)
+    const wages = (d.people || []).filter((p) => p && p.id && !p.hold && p.money && p.money.form === f).map((p) => [p, pwWageOf(p)]).filter((x) => x[1]);
+    const wage = wages.length ? el("div", { class: "pw-exp-owes" },
+      el("p", { class: "small warn-text", text: `ค่าแรงควรตรวจ ${pwN(wages.length)} คน — ส่งออกได้ แต่ควรดูก่อน` }),
+      el("ul", { class: "pw-who pw-exp-list" }, ...wages.map(([p, w]) => item({ id: p.id, who: pwWho(p), why: w.text, tone: "carry" })))) : null;
     // one download at a time (review, 29 Nov 2026): while one runs every button is off, and the one running says so
     const on = v.enabled && !pw_.exporting;
     return el("div", { class: `pw-exp ${v.tone}`.trim() },
@@ -646,7 +651,7 @@ function pwExportCard(d) {
         title: v.enabled ? `ชุดเต็มตามแบบ HQ (${d.forms[f].label || f}): ${inside} · กดแล้วบันทึกว่าส่งออก` : null,
         onclick: v.enabled ? (e) => pwDownload(f, e.currentTarget) : null }) : v.enabled ? null : el("p", { class: "muted small", text: v.button }),
       owner ? el("p", { class: "muted small pw-exp-tabs", text: `ในไฟล์: ${inside}` }) : null,
-      owes, list, rest, notes);
+      owes, wage, list, rest, notes);
   });
   return parts.length ? el("div", { class: "pw-export" }, ...parts) : null;
 }
@@ -1097,6 +1102,39 @@ function pwOwesEl(p) {
         el("a", { class: "pw-go-a", href: g.href, text: `${g.label}${links.length > 1 ? ` ${pwBaht(o.loans[i].amount)}` : ""} →`, onclick: () => pwRemember(month, p, g.href) })])) : null));
 }
 
+// The normal ค่าคอม and บาทต่อซอง of the pay group just chosen, as the form's two boxes show them (owner, 29 Dec 2026: "it didnt auto
+// adjust commision for me"): blank for a group that has none. Back on the group he is saved in: his own saved numbers. Pure (Node tests).
+function pwGroupFill(rule, group, numbers) {
+  const r = rule || {}, n = (numbers || {})[group] || {}, text = (v) => (v == null || v === "" ? "" : String(v));
+  return group === (r.pay_group || "") ? { pct: text(r.commission_pct), bag: text(r.bag_rate), own: true } : { pct: text(n.pct), bag: text(n.bag), own: false };
+}
+
+// Does this person's daily wage go with a pay group (the saved one, or the one just chosen in the form)? { kind, badge, text, how } or
+// null. "fit": a rate of this period is not the group's normal one. "late": a new wage starts only after this pay month. f = the server's
+// wage_facts, end = the period's last day. A notice: no figure, no state and no export changes by it. Pure (Node tests).
+function pwWageNote(f, group, numbers, end) {
+  if (!f || !(f.rates || []).length) return null;
+  const want = ((numbers || {})[group] || {}).rate, l = f.later, now = f.rates.map(pwBaht).join(" / ");
+  const off = want != null && f.rates.some((x) => Number(x) !== Number(want));
+  const after = l ? `ค่าแรงใหม่ ${pwBaht(l.rate)} เริ่ม ${pwDmy(l.from)} หลังจบงวดนี้ (${pwDmy(end)})` : "";
+  const how = `ถ้าจะใช้ทั้งงวดนี้: + ปรับค่าจ้าง ตั้งวันเริ่ม ${pwDmy(f.from)}`;
+  if (off) return { kind: "fit", badge: "ค่าแรงไม่ตรงกลุ่ม", how,
+    text: [`ค่าแรงงวดนี้ ${now} บาท/วัน แต่กลุ่ม ${group} ปกติ ${pwBaht(want)}`, after].filter(Boolean).join(" · ") };
+  if (l && l.look) return { kind: "late", badge: "ค่าแรงใหม่ยังไม่เริ่มงวดนี้", how, text: `${after} · งวดนี้ยังคิด ${now} บาท/วัน` };
+  return null;
+}
+const pwWageOf = (p, group) => pwWageNote(p.wage_facts, group == null ? p.group : group, (pw_.data || {}).group_numbers, (pw_.data || {}).end);
+
+function pwWageEl(p, group) {
+  const w = pwWageOf(p, group);
+  if (!w) return null;
+  const month = (pw_.data || {}).month, g = pwGoHref({ to: "employee", emp: p.id, part: "rates" }, month);
+  const link = g && g.href && !(isStaff() && !staffMayOpen(g.href.slice(1)));
+  return el("div", { class: "pw-owes small" }, pwMark("carry", "ควรตรวจ"),
+    el("div", {}, el("b", { class: "warn-text", text: w.text }), el("div", { text: w.how }),
+      link ? el("div", { class: "pw-go" }, el("a", { class: "pw-go-a", href: g.href, text: `${g.label} →`, onclick: () => pwRemember(month, p, g.href) })) : null));
+}
+
 // What the unfolded row shows: every input this person needs as "label: value: note", then the ones with nothing in this period.
 function pwDetail(p, cols) {
   const cells = p.cells || {};
@@ -1116,6 +1154,7 @@ function pwDetail(p, cols) {
     p.formula ? el("p", { class: "pw-formula" }, el("span", { class: "pw-formula-k", text: "คิดอย่างไร" }), ...pwFormula(p.formula)) : null,
     missing.length ? el("p", { class: "small pw-lack", text: `ขาด: ${missing.join(", ")}` }) : null,
     pwOwesEl(p),
+    pwWageEl(p),
     pwMoneyBlock(p),
     used.length ? el("dl", { class: "pw-notes" }, ...used.flatMap((c) => {
       const x = cells[c.key], xs = pwCellState(x), text = pwCellText(x);
@@ -1314,6 +1353,20 @@ function pwRuleBox(p) {
   const group = el("select", { name: "pay_group" }, r.pay_group ? null : el("option", { value: "", text: "ยังไม่ได้ตั้ง" }),
     ...PW_GROUPS.map((g) => el("option", { value: g, text: g })));
   group.value = r.pay_group || "";
+  // another group: its normal ค่าคอม and บาทต่อซอง in the boxes, to be changed or saved by him; the wage is only held against it (owner, 29 Dec 2026)
+  const fits = el("div", { class: "pw-rule-wide", hidden: true });
+  group.addEventListener("change", () => {
+    const g = group.value, x = pwGroupFill(r, g, d.group_numbers), f = form.elements;
+    for (const [name, v] of [["commission_pct", x.pct], ["bag_rate", x.bag]]) {
+      f[name].value = v;
+      const box = f[name].closest(".pw-rule-f");
+      box.querySelectorAll(".pw-rule-auto").forEach((n) => n.remove());
+      if (!x.own) box.append(el("small", { class: "pw-rule-auto", text: v === "" ? `กลุ่ม ${g} ไม่มี` : `ตามกลุ่ม ${g} · แก้ได้` }));
+    }
+    const note = x.own ? null : pwWageEl(p, g);
+    fill(fits, note);
+    fits.hidden = !note;
+  });
   const rides = el("select", { name: "rides_with" }, el("option", { value: "", text: "ไม่ตามใคร" }),
     ...drivers.map((x) => el("option", { value: x.id, text: `${x.code || ""} ${x.name || ""}${pwNick(x) ? ` (${pwNick(x)})` : ""}`.trim() })));
   rides.value = r.rides_with || "";
@@ -1343,6 +1396,7 @@ function pwRuleBox(p) {
     num("savings_cap", "หักสะสมจนครบ (บาท)", r.savings_cap, "หยุดหักเมื่อสะสมถึงยอดนี้ · ว่าง = ไม่กำหนด"),
     ...trucks,
     ...offs,
+    fits,
     el("div", { class: "pw-rule-act" }, save, msg));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1381,7 +1435,7 @@ function pwPersonRows(p, cols, ins, fc, starts, ncol) {
   const id = p.id || p.code || "";
   const cells = p.cells || {}, st = p.status || {};
   const money = fc && fc.money.length > 0;
-  const m = p.money || null;
+  const m = p.money || null, wage = pwWageOf(p);
   const cell = el("td", { colspan: String(ncol) });
   const detail = el("tr", { class: "pw-detail", hidden: !pw_.people.has(id) }, cell);
   const btn = el("button", { class: "pw-caret", type: "button", "aria-expanded": String(pw_.people.has(id)), "aria-label": `ดูหมายเหตุของ ${pwWho(p)}`, text: "›" });
@@ -1406,6 +1460,7 @@ function pwPersonRows(p, cols, ins, fc, starts, ncol) {
     el("td", { class: "pw-c-st" }, el("span", { class: `lc-badge ${PW_STATUS_TONE[st.key] || ""}`.trim(), text: st.label || "–" }),
       p.pay_hold ? el("span", { class: "lc-badge bad pw-held", title: p.pay_hold.why || null, text: PW_HOLD_PAY }) : null,
       p.owes ? el("span", { class: "lc-badge warn pw-held", title: p.owes.text, text: `ยังค้างเงินกู้ ${pwBaht(p.owes.amount)}` }) : null,
+      wage ? el("span", { class: "lc-badge warn pw-held", title: wage.text, text: wage.badge }) : null,
       st.detail ? el("div", { class: "muted pw-st-d", text: st.detail }) : null),
     ...ins.map((c) => pwCell(cells[c.key], c)),
     ...(fc ? fc.inputs : []).map((c) => el("td", { class: "pw-in pw-c-inp", text: pwInputText(c.key, ((m && m.inputs) || {})[c.key]) })),
