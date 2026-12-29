@@ -1039,3 +1039,62 @@ def test_only_the_gap_between_two_shifts_is_split_and_two_lone_scans_of_a_day_ar
     assert at.join_lone([{**b, "in": dt("2026-12-16", "08:03")}, {**a}]) == [{**b, "in": dt("2026-12-16", "08:03")}, a]     # an exit, then an IN: two scans alone
     far = {"in": dt("2026-12-17", "23:50"), "out": None}
     assert at.join_lone([a, far]) == [a, far]                                                # more than MAX_SHIFT apart
+
+
+# ------------------------------------------------------------------ no set shift: a lone scan near the usual time out is shown as the exit
+HELPER = emp(E1, "SB-FR055", position="เด็กรถ")
+
+
+# SB-FR055's own scans, 25/11 - 25/12/2026: minutes from 25/11 00:00, three base-36 digits each
+FR055 = ("00907v0zc1c52452g43903k94a74o65ft5s46ir6vz7nh8r69x4a86az9bc2c3rcg8d7ieb2fsbgisgvkhn3is2j3ojv1k7wkznlbtm3cmg0n76oc7onwpecps6qjhqw0rngs00sr5t41tthu8a"
+         "uz7vc1w2zxjzybg")
+
+
+def _fr055(shift_days=0, skip=()):
+    scans = [datetime(2026, 11, 25) + timedelta(minutes=int(FR055[i:i + 3], 36), days=shift_days) for i in range(0, len(FR055), 3)]
+    return [t for t in scans if t.strftime("%m-%d") not in skip]
+
+
+def test_a_lone_evening_scan_of_a_worker_with_no_set_shift_is_shown_as_his_exit_on_its_own_day():
+    """The owner's screen, 29 Dec 2026 (SB-FR055, เด็กรถ: in 04:32 - 04:59, out 20:52 - 21:27): 21:06, 22:16, 21:02 and 21:38 stood on the
+    IN line with a dash under them -- "could it be dash, 21:06 instead of 21:06, dash"."""
+    approve = [{"employee_id": E1, "work_date": "2026-12-02", "decision": "approve", "deduct_amount": 0, "note": "", "manual": False}]
+    p, days = _dec(_fr055(), HELPER, approve)
+    for d, t in (("12-02", "21:06"), ("12-03", "22:16"), ("12-07", "21:02"), ("12-11", "21:38"), ("12-16", "21:43")):
+        assert days[d]["flag"] == "single" and days[d]["shifts"] == [{"in": t, "out": None, "next_day": False, "minutes": 0, "exit": True, "exit_next": False}]
+    assert days["12-02"]["review"]["decision"] == "approve"                      # his decision stays where it is
+    assert days["12-09"]["shifts"][0]["in"] == "04:59" and "exit" not in days["12-09"]["shifts"][0]        # a complete day: untouched
+    assert p["counts"]["single"] == 5 and p["counts"]["days"] == 28              # every day and flag as before
+    # nothing but the mark changes: the same month with the marks taken off is the month as it was read before
+    plain = at.mark_lone_exits
+    try:
+        at.mark_lone_exits = lambda by_day: None
+        was, _ = _dec(_fr055(), HELPER, approve)
+    finally:
+        at.mark_lone_exits = plain
+    for d in p["days"]:
+        for s in d["shifts"]:
+            s.pop("exit", None), s.pop("exit_next", None)
+    assert p == was
+
+
+def test_the_exit_mark_needs_steady_days_of_his_own_and_leaves_older_months_alone():
+    few = [t for t in _fr055() if t >= dt("2026-11-30", "00:00") and t < dt("2026-12-09", "00:00")]        # five complete days: too few to know his day
+    _, got = _dec(few, HELPER)
+    assert got["12-02"]["flag"] == "single" and all("exit" not in s for d in got.values() for s in d["shifts"])
+    old = at.build_month("2026-11", {E1: HELPER}, {E1: _fr055(shift_days=-30)}, [])["people"][0]
+    assert {"2026-11-02", "2026-11-03"} <= {d["date"] for d in old["days"] if d["flag"] == "single"}
+    assert all("exit" not in s for d in old["days"] for s in d["shifts"])        # a month before the new reading: as it was
+    # a worker with a set shift is read by it, never by this
+    assert at.mark_lone_exits({}) is None
+    # a post where in and out are the same time of day (24 hours on): a lone scan there is not plainly the out
+    day = lambda d, a, b=None: [{"in": dt(f"2026-12-{d:02d}", a), "out": dt(f"2026-12-{d + 1:02d}", b) if b else None}]      # noqa: E731
+    by_day = {date(2026, 12, d): day(d, "15:55", "15:46") for d in range(1, 20, 2)}
+    by_day[date(2026, 12, 22)] = day(22, "15:46")
+    at.mark_lone_exits(by_day)
+    assert "exit" not in by_day[date(2026, 12, 22)][0]
+    # and the pure rule on a steady day: 3 hours from the usual out at most, and an hour nearer it than the usual in
+    by_day = {date(2026, 12, d): [{"in": dt(f"2026-12-{d:02d}", "04:45"), "out": dt(f"2026-12-{d:02d}", "21:10")}] for d in range(1, 11)}
+    by_day.update({date(2026, 12, 20 + i): day(20 + i, t) for i, t in enumerate(("21:06", "00:10", "00:11", "12:40", "04:51"))})
+    at.mark_lone_exits(by_day)
+    assert [bool(by_day[date(2026, 12, 20 + i)][0].get("exit")) for i in range(5)] == [True, True, False, False, False]

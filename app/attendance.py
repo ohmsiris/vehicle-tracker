@@ -425,6 +425,33 @@ def _shift_card(s: dict) -> dict:
             **({"exit": True, "exit_next": s["in"].date() > s["day"]} if s.get("exit") and not s["out"] and s.get("day") else {})}
 
 
+OUT_NEAR = 180             # a scan alone this close to the person's usual time out ...
+OUT_CLEAR = 60             # ... and at least this much nearer it than his usual time in, is shown as his exit
+
+
+def mark_lone_exits(by_day: dict[date, list[dict]]) -> None:
+    """A worker with NO set shift (เด็กรถ, a driver, ช่าง): a scan alone on its day near his own usual time OUT is his exit, with the scan in
+    forgotten -- shown "— / 21:06", not "21:06 / —" (owner, 29 Dec 2026, SB-FR055: in 04:32 - 04:59 and out 20:52 - 21:27 every day,
+    and a lone 21:06, 22:16, 21:02, 21:38 stood on the IN line). His usual in and out are those of the complete days of this month (one
+    shift a day; the time the others sit closest to), at least USUAL_MIN_SHIFTS of them and half within OUT_NEAR of it -- without a
+    steady day nothing is said. Only the mark: the scan keeps its day, its ขาเดียว flag and its decision."""
+    whole = [got[0] for got in by_day.values() if len(got) == 1 and got[0]["out"]]
+    if len(whole) < USUAL_MIN_SHIFTS:
+        return
+
+    def middle(times: list[int]) -> int:
+        return min(times, key=lambda t: sum(_clock_gap(t, x) for x in times))
+    ins, outs = [_tod(s["in"]) for s in whole], [_tod(s["out"]) for s in whole]
+    usual_in, usual_out = middle(ins), middle(outs)
+    if sum(1 for t in outs if _clock_gap(t, usual_out) <= OUT_NEAR) * 2 < len(outs):
+        return
+    for got in by_day.values():
+        if len(got) == 1 and not got[0]["out"] and not got[0].get("exit"):
+            gap = _clock_gap(_tod(got[0]["in"]), usual_out)
+            if gap <= OUT_NEAR and gap + OUT_CLEAR <= _clock_gap(_tod(got[0]["in"]), usual_in):     # plainly the out: a 24-hour post's in and out are one time
+                got[0]["exit"] = True
+
+
 def review_card(r: dict) -> dict:
     return {"decision": r["decision"], "label": DECISIONS.get(r["decision"], ""), "deduct_amount": float(r.get("deduct_amount") or 0), "note": r.get("note") or "",
             "manual": bool(r.get("manual"))}
@@ -574,6 +601,8 @@ def build_month(month: str, emps: dict[str, dict], punches: dict[str, list[datet
                 by_day.setdefault(day, []).append(s)
         if since and custom is not None:
             by_day = {day: join_lone(got) for day, got in by_day.items()}
+        elif since:
+            mark_lone_exits(by_day)      # no set shift: a lone scan near his usual time out is shown as the exit (the mark alone)
         for key, r in by_key.items():
             if key[0] == eid and r.get("manual") and start <= date.fromisoformat(key[1]) <= end:
                 by_day.setdefault(date.fromisoformat(key[1]), [])
