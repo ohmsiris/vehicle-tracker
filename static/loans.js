@@ -3,12 +3,14 @@
 // เงินกู้: what employees owe the company, and how it is paid back (repaid by salary deduction, no interest).
 //   #loans        every loan with its balance, this month's deductions for payroll (and "หักแล้ว" in one click), a new-loan dialog
 //   #loan=<id>    one loan: its plan, the month-by-month schedule with what has been paid, the ledger, repay / borrow more / adjust
+// A loan taken off the books (ลบ, ยกเลิก, a balance written down) leaves a line that stays, under the list and on the loan itself (owner,
+// 29 Dec 2026): the server writes it (app/loans.py removals), the page only shows it -- nothing here can change or delete a line.
 // Six ways to pay back (MODES) and a start that can be delayed (first_month); the schedule shown while filling the form comes from the server
 // (/api/loans/preview), the same code that saves it. Data: /api/loans (app/loans.py). Same PIN lock as พนักงาน.
 // Loaded BEFORE app.js: nothing here runs at load time; helpers from app.js / board.js / dashboard.js / employees.js are used at call time.
 
 // emp = #loans/emp=<employee id>: only that person's loans (the pay page's "เงินกู้ของคนนี้", owner 29 Nov 2026)
-const ln = { all: [], totals: null, opts: null, ready: true, month: "", cur: null, editing: null, timer: null, emp: null };
+const ln = { all: [], totals: null, opts: null, ready: true, month: "", cur: null, editing: null, timer: null, emp: null, removed: [] };
 
 // "emp=<employee id>" -> the id; anything else -> null. Pure.
 function lnParseSub(sub) {
@@ -29,7 +31,7 @@ async function lnLoad() {
   try {
     const [opts, d] = await Promise.all([ln.opts ? Promise.resolve(ln.opts) : api("/api/loans/options"), api("/api/loans")]);
     ln.opts = opts;
-    Object.assign(ln, { all: d.loans, totals: d.totals, ready: d.ready, month: d.month || ln.month });
+    Object.assign(ln, { all: d.loans, totals: d.totals, ready: d.ready, month: d.month || ln.month, removed: d.removals || [] });
     $("hrLockBox").hidden = true;
     return true;
   } catch (err) {
@@ -92,12 +94,37 @@ function renderLoans() {
     el("td", { class: "r" }, el("strong", { text: lnMoney(l.balance) }), l.overdue ? el("div", { class: "small", style: "color:var(--bad)", text: `ค้างหัก ${lnMoney(l.overdue)}` }) : null),
     el("td", { class: "small", text: l.plan }),
     el("td", { class: "small", text: l.next ? `${lnPayDay(l.next.month)} · ${lnMoney(l.next.amount)}` : l.status === "active" ? "—" : "" }),
-    el("td", {}, l.status === "active" ? null : lnBadge(LN_STATUS, l.status))));
+    el("td", {}, l.status === "active" ? null : lnBadge(LN_STATUS, l.status),
+      l.adjusts < 0 && l.status !== "cancelled" ? el("div", { class: "muted small", text: `ลดยอด ${lnMoney(-l.adjusts)}` }) : null)));
   const mine = ln.emp ? ln.all.find((l) => l.employee_id === ln.emp) : null;
   fill($("lnCount"), `พบ ${rows.length} สัญญา`, ln.emp ? el("span", { class: "muted", text: ` · เฉพาะ ${mine ? `${mine.code} ${mine.employee}` : "คนนี้"} ` }) : null,
     ln.emp ? el("button", { class: "btn small", type: "button", text: "ดูทุกคน", onclick: () => goHash("#loans") }) : null);
   $("lnList").replaceChildren(rows.length ? el("div", { class: "tablewrap" }, el("table", { class: "emptable lntable" }, el("thead", {}, head), el("tbody", {}, ...body)))
     : el("p", { class: "muted empty", text: ln.emp ? "คนนี้ยังไม่มีเงินกู้ — กด “+ บันทึกเงินกู้ใหม่”" : ln.all.length ? "ไม่พบเงินกู้ที่ตรงกับตัวกรอง" : "ยังไม่มีเงินกู้ — กด “+ บันทึกเงินกู้ใหม่”" }));
+  renderRemoved();
+}
+
+// ---- what was taken off the books: every line, newest first (one person's when the page is on one person). Never filtered away by
+// the status box: the point is that it shows after the loan has left the list.
+// "restore" (a write-down deleted, the debt is back) is the one line that is no removal: its amount reads +, the others -
+const lnRemovedMoney = (r) => `${r.how === "restore" ? "+" : "-"}${lnMoney(r.amount)}`;
+const lnRemovedBy = (r) => r.removed_by || "ไม่ทราบผู้ทำ";
+
+function renderRemoved() {
+  const rows = ln.removed.filter((r) => !ln.emp || r.employee_id === ln.emp);
+  $("lnRemovedCount").textContent = rows.length ? `${rows.length} รายการ` : "";
+  const head = el("tr", {}, ...["วันที่", "พนักงาน", "รายการ", "ยอดหนี้ที่ตัดออก", "คงเหลือหลังทำ", "ผู้ทำ"].map((x) => el("th", { text: x })));
+  const body = rows.map((r) => el("tr", r.loan_gone ? {} : { class: "emprow", tabindex: "0", onclick: () => goHash(`#loan=${r.loan_id}`) },
+    el("td", { text: r.day ? beDate(r.day) : "" }),
+    el("td", {}, el("div", { class: "emname", text: r.employee }), el("div", { class: "muted small", text: r.code })),
+    el("td", { class: "lnnote" }, el("div", { text: r.how_label }),   // the loan it was, under what was done (the loan itself may be gone), then the note
+      r.note ? el("div", { class: "small", text: r.note }) : null,
+      el("div", { class: "muted small", text: `${r.kind_label} ${lnMoney(r.loan_amount)}${r.loan_date ? ` · กู้เมื่อ ${beDate(r.loan_date)}` : ""}${r.repaid ? ` · คืนแล้ว ${lnMoney(r.repaid)}` : ""}` })),
+    el("td", { class: "r" }, el("strong", { text: lnRemovedMoney(r) })),
+    el("td", { class: "r", text: lnMoney(r.balance_after) }),
+    el("td", { class: "small", text: lnRemovedBy(r) })));
+  $("lnRemoved").replaceChildren(rows.length ? el("div", { class: "tablewrap" }, el("table", { class: "emptable lntable" }, el("thead", {}, head), el("tbody", {}, ...body)))
+    : el("p", { class: "muted small", text: ln.emp ? "คนนี้ไม่มีเงินกู้ที่ถูกลบ ยกเลิก หรือลดยอด" : "ยังไม่มีเงินกู้ที่ถูกลบ ยกเลิก หรือลดยอด" }));
 }
 
 function clearLoanFilters() {
@@ -276,6 +303,7 @@ async function openLoan(id) {
   showErr("loanDetailError", "");
   if (!id) { goHash("#loans"); return; }
   try {
+    if (!ln.opts) ln.opts = await api("/api/loans/options");      // the page opened straight on a loan (a reload): the entry form needs the choices
     ln.cur = await api(`/api/loans/${id}`);
   } catch (err) {
     if (err.status === 423) { showHrLock(); return; }
@@ -293,7 +321,8 @@ function renderLoan() {
   fill($("loanHead"),
     el("div", { class: "tk-title" }, el("span", { class: "tk-plate", text: l.employee }), el("span", { class: "muted", text: l.code })),
     el("div", { class: "tk-sub muted", text: `${l.kind_label} · กู้เมื่อ ${beDate(l.loan_date)}${l.reason ? ` · ${l.reason}` : ""}` }),
-    el("div", { class: "tk-badges" }, lnBadge(LN_STATUS, l.status), l.overdue ? el("span", { class: "badge urgent", text: `ค้างหัก ${lnMoney(l.overdue)}` }) : null),
+    el("div", { class: "tk-badges" }, lnBadge(LN_STATUS, l.status), l.overdue ? el("span", { class: "badge urgent", text: `ค้างหัก ${lnMoney(l.overdue)}` }) : null,
+      l.adjusts < 0 && l.status !== "cancelled" ? el("span", { class: "badge warn", text: `ลดยอด ${lnMoney(-l.adjusts)}` }) : null),
     el("div", { class: "hstats" }, hStat(lnMoney(l.total), "ยอดรวม"), hStat(lnMoney(l.repaid), "คืนแล้ว"), hStat(lnMoney(l.balance), "คงเหลือ", l.balance ? "warn" : "")));
   fill($("loanActions"), l.status === "cancelled" ? null : btn("ยกเลิกเงินกู้", cancelLoan, "danger"), l.entries.length ? null : btn("ลบ (เพิ่มผิด)", deleteLoan, "danger"),
     l.status === "active" ? btn("แก้ไขแผนการคืน", () => openLoanDialog(null, l), "primary") : null);
@@ -311,7 +340,10 @@ function renderLoan() {
       el("div", { class: "tk-link" }, el("button", { class: "btn small", type: "button", text: "ข้อมูลพนักงาน", onclick: () => goHash(`#employee=${l.employee_id}`) }))),
     card("ตารางการหัก", sched),
     l.status === "cancelled" ? null : card("บันทึกรายการ", entryForm(l)),
-    card("ประวัติรายการ", entries));
+    card("ประวัติรายการ", entries),
+    // what was taken off this loan (ยกเลิก, a balance written down, an entry deleted): written by the server, no button here removes a line
+    (l.removals || []).length ? card("ประวัติการลบ / ยกเลิก / ลดยอด", el("ul", { class: "hlist" }, ...l.removals.map((r) => el("li", { class: "hrow" },
+      el("span", { class: "hrow-main", text: `${r.day ? beDate(r.day) : ""} · ${r.how_label} ${lnRemovedMoney(r)} บาท · คงเหลือ ${lnMoney(r.balance_before)} เป็น ${lnMoney(r.balance_after)} · ผู้ทำ: ${lnRemovedBy(r)}${r.note ? ` — ${r.note}` : ""}` }))))) : null);
 }
 
 function entryForm(l) {
