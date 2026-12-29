@@ -366,6 +366,32 @@ def test_mid_month_advance_list_is_one_line_per_page_not_a_cost(monkeypatch, no_
     assert pv["batches"][0]["rows"][0]["role"] == "advance"
 
 
+def _advance_dates(pv):
+    return [e["entry_date"] for e in pv["batches"][0]["entries"]]
+
+
+@pytest.mark.parametrize("name, first, last, want", [
+    ("กลางเดือน ธันวาคม69 สระบุรี.pdf", "2026-12-01", "2026-12-31", "2026-12-10"),       # was 31/12: January's books
+    ("กลางเดือน พฤศจิกา69 สระบุรี.pdf", "2026-11-01", "2026-11-30", "2026-11-10"),
+    ("กลางเดือน กุมภา70 สระบุรี.pdf", "2027-02-01", "2027-02-28", "2027-02-10"),
+    ("กลางเดือน พฤศจิกา69 สระบุรี.pdf", "2026-10-01", "2026-10-31", "2026-10-31"),       # last month's title, inside the half: as before
+    ("กลางเดือน ธันวาคม69 สระบุรี.pdf", "2026-12-15", "2026-12-15", "2026-12-15")])      # a real date on the paper is kept
+def test_advance_list_titled_with_only_a_month_is_dated_in_the_half(monkeypatch, ai_on, name, first, last, want):
+    use_client(monkeypatch, FakeClient([page("advance", title="รายการเบิกกลางเดือน", date_from=first, date_to=last,
+                                             lines=[line(None, f"คน {i}", 3000, "1500") for i in range(3)])]))
+    reads, _ = inbox_ai.read_pages([b"x"])
+    assert _advance_dates(inbox_ai.from_pages(reads, name, {})) == [want]
+
+
+def test_advance_list_read_before_the_change_keeps_its_date(monkeypatch, no_db):
+    """A stored read carries no mark: saving another fix on a booked file never moves the advances by itself."""
+    pages = [{**page("advance", date_from="2026-12-01", date_to="2026-12-31", lines=[line(None, "คน", 3000, "1500")]), "n": 1}]
+    name = "กลางเดือน ธันวาคม69 สระบุรี.pdf"
+    assert _advance_dates(inbox_ai.from_pages(pages, name, {})) == ["2026-12-31"]
+    fixed = inbox_ai.from_pages(pages, name, {}, line_edits={"edits": {"p1:l1": {"date": "2026-12-09"}}})
+    assert _advance_dates(fixed) == ["2026-12-09"]
+
+
 # ------------------------------------------------------------------ booking (fake database)
 def test_book_replaces_and_unbook_removes_and_images_are_stored(monkeypatch, ai_on):
     db = FakeDB(vehicles=VEH)
