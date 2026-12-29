@@ -35,7 +35,11 @@ const atMoney = (n) => Number(n || 0).toLocaleString("th-TH", { minimumFractionD
 const atHM = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 const atKey = (eid, date) => `${eid}|${date}`;
 // the flags the owner decides; "twice": a driver's / เด็กรถ's two shifts on one day (owner, 30 Nov 2026, SB-PD051 06/11)
-const atIsFlag = (d) => d.flag === "single" || d.flag === "short" || d.flag === "twice";
+// "noscan": a day a checked ใบลงเวลา says he came with no scan at all (app/slip_table.py; owner, 29 Dec 2026). d.held: his slip is not
+// checked yet -- the slip first, the timetable after: the day is not asked until then
+const atIsFlag = (d) => (d.flag === "single" || d.flag === "short" || d.flag === "twice" || d.flag === "noscan") && !d.held;
+// what a day is held against: what his checked slip claims for it (12 hours with OT 3, 18 for 2 แรง), else his shift
+const atNeed = (p, d) => (d && d.need) || p.expected;
 // the ควบกะ mark: a driver's two shifts keep it while undecided or decided ควบกะ -- his อนุมัติ (one day) takes it away (review, 30 Nov 2026)
 // -- and a day he marked ควบกะ himself, which the scans do not show (owner, 29 Dec 2026, SB-FR014 21/12)
 const atDouble = (d) => (d.flag === "twice" ? !d.review || d.review.decision === "double" : !!d.double || (!!d.review && d.review.decision === "double"));
@@ -331,11 +335,15 @@ function atBody(p) {
 const atTimesText = (d) => (d.shifts.length
   ? d.shifts.map((s) => (s.out ? `${s.in} → ${s.out}${s.next_day ? " (+1 วัน)" : ""}${s.extra ? ` (สแกนกลางกะ ${s.extra})` : ""}`
     : s.exit ? `ไม่มีสแกนเข้า → ${s.in}${s.exit_next ? " (+1 วัน)" : ""} (สแกนขาเดียว)` : `${s.in} (สแกนขาเดียว)`)).join("  ·  ")
-  : "ไม่มีสแกน (เพิ่มโดยเจ้าของ)");
+  : d.flag === "noscan" ? "ไม่มีสแกน" : "ไม่มีสแกน (เพิ่มโดยเจ้าของ)");
+
+// the words of a short day and of a slip day with no scan (pure)
+const atDayStatusText = (p, d) => (d.flag === "short" ? `ขาด ${atHM(atNeed(p, d) - d.minutes)} ชม.${d.minor ? " (นิดหน่อย)" : ""}` : d.flag === "noscan" ? "ใบว่ามา ไม่มีสแกน" : "");
 
 function atDayStatus(p, d) {
   return d.flag === "single" ? el("span", { class: "badge warn", text: d.single_no ? `สแกนขาเดียว ครั้งที่ ${d.single_no}` : "สแกนขาเดียว" })
-    : d.flag === "short" ? el("span", { class: d.minor ? "badge" : "badge warn", text: `ขาด ${atHM(p.expected - d.minutes)} ชม.${d.minor ? " (นิดหน่อย)" : ""}` })
+    : d.flag === "short" ? el("span", { class: d.minor ? "badge" : "badge warn", text: atDayStatusText(p, d) })
+    : d.flag === "noscan" ? el("span", { class: "badge warn", text: atDayStatusText(p, d) })
     : d.flag === "twice" ? el("span", { class: "badge warn", title: atTwiceHint(p, d), text: "2 กะในวันเดียว" })
     : d.flag === "manual" ? el("span", { class: "badge", text: "เพิ่มเอง" }) : el("span", { class: "badge ok", text: "ปกติ" });
 }
@@ -399,7 +407,8 @@ function atDayRow(p, d) {
     el("td", { class: "r nowrap", text: d.shifts.some((s) => s.out) ? atHM(d.minutes) : "—" }),
     el("td", {}, status, atLineBadge(d.line), atSecondBadge(d), atDouble(d) ? el("span", { class: "badge", text: "ควบกะ" }) : null,
       d.ot_minutes ? el("span", { class: "badge ok", text: `OT ${atHM(d.ot_minutes)}` }) : null, p.truck ? atTruckChip(p, d) : null),
-    el("td", {}, d.flag === "ok" ? atOkControls(p, d) : atControls(p, d), p.truck ? atTruckControls(p, d) : null));
+    el("td", {}, d.held ? el("span", { class: "muted small", text: (d.slip || {}).why || "ตรวจใบลงเวลาก่อน" }) : d.flag === "ok" ? atOkControls(p, d) : atControls(p, d),
+      p.truck ? atTruckControls(p, d) : null));
 }
 
 // ------------------------------------------------------------------ วันเด็กรถ on the card (owner, 29 Nov 2026)
@@ -543,9 +552,20 @@ async function atTruckRefresh(p) {
 // who may confirm a ใบลงเวลา suggestion: the owner only (the server says so, slip.can_decide -- owner, 7 Dec 2026 "me first")
 const atSlipCan = () => !!(at.data && at.data.slip && at.data.slip.can_decide);
 
+// The decisions offered on a day. Someone read along his checked ใบลงเวลา (p.slipread, owner 29 Dec 2026) is paid the slip's days: a
+// second shift is the slip's "2 แรง", so ควบกะ is not offered here (it would not reach his pay) -- unless the day already carries it.
+function atDecisionKinds(p, d) {
+  const cur = d.review ? d.review.decision : "";
+  return AT_DECISIONS.filter(([k]) => (d.flag !== "manual" || k === "approve" || k === "half" || k === "double")
+    && !(p.slipread && k === "double" && cur !== "double"));
+}
+
+// Why no day can be added by hand for him: his days are the slip's. "" for everyone else.
+const atSlipAddNote = (p) => (p && p.slipread ? "วันทำงานของคนนี้มาจากใบลงเวลา — ถ้ามาทำงานวันนี้ แก้ที่ใบลงเวลา" : "");
+
 function atControls(p, d) {
   const key = atKey(p.employee_id, d.date), cur = d.review ? d.review.decision : "";
-  const buttons = AT_DECISIONS.filter(([k]) => d.flag !== "manual" || k === "approve" || k === "half" || k === "double").map(([k, label]) =>
+  const buttons = atDecisionKinds(p, d).map(([k, label]) =>
     el("button", { class: `btn small${cur === k ? " primary" : ""}${!d.review && d.suggest === k ? " suggested" : ""}`, type: "button",
       title: !d.review && d.suggest === k ? "ข้อเสนอของระบบ" : null,
       onclick: () => (k === "full_penalty" ? atAskPenalty(p, d) : atDecide(p, d, k, 0)), text: label }));
@@ -576,6 +596,7 @@ function atControls(p, d) {
 // decision (to change it or take it back), the scans read it as ควบกะ, or LINE says a second shift (atLineSecond).
 function atOkControls(p, d) {
   if (d.review || d.double || atLineSecond(d)) return atControls(p, d);
+  if (p.slipread) return null;                       // read along his checked slip: a second shift is the slip's to say, not a guess here
   return el("div", { class: "atbtns" }, el("span", { class: "muted small", text: "ทำ 2 กะในวันนี้ (สแกนไม่แสดง):" }),
     el("button", { class: "btn small", type: "button", title: "นับวันนี้เป็น 2 วัน", onclick: () => atDecide(p, d, "double", 0), text: "ควบกะ (2 วัน)" }));
 }
@@ -647,6 +668,7 @@ async function atAddManual(p, day, decision) {
 }
 
 function atManualForm(p) {
+  if (atSlipAddNote(p)) return el("span", { class: "atmanual muted small", text: atSlipAddNote(p) });
   const date = el("input", { type: "date", min: at.data.start, max: at.data.end, "aria-label": "วันที่ทำงานแต่ไม่มีสแกน" });
   const add = (decision) => () => atAddManual(p, date.value, decision);
   return el("span", { class: "atmanual" }, el("span", { class: "muted small", text: "ทำงานแต่ไม่มีสแกน:" }), date,

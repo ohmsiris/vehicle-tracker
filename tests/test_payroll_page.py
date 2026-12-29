@@ -534,3 +534,12 @@ def test_a_dropdown_is_as_tall_as_a_text_box_of_the_same_padding():
         assert sel in ".dash-filters select, .pl-truck select," + keep[0], sel
     # the drivers' phone app has its own stylesheet and is not touched
     assert "app.css" not in (STATIC / "driver.html").read_text(encoding="utf-8")
+
+
+def test_a_cut_from_the_scan_table_gets_a_line_of_its_own_under_the_days(tmp_path):
+    """Owner, 29 Dec 2026: a ครึ่งวัน / ไม่จ่าย on แก่งคอย's scan table comes off the slip's days "on its own line on the pay page"."""
+    text = "ใบลงเวลา 30 วัน − ตรวจสแกน 1.5 วัน = จ่าย 28.5 วัน · ครึ่งวัน 27/10 (หัก 0.5) · ไม่จ่าย 28/10 (หัก 1)"
+    cell = {"state": "ok", "value": 28.5, "text": "28.5 วัน", "note": f"ตามใบลงเวลา ผลิต ที่ตรวจแล้ว (หน้า 3) · {text}",
+            "cut": {"slip": 30, "off": 1.5, "paid": 28.5, "text": text, "items": [{"date": "2026-10-27", "decision": "half", "off": 0.5}]}}
+    got = run("[pwCutLine(DATA.cell), pwCutLine({ state: 'ok', note: 'ตามใบลงเวลา' }), pwCutLine(null)]", {"cell": cell}, tmp_path)
+    assert got == [{"label": "หักตามตรวจสแกน", "value": "−1.5 วัน", "text": text, "note": "ตามใบลงเวลา ผลิต ที่ตรวจแล้ว (หน้า 3)"}, None, None]

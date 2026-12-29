@@ -1731,6 +1731,46 @@ def slip_days_words(kd: dict) -> str:
             " — ตรวจใบลงเวลา")
 
 
+SLIP_CUTS = {"half": "ครึ่งวัน", "unpaid": "ไม่จ่าย"}            # the ตรวจสแกน decisions that take time off a slip's days
+SLIP_CUT_LOST = "โหลดการตัดสินหน้าเวลาทำงานไม่สำเร็จ — ยังไม่ได้หักวันตามตรวจสแกน"
+
+
+def slip_cut(w: dict, reviews: Optional[list], first: date, last: date) -> Optional[dict]:
+    """The owner's ตรวจสแกน decisions on the days of someone paid from his checked ผลิต slip (owner, 29 Dec 2026: he checks the slip
+    first, the scan table second, and his decision there is the final one -- "a ครึ่งวัน or ไม่จ่าย on the timetable comes off the slip's
+    days, on its own line on the pay page"). Only on a date the slip claims, inside his span: ครึ่งวัน takes half a day off, ไม่จ่าย the
+    day's whole worth (2 on a "2 แรง" day). Every other decision (อนุมัติ, ควบกะ, ค่าแรงเต็ม + หักเงิน -- its fine is a fine, as before)
+    and a day nobody decided leave the slip's days alone; OT is never touched (he changes it on the slip). reviews = his
+    attendance_reviews rows. -> None (nothing to take off) | {"slip": the slip's days, "off", "paid", "items": [{date, decision, off}],
+    "text"}. Pure."""
+    if w.get("days") is None:
+        return None
+    worth = {d: x for d, x in w.get("dates") or [] if first <= d <= last and x > 0}
+    items, seen = [], set()
+    for r in sorted(reviews or [], key=lambda r: str(r.get("work_date") or "")):
+        day, decision = _d(r.get("work_date")), r.get("decision")
+        if day is None or day in seen or day not in worth or decision not in SLIP_CUTS:
+            continue
+        seen.add(day)
+        items.append((day, decision, min(0.5, worth[day]) if decision == "half" else float(worth[day])))
+    if not items:
+        return None
+    off = round(sum(x for _d0, _k, x in items), 2)
+    paid = max(round(_f(w["days"]) - off, 2), 0)
+    paid = int(paid) if paid == int(paid) else paid
+    said = " · ".join(f"{SLIP_CUTS[k]} {d.day:02d}/{d.month:02d} (หัก {num(x)})" for d, k, x in items)
+    return {"slip": w["days"], "off": off, "paid": paid, "items": [{"date": d.isoformat(), "decision": k, "off": x} for d, k, x in items],
+            "text": f"ใบลงเวลา {num(w['days'])} วัน − ตรวจสแกน {num(off)} วัน = จ่าย {num(paid)} วัน · {said}"}
+
+
+def cut_dated(dated: Optional[list], cut: dict) -> Optional[list]:
+    """His dated days less the cut: each cut date paid its worth less what was taken off (a date left with nothing is dropped). Pure."""
+    if dated is None:
+        return None
+    off = {_d(x["date"]): x["off"] for x in cut["items"]}
+    return [(d, round(worth - off.get(d, 0), 2), kind) for d, worth, kind in dated if worth - off.get(d, 0) > 0.005]
+
+
 def kk_bonus(w: Optional[dict], days, period_days: int) -> dict:
     """เบี้ยขยัน of a แก่งคอย driver (owner, 29 Nov 2026): the ได้ / ไม่ได้ tick on his trip sheet decides; with no tick (or no sheet), the
     แก่งคอย rule -- "we allow for 4 rest days per month": days >= the period's days - KK_REST_DAYS. The summary's own word (เบี้ยขยัน /
@@ -2718,6 +2758,13 @@ def two_shifts(d: dict, expected: int) -> bool:
     return bool(d.get("double")) and d.get("flag") not in ("short", "single", "manual", "twice") and int(d.get("minutes") or 0) >= expected * 3 // 2
 
 
+def _by_person(rows: list[dict]) -> dict:
+    out: dict = {}
+    for r in rows or []:
+        out.setdefault(r.get("employee_id"), []).append(r)
+    return out
+
+
 def attendance_days(p: dict, ctx: dict) -> Optional[dict]:
     person = (ctx.get("attendance") or {}).get(p["id"])
     return count_attendance(person, p["first"], p["last"]) if person else None
@@ -3187,6 +3234,20 @@ def build_person(p: dict, ctx: dict) -> dict:
                 notes.append(undated)
             if notes[1:]:
                 cells["days"] = {**c, "state": st, "note": " · ".join(x for x in notes if x)}
+
+    # ---- แก่งคอย, paid from his checked slip: his ตรวจสแกน decisions on the slip's dates come off its days (slip_cut) -- said on the
+    # cell and kept as "cut" so the page gives it a line of its own
+    if kk and work and work.get("src") == "slip" and not work["blank"] and work["days"] is not None and cells["days"]["state"] != "miss":
+        asked = ctx.get("att_reviews", {})
+        c = cells["days"]
+        if asked is None:                                    # not readable: the slip's days stand, amber -- never a cut guessed
+            cells["days"] = {**c, "state": "carry" if c["state"] == "ok" else c["state"], "note": " · ".join(x for x in (c["note"], SLIP_CUT_LOST) if x)}
+        else:
+            cut = slip_cut(work, asked.get(p["id"]), first, last)
+            if cut:
+                cells["days"] = {**c, "value": cut["paid"], "text": f"{num(cut['paid'])} วัน", "cut": cut,
+                                 "note": " · ".join(x for x in (c["note"], cut["text"]) if x)}
+                dated = cut_dated(dated, cut)
 
     # ---- which of his days were truck-only: the dates the owner typed, else not known. After the work record, which rebuilds the
     # days cell: the reminder / the owner's dates are said on the cell that is paid (review, 29 Nov 2026 -- a แก่งคอย person's
@@ -4519,6 +4580,9 @@ def build(src: dict, month: str, today: date) -> dict:
            "attendance": ({} if "attendance_reviews" not in src else None if src.get("attendance_reviews") is None or src.get("punches") is None
                           else attendance_month(month, employees, src["punches"], src["attendance_reviews"], (src.get("line") or {}).get("sessions") or {})),
            "att_open": {}, "att_used": set(),
+           # the ตรวจสแกน decisions as saved, by person: what comes off a แก่งคอย slip's days (slip_cut). {} never asked, None not readable
+           "att_reviews": ({} if "attendance_reviews" not in src else None if src.get("attendance_reviews") is None
+                           else _by_person(src["attendance_reviews"])),
            # the timetable's เด็กรถ switches by person (truck_auto): no column yet (schema_v101.sql) = every month typed in the box is the
            # box's (as attendance_truck.box_only); None = not read: the วันออกรถ cell reads the box alone
            "truck_plant": ({r["employee_id"]: r.get("truck_plant") for r in src["truck_plant"]} if isinstance(src.get("truck_plant"), list)

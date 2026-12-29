@@ -19,6 +19,7 @@ becomes a decision only when it is accepted (one at a time, or with "ใช้�
 Pure rules (parse_report, pair_shifts, build_month ...) are unit-tested; the database calls are thin. Same HR_PIN lock as พนักงาน.
 """
 import logging
+import contextvars
 import re
 import time
 import uuid
@@ -778,7 +779,50 @@ def _load_month(month: str) -> dict:
     for r in rows:
         punches.setdefault(r["employee_id"], []).append(datetime.fromisoformat(str(r["punched_at"])[:19]))
     emps = {e["id"]: e for e in emp_rows}
+    _RAW.set((month, punches, reviews))                      # for lay_slip_reads, in this same request
     return build_month(month, emps, punches, reviews, line)
+
+
+# ------------------------------------------------------------------ a checked ใบลงเวลา on the scan table (owner, 29 Dec 2026)
+# แก่งคอย (a site with timeslip SITES day_minutes): once a person's slip is checked his scans are read ALONG it (app/slip_scans.py,
+# app/slip_table.py) -- 9 hours, 12 with OT 3, 2 แรง, came or not -- in place of the guessed pairing. Laid on the page's month only
+# (get_month, apply_suggestions, the one person read again); build_month itself, which pay reads, never moves.
+# The scans and decisions _load_month read, kept for that step of the same request (a stubbed _load_month leaves none: nothing laid).
+_RAW: contextvars.ContextVar = contextvars.ContextVar("attendance_raw", default=None)
+
+
+def slip_sites(month: str) -> dict:
+    """{branch: {day_minutes, slips, pending, open_marks}} of the sites that read scans along the slip and have a sheet this month."""
+    from app import timeslip
+    out = {}
+    for branch, rule in timeslip.SITES.items():
+        if not rule.get("day_minutes") or month < rule["first"]:
+            continue
+        got = timeslip.slips_for(month, branch)
+        if got.get("sheet_id"):
+            out[branch] = {"day_minutes": rule["day_minutes"], "slips": got["slips"], "pending": got["pending"],
+                           "open_marks": [x["employee_id"] for x in got["slips"] if x.get("marks_open")]}
+    return out
+
+
+def lay_slip_reads(out: dict, punches: Optional[dict] = None, reviews: Optional[list] = None, loaded_to: Optional[datetime] = None) -> dict:
+    """The month with the checked slips laid on their people. With no scans given: the ones _load_month just read for this month.
+    A failure never blanks the timetable: it stays as the scans alone read, and says so (out["slip_error"])."""
+    if punches is None:
+        raw = _RAW.get()
+        _RAW.set(None)
+        if not raw or raw[0] != out.get("month"):
+            return out
+        _, punches, reviews = raw
+    try:
+        sites = slip_sites(out["month"])
+        if sites:
+            from app import slip_table
+            slip_table.lay(out, punches, reviews or [], sites, loaded_to)
+    except Exception:                                      # noqa: BLE001 -- the slips are a help beside the scans, never the reason the page fails
+        logger.exception("attendance: scans along the slips")
+        out["slip_error"] = SLIP_ERROR
+    return out
 
 
 def load_person(eid: str, month: str, more_cols: str = "") -> tuple[Optional[dict], Optional[dict]]:
@@ -801,7 +845,10 @@ def load_person(eid: str, month: str, more_cols: str = "") -> tuple[Optional[dic
         return None, None
     stamps = [datetime.fromisoformat(str(r["punched_at"])[:19]) for r in rows]
     loaded_to = max((datetime.fromisoformat(str(r["punched_at"])[:19]) for r in last), default=None)
-    got = build_month(month, {eid: emps[0]}, {eid: stamps}, reviews, line, loaded_to)["people"]
+    out = build_month(month, {eid: emps[0]}, {eid: stamps}, reviews, line, loaded_to)
+    if out["people"]:
+        lay_slip_reads(out, {eid: stamps}, reviews, loaded_to)      # his checked ใบลงเวลา, exactly as the whole month lays it
+    got = out["people"]
     return (got[0] if got else None), emps[0]
 
 
@@ -821,7 +868,7 @@ def get_month(month: str = "") -> dict:
         return {"ready": False}
     month = parse_month(month) if month else default_month()
     uploads = supabase.select("attendance_uploads", {"select": "*", "order": "created_at.desc", "limit": "12"})
-    out = _load_month(month)
+    out = lay_slip_reads(_load_month(month))
     out["uploads"] = [{"filename": u.get("filename") or "", "period_start": u["period_start"], "period_end": u["period_end"], "people": u["people"],
                        "punches_added": u["punches_added"], "unknown": u.get("unknown_codes") or "", "at": u["created_at"]} for u in uploads]
     out["decisions"] = DECISIONS
@@ -862,7 +909,7 @@ def apply_suggestions(month: str, branch: str = "") -> dict:
     empty = everyone, as before."""
     _require()
     month = parse_month(month)
-    data = _load_month(month)
+    data = lay_slip_reads(_load_month(month))        # as the page shows it: a day read along a checked slip is never proposed half a day
     # a second-rate worker's truck day, or a day that may be one, keeps no "half a day" suggestion: it is a whole day at the second
     # rate (app/attendance_truck.py annotate, review 29 Nov 2026). Not known = nothing applied, rather than half a day on a ride.
     from app import attendance_truck
