@@ -2756,6 +2756,12 @@ button.ss-day:hover { background: var(--surface-2); }
 .dtf > .dtf-cal:disabled { opacity: .4; cursor: default; }
 .dtf > input.dtf-real { position: absolute; right: 0; bottom: 0; width: 1px !important; height: 1px !important; min-height: 0 !important; padding: 0 !important;
   border: 0 !important; opacity: 0; pointer-events: none; }
+/* iPhone / iPad: Safari opens its calendar only for a tap on the date input itself, never for showPicker(). There the input lies,
+   unseen, over the calendar button and takes the tap (owner, 30 Dec 2026). -webkit-touch-callout exists only in iOS browsers. */
+@supports (-webkit-touch-callout: none) {
+  .dtf > input.dtf-real { top: 0; bottom: 0; right: 0; left: auto; z-index: 1; width: 40px !important; min-width: 0 !important; max-width: none !important;
+    height: 100% !important; margin: 0 !important; font-size: 16px !important; pointer-events: auto; cursor: pointer; }
+}
 
 /* who is signed in (users.js) */
 .mebox { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 14px; }

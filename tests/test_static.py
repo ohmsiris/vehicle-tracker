@@ -32,3 +32,13 @@ def test_no_two_elements_of_the_page_share_an_id():
     didnt change the month")."""
     ids = Counter(re.findall(r'\sid="([^"]+)"', (STATIC / "index.html").read_text(encoding="utf-8")))
     assert [i for i, c in ids.items() if c > 1] == []
+
+
+def test_the_calendar_button_can_be_tapped_on_an_iphone():
+    """Safari on an iPhone opens its calendar only for a tap on the date input itself, not for showPicker(): the button beside วันที่โอน
+    did nothing (owner, 30 Dec 2026). There the unseen input lies over the button, and a tapped input keeps the focus."""
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    rule = re.search(r"@supports \(-webkit-touch-callout: none\) \{\s*\.dtf > input\.dtf-real \{([^}]*)\}", css)
+    assert rule and "pointer-events: auto" in rule.group(1) and "z-index: 1" in rule.group(1)
+    assert css.index("pointer-events: none", css.index(".dtf > input.dtf-real {")) < rule.start()      # the rule comes after the one it changes
+    assert "if (!tapped) text.focus()" in (STATIC / "datefield.js").read_text(encoding="utf-8")

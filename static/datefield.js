@@ -5,7 +5,8 @@
 //     every page keeps reading and setting `.value` exactly as before, and its input / change events still fire;
 //   * the text box shows and takes DD/MM/YYYY. Digits alone work (01062025, slashes are added), so do 1/6/2025, 1.6.68 and a
 //     พ.ศ. year (01/06/2568 -> 2025); a 2-digit year of 50 or more is read as พ.ศ. (68 = 2568 = 2025);
-//   * the calendar button opens the browser's own date picker.
+//   * the calendar button opens the browser's own date picker. On an iPhone / iPad a page cannot open it (showPicker does nothing),
+//     so there app.css lays the unseen date input over the button and the finger lands on the input itself.
 // New date inputs (dialogs, forms built later) are picked up as they appear.
 (function () {
   const VALUE = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
@@ -145,7 +146,12 @@
       pick(seg);
     });
     inp.addEventListener("change", () => { if (!busy) show(); });          // picked from the calendar
-    inp.addEventListener("focus", () => text.focus());                    // a <label for=...> click lands in the text box
+    // a <label for=...> click lands in the text box; a finger on the date input itself (iPhone, over the button) must keep the focus
+    // there, or the calendar closes as it opens
+    let tapped = false;
+    inp.addEventListener("pointerdown", () => { tapped = true; });
+    ["pointercancel", "blur"].forEach((t) => inp.addEventListener(t, () => { tapped = false; }));
+    inp.addEventListener("focus", () => { if (!tapped) text.focus(); });
     btn.addEventListener("click", () => {
       if (inp.disabled || inp.readOnly) return;
       try { inp.showPicker(); } catch (e) { inp.focus(); }
