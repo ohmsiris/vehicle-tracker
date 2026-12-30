@@ -9,7 +9,7 @@
 // The print comes back as an HTML file: written into a new window to print, or saved as a file.
 
 const fm_ = { data: null, month: null, slip: null, seq: 0, picked: new Set(), blank: 1, pickOpen: false,
-  check: null, checkMonth: null, checkFields: null, checkSeq: 0 };
+  signMonth: null, check: null, checkMonth: null, checkFields: null, checkSeq: 0 };
 const FM_MAX_BLANK = 10;               // blank-name sheets in one print (app/forms.py MAX_BLANK)
 
 const fmHeaders = () => ({ "X-App-Token": state.token, ...(hrPinValue() ? { "X-HR-Pin": hrPinValue() } : {}) });
@@ -57,15 +57,17 @@ function fmGoMonth(month) {
 
 // ------------------------------------------------------------------ the page
 function fmRender() {
-  const others = (fm_.data.forms || []).filter((f) => f.kind !== "timeslip" && f.kind !== "check");
+  const others = (fm_.data.forms || []).filter((f) => !["timeslip", "check", "signin"].includes(f.kind));
   fill($("fmBody"),
     el("section", { class: "card fm-card", id: "fmSlip" }),
+    el("section", { class: "card fm-card", id: "fmSignin" }),
     el("section", { class: "card fm-card", id: "fmCheck" }),
     el("section", { class: "card fm-card" },
       el("h3", { text: "แบบฟอร์มอื่นที่ทำจาก IceBox" }),
       el("p", { class: "muted small", text: "แต่ละอย่างทำในหน้าของมันเอง — กดเพื่อไปหน้านั้น หรือดาวน์โหลดได้เลย" }),
       el("div", { class: "fm-list" }, ...others.map(fmOther))));
   fmRenderSlip();
+  fmRenderSignin();
   fmRenderCheck();
 }
 
@@ -126,6 +128,24 @@ function fmPeople(people) {
     el("summary", { class: "small", text: n ? `เลือกแล้ว ${n} คน — เอาติ๊กออกทั้งหมดเพื่อพิมพ์ทุกคน` : `รายชื่อ ${people.length} คน (ติ๊กเพื่อพิมพ์เฉพาะบางคน)` }),
     n ? el("button", { class: "btn small fm-quiet", type: "button", text: "ล้างที่เลือก", onclick: () => { fm_.picked = new Set(); fmRenderSlip(); } }) : null,
     el("div", { class: "fm-people" }, ...rows));
+}
+
+// ------------------------------------------------------------------ ใบลงชื่อ สระบุรี (app/signin_sheet.py, owner 30 Dec 2026)
+// kept beside the finger scanner for the day it fails: a pay month's sheets, a file for the drivers and a file for everyone else
+function fmRenderSignin() {
+  const box = $("fmSignin");
+  const f = (fm_.data.forms || []).find((x) => x.kind === "signin");
+  if (!box || !f) return;
+  const months = fm_.data.months || [];
+  if (!months.some((m) => m.month === fm_.signMonth)) fm_.signMonth = fm_.data.month;
+  const sel = el("select", { "aria-label": "งวดเดือน", onchange: (e) => { fm_.signMonth = e.currentTarget.value; } },
+    ...months.map((m) => el("option", { value: m.month, text: `${m.label} · ${m.period}`, selected: m.month === fm_.signMonth })));
+  fill(box,
+    el("div", { class: "fm-shead" }, el("h3", { text: f.title }), el("span", { class: "muted small", text: f.what })),
+    el("div", { class: "fm-month" }, el("label", { class: "small", text: "งวด" }), sel),
+    el("div", { class: "fm-acts" }, ...f.groups.map((g) => el("button", { class: "btn primary", type: "button", text: `ดาวน์โหลด ${g.label}`,
+      title: "Excel · สั่งพิมพ์ครั้งเดียวได้ทั้งงวด (เลือกไว้ทุกแท็บแล้ว)",
+      onclick: (e) => fmDownload(`${f.url}?group=${g.key}&month=${encodeURIComponent(fm_.signMonth)}`, `${f.title}.xlsx`, e.currentTarget) }))));
 }
 
 // ------------------------------------------------------------------ ใบตรวจก่อนรับเงินเบิก (app/advance_check.py, owner 17 Dec 2026)

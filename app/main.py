@@ -1057,6 +1057,28 @@ def api_form_driver_list(x_app_token: str = Header(default=""), token: str = Que
                              "Cache-Control": "private, no-store"})
 
 
+@app.get("/api/forms/signin.xlsx")
+def api_form_signin(group: str = "", month: str = "", x_app_token: str = Header(default=""), token: str = Query(default="")) -> Response:
+    """ใบลงชื่อ สระบุรี (app/signin_sheet.py, owner 30 Dec 2026): a pay month's sign-in sheets of the drivers or of the front of house, for
+    the day the finger scanner does not work -- names and codes only; no pay. Whoever has the แบบฟอร์ม page."""
+    from urllib.parse import quote
+
+    from app import forms, signin_sheet
+    _check_token(x_app_token, token)
+    if not supabase.configured():
+        raise HTTPException(503, "ระบบยังไม่พร้อม")
+    try:
+        data, name = signin_sheet.file(group, forms.check_month(month, mgr.today_th()))
+    except (signin_sheet.SheetError, forms.FormError) as exc:
+        raise HTTPException(400, str(exc))
+    except supabase.SupabaseError:
+        logger.exception("sign-in sheet")
+        raise HTTPException(502, "โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=signin.xlsx; filename*=UTF-8''{quote(name)}",
+                             "Cache-Control": "private, no-store"})
+
+
 @app.get("/api/attendance/forms/timeslip")
 def api_form_timeslip_people(month: str = "", x_app_token: str = Header(default=""), token: str = Query(default=""), x_hr_pin: str = Header(default="")) -> dict:
     """Who gets a ใบลงเวลา this pay month: the slips' roll-call list (codes and names only)."""
