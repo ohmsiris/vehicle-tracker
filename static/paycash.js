@@ -2,6 +2,9 @@
 // สรุปเงินสด (owner, 30 Dec 2026: "Need a table like this i could visualize for mid month end month")
 // How much cash to have ready per branch, กลางเดือน or สิ้นเดือน. Everything comes from GET /api/payroll/cash (app/payroll_cash.py), the
 // owner only: a figure not in yet has value null and says why. A total with one missing is the known part, marked ยังไม่ครบ.
+// แบงค์ย่อยที่ต้องแลก (owner, 30 Dec 2026): one list for both branches, for the pay envelopes alone. Each note under 1000 in whole hundreds,
+// then the fewest 1000s (the spare 500s and 100s stand in for the rest); coins are not asked of the bank, only counted. The server counts
+// (bills); here it is only drawn.
 const pwCash_ = { last: null, half: "", month: "" };      // half = the button pressed, for the month on screen only
 
 // what the card shows. Pure (Node tests)
@@ -19,7 +22,16 @@ function pwCashView(c, half) {
   const most = Math.max(0, ...list.map((r) => r.sum.value || 0));
   const bars = most ? list.map((r) => ({ key: r.key, pay: ((r.pay.value || 0) / most) * 100, exp: ((r.exp.value || 0) / most) * 100, sum: r.sum })) : [];
   const bank = s.bank ? { rows: s.bank, sum: add(s.bank) } : null;
-  return { what, list, total: { key: "รวม", pay, exp, sum: all }, lacks, bars, bank, notes: s.notes || [], from: s.from, to: s.to };
+  return { what, list, total: { key: "รวม", pay, exp, sum: all }, lacks, bars, bank, notes: s.notes || [], from: s.from, to: s.to, bills: pwCashBills(s.bills, pay) };
+}
+// the note list as the card shows it: the notes asked for, the coins the envelopes need apart; over = the round packs above the pay
+function pwCashBills(b, pay) {
+  if (!b || !b.rows) return null;
+  const n = (x) => x.toLocaleString("en-US");
+  const rows = b.rows.filter((r) => !r.coin && (r.ask > 0 || r.need > 0)).map((r) => ({ ...r, name: `แบงค์ ${r.face}`, title: r.by.map(([k, x]) => `${k} ${n(x)}`).join(" · "),
+    say: r.face === 1000 ? (r.need > r.ask ? `อีก ${n(r.need - r.ask)} ใช้แบงค์ย่อยแทน` : "") : `ใช้จริง ${n(r.need)}` }));
+  const coins = b.rows.filter((r) => r.coin && r.need > 0).map((r) => `${r.face} บาท ${n(r.need)} เหรียญ`);
+  return { rows, coins, coinSum: b.coins, people: b.people, sum: b.sum, drawn: b.drawn, over: b.over, part: (b.part || []).length || pay.state !== "ok" ? "ยังไม่ครบ" : "" };
 }
 const pwCashParts = (x) => (x.parts || []).map(([k, v]) => `${k} ${pwBaht(v)}`).join(" · ");
 
@@ -70,6 +82,13 @@ function pwCashDraw(box, c) {
           el("div", { class: "pw-cash-name" }, el("span", { text: "โอนธนาคาร" }), el("b", { text: !v.bank ? "ไม่มี" : v.bank.sum.value == null ? "—" : pwBaht(v.bank.sum.value) })),
           el("div", { class: "small muted", text: !v.bank ? "เงินเบิกกลางเดือนจ่ายเป็นเงินสด"
             : [...v.bank.rows.map((r) => `${r.key} ${r.value == null ? "—" : pwBaht(r.value)}`), "ไม่ต้องใช้เงินสด"].join(" · ") })))),
+    v.bills ? el("div", { class: "pw-cash-bills" },
+      el("div", { class: "pw-cash-name" }, el("b", { text: "แบงค์ย่อยที่ต้องแลก" }), v.bills.part ? el("span", { class: "small warn", text: v.bills.part }) : null),
+      el("div", { class: "small muted", text: `${v.what}ใส่ซอง ${v.bills.people.toLocaleString("en-US")} คน ${pwBaht(v.bills.sum)} · แบงค์ย่อยปัดขึ้นเป็นเต็มร้อยใบ` }),
+      el("div", { class: "pw-cash-faces" }, ...v.bills.rows.map((r) => el("div", { class: "pw-cash-face", title: r.title },
+        el("span", { class: "small muted", text: r.name }), el("b", { text: r.ask.toLocaleString("en-US") }), el("span", { class: "small muted", text: r.say })))),
+      el("div", { class: "small muted", text: [`รวมที่แลก ${pwBaht(v.bills.drawn)}`, v.bills.over > 0 ? `มากกว่า${v.what} ${pwBaht(v.bills.over)}` : ""].filter(Boolean).join(" · ") }),
+      v.bills.coins.length ? el("div", { class: "small muted", text: `เหรียญที่ต้องใช้ (ไม่ได้แลก) ${v.bills.coins.join(" · ")} · รวม ${pwBaht(v.bills.coinSum)}` }) : null) : null,
     v.lacks.length || v.notes.length ? el("ul", { class: "pw-who pw-exp-list pw-cash-say" },
       ...v.lacks.map((x) => el("li", {}, pwMark(x.state), el("span", { text: x.text }))), ...v.notes.map((t) => el("li", {}, pwMark("carry", "ควรตรวจ"), el("span", { text: t })))) : null));
 }
