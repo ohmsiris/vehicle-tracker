@@ -4050,6 +4050,14 @@ def api_payroll_bank(month: str = Query(default=""), x_app_token: str = Header(d
     return _pw_call(payroll_bank.look, month, mgr.today_th())
 
 
+@app.get("/api/payroll/cash")
+def api_payroll_cash(month: str = Query(default=""), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """สรุปเงินสด: the cash to have ready per branch, กลางเดือน and สิ้นเดือน (owner, 30 Dec 2026). The owner only. app/payroll_cash.py."""
+    from app import mgr, payroll_cash
+    _check_owner(x_app_token, token)
+    return _pw_call(payroll_cash.look, month, mgr.today_th())
+
+
 @app.post("/api/payroll/bank/template")
 def api_payroll_bank_template(file: UploadFile = File(...), save: bool = Form(default=False), x_app_token: str = Header(default=""),
                               token: str = Query(default="")) -> dict:
