@@ -12,10 +12,11 @@ visualize for mid month end month"; the layout is the one he approved). On the p
   * a gap (cover, หน้าเบิกกลางเดือน) is said, never evened out.
   * แบงค์ย่อยที่ต้องแลก (owner, 30 Dec 2026: "optimise so that every one has like แบงค์ย่อย enough to give out to everyone", "ให้แลกแค่ยอดเดียว
     ก็ได้ คนทำคนเดียวกัน", "Round to closest 100 note counts so its easy", "I told her the 500,100,50,20 only no coins", "I'm actually
-    pulling the salary out only"): ONE list for both branches, for the pay envelopes alone (คชจ. + น้ำมัน is not in it). Each person's
-    money in the fewest notes; every note under 1000 rounded UP to whole hundreds (never short); then the fewest 1000s that still fill
-    every envelope when the spare 500s and 100s stand in for a 1000 (never the 50s and 20s), so what is drawn stays close to the pay.
-    Coins are not asked of the bank: the card says how many the envelopes need. Counts only: no name, no person's pay leaves here.
+    pulling the salary out only", "i can exchange with the company money"): ONE list for both branches, for the pay envelopes alone
+    (คชจ. + น้ำมัน is not in it), and what is drawn is the pay itself, to the baht. Every note under 1000 rounded UP to whole hundreds
+    (never short), the rest in 1000s with what is under 1000 loose. Then ONE swap with the company's money: the spare small notes and
+    the loose baht for the 1000s still missing and the coins, after which every envelope is filled with the fewest notes and nothing
+    is left. Coins are not asked of the bank. Counts only: no name, no person's pay leaves here.
 """
 from __future__ import annotations
 
@@ -31,7 +32,6 @@ HALVES = {"mid": ("midmonth", 1), "end": ("endmonth", 2)}
 DOCS = "batch,feed,branch,kind,page,written_total,read_total,status"
 FACES = (1000, 500, 100, 50, 20, 10, 5, 1)          # notes, then coins (no 2 baht coin: 1 baht does it)
 NOTES = (1000, 500, 100, 50, 20)                   # what the bank is asked for; the coins come from the office
-BIG = (1000, 500, 100)                             # a 1000 may be handed out as 500s or 100s, never as 50s and 20s
 BUNDLE = 100                                       # the bank's pack: what a note count under 1000 is rounded up to
 MID_UNTIL = 20                                     # the page opens on กลางเดือน until this day of the month (the advance is paid on the 15th)
 
@@ -102,9 +102,9 @@ def fewest(amount) -> dict:
 
 def bills(parts: list[dict]) -> Optional[dict]:
     """The notes to ask the bank for. parts: one a branch {key, people: every person's cash, None = not known person by person}.
-    -> {rows: [{face, coin, need (fewest notes), by: [[branch, n]], ask}], people, sum (their money), drawn (the notes asked for), over
-    (drawn - sum), coins (baht the envelopes need in coins), part: [branches without their people]}; a coin's ask is its need.
-    None: no person's money is known yet."""
+    -> {rows: [{face, coin, need (fewest notes), by: [[branch, n]], ask}], people, sum (their money = what is drawn), loose (the baht
+    under 1000 of what is drawn), swap: {give: [[face, n]], take: [[face, n]], sum} (with the company's money; None = nothing to swap),
+    part: [branches without their people]}. A coin is never asked for. None: no person's money is known yet."""
     if not any(p["people"] for p in parts):
         return None
     need = {f: {p["key"]: 0 for p in parts} for f in FACES}
@@ -113,13 +113,17 @@ def bills(parts: list[dict]) -> Optional[dict]:
             for f, n in fewest(amount).items():
                 need[f][p["key"]] += n
     count = {f: sum(need[f].values()) for f in FACES}
-    ask = {f: math.ceil(count[f] / BUNDLE) * BUNDLE if f in NOTES else count[f] for f in FACES[1:]}
-    big = sum(f * count[f] for f in BIG)                       # what the envelopes hold in 1000s, 500s and 100s
-    ask[1000] = max(0, math.ceil((big - sum(f * ask[f] for f in BIG[1:])) / 1000))
-    drawn, total = float(sum(f * ask[f] for f in NOTES)), float(sum(f * count[f] for f in FACES))
-    return {"rows": [{"face": f, "coin": f not in NOTES, "need": count[f], "by": [[k, n] for k, n in need[f].items()], "ask": ask[f]} for f in FACES],
-            "people": sum(len(p["people"] or []) for p in parts), "sum": total, "drawn": drawn, "over": round(drawn - total, 2),
-            "coins": float(sum(f * count[f] for f in FACES if f not in NOTES)), "part": [p["key"] for p in parts if not p["people"]]}
+    total = sum(f * count[f] for f in FACES)
+    ask = {f: math.ceil(count[f] / BUNDLE) * BUNDLE for f in NOTES[1:]}
+    if sum(f * n for f, n in ask.items()) > total:             # a pay too small for whole packs: the notes as they are needed
+        ask = {f: count[f] for f in NOTES[1:]}
+    ask[1000], loose = divmod(total - sum(f * n for f, n in ask.items()), 1000)
+    give = [[f, ask[f] - count[f]] for f in NOTES[1:] if ask[f] > count[f]]
+    take = [[f, count[f] - ask.get(f, 0)] for f in FACES if count[f] > ask.get(f, 0)]
+    return {"rows": [{"face": f, "coin": f not in NOTES, "need": count[f], "by": [[k, n] for k, n in need[f].items()], "ask": ask.get(f, 0)} for f in FACES],
+            "people": sum(len(p["people"] or []) for p in parts), "sum": float(total), "loose": float(loose),
+            "swap": {"give": give, "take": take, "sum": float(sum(f * n for f, n in take))} if take else None,
+            "part": [p["key"] for p in parts if not p["people"]]}
 
 
 def with_bills(half: dict, people: dict) -> dict:

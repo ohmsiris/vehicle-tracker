@@ -4010,6 +4010,8 @@ button.pw-go-a { text-decoration: none; font-weight: 600; }
 .pw-cash-faces { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 10px 0 8px; max-width: 900px; }
 .pw-cash-face { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-variant-numeric: tabular-nums; }
 .pw-cash-face b { font-size: 24px; line-height: 1.25; font-weight: 650; }
+.pw-cash-swap { font-size: 14px; line-height: 1.7; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pw-cash-swap b { font-weight: 650; }
 @media (max-width: 760px) {
   .pw-cash-grid { grid-template-columns: minmax(0, 1fr); }
   .pw-cash-t th, .pw-cash-t td { padding: 9px 2px; font-size: 12.5px; }

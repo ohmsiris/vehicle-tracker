@@ -93,24 +93,28 @@ def test_the_notes_to_exchange_are_one_list_in_whole_hundreds():
     assert rows[1000]["need"] == 21 * 40 + 31 and rows[1000]["by"] == [["KK", 840], ["SRB", 31]]
     assert (rows[500]["need"], rows[500]["ask"]) == (40 + 40 + 1 + 1, 100) and (rows[100]["need"], rows[100]["ask"]) == (40 + 80 + 13, 200)
     assert all(r["ask"] % 100 == 0 and r["ask"] >= r["need"] for f, r in rows.items() if f in (500, 100, 50, 20))   # whole hundreds, never short
-    assert all(r["coin"] and r["ask"] == r["need"] for f, r in rows.items() if f < 20)                  # "no coins": counted, not asked for
-    assert b["coins"] == 200 + 7 + 9 + 1 and b["sum"] == sum(kk) + sum(srb) and b["people"] == 124 and b["part"] == []
-    # the 1000s: the fewest that fill every envelope when the spare 500s and 100s stand in for a 1000, the 50s and 20s never
-    big = 871 * 1000 + 82 * 500 + 133 * 100
-    assert rows[1000]["ask"] == 856 and 0 <= rows[1000]["ask"] * 1000 + 100 * 500 + 200 * 100 - big < 1000
-    assert b["drawn"] == 856000 + 50000 + 20000 + 100 * 50 + 100 * 20 and b["over"] == b["drawn"] - b["sum"]
-    plain = pc.bills([{"key": "KK", "people": [9000] * 50}])                                             # nothing to round: the pay itself
-    assert {r["face"]: r["ask"] for r in plain["rows"]} == {1000: 450, 500: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 1: 0} and plain["over"] == 0
+    assert all(r["coin"] and r["ask"] == 0 for f, r in rows.items() if f < 20)                         # "no coins": never asked of the bank
+    assert b["sum"] == sum(kk) + sum(srb) and b["people"] == 124 and b["part"] == []
+    assert [x for x in b["swap"]["take"] if x[0] < 20] == [[10, 0 + 0], [5, 40 + 2], [1, 2 + 4 + 1]][1:]  # the coins come by the swap: 575 x40, 6927, 4399, 19451
+    # what is drawn is the pay itself: the rest in 1000s, what is under 1000 loose
+    assert (rows[1000]["ask"], b["loose"]) == divmod(b["sum"] - 50000 - 20000 - 5000 - 2000, 1000)
+    assert sum(r["face"] * r["ask"] for r in b["rows"]) + b["loose"] == b["sum"]
+    plain = pc.bills([{"key": "KK", "people": [9000] * 50}])                                             # nothing to round: the pay itself, no swap
+    assert {r["face"]: r["ask"] for r in plain["rows"]} == {1000: 450, 500: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 1: 0} and plain["swap"] is None
+    tiny = pc.bills([{"key": "KK", "people": [1575]}])                                                   # too small for whole packs: as needed
+    assert {r["face"]: r["ask"] for r in tiny["rows"] if r["ask"]} == {1000: 1, 500: 1, 50: 1, 20: 1} and tiny["loose"] == 5
+    assert tiny["swap"] == {"give": [], "take": [[5, 1]], "sum": 5}
     assert pc.bills([{"key": "KK", "people": None}]) is None                                            # nobody's money known: no list
 
 
-def test_december_2569_would_have_asked_for_644_thousands():
-    """The day he asked: 727,222.00 of pay, 87,000.00 of it in small notes; 640 thousands left 4 envelopes to fill from 50s and 20s."""
+def test_december_2569_is_the_pay_itself_and_one_swap():
+    """The day he asked: 727,222.00 of pay drawn as 87,000.00 of small notes + 640,222.00, then swapped with the company's money."""
     need = {1000: 685, 500: 35, 100: 206, 50: 43, 20: 77, 10: 20, 5: 35, 1: 57}
     people = [f for f, n in need.items() for _ in range(n)]                                             # one made-up hand-out a note
     got = pc.bills([{"key": "KK", "people": people}])
-    assert sum(people) == 727222 and {r["face"]: r["ask"] for r in got["rows"]} == {1000: 644, 500: 100, 100: 300, 50: 100, 20: 100, 10: 20, 5: 35, 1: 57}
-    assert (got["drawn"], got["over"], got["coins"]) == (731000, 3778, 432)
+    assert got["sum"] == 727222 and {r["face"]: r["ask"] for r in got["rows"]} == {1000: 640, 500: 100, 100: 300, 50: 100, 20: 100, 10: 0, 5: 0, 1: 0}
+    assert got["loose"] == 222 and got["swap"] == {"give": [[500, 65], [100, 94], [50, 57], [20, 23]], "take": [[1000, 45], [10, 20], [5, 35], [1, 57]], "sum": 45432}
+    assert sum(f * n for f, n in got["swap"]["give"]) + got["loose"] == got["swap"]["sum"]              # both sides of the swap are the same money
 
 
 def test_the_list_counts_cash_people_only_and_never_the_papers():
@@ -120,7 +124,7 @@ def test_the_list_counts_cash_people_only_and_never_the_papers():
     assert end["people"] == 3 and end["sum"] == 12120 + 6927 + 2700 and {r["face"]: r["need"] for r in end["rows"]}[1000] == 12 + 6 + 2
     assert pc.view(a, DOCS, [], SHEETS, date(2026, 12, 20))["end"]["bills"] is None                     # the period is not over: no list yet
     mid = pc.view(a, DOCS, [], {**SHEETS, "kk": {**SHEETS["kk"], "amounts": {"a": 1500.0, "b": 3000.0, "c": None}}}, TODAY)["mid"]["bills"]
-    assert mid["people"] == 2 and mid["part"] == ["SRB"] and {r["face"]: r["ask"] for r in mid["rows"]}[500] == 100
+    assert mid["people"] == 2 and mid["part"] == ["SRB"] and {r["face"]: r["ask"] for r in mid["rows"] if r["ask"]} == {1000: 4, 500: 1}
 
 
 def test_the_owner_only_and_what_is_read(monkeypatch):
@@ -157,6 +161,6 @@ def test_the_cards_totals(tmp_path):
     assert [x["state"] for x in lack["lacks"]] == ["carry", "miss", "miss", "miss"] and end["bills"] is None and lack["bills"] is None
     a = {**answer(), "people": [person("kk", 12120), person("fac", 6927)]}
     got = see(pc.view(a, DOCS, [], SHEETS, TODAY), "end")["bills"]
-    assert [(r["name"], r["ask"], r["say"]) for r in got["rows"]] == [("แบงค์ 1000", 0, "อีก 18 ใช้แบงค์ย่อยแทน"), ("แบงค์ 500", 100, "ใช้จริง 1"), ("แบงค์ 100", 100, "ใช้จริง 5"),
-                                                                    ("แบงค์ 20", 100, "ใช้จริง 2")]
-    assert got["coins"] == ["5 บาท 1 เหรียญ", "1 บาท 2 เหรียญ"] and got["coinSum"] == 7 and got["part"] == "" and got["rows"][0]["title"] == "KK 12 · SRB 6"
+    assert [(r["name"], r["ask"], r["say"]) for r in got["rows"]] == [("แบงค์ 1000", 18, "ใส่ซอง 18"), ("แบงค์ 500", 1, "ใช้จริง 1"), ("แบงค์ 100", 5, "ใช้จริง 5"),
+                                                                    ("แบงค์ 20", 2, "ใช้จริง 2")]
+    assert got["swap"] == {"sum": 7, "give": ["เศษ 7.00"], "take": ["เหรียญ\u00a05\u00a0×\u00a01", "เหรียญ\u00a01\u00a0×\u00a02"]} and got["part"] == "" and got["rows"][0]["title"] == "KK 12 · SRB 6"
