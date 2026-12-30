@@ -65,8 +65,9 @@ def test_the_paper():
     wb = book(rows=rows)
     assert wb.sheetnames == ["26-31", "1-5", "6-10", "11-15", "16-20", "21-25"]
     ws = wb["26-31"]
-    assert str(ws["A1"].value).startswith("ใบลงชื่อ ธันวาคม 2569") and ws["C1"].value == "เสาร์ 26" and ws["M1"].value == "พฤหัส 31"
-    assert str(wb["1-5"]["A1"].value).startswith("ใบลงชื่อ มกราคม 2570") and wb["1-5"]["C1"].value == "ศุกร์ 1"
+    assert {str(w["A1"].value).split("\n")[0] for w in wb} == {"ใบลงชื่อ รอบ 26 ธ.ค. 69 - 25 ม.ค. 70"}      # the round, on every page
+    days = [w.cell(row=1, column=c).value for w in wb for c in range(3, w.max_column + 1, 2)]
+    assert days == list(range(26, 32)) + list(range(1, 26))                           # numbers alone, no weekday
     assert "เข้า" in str(ws["C2"].value) and ss.MY_IN in str(ws["C2"].value) and "ออก" in str(ws["D2"].value)
     for ws in wb:
         assert (ws.page_setup.paperSize, ws.page_setup.orientation, ws.page_setup.scale) == ("9", "landscape", 100) or \
@@ -92,7 +93,7 @@ def test_the_file_and_its_route(monkeypatch):
     asked = {}
     monkeypatch.setattr(supabase, "select_all", lambda table, params: asked.update({table: params}) or list(EMPLOYEES))
     data, name = ss.file("drivers", MONTH)
-    assert name == "ใบลงชื่อ สระบุรี (พนักงานขับรถ) มกราคม 2570.xlsx" and data[:2] == b"PK"
+    assert name == "ใบลงชื่อ สระบุรี (พนักงานขับรถ) 26 ธ.ค. 69 - 25 ม.ค. 70.xlsx" and data[:2] == b"PK"
     assert "daily_rate" not in asked["employees"]["select"] and "id_card" not in asked["employees"]["select"]
     f = next(x for x in forms.FORMS if x["key"] == "signin")
     assert [g["key"] for g in f["groups"]] == list(ss.GROUPS) and [g["label"] for g in f["groups"]] == list(ss.GROUPS.values())

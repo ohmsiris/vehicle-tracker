@@ -10,7 +10,8 @@ The paper is his own (two Word files, ใบลงชื่อ พนักง�
 * The days run as the pay month does, five to a sheet as on his paper: 26-31, 1-5, 6-10, 11-15, 16-20, 21-25, a tab each, so the halves
   (26-10, 11-25) end on a sheet. Every day has เข้า and ออก, each a box with his diagonal line: name above it, time below. A box is as
   wide as on his paper (2.1 cm; 1.85 cm on the six-day sheet), and taller, because the list is shorter.
-* The month is printed, never written by hand, and each day has its weekday.
+* Every page is headed with the whole round, "รอบ 26 ธ.ค. 69 - 25 ม.ค. 70", never a calendar month, and a day is its number alone (owner,
+  30 Dec 2026: "can we do 26-25 instead and day of the week isnt necessary"). Nothing is left to write by hand.
 * Print rules: A4 landscape, Sarabun, margins 0.5 cm, no page numbers, white backgrounds, the headings on every page. All tabs are
   selected when the file opens, so one print gives the whole month. Burmese beside เข้า / ออก on the front of house sheet.
   Names and codes only: no pay. Who may download: whoever has the แบบฟอร์ม page (/api/forms).
@@ -32,6 +33,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.pagebreak import Break
 
 from app import advances, employees, timeslip
+from app.driver_list import TH_SHORT
 
 TITLE = "ใบลงชื่อ"
 BRANCH = "สระบุรี"
@@ -40,7 +42,6 @@ DRIVER_CODE = "SB-PD"
 GROUPS = {"drivers": "พนักงานขับรถ", "front": "ช่าง / ออฟฟิศ / ฝ่ายผลิต"}
 FILE_GROUPS = {"drivers": "พนักงานขับรถ", "front": "ช่าง ออฟฟิศ ฝ่ายผลิต"}
 BLOCKS = ((26, 31), (1, 5), (6, 10), (11, 15), (16, 20), (21, 25))
-WEEKDAYS = ("จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์", "เสาร์", "อาทิตย์")
 MY_IN, MY_OUT = "ဝင်", "ထွက်"
 
 FONT, MYF = "Sarabun", "Myanmar Text"
@@ -90,8 +91,13 @@ def pages(rows: list[dict]) -> list[list[dict]]:
     return [lines[i:i + per] for i in range(0, len(lines), per)]
 
 
+def round_text(month: str) -> str:
+    """'2027-01' -> '26 ธ.ค. 69 - 25 ม.ค. 70'."""
+    return " - ".join(f"{d.day} {TH_SHORT[d.month]} {(d.year + 543) % 100:02d}" for d in timeslip.period_bounds(month))
+
+
 def file_name(group: str, month: str) -> str:
-    return f"{TITLE} {BRANCH} ({FILE_GROUPS[group]}) {timeslip.label(month)}.xlsx"
+    return f"{TITLE} {BRANCH} ({FILE_GROUPS[group]}) {round_text(month)}.xlsx"
 
 
 # --------------------------------------------------------------------------------------------- the paper (pure)
@@ -106,7 +112,7 @@ def _head(word: str, burmese: str):
     return CellRichText(TextBlock(f(FONT, 9.5, True), f"{word} "), TextBlock(f(MYF, 8), burmese), TextBlock(f(FONT, 9.5, True), "\nชื่อ / เวลา"))
 
 
-def _tab(wb: Workbook, group: str, days: list[date], sheets: list[list[dict]]) -> None:
+def _tab(wb: Workbook, group: str, month: str, days: list[date], sheets: list[list[dict]]) -> None:
     six = len(days) > 5
     code_px, name_px, box_px = (CODE_PX_6, NAME_PX_6, BOX_PX_6) if six else (CODE_PX, NAME_PX, BOX_PX)
     burmese = group == "front"
@@ -126,13 +132,12 @@ def _tab(wb: Workbook, group: str, days: list[date], sheets: list[list[dict]]) -
     for col, px in enumerate([code_px, name_px] + [box_px] * (ncol - 2), start=1):
         ws.column_dimensions[get_column_letter(col)].width = _width(px)
 
-    month = f"{timeslip.TH_MONTHS[days[0].month]} {days[0].year + 543}"
     ws.merge_cells("A1:B1")
-    ws["A1"] = f"{TITLE} {month}\n{GROUPS[group]} - {BRANCH}"
+    ws["A1"] = f"{TITLE} รอบ {round_text(month)}\n{GROUPS[group]} - {BRANCH}"
     for i, d in enumerate(days):
         col = 3 + 2 * i
         ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + 1)
-        ws.cell(row=1, column=col, value=f"{WEEKDAYS[d.weekday()]} {d.day}")
+        ws.cell(row=1, column=col, value=d.day)
         ws.cell(row=2, column=col, value=_head("เข้า", MY_IN if burmese else ""))
         ws.cell(row=2, column=col + 1, value=_head("ออก", MY_OUT if burmese else ""))
     ws["A2"], ws["B2"] = "รหัส", "ชื่อ"
@@ -140,7 +145,7 @@ def _tab(wb: Workbook, group: str, days: list[date], sheets: list[list[dict]]) -
         for col in range(1, ncol + 1):
             c = ws.cell(row=r, column=col)
             c.border, c.alignment = border(col), center
-            c.font = Font(name=FONT, size=(9 if col < 3 else 13) if r == 1 else 9.5, bold=True, color="000000")
+            c.font = Font(name=FONT, size=(9 if col < 3 else 16) if r == 1 else 9.5, bold=True, color="000000")
     head_h = HEAD_H_MY if burmese else HEAD_H
     ws.row_dimensions[1].height, ws.row_dimensions[2].height = DAY_H, head_h
 
@@ -181,7 +186,7 @@ def to_xlsx(group: str, month: str, rows: list[dict]) -> bytes:
     wb.remove(wb.active)
     sheets = pages(rows)
     for days in blocks(month):
-        _tab(wb, group, days, sheets)
+        _tab(wb, group, month, days, sheets)
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
