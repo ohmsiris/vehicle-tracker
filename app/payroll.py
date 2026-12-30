@@ -104,7 +104,7 @@ GROUP_ORDER = ["DRV-A", "DRV-B", "DRV-C", "DRV-D", "DRV-E", "DRV-F", "FAC-COM", 
 # ---- THE RULES, as data. Workbook "แบบคำนวณเงินเดือน (เสนอ).xlsx", sheets วิธีใช้ and กติกา; the owner on 27 Nov 2026: "keep the rules you wrote
 # on the excel template, that's the primary for now; make sure it's visible and intuitive to see". Nothing here calculates: the texts are
 # shown (the answer's "rules", each person's "formula") so the owner reads the very rule the next step will apply.
-RULES_SOURCE = "แบบคำนวณเงินเดือน (เสนอ) · เจ้าของยืนยัน 27/11/2026"
+RULES_SOURCE = "แบบคำนวณเงินเดือน · เจ้าของยืนยัน 27/11/2026"
 BONUS_BAHT = 1000                                 # เบี้ยขยัน: days worked >= the days of the period, and not withheld
 BAG_PRICE = 140                                   # ทวาย: his truck's fuel / 140 = the ซอง taken off before the baht per ซอง
 # one line each; {start} {end} {days} {bonus} {bag_price} {kk_rest} are filled in by build_rules

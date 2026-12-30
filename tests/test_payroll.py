@@ -804,7 +804,7 @@ def test_the_rules_are_shown_as_the_workbook_writes_them():
              rate("KD", 400), rate("KP", 325), rate("KW", 325)]
     out = pw.build(src(employees=people, rules=rules, rates=rates), MONTH, TODAY)
     r = out["rules"]
-    assert r["source"] == "แบบคำนวณเงินเดือน (เสนอ) · เจ้าของยืนยัน 27/11/2026" and set(r) == {"general", "groups", "source"}
+    assert r["source"] == "แบบคำนวณเงินเดือน · เจ้าของยืนยัน 27/11/2026" and set(r) == {"general", "groups", "source"}
     g = r["general"]
     assert len(g) == 11 and all(isinstance(x, str) and x for x in g)            # no branch set aside since 29 Nov 2026: no hold line
     assert g[0] == "งวดเงินเดือน: วันที่ 26 ของเดือนก่อน ถึง 25 ของเดือนนี้ (งวดนี้ 26/10/2026 ถึง 25/11/2026 · 31 วัน)"
