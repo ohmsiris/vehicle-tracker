@@ -51,3 +51,11 @@ def test_the_pdf_copy_uses_the_servers_font_scaled():
     x = _doc(rd.build([s], marks=True))
     assert "TH Sarabun New" not in x and 'w:ascii="Sarabun"' in x
     assert '<w:sz w:val="32"/>' not in x                              # 16 pt -> about 11.5 pt
+
+
+def test_a_pdf_asks_to_be_printed_one_sided():
+    import pymupdf
+    blank = pymupdf.open()
+    blank.new_page()
+    out = pymupdf.open(stream=rd._draw_diagonals(blank.tobytes()), filetype="pdf")
+    assert out.xref_get_key(out.pdf_catalog(), "ViewerPreferences/Duplex") == ("name", "/Simplex")
