@@ -359,6 +359,7 @@ def _draw_diagonals(pdf: bytes) -> bytes:
         doc.xref_set_key(cat, key, "null")
     for page in doc:
         doc.xref_set_key(page.xref, "StructParents", "null")
+    doc.xref_set_key(cat, "ViewerPreferences/Duplex", "/Simplex")   # the print window opens on one-sided (owner, 30 Dec 2026)
     out = doc.tobytes(garbage=4, deflate=True, deflate_fonts=True)
     doc.close()
     return out
