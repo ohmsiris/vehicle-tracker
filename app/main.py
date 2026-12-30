@@ -1969,6 +1969,13 @@ def api_machine_plan(machine_id: str, x_app_token: str = Header(default=""), tok
     return _machinery_call(machine_plan.machine_plan, machine_id, repair_requests.today_bangkok())
 
 
+@app.put("/api/machines/{machine_id}/overhaul-round")
+def api_set_overhaul_round(machine_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """"โอเวอร์ฮอลในอีก N รอบถ่ายน้ำมัน" on a machine whose last overhaul has no date."""
+    _check_token(x_app_token, token)
+    return _machinery_call(machine_plan.set_overhaul_round, machine_id, body, repair_requests.today_bangkok())
+
+
 @app.post("/api/machines/{machine_id}/readings")
 def api_add_machine_reading(machine_id: str, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)
