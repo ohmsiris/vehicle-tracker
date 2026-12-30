@@ -4,7 +4,8 @@
 // owner only: a figure not in yet has value null and says why. A total with one missing is the known part, marked ยังไม่ครบ.
 // แบงค์ย่อยที่ต้องแลก (owner, 30 Dec 2026): one list for both branches, for the pay envelopes alone, and the pay itself is what is drawn.
 // Each note under 1000 in whole hundreds, the rest in 1000s; then one swap with the company's money (the spare small notes for the 1000s
-// still missing and the coins). The server counts (bills); here it is only drawn.
+// still missing and the coins). The server counts (bills); here it is only drawn. Each note carries the colour of the Thai note itself
+// (owner, 30 Dec 2026: "colour code it so it matches Thai notes"): 20 green, 50 blue, 100 red, 500 purple, 1000 brown; the words stay.
 const pwCash_ = { last: null, half: "", month: "" };      // half = the button pressed, for the month on screen only
 
 // what the card shows. Pure (Node tests)
@@ -27,10 +28,10 @@ function pwCashView(c, half) {
 // the note list as the card shows it: the notes asked for, then the swap's two sides in words
 function pwCashBills(b, pay) {
   if (!b || !b.rows) return null;
-  const n = (x) => x.toLocaleString("en-US"), face = (f) => `${f >= 20 ? "แบงค์" : "เหรียญ"} ${f}`, list = (xs) => xs.map(([f, x]) => `${face(f)} × ${n(x)}`.replace(/ /g, "\u00a0"));
+  const n = (x) => x.toLocaleString("en-US"), face = (f) => `${f >= 20 ? "แบงค์" : "เหรียญ"} ${f}`, list = (xs) => xs.map(([f, x]) => ({ face: f, text: `${face(f)} × ${n(x)}` }));
   const rows = b.rows.filter((r) => !r.coin && (r.ask > 0 || r.need > 0)).map((r) => ({ ...r, name: face(r.face), title: r.by.map(([k, x]) => `${k} ${n(x)}`).join(" · "),
     say: `${r.face === 1000 ? "ใส่ซอง" : "ใช้จริง"} ${n(r.need)}` }));
-  const swap = b.swap ? { sum: b.swap.sum, give: [...list(b.swap.give), ...(b.loose ? [`เศษ ${pwBaht(b.loose)}`] : [])], take: list(b.swap.take) } : null;
+  const swap = b.swap ? { sum: b.swap.sum, give: [...list(b.swap.give), ...(b.loose ? [{ face: 0, text: `เศษ ${pwBaht(b.loose)}` }] : [])], take: list(b.swap.take) } : null;
   return { rows, swap, people: b.people, sum: b.sum, loose: b.loose, part: (b.part || []).length || pay.state !== "ok" ? "ยังไม่ครบ" : "" };
 }
 const pwCashParts = (x) => (x.parts || []).map(([k, v]) => `${k} ${pwBaht(v)}`).join(" · ");
@@ -86,12 +87,12 @@ function pwCashDraw(box, c) {
       el("div", { class: "pw-cash-name" }, el("b", { text: "แบงค์ย่อยที่ต้องแลก" }), v.bills.part ? el("span", { class: "small warn", text: v.bills.part }) : null),
       el("div", { class: "small muted", text: [`${v.what}ใส่ซอง ${v.bills.people.toLocaleString("en-US")} คน ${pwBaht(v.bills.sum)}`, "แบงค์ย่อยปัดขึ้นเป็นเต็มร้อยใบ",
         v.bills.loose ? `เศษ ${pwBaht(v.bills.loose)}` : ""].filter(Boolean).join(" · ") }),
-      el("div", { class: "pw-cash-faces" }, ...v.bills.rows.map((r) => el("div", { class: "pw-cash-face", title: r.title },
+      el("div", { class: "pw-cash-faces" }, ...v.bills.rows.map((r) => el("div", { class: `pw-cash-face f${r.face}`, title: r.title },
         el("span", { class: "small muted", text: r.name }), el("b", { text: r.ask.toLocaleString("en-US") }), el("span", { class: "small muted", text: r.say })))),
       v.bills.swap ? el("div", { class: "pw-cash-swap" },
         el("div", {}, el("b", { text: "แลกกับเงินบริษัท" }), el("span", { text: ` ${pwBaht(v.bills.swap.sum)}` })),
-        el("div", {}, el("span", { class: "muted", text: "ให้ " }), v.bills.swap.give.join(" · ")),
-        el("div", {}, el("span", { class: "muted", text: "รับ " }), v.bills.swap.take.join(" · "))) : null) : null,
+        ...[["ให้", v.bills.swap.give], ["รับ", v.bills.swap.take]].map(([word, items]) => el("div", { class: "pw-cash-side" }, el("span", { class: "muted", text: word }),
+          ...items.map((x) => el("span", { class: `pw-cash-chip f${x.face}`, text: x.text }))))) : null) : null,
     v.lacks.length || v.notes.length ? el("ul", { class: "pw-who pw-exp-list pw-cash-say" },
       ...v.lacks.map((x) => el("li", {}, pwMark(x.state), el("span", { text: x.text }))), ...v.notes.map((t) => el("li", {}, pwMark("carry", "ควรตรวจ"), el("span", { text: t })))) : null));
 }

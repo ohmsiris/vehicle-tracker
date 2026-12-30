@@ -163,4 +163,4 @@ def test_the_cards_totals(tmp_path):
     got = see(pc.view(a, DOCS, [], SHEETS, TODAY), "end")["bills"]
     assert [(r["name"], r["ask"], r["say"]) for r in got["rows"]] == [("แบงค์ 1000", 18, "ใส่ซอง 18"), ("แบงค์ 500", 1, "ใช้จริง 1"), ("แบงค์ 100", 5, "ใช้จริง 5"),
                                                                     ("แบงค์ 20", 2, "ใช้จริง 2")]
-    assert got["swap"] == {"sum": 7, "give": ["เศษ 7.00"], "take": ["เหรียญ\u00a05\u00a0×\u00a01", "เหรียญ\u00a01\u00a0×\u00a02"]} and got["part"] == "" and got["rows"][0]["title"] == "KK 12 · SRB 6"
+    assert got["swap"] == {"sum": 7, "give": [{"face": 0, "text": "เศษ 7.00"}], "take": [{"face": 5, "text": "เหรียญ 5 × 1"}, {"face": 1, "text": "เหรียญ 1 × 2"}]} and got["part"] == "" and got["rows"][0]["title"] == "KK 12 · SRB 6"
