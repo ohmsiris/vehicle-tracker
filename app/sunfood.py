@@ -9,6 +9,8 @@ sunfood_prices (0.60 / 0.55 a kg). The period runs from the 26th to the 25th; it
 
 Checks before the bill (owner, 15 Dec 2026, from 2569's sheets: 11 notes never billed, a number typed twice):
   * a number used twice is blocked when typed, and an old one (from the Excel) is shown in red;
+  * a number marked ยกเลิก holds no delivery, so it does not block: a note skipped and marked ยกเลิก in a month already billed is
+    typed as a real note when it is used later (owner, 30 Dec 2026: 157-7838). The ยกเลิก row and its bill stay as they were;
   * a number skipped inside the run (the next note is within a book's length) must be typed or marked ยกเลิก before the bill.
 A spare book (108, used when the usual truck is in the shop) is typed by hand; the next row goes back to the main book."""
 import re
@@ -109,10 +111,11 @@ def price_on(prices: list[dict], day: str) -> Optional[dict]:
 
 
 def duplicates(notes: list[dict]) -> list[dict]:
-    """Numbers on more than one row: [{note_no, days}]."""
+    """Numbers on more than one real note: [{note_no, days}]. A ยกเลิก row carries no delivery, so it does not count."""
     by = defaultdict(list)
     for n in notes:
-        by[int(n["note_no"])].append(n["day"])
+        if not n.get("void"):
+            by[int(n["note_no"])].append(n["day"])
     return [{"note_no": k, "label": label(k), "days": sorted(v)} for k, v in sorted(by.items()) if len(v) > 1]
 
 
@@ -319,16 +322,29 @@ def _billed_period(day: str) -> Optional[dict]:
     return rows[0] if rows else None
 
 
+def _taken(note_no: int, void: bool, but: Optional[int] = None) -> list[dict]:
+    """The rows that stop this number being saved (not counting row `but`): for a real note, the real notes already on the number --
+    a row marked ยกเลิก carries no delivery and does not hold it; for a ยกเลิก mark, any row at all."""
+    q = {"select": "id,day,void", "note_no": f"eq.{int(note_no)}", "order": "day.asc,id.asc"}
+    if but is not None:
+        q["id"] = f"neq.{int(but)}"
+    return [r for r in supabase.select("sunfood_notes", q) if void or not r.get("void")]
+
+
 def add(data: dict, who: str) -> dict:
     row = _clean(data, _prices())
     if _billed_period(row["day"]) and not row["void"]:            # a number marked ยกเลิก changes no money: it may close an old gap
         raise SunfoodError("งวดนี้ออกบิลแล้ว — เพิ่มไม่ได้")
-    same = supabase.select("sunfood_notes", {"select": "id,day", "note_no": f"eq.{row['note_no']}"})
+    same = _taken(row["note_no"], row["void"])
     if same:
         raise SunfoodError(f"เลขที่ {label(row['note_no'])} กรอกแล้ว (วันที่ {_dmy(same[0]['day'])})")
+    was_void = [] if row["void"] else _taken(row["note_no"], True)     # the ยกเลิก rows of this number: they stay, the log names them
     row["updated_by"] = who
     out = supabase.insert("sunfood_notes", [row])[0]
-    _log(who, "void" if row["void"] else "add", row["note_no"], {k: row[k] for k in ("day", "kg_crushed", "kg_block", "amount", "void", "remark")})
+    detail = {k: row[k] for k in ("day", "kg_crushed", "kg_block", "amount", "void", "remark")}
+    if was_void:
+        detail["cancelled_before"] = was_void[0]["day"]
+    _log(who, "void" if row["void"] else "add", row["note_no"], detail)
     return out
 
 
@@ -343,8 +359,8 @@ def update(row_id: int, data: dict, who: str) -> dict:
     row = _clean(merged, _prices())
     if _billed_period(row["day"]):
         raise SunfoodError("งวดนี้ออกบิลแล้ว — ย้ายไปวันนั้นไม่ได้")
-    if row["note_no"] != int(old["note_no"]):
-        same = supabase.select("sunfood_notes", {"select": "id,day", "note_no": f"eq.{row['note_no']}", "id": f"neq.{int(row_id)}"})
+    if row["note_no"] != int(old["note_no"]) or (old.get("void") and not row["void"]):     # a new number, or ยกเลิก made a real note
+        same = _taken(row["note_no"], row["void"], but=int(row_id))
         if same:
             raise SunfoodError(f"เลขที่ {label(row['note_no'])} กรอกแล้ว (วันที่ {_dmy(same[0]['day'])})")
     row["updated_by"] = who

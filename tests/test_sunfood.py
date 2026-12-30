@@ -99,3 +99,100 @@ def test_the_page_opens_on_the_oldest_month_not_billed():
     notes = [{"day": "2026-12-10", "bill_id": None}, {"day": "2026-11-20", "bill_id": 5}]
     assert sf.default_period(notes, [{"period": "2026-11"}], date(2026, 12, 26)) == "2026-12"     # on the 26th: last month still to bill
     assert sf.default_period([], [], date(2026, 12, 26)) == "2027-01"
+
+
+# ------------------------------------------------------------------ a number marked ยกเลิก can be typed again (owner, 30 Dec 2026)
+class FakeDb:
+    """The few calls add / update make, on rows held here: select with eq. / neq. matches, insert, update."""
+
+    def __init__(self, notes=(), bills=()):
+        self.t = {"sunfood_notes": [dict(r) for r in notes], "sunfood_bills": [dict(r) for r in bills], "sunfood_log": [],
+                  "sunfood_prices": [{"from_date": "2021-12-01", "crushed": 0.6, "block": 0.55}]}
+
+    def _match(self, row, params):
+        for k, v in params.items():
+            if k in ("select", "order"):
+                continue
+            op, val = str(v).split(".", 1)
+            same = str(row.get(k)) == val
+            if (op == "eq" and not same) or (op == "neq" and same):
+                return False
+        return True
+
+    def select(self, table, params=None):
+        return [dict(r) for r in self.t[table] if self._match(r, params or {})]
+
+    def insert(self, table, rows, **kw):
+        out = []
+        for r in rows:
+            r = {"id": 1000 + sum(len(v) for v in self.t.values()), **r}
+            self.t[table].append(r)
+            out.append(dict(r))
+        return out
+
+    def update(self, table, match, values):
+        out = []
+        for r in self.t[table]:
+            if self._match(r, match):
+                r.update(values)
+                out.append(dict(r))
+        return out
+
+
+def _db(monkeypatch, notes, bills=()):
+    db = FakeDb(notes, bills)
+    for name in ("select", "insert", "update"):
+        monkeypatch.setattr(sf.supabase, name, getattr(db, name))
+    monkeypatch.setattr(sf, "_today", lambda: date(2026, 12, 30))
+    return db
+
+
+DEC_BILL = {"id": 12, "period": "2026-12", "bill_no": "KK002-0062"}
+
+
+def test_a_number_cancelled_in_a_billed_month_can_be_typed_in_the_next(monkeypatch):
+    # his father marked 157-7838 ยกเลิก (ข้ามบิล) on 25/12/2569, the month was billed (KK002-0062), and the note was used after the 26th
+    old = {**n(7838, "2026-12-25", void=True, i=92), "bill_id": 12, "remark": "ข้ามบิล"}
+    db = _db(monkeypatch, [old], [DEC_BILL])
+    out = sf.add({"day": "2026-12-29", "note_no": "7838", "kg_crushed": "3000", "kg_block": ""}, "พ่อ")
+    assert out["note_no"] == 7838 and out["void"] is False and out["amount"] == 1800.0 and out["day"] == "2026-12-29"
+    kept = next(r for r in db.t["sunfood_notes"] if r["id"] == 92)                  # the billed month's row is as it was
+    assert kept["void"] is True and kept["bill_id"] == 12 and kept["day"] == "2026-12-25" and kept["amount"] == 0
+    log = db.t["sunfood_log"][-1]
+    assert log["action"] == "add" and log["detail"]["cancelled_before"] == "2026-12-25"   # the log says the number had been ยกเลิก
+    rows = db.t["sunfood_notes"]
+    assert sf.duplicates(rows) == []                                                 # ยกเลิก + the real note is not "a number twice"
+    assert sf.totals([r for r in rows if r["day"] <= "2026-12-25"])["amount"] == 0   # nothing added to the month already billed
+
+
+def test_a_number_on_a_real_note_is_still_refused(monkeypatch):
+    live = {**n(7837, "2026-12-25", 3190, 950, i=89), "bill_id": 12}
+    gone = {**n(7838, "2026-12-25", void=True, i=92), "bill_id": 12}
+    db = _db(monkeypatch, [live, gone], [DEC_BILL])
+    import pytest
+    with pytest.raises(sf.SunfoodError, match="157-7837 กรอกแล้ว"):                  # billed last month: not billed twice
+        sf.add({"day": "2026-12-29", "note_no": "7837", "kg_crushed": "3000"}, "พ่อ")
+    sf.add({"day": "2026-12-29", "note_no": "7838", "kg_crushed": "3000"}, "พ่อ")
+    with pytest.raises(sf.SunfoodError, match="157-7838 กรอกแล้ว"):                  # typed once: the second time is refused again
+        sf.add({"day": "2026-12-30", "note_no": "7838", "kg_crushed": "2000"}, "พ่อ")
+    with pytest.raises(sf.SunfoodError, match="157-7838"):                           # and it is not marked ยกเลิก a second time either
+        sf.add({"day": "2026-12-30", "note_no": "7838", "void": True}, "พ่อ")
+    assert len(db.t["sunfood_notes"]) == 3
+
+
+def test_an_edit_cannot_make_a_second_real_note_of_a_number(monkeypatch):
+    gone = n(7850, "2026-12-27", void=True, i=1)                                     # ยกเลิก in the month still open
+    live = n(7850, "2026-12-29", 3000, i=2)                                          # then typed as a real note
+    other = n(7851, "2026-12-29", 2000, i=3)
+    _db(monkeypatch, [gone, live, other])
+    import pytest
+    with pytest.raises(sf.SunfoodError, match="157-7850 กรอกแล้ว"):                  # the ยกเลิก row given kg: would be the number twice
+        sf.update(1, {"kg_crushed": "100", "void": False}, "พ่อ")
+    with pytest.raises(sf.SunfoodError, match="157-7850 กรอกแล้ว"):                  # another note renumbered onto it
+        sf.update(3, {"note_no": "7850"}, "พ่อ")
+    assert sf.update(2, {"kg_crushed": "3100"}, "พ่อ")["amount"] == 1860.0           # the real note itself is still edited freely
+
+
+def test_two_real_notes_of_a_number_are_still_a_duplicate():
+    rows = [n(7766, "2026-12-01", 100, i=1), n(7766, "2026-12-02", 100, i=2), n(7766, "2026-12-03", void=True, i=3)]
+    assert sf.duplicates(rows) == [{"note_no": 7766, "label": "156-7766", "days": ["2026-12-01", "2026-12-02"]}]
