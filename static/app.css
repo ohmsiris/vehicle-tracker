@@ -3973,6 +3973,41 @@ button.pw-go-a { text-decoration: none; font-weight: 600; }
 .pw-bal { margin: 5px 0 0; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .pw-bal b { font-weight: 650; }
 
+/* สรุปเงินสด (paycash.js): the cash to have ready per branch; the bars' two colours are the legend's, checked for colour-blind readers */
+:root { --cash-pay: #2f5bea; --cash-exp: #d97a12; }
+[data-theme="dark"] { --cash-pay: #6b8cff; --cash-exp: #c98016; }
+.pw-cash { margin-bottom: 16px; }
+.pw-cash:empty { display: none; }
+.pw-cash > .card { margin: 0; }
+.pw-cash-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
+.pw-cash-head .pw-h, .pw-cash-head .seg { margin: 0; }
+.pw-cash-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px 40px; align-items: end; }
+.pw-cash-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: 32px; line-height: 1.3; font-weight: 650; margin-bottom: 10px; }
+.pw-cash-big .small { font-weight: 550; color: var(--warn); }
+.pw-cash-t { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.pw-cash-t th, .pw-cash-t td { padding: 9px 4px; text-align: right; border-bottom: 1px solid var(--line); background: none; font-size: 15px; }
+.pw-cash-t thead th { font-weight: 500; color: var(--text-2); font-size: 14px; }
+.pw-cash-t th:first-child { text-align: left; }
+.pw-cash-t tbody th, .pw-cash-t td:last-child, .pw-cash-t tr.sum td { font-weight: 650; }
+.pw-cash-t tr.sum > * { border-bottom: 0; }
+.pw-cash-t td.part, .pw-cash-t td.miss { color: var(--warn); }
+.pw-cash-name { display: flex; justify-content: space-between; gap: 10px; font-variant-numeric: tabular-nums; }
+.pw-cash-bar { display: flex; gap: 2px; height: 14px; margin: 4px 0 14px; }
+.pw-cash-bar i { display: block; min-width: 2px; }
+.pw-cash-bar i:last-child { border-radius: 0 4px 4px 0; }
+.pw-cash i.pay { background: var(--cash-pay); }
+.pw-cash i.exp { background: var(--cash-exp); }
+.pw-cash-key { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-2); }
+.pw-cash-key span { display: inline-flex; align-items: center; gap: 6px; }
+.pw-cash-key i { width: 11px; height: 11px; border-radius: 3px; }
+.pw-cash-bank { margin-top: 14px; padding: 11px 13px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
+.pw-cash-say { margin-top: 12px; }
+@media (max-width: 760px) {
+  .pw-cash-grid { grid-template-columns: minmax(0, 1fr); }
+  .pw-cash-t th, .pw-cash-t td { padding: 9px 2px; font-size: 12.5px; }
+  .pw-cash-t thead th { font-size: 12.5px; }
+}
+
 /* the two downloads and their status, one part a form (under the tiles): what is undone is listed under a download that waits */
 .pw-export { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 10px; margin: -4px 0 16px; }
 .pw-exp { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }

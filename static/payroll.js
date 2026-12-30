@@ -576,6 +576,7 @@ function pwRender() {
   fill($("pwBody"),
     pwTiles(d),
     pwPeriodNote(d),
+    typeof pwCashBox === "function" ? pwCashBox(d) : null,                  // สรุปเงินสด: static/paycash.js
     pwWatchEl(d.watch, d.month || "", pw_.watch && pw_.watch.month === d.month ? pw_.watch.open : null, (open) => { pw_.watch = { month: d.month, open }; }),
     pwExportCard(d),
     typeof pwTransferBox === "function" ? pwTransferBox(d) : null,          // ไฟล์โอนธนาคาร: static/paytransfer.js
