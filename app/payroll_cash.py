@@ -10,9 +10,16 @@ visualize for mid month end month"; the layout is the one he approved). On the p
   * the papers are acc_docs' pages: a page's own lines when they add up to its total, else whichever of the two makes the cover right.
     The typed fuel tables, the copies and the signed lists are other kinds there, so no fuel is counted twice.
   * a gap (cover, หน้าเบิกกลางเดือน) is said, never evened out.
+  * แบงค์ย่อยที่ต้องแลก (owner, 30 Dec 2026: "optimise so that every one has like แบงค์ย่อย enough to give out to everyone", "ให้แลกแค่ยอดเดียว
+    ก็ได้ คนทำคนเดียวกัน", "Round to closest 100 note counts so its easy", "I told her the 500,100,50,20 only no coins", "I'm actually
+    pulling the salary out only"): ONE list for both branches, for the pay envelopes alone (คชจ. + น้ำมัน is not in it). Each person's
+    money in the fewest notes; every note under 1000 rounded UP to whole hundreds (never short); then the fewest 1000s that still fill
+    every envelope when the spare 500s and 100s stand in for a 1000 (never the 50s and 20s), so what is drawn stays close to the pay.
+    Coins are not asked of the bank: the card says how many the envelopes need. Counts only: no name, no person's pay leaves here.
 """
 from __future__ import annotations
 
+import math
 from datetime import date
 from typing import Optional
 
@@ -22,6 +29,10 @@ from app.cash_fuel import period as fuel_period
 BRANCHES = (("KK", "แก่งคอย", ("kk",)), ("SRB", "สระบุรี", ("fac", "drv")))
 HALVES = {"mid": ("midmonth", 1), "end": ("endmonth", 2)}
 DOCS = "batch,feed,branch,kind,page,written_total,read_total,status"
+FACES = (1000, 500, 100, 50, 20, 10, 5, 1)          # notes, then coins (no 2 baht coin: 1 baht does it)
+NOTES = (1000, 500, 100, 50, 20)                   # what the bank is asked for; the coins come from the office
+BIG = (1000, 500, 100)                             # a 1000 may be handed out as 500s or 100s, never as 50s and 20s
+BUNDLE = 100                                       # the bank's pack: what a note count under 1000 is rounded up to
 MID_UNTIL = 20                                     # the page opens on กลางเดือน until this day of the month (the advance is paid on the 15th)
 
 
@@ -80,6 +91,57 @@ def paper_cell(p: Optional[dict], wait: bool) -> dict:
     return cell(p["total"], parts=[("คชจ.", p["expense"]), ("น้ำมัน", p["fuel"])])
 
 
+# --------------------------------------------------------------------------------------------- แบงค์ย่อย (pure)
+def fewest(amount) -> dict:
+    """One hand-out in the fewest notes and coins: {face: how many}. Whole baht only (a satang is no note)."""
+    left, out = int(float(amount) + 1e-6), {}
+    for f in FACES:
+        out[f], left = divmod(left, f)
+    return out
+
+
+def bills(parts: list[dict]) -> Optional[dict]:
+    """The notes to ask the bank for. parts: one a branch {key, people: every person's cash, None = not known person by person}.
+    -> {rows: [{face, coin, need (fewest notes), by: [[branch, n]], ask}], people, sum (their money), drawn (the notes asked for), over
+    (drawn - sum), coins (baht the envelopes need in coins), part: [branches without their people]}; a coin's ask is its need.
+    None: no person's money is known yet."""
+    if not any(p["people"] for p in parts):
+        return None
+    need = {f: {p["key"]: 0 for p in parts} for f in FACES}
+    for p in parts:
+        for amount in p["people"] or []:
+            for f, n in fewest(amount).items():
+                need[f][p["key"]] += n
+    count = {f: sum(need[f].values()) for f in FACES}
+    ask = {f: math.ceil(count[f] / BUNDLE) * BUNDLE if f in NOTES else count[f] for f in FACES[1:]}
+    big = sum(f * count[f] for f in BIG)                       # what the envelopes hold in 1000s, 500s and 100s
+    ask[1000] = max(0, math.ceil((big - sum(f * ask[f] for f in BIG[1:])) / 1000))
+    drawn, total = float(sum(f * ask[f] for f in NOTES)), float(sum(f * count[f] for f in FACES))
+    return {"rows": [{"face": f, "coin": f not in NOTES, "need": count[f], "by": [[k, n] for k, n in need[f].items()], "ask": ask[f]} for f in FACES],
+            "people": sum(len(p["people"] or []) for p in parts), "sum": total, "drawn": drawn, "over": round(drawn - total, 2),
+            "coins": float(sum(f * count[f] for f in FACES if f not in NOTES)), "part": [p["key"] for p in parts if not p["people"]]}
+
+
+def with_bills(half: dict, people: dict) -> dict:
+    """The half with its note list: people = {branch key: [each person's cash] or None (not known person by person)}."""
+    return {**half, "bills": bills([{"key": r["key"], "people": [a for a in people.get(r["key"]) or [] if a and a > 0] or None} for r in half["rows"]])}
+
+
+def cash_people(answer: dict, forms: tuple) -> list[float]:
+    """รับสุทธิ of everyone of these forms paid in cash, as the pay page counts them (nobody set aside; a figure not final is left out)."""
+    out = []
+    for p in answer.get("people") or []:
+        m = p.get("money")
+        if m and m.get("form") in forms and not p.get("hold") and m.get("paid_by") == "cash" and m["net"].get("value") is not None:
+            out.append(float(m["net"]["value"]))
+    return out
+
+
+def sheet_people(sheets, forms: tuple) -> list[float]:
+    """Each person's เบิก on หน้าเบิกกลางเดือน's lists of a branch."""
+    return [float(a) for f in forms if isinstance(sheets, dict) and f in sheets for a in (sheets[f].get("amounts") or {}).values() if a]
+
+
 # --------------------------------------------------------------------------------------------- the two halves (pure)
 def sheets_cell(sheets, forms: tuple) -> dict:
     """The advances as หน้าเบิกกลางเดือน has them: every list of the branch must be there (the FOH one confirmed), else no figure."""
@@ -101,7 +163,7 @@ def mid_half(docs: list[dict], files: list[dict], sheets, month: str) -> dict:
             notes.append(f"{key}: เบิกตามเอกสาร {baht(p['advance'])} แต่หน้าเบิกกลางเดือนมี {baht(page['value'])} ต่างกัน {baht(abs(page['value'] - p['advance']))}")
         rows.append({"key": key, "pay": pay, "exp": paper_cell(p, waiting(files, branch, "mid"))})
         notes += gap_note(key, p)
-    return {"rows": rows, "notes": notes, "bank": None, **dates(month, "mid")}
+    return with_bills({"rows": rows, "notes": notes, "bank": None, **dates(month, "mid")}, {key: sheet_people(sheets, forms) for key, _b, forms in BRANCHES})
 
 
 def end_half(answer: dict, docs: list[dict], files: list[dict], month: str, today: date) -> dict:
@@ -123,7 +185,8 @@ def end_half(answer: dict, docs: list[dict], files: list[dict], month: str, toda
         if p and p["advance"]:
             notes.append(f"{key}: เอกสารสิ้นเดือนมีใบเบิกล่วงหน้า {baht(p['advance'])} ไม่อยู่ในตาราง")
         notes += gap_note(key, p)
-    return {"rows": rows, "notes": notes, "bank": bank, **dates(month, "end")}
+    return with_bills({"rows": rows, "notes": notes, "bank": bank, **dates(month, "end")},
+                      {key: cash_people(answer, forms) if over else None for key, _b, forms in BRANCHES})
 
 
 def gap_note(key: str, p: Optional[dict]) -> list[str]:

@@ -80,6 +80,49 @@ def test_what_is_not_in_is_missing_never_nought():
     assert open_["rows"][1]["pay"]["state"] == "part" and "ค้าง 4 รายการ" in open_["rows"][1]["pay"]["why"] and "500.00" in open_["notes"][0]
 
 
+def person(form, net, way="cash", hold=False):
+    return {"hold": hold, "money": {"form": form, "paid_by": way, "net": {"value": net}}}
+
+
+def test_the_notes_to_exchange_are_one_list_in_whole_hundreds():
+    """Owner, 30 Dec 2026: enough small notes for everyone, one exchange for both branches, counts rounded to hundreds, no coins, the pay alone."""
+    assert pc.fewest(6927) == {1000: 6, 500: 1, 100: 4, 50: 0, 20: 1, 10: 0, 5: 1, 1: 2}                # no 2 baht coin
+    kk, srb = [12120, 575, 9750] * 40, [6927, 4399, 19451, 2700]
+    b = pc.bills([{"key": "KK", "people": kk}, {"key": "SRB", "people": srb}])
+    rows = {r["face"]: r for r in b["rows"]}
+    assert rows[1000]["need"] == 21 * 40 + 31 and rows[1000]["by"] == [["KK", 840], ["SRB", 31]]
+    assert (rows[500]["need"], rows[500]["ask"]) == (40 + 40 + 1 + 1, 100) and (rows[100]["need"], rows[100]["ask"]) == (40 + 80 + 13, 200)
+    assert all(r["ask"] % 100 == 0 and r["ask"] >= r["need"] for f, r in rows.items() if f in (500, 100, 50, 20))   # whole hundreds, never short
+    assert all(r["coin"] and r["ask"] == r["need"] for f, r in rows.items() if f < 20)                  # "no coins": counted, not asked for
+    assert b["coins"] == 200 + 7 + 9 + 1 and b["sum"] == sum(kk) + sum(srb) and b["people"] == 124 and b["part"] == []
+    # the 1000s: the fewest that fill every envelope when the spare 500s and 100s stand in for a 1000, the 50s and 20s never
+    big = 871 * 1000 + 82 * 500 + 133 * 100
+    assert rows[1000]["ask"] == 856 and 0 <= rows[1000]["ask"] * 1000 + 100 * 500 + 200 * 100 - big < 1000
+    assert b["drawn"] == 856000 + 50000 + 20000 + 100 * 50 + 100 * 20 and b["over"] == b["drawn"] - b["sum"]
+    plain = pc.bills([{"key": "KK", "people": [9000] * 50}])                                             # nothing to round: the pay itself
+    assert {r["face"]: r["ask"] for r in plain["rows"]} == {1000: 450, 500: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 1: 0} and plain["over"] == 0
+    assert pc.bills([{"key": "KK", "people": None}]) is None                                            # nobody's money known: no list
+
+
+def test_december_2569_would_have_asked_for_644_thousands():
+    """The day he asked: 727,222.00 of pay, 87,000.00 of it in small notes; 640 thousands left 4 envelopes to fill from 50s and 20s."""
+    need = {1000: 685, 500: 35, 100: 206, 50: 43, 20: 77, 10: 20, 5: 35, 1: 57}
+    people = [f for f, n in need.items() for _ in range(n)]                                             # one made-up hand-out a note
+    got = pc.bills([{"key": "KK", "people": people}])
+    assert sum(people) == 727222 and {r["face"]: r["ask"] for r in got["rows"]} == {1000: 644, 500: 100, 100: 300, 50: 100, 20: 100, 10: 20, 5: 35, 1: 57}
+    assert (got["drawn"], got["over"], got["coins"]) == (731000, 3778, 432)
+
+
+def test_the_list_counts_cash_people_only_and_never_the_papers():
+    a = {**answer(), "people": [person("kk", 12120), person("kk", 9750, "bank"), person("kk", 8000, hold=True), person("fac", 6927),
+                                person("drv", 2700), person("fac", None), {"hold": False, "money": None}]}
+    end = pc.view(a, DOCS, [], SHEETS, TODAY)["end"]["bills"]
+    assert end["people"] == 3 and end["sum"] == 12120 + 6927 + 2700 and {r["face"]: r["need"] for r in end["rows"]}[1000] == 12 + 6 + 2
+    assert pc.view(a, DOCS, [], SHEETS, date(2026, 12, 20))["end"]["bills"] is None                     # the period is not over: no list yet
+    mid = pc.view(a, DOCS, [], {**SHEETS, "kk": {**SHEETS["kk"], "amounts": {"a": 1500.0, "b": 3000.0, "c": None}}}, TODAY)["mid"]["bills"]
+    assert mid["people"] == 2 and mid["part"] == ["SRB"] and {r["face"]: r["ask"] for r in mid["rows"]}[500] == 100
+
+
 def test_the_owner_only_and_what_is_read(monkeypatch):
     from app import main
     asked = []
@@ -111,4 +154,9 @@ def test_the_cards_totals(tmp_path):
     assert [r["sum"]["value"] for r in end["list"]] == [431821, 634973] and round(end["bars"][1]["pay"] + end["bars"][1]["exp"]) == 100
     lack = see(pc.view(answer("2027-01"), [], [], {"kk": SHEETS["kk"]}, date(2027, 1, 12)), "mid")
     assert lack["total"]["sum"] == {"value": 129000, "state": "miss"} and lack["total"]["exp"]["value"] is None and lack["bank"] is None
-    assert [x["state"] for x in lack["lacks"]] == ["carry", "miss", "miss", "miss"]
+    assert [x["state"] for x in lack["lacks"]] == ["carry", "miss", "miss", "miss"] and end["bills"] is None and lack["bills"] is None
+    a = {**answer(), "people": [person("kk", 12120), person("fac", 6927)]}
+    got = see(pc.view(a, DOCS, [], SHEETS, TODAY), "end")["bills"]
+    assert [(r["name"], r["ask"], r["say"]) for r in got["rows"]] == [("แบงค์ 1000", 0, "อีก 18 ใช้แบงค์ย่อยแทน"), ("แบงค์ 500", 100, "ใช้จริง 1"), ("แบงค์ 100", 100, "ใช้จริง 5"),
+                                                                    ("แบงค์ 20", 100, "ใช้จริง 2")]
+    assert got["coins"] == ["5 บาท 1 เหรียญ", "1 บาท 2 เหรียญ"] and got["coinSum"] == 7 and got["part"] == "" and got["rows"][0]["title"] == "KK 12 · SRB 6"
