@@ -207,6 +207,33 @@ def interval_days(job: dict, rate_per_day: float) -> Optional[float]:
     return min(c) if c else None
 
 
+def set_round_for(job: dict, machine: dict, last: Optional[dict]) -> Optional[dict]:
+    """The overhaul round the owner set by hand on this machine (machines.overhaul_plan), while it stands. Owner, 30 Dec 2026: the
+    MYCOM pond machine was overhauled "last year and noone recorded it", so there is no date to count from -- he says "in 3 oil changes
+    then we overhaul". It stands until an overhaul is logged on or after the day it was set; then the plan counts from that report."""
+    own = machine.get("overhaul_plan") if job["key"] == "overhaul" else None
+    if not isinstance(own, dict) or not own.get("from") or not own.get("hours"):
+        return None
+    if last is not None and str(last["event_date"])[:10] >= str(own["from"])[:10]:
+        return None
+    return own
+
+
+def overhaul_plan_from(rounds, oil_hours: Optional[float], last_oil: Optional[dict], today: date) -> Optional[dict]:
+    """What "overhaul in N oil changes" is stored as: N oil-change intervals of running hours, counted from the last oil change (its
+    date and meter figure) -- from today when the machine has no oil change on record. None = nothing set (blank or 0)."""
+    n = machinery._number(rounds, "โอเวอร์ฮอลในอีกกี่รอบถ่ายน้ำมัน", maximum=24)
+    if not n:
+        return None
+    if n != int(n):
+        raise InvalidMachinery("โอเวอร์ฮอลในอีกกี่รอบถ่ายน้ำมัน: ใส่เป็นจำนวนเต็ม")
+    if not oil_hours:
+        raise InvalidMachinery("โปรแกรมของเครื่องนี้ไม่มีรอบถ่ายน้ำมันคอมเพรสเซอร์เป็นชั่วโมง จึงตั้งเป็นจำนวนรอบไม่ได้")
+    start = _as_date(last_oil["event_date"]) if last_oil else today
+    meter = float(last_oil["hours_at"]) if last_oil and last_oil.get("hours_at") is not None else None
+    return {"rounds": int(n), "hours": int(n) * float(oil_hours), "from": start.isoformat(), "meter": meter}
+
+
 def job_status(job: dict, machine: dict, events: list[dict], rate_per_day: float, now_hours: Optional[float], today: date) -> dict:
     """One job on one machine: when it was last done, when it is due and which state that makes.
     states: never (known never done) · late · soon (due within SOON_DAYS) · none (no record) · ok."""
@@ -218,6 +245,15 @@ def job_status(job: dict, machine: dict, events: list[dict], rate_per_day: float
            "hours_since": None, "hours_estimated": False, "hours_left": None, "hours_months": None, "state": "none"}
     if job["hours"] and rate_per_day > 0:
         out["hours_months"] = round(job["hours"] / (rate_per_day * DAYS_PER_MONTH), 1)          # what the hours interval is worth in months at this running rate
+    own = set_round_for(job, machine, last)
+    if own:                                                    # the owner said when: counted from the oil change it was set at, not from a report
+        out["set_round"] = {"rounds": own.get("rounds"), "from": str(own["from"])[:10], "hours": float(own["hours"])}
+        if last is not None:
+            out.update(last_date=_as_date(last["event_date"]).isoformat(), last_note=last.get("summary"), last_job=last.get("job_key"))
+        last, job = {"event_date": own["from"], "hours_at": own.get("meter")}, {**job, "months": None, "hours": float(own["hours"])}
+        if rate_per_day <= 0:
+            out["state"] = "ok"
+            return out
     if last is None:
         if job["key"] == "overhaul" and machine.get("never_overhauled"):
             out["state"] = "never"
@@ -225,8 +261,9 @@ def job_status(job: dict, machine: dict, events: list[dict], rate_per_day: float
                 out.update(hours_since=round(now_hours), hours_estimated=True)
         return out
     last_d = _as_date(last["event_date"])
-    out.update(last_date=last_d.isoformat(), last_note=last.get("summary"), last_job=last.get("job_key"),
-               last_hours_at=float(last["hours_at"]) if last.get("hours_at") is not None else None)
+    if not own:
+        out.update(last_date=last_d.isoformat(), last_note=last.get("summary"), last_job=last.get("job_key"),
+                   last_hours_at=float(last["hours_at"]) if last.get("hours_at") is not None else None)
     due: list[date] = []
     if job["months"]:
         due.append(add_months(last_d, job["months"]))
@@ -352,7 +389,8 @@ def build_chart(statuses: list[dict], jobs: list[dict], rate_per_day: float, ste
             cells[n] = "overdue" if due < today or due < visits[n - 1] - grace else "due"      # it waited for this oil change: late
             due, at = visits[n - 1] + timedelta(days=own), n                                  # done at that round: counts from it
         rows.append({"key": s["key"], "name": s["name"], "months": s["months"], "hours": s["hours"], "hours_months": s["hours_months"], "level": s["level"], "state": s["state"],
-                     "last_date": s["last_date"], "last_job": s["last_job"], "due_date": s["due_date"], "days_left": s["days_left"], "cells": cells})
+                     "last_date": s["last_date"], "last_job": s["last_job"], "due_date": s["due_date"], "days_left": s["days_left"], "set_round": s.get("set_round"),
+                     "cells": cells})
     return {"columns": columns, "rows": rows, "step_months": step_months, "no_history": no_history,
             "round": {"key": lead_job["key"], "name": lead_job["name"], "hours": per_round, "months": round(every / DAYS_PER_MONTH, 1)} if lead_job else None}
 
@@ -740,6 +778,35 @@ def jobs_done(machine_id: str, data: dict, today: Optional[date] = None) -> dict
                                       "performed_by": clean["performed_by"], "cost": clean["cost"] if i == 0 else None, "notes": clean["notes"] if i == 0 else None})
         ids.append(res["event_id"])
     return {"event_ids": ids}
+
+
+NEEDS_V154 = "ต้องรัน schema_v154.sql ใน Supabase ก่อน จึงจะตั้งรอบโอเวอร์ฮอลเองได้"
+
+
+def set_overhaul_round(machine_id: str, data: dict, today: Optional[date] = None) -> dict:
+    """"โอเวอร์ฮอลในอีก N รอบถ่ายน้ำมัน" on a machine whose last overhaul has no date (blank or 0 = take it off). Counted from the
+    machine's last oil change; the same N again changes nothing, so saving the machine's form does not move the count."""
+    today = today or date.today()
+    if not machinery.has_v33():
+        raise InvalidMachinery(machinery.NEEDS_V33)
+    machine = machinery.get_machine(machine_id)
+    if "overhaul_plan" not in machine:
+        raise InvalidMachinery(NEEDS_V154)
+    current = machine.get("overhaul_plan") or None
+    programs = _programs()
+    oil = next((j for j in jobs_for(programs[program_code_for(machine, programs)]) if j["key"] == "oil"), None)
+    oils = [e for e in _events(machine["id"]) if e.get("job_key") in ("oil", "overhaul") and e.get("event_date")]
+    last_oil = max(oils, key=lambda e: (e["event_date"], e.get("created_at") or "")) if oils else None
+    new = overhaul_plan_from(data.get("rounds"), oil["hours"] if oil else None, last_oil, today)
+    if new and current and current.get("rounds") == new["rounds"]:
+        return {"ok": True, "overhaul_plan": current}
+    if new is None and current is None:
+        return {"ok": True, "overhaul_plan": None}
+    values: dict = {"overhaul_plan": new}
+    if new:
+        values["never_overhauled"] = False                     # it has been overhauled: only the date is not known
+    supabase.update("machines", {"id": f"eq.{machine['id']}"}, values)
+    return {"ok": True, "overhaul_plan": new}
 
 
 def add_reading(machine_id: str, data: dict, today: Optional[date] = None) -> dict:

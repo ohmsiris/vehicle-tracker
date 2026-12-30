@@ -328,8 +328,9 @@ function machineChart(c) {
   const body = c.rows.map((r) => el("tr", { class: r.state === "late" || r.state === "never" ? "overdue" : r.state },
     el("th", { class: "pl-rowh", scope: "row" }, el("div", { class: "pl-rowname", text: r.name }),
       el("div", { class: "muted small", text: [jobIntervalText(r), r.level !== "ทำเอง" ? r.level : null].filter(Boolean).join(" · ") })),
-    el("td", { class: "pl-last" }, r.last_date ? beDate(r.last_date) : "–",
-      r.last_job && r.last_job !== r.key ? el("div", { class: "muted small", text: `ตอน${planJobName(r.last_job) || r.last_job}` }) : null),
+    el("td", { class: "pl-last" }, r.last_date ? beDate(r.last_date) : r.set_round ? "ไม่ทราบวันที่" : "–",
+      r.last_job && r.last_job !== r.key ? el("div", { class: "muted small", text: `ตอน${planJobName(r.last_job) || r.last_job}` }) : null,
+      r.set_round ? el("div", { class: "muted small", text: `ตั้งไว้: อีก ${r.set_round.rounds} รอบ นับจาก ${beDate(r.set_round.from)}` }) : null),
     ...r.cells.map((cell) => {
       const spec = cell ? MP_CELL[cell] : null;
       return el("td", { class: `pl-cell${spec ? ` ${spec[1]}` : ""}`, title: spec ? `${r.name}: ${spec[2]}` : "", text: spec ? spec[0] : "" });
@@ -353,13 +354,17 @@ function machineRoundText(c) {
 
 function machinePlanRow(j, m) {
   const [label, cls] = PLAN_JOB_STATE[j.state];
-  const last = j.last_date ? `ทำล่าสุด ${beDate(j.last_date)}${j.last_job && j.last_job !== j.key ? ` (ตอน${planJobName(j.last_job) || j.last_job})` : ""}` : "ทำล่าสุด: ไม่มีบันทึก";
+  const last = j.last_date ? `ทำล่าสุด ${beDate(j.last_date)}${j.last_job && j.last_job !== j.key ? ` (ตอน${planJobName(j.last_job) || j.last_job})` : ""}`
+    : j.set_round ? "ทำล่าสุด: ไม่ทราบวันที่" : "ทำล่าสุด: ไม่มีบันทึก";
+  // a round set by hand ("overhaul in N oil changes"): the hours left are counted from the oil change it was set at, not from a report
+  const used = j.set_round ? `ตั้งไว้: อีก ${j.set_round.rounds} รอบถ่ายน้ำมัน นับจาก ${beDate(j.set_round.from)}${j.hours_left != null ? ` · เหลือ ~${Math.max(0, j.hours_left).toLocaleString()} ชม.` : ""}`
+    : j.hours_since != null && j.hours ? `ใช้ไป ${Math.round(j.hours_since).toLocaleString()} / ${Number(j.hours).toLocaleString()} ชม.${j.hours_left != null ? ` · เหลือ ~${Math.max(0, j.hours_left).toLocaleString()} ชม.` : ""}${j.hours_estimated ? " (ประมาณ)" : ""}` : "";
   return el("div", { class: `planrow ${j.state}` },
     el("div", { class: "pl-main" },
       el("div", { class: "pl-name" }, el("strong", { text: j.name }), j.level !== "ทำเอง" ? el("span", { class: "badge shop", text: j.level }) : null, j.guess ? el("span", { class: "badge", text: "ประมาณ" }) : null),
       j.note ? el("div", { class: "muted small", text: j.note }) : null),
     el("div", { class: "pl-when small" }, el("div", { text: last }), el("div", { class: "muted", text: jobIntervalText(j) }),
-      j.hours_since != null && j.hours ? el("div", { class: "muted", text: `ใช้ไป ${Math.round(j.hours_since).toLocaleString()} / ${Number(j.hours).toLocaleString()} ชม.${j.hours_left != null ? ` · เหลือ ~${Math.max(0, j.hours_left).toLocaleString()} ชม.` : ""}${j.hours_estimated ? " (ประมาณ)" : ""}` }) : null),
+      used ? el("div", { class: "muted", text: used }) : null),
     el("div", { class: "pl-state" }, el("span", { class: `badge ${cls}`.trim(), text: label }), el("div", { class: "small", text: jobDueText(j) })),
     el("button", { class: "btn small", type: "button", text: "ทำแล้ว", onclick: () => openJobsDone(m, [j.key]) }));
 }

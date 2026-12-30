@@ -151,6 +151,8 @@ def clean_machine(data: dict, *, existing: Optional[dict] = None, others: list[d
         values["days_per_week"] = days
     if given("never_overhauled"):
         values["never_overhauled"] = bool(data["never_overhauled"])
+        if values["never_overhauled"] and existing and existing.get("overhaul_plan"):
+            values["overhaul_plan"] = None            # "never overhauled" and "overhauled, date unknown: in N oil changes" cannot both stand
 
     final = {**(existing or {}), **values}
     if final.get("kind", "เครื่อง") == "เครื่อง" and not final.get("number"):
@@ -552,6 +554,12 @@ def edit_event(event_id: str, data: dict) -> dict:
 
 
 def _clear_never_overhauled(event: dict) -> None:
-    """Logging an overhaul means the compressor is no longer "never overhauled"."""
+    """Logging an overhaul means the compressor is no longer "never overhauled" -- and a round set by hand ("overhaul in N oil changes",
+    machines.overhaul_plan) is used up once the overhaul is logged on or after the day it was set."""
     if event.get("job_key") == "overhaul" and event.get("machine_id") and has_v33():
-        supabase.update("machines", {"id": f"eq.{event['machine_id']}"}, {"never_overhauled": False})
+        values: dict = {"never_overhauled": False}
+        rows = supabase.select("machines", {"select": "*", "id": f"eq.{event['machine_id']}", "limit": "1"})
+        own = (rows[0].get("overhaul_plan") if rows else None) or None
+        if own and str(event.get("event_date") or "")[:10] >= str(own.get("from") or "")[:10]:
+            values["overhaul_plan"] = None
+        supabase.update("machines", {"id": f"eq.{event['machine_id']}"}, values)

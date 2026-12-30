@@ -766,6 +766,9 @@ a.rlink:hover, a.rlink:focus-visible { border-color: var(--accent); box-shadow: 
 .tkfield label { margin: 0; font-size: 13px; color: var(--muted); }
 .tkfield input, .tkfield select { width: 100%; }
 .tk-active { margin-top: 6px; align-items: flex-start; }
+/* the machine form: "overhaul in [N] oil changes" -- a short number box inside the sentence */
+label.md-ohset { display: flex; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+label.md-ohset input { width: 72px; padding: 4px 8px; text-align: center; }
 .tk-driverinfo { display: grid; gap: 6px; }
 @media (max-width: 900px) { .tkgrid { grid-template-columns: 1fr; } .tkfields { grid-template-columns: 1fr; } .tk-title { font-size: 22px; } }
 .rlink .rr-badges:empty { display: flex; }

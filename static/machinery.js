@@ -235,7 +235,11 @@ async function openMachinePage(id) {
 
 const machineDraft = (m) => ({ branch: m.branch, kind: m.kind, number: m.number ?? "", tube_type: m.tube_type || "", make: m.make || "", model: m.model || "",
   capacity_tons: m.capacity_tons ?? "", notes: m.notes || "", active: m.active !== false, name: m.name,
-  hours_per_day: m.hours_per_day ?? "", days_per_week: m.days_per_week ?? "", never_overhauled: !!m.never_overhauled });
+  hours_per_day: m.hours_per_day ?? "", days_per_week: m.days_per_week ?? "", never_overhauled: !!m.never_overhauled,
+  overhaul_rounds: m.overhaul_plan && m.overhaul_plan.rounds ? m.overhaul_plan.rounds : "" });
+// "overhaul in N oil changes", set by hand on a compressor whose last overhaul has no date (machines.overhaul_plan)
+const overhaulSetText = (m) => (m.overhaul_plan && m.overhaul_plan.rounds
+  ? `ไม่ทราบวันที่ครั้งก่อน · ตั้งไว้: โอเวอร์ฮอลในอีก ${m.overhaul_plan.rounds} รอบถ่ายน้ำมัน นับจาก ${beDate(m.overhaul_plan.from)}` : "");
 
 async function renderMachinePage() {
   const m = mc.current;
@@ -262,8 +266,14 @@ async function renderMachinePage() {
       mfield(d, "name", "ชื่อที่แสดง (ว่างไว้ = ตั้งให้เอง)", { wide: true, maxlength: 80 }),
       el("datalist", { id: "mdTubeList" }, ...mc.opts.tube_types.map((t) => el("option", { value: t })))),
       m ? el("label", { class: "check tk-active" }, el("input", { type: "checkbox", checked: d.active, onchange: (e) => { d.active = e.target.checked; mc.dirty = true; } }), " ใช้งานอยู่") : null,
-      el("label", { class: "check tk-active" }, el("input", { type: "checkbox", checked: d.never_overhauled, onchange: (e) => { d.never_overhauled = e.target.checked; mc.dirty = true; } }),
-        " ไม่เคยโอเวอร์ฮอลคอมเพรสเซอร์ตัวนี้ ", el("span", { class: "muted small", text: "(ระบบจะขึ้นเป็นงานเร่งด่วน จนกว่าจะบันทึกโอเวอร์ฮอลครั้งแรก)" }))),
+      el("label", { class: "check tk-active" }, el("input", { id: "mf_never_overhauled", type: "checkbox", checked: d.never_overhauled,
+        onchange: (e) => { d.never_overhauled = e.target.checked; mc.dirty = true; if (d.never_overhauled) { d.overhaul_rounds = ""; $("mf_overhaul_rounds").value = ""; } } }),
+        " ไม่เคยโอเวอร์ฮอลคอมเพรสเซอร์ตัวนี้ ", el("span", { class: "muted small", text: "(ระบบจะขึ้นเป็นงานเร่งด่วน จนกว่าจะบันทึกโอเวอร์ฮอลครั้งแรก)" })),
+      // overhauled before, but nobody wrote the date: the owner says in how many oil changes the next one is
+      m ? el("label", { class: "check tk-active md-ohset", for: "mf_overhaul_rounds" }, "เคยโอเวอร์ฮอลแล้วแต่ไม่ทราบวันที่ — ให้โอเวอร์ฮอลในอีก",
+        el("input", { id: "mf_overhaul_rounds", type: "number", inputMode: "numeric", min: "1", max: "24", step: "1", value: d.overhaul_rounds,
+          oninput: (e) => { d.overhaul_rounds = e.target.value; mc.dirty = true; if (e.target.value) { d.never_overhauled = false; $("mf_never_overhauled").checked = false; } } }),
+        "รอบถ่ายน้ำมัน ", el("span", { class: "muted small", text: "(นับจากการถ่ายน้ำมันครั้งล่าสุด · ว่างไว้ = นับจากวันที่บันทึกโอเวอร์ฮอล)" })) : null),
       tkCard("หมายเหตุ", el("div", { class: "mfields" }, mfield(d, "notes", "หมายเหตุ (ไม่บังคับ)", { wide: true }))));
     document.querySelectorAll("#mdBody input, #mdBody select, #mdBody textarea").forEach((n) => n.addEventListener("input", () => { mc.dirty = true; }));
   } else {
@@ -272,7 +282,7 @@ async function renderMachinePage() {
       kvAll("ขนาด", c.capacity_tons ? `${c.capacity_tons} ตัน` : ""), kvAll("สถานะ", c.active === false ? "เลิกใช้แล้ว" : "ใช้งานอยู่"),
       kvAll("เดินเครื่อง", Number(c.hours_per_day) === 0 && c.hours_per_day !== null && c.hours_per_day !== "" ? "พักใช้งาน (0 ชม./วัน)"
         : c.hours_per_day || c.days_per_week ? `${c.hours_per_day || 24} ชม./วัน × ${c.days_per_week || (c.kind === "บ่อซอง" ? 6 : 7)} วัน/สัปดาห์` : ""),
-      kvAll("โอเวอร์ฮอล", c.never_overhauled ? "ไม่เคยโอเวอร์ฮอล" : "")));
+      kvAll("โอเวอร์ฮอล", c.never_overhauled ? "ไม่เคยโอเวอร์ฮอล" : overhaulSetText(c))));
     if (c.notes) cards.push(tkCard("หมายเหตุ", el("p", { class: "tk-notes", text: c.notes })));
   }
   fill($("mdBody"), ...cards);
@@ -305,8 +315,11 @@ async function saveMachine() {
   showErr("mdError", "");
   const body = { ...mc.draft };
   if (!mc.current) delete body.active;
+  delete body.overhaul_rounds;                       // saved on its own (it is counted from the machine's last oil change), and only when changed
+  const rounds = String(mc.draft.overhaul_rounds ?? "").trim();
   try {
     const res = mc.current ? await api(`/api/machines/${mc.current.id}`, jsonOpts("PATCH", body)) : await api("/api/machines", jsonOpts("POST", body));
+    if (mc.current && rounds !== String(machineDraft(mc.current).overhaul_rounds)) await api(`/api/machines/${mc.current.id}/overhaul-round`, jsonOpts("PUT", { rounds }));
     mc.dirty = false;
     await loadMachineryBase();
     if (!mc.current) { goMachine(res.machine_id); return; }
