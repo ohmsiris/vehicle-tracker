@@ -7,7 +7,7 @@
 // and writes nothing. Everything shown comes from GET /api/payroll/checklist (app/payroll.py): the page's own menu, so a person given
 // only this menu never needs /api/employees, /api/loans, /api/attendance or /api/driver-days.
 // Owner, 27 Nov 2026: the workbook's written rules are "the primary for now; make sure it's visible and intuitive to see" -- the card
-// กติกาที่ใช้คิดเงิน right under the tiles, and each person's own rule in the unfolded row. แก่งคอย is set aside for now (p.hold):
+// กติกาที่ใช้คิดเงิน (at the bottom, after the tables: owner, 30 Dec 2026), and each person's own rule in the unfolded row. แก่งคอย is set aside for now (p.hold):
 // its people stay in the table, last and muted, and are in none of the counts.
 // Owner, 29 Nov 2026 ("i want this page to have full details (both excels we drafted last night combined so i know the สะสมคงยกมา
 // ยกไป too)"): the page now shows the MONEY as well. The รายคน table is split like HQ's two forms (พนักงานขับรถ, then
@@ -572,7 +572,8 @@ function pwRender() {
   pwDrawBar(d.month || "");
   pwKeepScroll();                 // the whole page is drawn again: where the tables were scrolled to is read before they go
   const failed = (d.failed || []).filter(Boolean);
-  // the order a phone reads it in: the numbers, the rules they will be worked out by, what to do, what to decide, then the long lists
+  // the order a phone reads it in: the numbers, what to do, what to decide, the long lists, then the rules
+  // (at the bottom, after the tables: owner, 30 Dec 2026)
   fill($("pwBody"),
     pwTiles(d),
     pwPeriodNote(d),
@@ -580,9 +581,11 @@ function pwRender() {
     pwWatchEl(d.watch, d.month || "", pw_.watch && pw_.watch.month === d.month ? pw_.watch.open : null, (open) => { pw_.watch = { month: d.month, open }; }),
     pwExportCard(d),
     typeof pwTransferBox === "function" ? pwTransferBox(d) : null,          // ไฟล์โอนธนาคาร: static/paytransfer.js
-    el("div", { class: "pw-two" }, pwRulesCard(d), pwFilesCard(d), pwDecisionsCard(d)),       // side by side on a 2560 screen
+    pwFilesCard(d),
+    pwDecisionsCard(d),
     pwKindsCard(d),
     pwPeopleCard(d),
+    pwRulesCard(d),
     failed.length ? el("p", { class: "muted small pw-failed", text: `โหลดไม่ได้บางส่วน: ${failed.join(", ")}` }) : null);
   pwDrawPeople();
   pwShowFocus();
@@ -743,7 +746,7 @@ function pwFormula(text, skip) {
   });
 }
 
-// กติกาที่ใช้คิดเงิน: the workbook's written rules, right under the tiles and open (owner, 27 Nov 2026). One line per pay group
+// กติกาที่ใช้คิดเงิน: the workbook's written rules, open (owner, 27 Nov 2026), after the tables (owner, 30 Dec 2026). One line per pay group
 // (how it is worked out, with the group's real numbers; how many people; เบี้ยขยัน as a drawn tick or dash) and the general rules
 // under it; on a phone each group becomes a small block. All of it is the server's "rules".
 function pwRulesCard(d) {
