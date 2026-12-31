@@ -2096,7 +2096,10 @@ a.atp-emp::after { content: "›"; font-weight: 400; text-decoration: none; disp
 .meterbox { display: grid; gap: 4px; margin-bottom: 16px; }
 .rdrow { display: flex; gap: 10px; align-items: center; color: var(--text-2); }
 .linkbtn { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 13px; padding: 0; }
-.sharedpick { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+/* the machines in even columns, a name on one line, the box its own small size (the form's inputs are full width) */
+.sharedpick { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
+.sharedpick label.check { white-space: nowrap; }
+.sharedpick label.check input[type=checkbox] { width: 16px; height: 16px; flex: none; margin: 0; }
 .mcjobs { margin: 18px 0 10px; }
 .jobsettings { display: grid; gap: 8px; }
 .jobrow { display: grid; grid-template-columns: minmax(0, 2fr) 84px 96px 120px; gap: 10px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 6px; }

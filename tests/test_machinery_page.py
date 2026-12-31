@@ -91,3 +91,14 @@ def test_the_motor_table_is_coloured_without_red_or_green():
     joined = "\n".join(rules)
     assert "tr.mm-d td.mm-conn" in joined and "tr.mm-y td.mm-conn" in joined and ".mm-kw" in joined
     assert "--ok" not in joined and "--bad" not in joined
+
+
+def test_a_motors_form_has_no_status_box_and_a_compressor_motors_no_shared_ticks():
+    """Owner, 31 Dec 2026, on a compressor motor's form: "status not needed?? since we dont have like the queue for motors anyways /
+    and the boxes". The stored values stay in the draft and go back unchanged on save."""
+    js = (Path(__file__).resolve().parent.parent / "static" / "machinery.js").read_text(encoding="utf-8")
+    form = js[js.index("function openPartDialog"):js.index("function sharedPicker")]
+    assert 'isMotor ? null : mselect(d, "status"' in form
+    assert "isCompressorMotor ? null : sharedPicker(d)" in form
+    save = js[js.index("async function savePart"):js.index("async function savePart") + 500]
+    assert '["status"]' in save and "shared_machine_ids" in save      # still sent from the draft: nothing stored is wiped
