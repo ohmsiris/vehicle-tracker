@@ -64,3 +64,13 @@ def test_the_compressor_motor_nameplate_is_on_the_machines_own_page_not_on_the_p
     assert 'id="mdMotor"' in machine_page[:machine_page.index("</section>")]
     assert machine_page.index('id="mdHead"') < machine_page.index('id="mdMotor"') < machine_page.index('id="mdPlan"')
     assert "mmTable" not in html and "mmBox" not in html
+
+
+def test_the_motor_table_stacks_delta_over_star_like_a_nameplate():
+    """Owner, 31 Dec 2026: "you could stack it tgt no??? like stardelta V and A ... like a motor nameplate"."""
+    js = (Path(__file__).resolve().parent.parent / "static" / "machinery.js").read_text(encoding="utf-8")
+    card = js[js.index("function motorCard"):js.index("async function renderMachineMotor")]
+    assert 'text: "Δ"' in card and 'text: "Y"' in card          # a line for each connection
+    assert card.index('th("แรงดัน"') < card.index('th("กระแส"')  # one volts column and one amps column for both lines
+    assert "กระแส Δ" not in card and "กระแส Y" not in card
+    assert "rows.flatMap(lines)" in card                          # two table rows a motor
