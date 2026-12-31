@@ -102,3 +102,70 @@ def test_a_motors_form_has_no_status_box_and_a_compressor_motors_no_shared_ticks
     assert "isCompressorMotor ? null : sharedPicker(d)" in form
     save = js[js.index("async function savePart"):js.index("async function savePart") + 500]
     assert '["status"]' in save and "shared_machine_ids" in save      # still sent from the draft: nothing stored is wiped
+
+
+# ---- the refrigeration system picture and the freezer's spec, on a tube machine's own page (owner, 31 Dec 2026: "looks good build it")
+def _system_js():
+    return (STATIC / "machsystem.js").read_text(encoding="utf-8")
+
+
+def test_the_system_picture_is_under_the_machines_name_and_the_freezer_table_under_the_motor_table():
+    machine_page = HTML[HTML.index('<section id="machineView"'):]
+    machine_page = machine_page[:machine_page.index("</section>")]
+    order = [machine_page.index(f'id="{box}"') for box in ("mdHead", "mdSystem", "mdMotor", "mdFreezer", "mdPlan")]
+    assert order == sorted(order)
+    assert HTML.index('src="/static/machinery.js"') < HTML.index('src="/static/machsystem.js"') < HTML.index('src="/static/machplan.js"')
+    page_js = (STATIC / "machinery.js").read_text(encoding="utf-8")
+    assert "renderMachineSystem(mc.current" in page_js[page_js.index("async function renderMachinePage"):page_js.index("function startMachineEdit")]
+
+
+def test_only_a_tube_machine_in_use_gets_the_freezer_table_and_one_with_a_cooling_tower_the_picture():
+    """A brine-pond machine has no freezer column. Owner, 31 Dec 2026: "leave kk bc its evaporative condenser" (the picture has a cooling tower)."""
+    js = _system_js()
+    block = js[js.index("function renderMachineSystem"):]
+    assert 'm.kind === "เครื่อง"' in block and "m.active !== false" in block
+    assert 'm.condenser !== "Evaporative"' in block
+    page_js = (STATIC / "machinery.js").read_text(encoding="utf-8")
+    assert 'mselect(d, "condenser", "คอนเดนเซอร์"' in page_js and "mc.opts.condensers" in page_js
+
+
+def test_the_picture_shows_the_parts_the_owner_settled_on_and_none_he_took_out():
+    js = _system_js()
+    picture = js[js.index("const MS_PICTURE"):js.index("function systemCard")]
+    for part in ("Accumulator", "Oil", "Separator", "คอนเดนเซอร์", "Receiver", "คูลลิ่งทาวเวอร์", "ปั๊มคอนเดนเซอร์", "วาล์วจ่ายน้ำยา", "คัตเตอร์"):
+        assert part in picture
+    for gone in ("Heat Exchanger", "mesh", "บางเครื่องไม่มี"):
+        assert gone not in picture
+
+
+def test_the_picture_carries_no_figures_of_its_own():
+    """The model, the kW and the tube count come from the machine's own records; nothing is filled in for it."""
+    js = _system_js()
+    for baked in ("1,339", "1339", "8WB", "160 kW", "MYCOM"):
+        assert baked not in js
+    card = js[js.index("function systemCard"):js.index("function freezerCard")]
+    assert "m.make" in card and "m.model" in card and "freezer_tubes" in card and "textContent" in card
+
+
+def test_the_two_boxes_with_a_spec_jump_to_their_tables():
+    js = _system_js()
+    picture = js[js.index("const MS_PICTURE"):js.index("function systemCard")]
+    assert 'data-go="mdFreezer"' in picture and 'data-go="mdMotor"' in picture
+    assert "scrollIntoView" in js
+
+
+def test_what_is_not_recorded_about_the_freezer_shows_as_not_known():
+    js = _system_js()
+    card = js[js.index("function freezerCard"):js.index("function openFreezerDialog")]
+    assert "mmUnknown()" in card
+    for label in ("ผู้ผลิต", "ปีที่ติดตั้ง", "หลอดทั้งหมด", "ใช้งาน", "อุดแล้ว", "ขนาดหลอด", "ความยาวหลอด", "วัสดุหลอด", "แก้ไข"):
+        assert label in card
+
+
+def test_the_freezer_form_saves_only_the_freezer_boxes_of_the_machine():
+    js = _system_js()
+    save = js[js.index("async function saveFreezer"):]
+    assert "/api/machines/" in save and '"PATCH"' in save
+    for key in ("freezer_make", "freezer_year", "freezer_tubes", "freezer_plugged", "freezer_tube_size", "freezer_tube_length", "freezer_tube_material"):
+        assert key in js
+    assert HTML.count('id="freezerDialog"') == 1 and HTML.count('id="fzSave"') == 1

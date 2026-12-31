@@ -19,6 +19,9 @@ KINDS = ["เครื่อง", "บ่อซอง"]
 TUBE_TYPES = ["หลอดใหญ่", "หลอดเหลี่ยม", "หลอดเล็ก"]
 EVENT_KINDS = ["ซ่อม", "เปลี่ยนอะไหล่", "ตรวจเช็ค", "ทำความสะอาด", "หล่อลื่น / จาระบี", "อื่นๆ"]
 PART_STATUSES = ["Good", "New", "Adjust", "?"]
+# How a machine sheds its heat. The system picture on a machine's page has a cooling tower, so it is drawn only where there is one
+# (owner, 31 Dec 2026: "leave kk bc its evaporative condenser").
+CONDENSERS = ["คูลลิ่งทาวเวอร์", "Evaporative"]
 NEEDS_V9 = "ต้องรัน schema_v9.sql ใน Supabase ก่อน จึงจะใช้ระบบเครื่องจักรได้"
 MAX_LIMIT = 500
 
@@ -96,6 +99,36 @@ def without_v155(values: dict, *, ready: bool) -> dict:
     return {k: v for k, v in values.items() if k not in V155_COLUMNS}
 
 
+_probe156 = {"at": 0.0, "ok": False}
+NEEDS_V156 = "ต้องรัน schema_v156.sql ใน Supabase ก่อน จึงจะบันทึกสเปคฟรีซเซอร์และชนิดคอนเดนเซอร์ได้"
+# The freezer's spec, on the machine's own row (owner, 31 Dec 2026: "I need the freezer spec as well"). A tube machine has one freezer.
+FREEZER_TEXT = {"freezer_make": 60, "freezer_tube_size": 40, "freezer_tube_length": 40, "freezer_tube_material": 40}
+FREEZER_COLUMNS = (*FREEZER_TEXT, "freezer_year", "freezer_tubes", "freezer_plugged", "condenser")
+
+
+def has_v156() -> bool:
+    """True once schema_v156.sql has been run: the freezer spec columns of a machine (probed, cached 30 s)."""
+    now = time.time()
+    if now - _probe156["at"] < 30:
+        return _probe156["ok"]
+    try:
+        supabase.select("machines", {"select": "freezer_tubes", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe156.update(at=now, ok=ok)
+    return ok
+
+
+def without_v156(values: dict, *, ready: bool) -> dict:
+    """Until schema_v156.sql has been run: empty freezer boxes are dropped, a filled one says what is missing."""
+    if ready:
+        return values
+    if any(values.get(k) not in (None, "") for k in FREEZER_COLUMNS):
+        raise InvalidMachinery(NEEDS_V156)
+    return {k: v for k, v in values.items() if k not in FREEZER_COLUMNS}
+
+
 # ------------------------------------------------------------------ helpers
 def _clean(value, limit: int) -> str:
     return re.sub(r"\s+", " ", str(value if value is not None else "")).strip()[:limit]
@@ -141,7 +174,36 @@ def machine_name(m: dict) -> str:
 
 
 # --------------------------------------------------------------- pure rules
-def clean_machine(data: dict, *, existing: Optional[dict] = None, others: list[dict]) -> dict:
+def _whole(value, what: str, *, minimum: int, maximum: int) -> Optional[int]:
+    n = _number(value, what, maximum=maximum)
+    if n is None:
+        return None
+    if n != int(n) or n < minimum:
+        raise InvalidMachinery(f"{what}ไม่ถูกต้อง")
+    return int(n)
+
+
+def _clean_freezer(data: dict, *, today: Optional[date] = None) -> dict:
+    """The freezer boxes that were sent (an emptied box = not known). A year typed in the Buddhist era is kept as the common year."""
+    out: dict = {}
+    for key, limit in FREEZER_TEXT.items():
+        if key in data:
+            out[key] = _clean(data.get(key), limit) or None
+    if "freezer_tubes" in data:
+        out["freezer_tubes"] = _whole(data.get("freezer_tubes"), "จำนวนหลอดทั้งหมด", minimum=1, maximum=20000)
+    if "freezer_plugged" in data:
+        out["freezer_plugged"] = _whole(data.get("freezer_plugged"), "จำนวนหลอดที่อุดแล้ว", minimum=0, maximum=20000)
+    if "freezer_year" in data:
+        year = _whole(data.get("freezer_year"), "ปีที่ติดตั้ง", minimum=1, maximum=3000)
+        if year is not None:
+            year = year - 543 if year >= 2400 else year
+            if not 1950 <= year <= (today or date.today()).year:
+                raise InvalidMachinery("ปีที่ติดตั้งไม่ถูกต้อง")
+        out["freezer_year"] = year
+    return out
+
+
+def clean_machine(data: dict, *, existing: Optional[dict] = None, others: list[dict], today: Optional[date] = None) -> dict:
     creating = existing is None
     values: dict = {}
 
@@ -181,8 +243,16 @@ def clean_machine(data: dict, *, existing: Optional[dict] = None, others: list[d
         values["never_overhauled"] = bool(data["never_overhauled"])
         if values["never_overhauled"] and existing and existing.get("overhaul_plan"):
             values["overhaul_plan"] = None            # "never overhauled" and "overhauled, date unknown: in N oil changes" cannot both stand
+    values.update(_clean_freezer(data, today=today))
+    if given("condenser"):
+        condenser = _clean(data.get("condenser"), 40) or None
+        if condenser and condenser not in CONDENSERS:
+            raise InvalidMachinery(f"คอนเดนเซอร์ต้องเป็น {' หรือ '.join(CONDENSERS)}")
+        values["condenser"] = condenser
 
     final = {**(existing or {}), **values}
+    if final.get("freezer_tubes") and (final.get("freezer_plugged") or 0) > final["freezer_tubes"]:
+        raise InvalidMachinery("หลอดที่อุดแล้วมากกว่าจำนวนหลอดทั้งหมดไม่ได้")
     if final.get("kind", "เครื่อง") == "เครื่อง" and not final.get("number"):
         raise InvalidMachinery("เครื่องที่มีเลขต้องใส่เลขเครื่อง (เครื่องบ่อซองไม่ต้องมีเลข)")
     if final.get("number") and final.get("active", True):
@@ -489,7 +559,7 @@ def _machines(include_inactive: bool = True) -> list[dict]:
 
 
 def options() -> dict:
-    return {"kinds": KINDS, "tube_types": TUBE_TYPES, "event_kinds": EVENT_KINDS, "part_statuses": PART_STATUSES}
+    return {"kinds": KINDS, "tube_types": TUBE_TYPES, "event_kinds": EVENT_KINDS, "part_statuses": PART_STATUSES, "condensers": CONDENSERS}
 
 
 def list_machines(include_inactive: bool = False) -> list[dict]:
@@ -522,7 +592,7 @@ def get_machine(machine_id: str) -> dict:
 
 def create_machine(data: dict) -> dict:
     _require()
-    values = clean_machine(data, others=_machines())
+    values = without_v156(clean_machine(data, others=_machines()), ready=has_v156())
     _require_v33_for(values)
     return {"machine_id": supabase.insert("machines", [values])[0]["id"]}
 
@@ -534,7 +604,7 @@ def edit_machine(machine_id: str, data: dict) -> dict:
     existing = next((m for m in all_ if m["id"] == mid), None)
     if existing is None:
         raise NotFound()
-    values = clean_machine(data, existing=existing, others=[m for m in all_ if m["id"] != mid])
+    values = without_v156(clean_machine(data, existing=existing, others=[m for m in all_ if m["id"] != mid]), ready=has_v156())
     _require_v33_for(values)
     if values:
         supabase.update("machines", {"id": f"eq.{mid}"}, values)

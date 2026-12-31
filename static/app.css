@@ -802,6 +802,52 @@ label.md-ohset input { width: 72px; padding: 4px 8px; text-align: center; }
 .mm-table tbody tr.mm-first:not(:first-child) td { border-top-width: 2px; }
 .mm-sub { color: var(--muted); font-size: 13px; font-weight: 400; }
 .mm-unk { color: var(--warn); background: var(--warn-soft); border-radius: 6px; padding: 0 7px; font-weight: 550; font-size: 13px; white-space: nowrap; }
+/* ระบบทำความเย็น: the refrigeration system as a picture, and the freezer's spec under the motor's (machsystem.js; owner, 31 Dec 2026).
+   The two blue boxes are the units with a spec; pressing one jumps to its table. Pipes: suction blue, discharge and hot gas red,
+   liquid yellow, water dotted. These are pipe colours, not good / bad. */
+.ms-card { --ms-suction: #2667b0; --ms-discharge: #cf3d49; --ms-liquid: #d9a514; }
+.ms-frame { border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-2); }
+.ms-loop { overflow-x: auto; }
+.ms-loop svg { display: block; width: 100%; min-width: 900px; height: auto; max-height: 640px; }
+.ms-svg text { fill: var(--text-2); font-size: 13px; }
+.ms-svg .t { font-size: 17px; font-weight: 700; fill: var(--text); }
+.ms-svg .t2 { font-size: 15px; font-weight: 650; fill: var(--text); }
+.ms-svg .k { font-size: 15px; font-weight: 650; fill: var(--accent); }
+.ms-svg .n { font-size: 12.5px; fill: var(--muted); }
+.ms-svg .pl { font-size: 12px; fill: var(--text-2); }
+.ms-svg .big { fill: var(--accent); font-size: 22px; font-weight: 700; }
+.ms-svg .unk { fill: var(--warn); font-size: 13px; font-weight: 550; }
+.ms-svg .unit { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.4; opacity: .75; cursor: pointer; }
+.ms-svg .unit:hover, .ms-svg .unit:focus-visible { opacity: 1; stroke-width: 2.4; outline: none; }
+.ms-svg .ves, .ms-svg .shell { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.8; }
+.ms-svg .thin { stroke: var(--text-2); stroke-width: 1.2; fill: none; }
+.ms-svg .wfill { fill: var(--truck-soft); }
+.ms-svg .skid { fill: var(--line-strong); }
+.ms-svg .belt { stroke: var(--text-2); stroke-width: 2; fill: none; }
+.ms-svg .guard { fill: none; stroke: var(--text-2); stroke-width: 1.4; }
+.ms-svg .valve { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.4; }
+.ms-svg .frame { stroke: var(--truck); stroke-width: 4; fill: none; stroke-linecap: square; opacity: .75; }
+.ms-svg .frame2 { stroke: var(--truck); stroke-width: 1.6; fill: none; opacity: .75; }
+.ms-svg .duct { stroke: var(--text-2); stroke-width: 17; fill: none; stroke-linejoin: round; }
+.ms-svg .ducti { stroke: var(--surface); stroke-width: 13.4; fill: none; stroke-linejoin: round; }
+.ms-svg .pipe { fill: none; stroke-width: 5; stroke-linejoin: round; }
+.ms-svg .suction { stroke: var(--ms-suction); }
+.ms-svg .discharge { stroke: var(--ms-discharge); }
+.ms-svg .liquid { stroke: var(--ms-liquid); }
+.ms-svg .hotgas { stroke: var(--ms-discharge); stroke-dasharray: 9 6; stroke-width: 3.5; }
+.ms-svg .water { stroke: var(--truck-line); stroke-width: 3; fill: none; stroke-dasharray: 2 5; stroke-linecap: round; }
+.ms-svg .ms-small * { vector-effect: non-scaling-stroke; }
+.ms-svg .dots { fill: var(--text-2); }
+.ms-svg text, .ms-svg .ves, .ms-svg .thin, .ms-svg .pipe, .ms-svg .water, .ms-svg .frame, .ms-svg .frame2, .ms-svg .duct, .ms-svg .ducti { pointer-events: none; }
+.ms-legend { display: flex; gap: 18px; flex-wrap: wrap; padding: 0 16px 12px; font-size: 13px; color: var(--text-2); }
+.ms-legend i { display: inline-block; width: 26px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.ms-k-suction { background: var(--ms-suction); } .ms-k-discharge { background: var(--ms-discharge); } .ms-k-liquid { background: var(--ms-liquid); } .ms-k-water { background: var(--truck-line); }
+.ms-legend i.ms-unitkey { background: var(--accent-soft); border: 1px solid var(--accent); height: 12px; width: 22px; border-radius: 4px; }
+.ms-freezer { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: center; }
+.ms-plate { border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-2); }
+.ms-plate svg { display: block; width: 100%; height: auto; }
+.ms-table td .mm-kw + .mm-sub { font-size: 13px; }
+@media (max-width: 900px) { .ms-freezer { grid-template-columns: 1fr; } .ms-plate { max-width: 300px; } }
 .mplist { display: grid; gap: 8px; margin-top: 6px; }
 button.mprow { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 16px; align-items: start; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 14px; cursor: pointer; transition: border-color .15s, box-shadow .15s; width: 100%; }
 #mdPartList button.mprow { grid-template-columns: minmax(0, 1fr) auto; }

@@ -1486,8 +1486,12 @@
     </div>
     <p class="error" id="mdError" hidden></p>
     <div class="card tkhead" id="mdHead"></div>
+    <!-- the refrigeration system as a picture (machsystem.js; owner, 31 Dec 2026): a tube machine with a cooling tower -->
+    <div id="mdSystem" hidden></div>
     <!-- the compressor motor's nameplate, on the machine's own page (owner, 31 Dec 2026) -->
     <div id="mdMotor" hidden></div>
+    <!-- the freezer's spec, under the motor's (machsystem.js) -->
+    <div id="mdFreezer" hidden></div>
     <div id="mdPlan" hidden>
       <div class="mchead"><h3 class="section-title">แผนซ่อมบำรุง <span class="count" id="mdPlanCount"></span></h3></div>
       <div id="mdProgram" class="card pl-groupbar"></div>
@@ -1748,6 +1752,18 @@
   </div>
 </dialog>
 
+<!-- A machine's freezer spec (machsystem.js) -->
+<dialog id="freezerDialog" class="wide">
+  <h3 id="fzTitle">ฟรีซเซอร์</h3>
+  <div id="fzBody"></div>
+  <p class="error" id="fzError" hidden></p>
+  <div class="dialog-actions">
+    <span class="grow"></span>
+    <button type="button" class="btn" id="fzCancel">ยกเลิก</button>
+    <button type="button" class="btn primary" id="fzSave">บันทึก</button>
+  </div>
+</dialog>
+
 <!-- A part / spec of the machinery index -->
 <dialog id="partDialog" class="wide">
   <h3 id="pdTitle">อะไหล่ / สเปค</h3>
@@ -1952,6 +1968,7 @@
 <script src="/static/attendance_top.js"></script>
 <script src="/static/documents.js"></script>
 <script src="/static/machinery.js"></script>
+<script src="/static/machsystem.js"></script>
 <script src="/static/machplan.js"></script>
 <script src="/static/plan.js"></script>
 <script src="/static/tyres.js"></script>
