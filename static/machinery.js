@@ -70,7 +70,7 @@ async function loadParts() {
   fill($("mpList"), ...partRows(mc.parts.rows, { emptyText: "ไม่พบรายการที่ตรงกับตัวกรอง" }));
 }
 
-// ---- the compressor motor's nameplate, a card at the top of the machine's own page (owner, 31 Dec 2026: "the necessary details
+// ---- the compressor motor's nameplate, a table in a card at the top of the machine's own page (owner, 31 Dec 2026: "the necessary details
 // like the nameplate", on the machine, not on the main page). Power is in kW: the nameplate's, else the horsepower taken to the
 // nearest standard motor size (the server's sum). Nothing recorded shows as ไม่ทราบ. แก้ไข opens the motor's own form; a machine
 // with no motor row yet opens a new one already tied to it. The starter is not shown: every machine here is star-delta.
@@ -79,23 +79,28 @@ const mmLead = (v) => { const m = /^\s*([\d.,]+)/.exec(String(v ?? "")); return 
 const mmModel = (spec) => String(spec || "").split(/\n| · /)[0].trim();                                                   // the make and model: the spec's first line / first part
 const mmFig = (v) => (v === null || v === undefined || v === "" ? "" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2, useGrouping: false }));      // as on a nameplate: 1490, not 1,490
 
-function motorCard(m, r) {
-  const p = r.part || {};
-  const cell = (label, v, unit = "") => el("div", { class: "mm-cell" }, el("span", { class: "mm-k", text: label }),
-    el("span", { class: "mm-v" }, v === "" || v == null ? mmUnknown() : v, v !== "" && v != null && unit ? el("span", { class: "mm-sub", text: ` ${unit}` }) : null));
-  const open = () => (r.part ? openPartDialog(r.part) : openPartDialog(null, { location: m.name, equipment: "คอมม์", part: "มอเตอร์", machine_id: m.id, qty: 1, unit: "ตัว" }));
-  const power = r.kw == null ? "" : el("span", {}, `${mmFig(r.kw)} kW`, p.motor_hp ? el("span", { class: "mm-sub", text: ` · ${mmFig(p.motor_hp)} hp` }) : null);
-  return el("section", { class: "card mm-card" },
-    el("h3", {}, "มอเตอร์คอมเพรสเซอร์", el("span", { class: "grow" }), el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: open })),
-    el("div", { class: "mm-cells" }, cell("มอเตอร์", mmModel(p.spec)), cell("กำลัง", power), cell("แรงดัน Δ / Y", p.motor_volts || "", "V"), cell("กระแส Δ", mmLead(p.delta_a), "A"),
-      cell("กระแส Y", mmLead(p.star_a), "A"), cell("รอบ", mmFig(p.motor_rpm), "rpm"), cell("cos φ", mmFig(p.motor_pf))));
+// One table for the machine: a header row and a row a motor (owner, 31 Dec 2026: "why isnt it in a table").
+function motorCard(m, rows) {
+  const th = (text, cls = "") => el("th", { class: cls, text });
+  const td = (v, cls = "", unit = "") => el("td", { class: cls }, v === "" || v == null ? mmUnknown() : v, v !== "" && v != null && unit ? el("span", { class: "mm-sub", text: ` ${unit}` }) : null);
+  const line = (r) => {
+    const p = r.part || {};
+    const open = () => (r.part ? openPartDialog(r.part) : openPartDialog(null, { location: m.name, equipment: "คอมม์", part: "มอเตอร์", machine_id: m.id, qty: 1, unit: "ตัว" }));
+    const power = r.kw == null ? "" : el("span", {}, `${mmFig(r.kw)} kW`, p.motor_hp ? el("span", { class: "mm-sub", text: ` · ${mmFig(p.motor_hp)} hp` }) : null);
+    return el("tr", {}, td(mmModel(p.spec)), td(power, "num"), td(p.motor_volts || "", "num", "V"), td(mmLead(p.delta_a), "num", "A"), td(mmLead(p.star_a), "num", "A"),
+      td(mmFig(p.motor_rpm), "num", "rpm"), td(mmFig(p.motor_pf), "num"), el("td", { class: "mm-act" }, el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: open })));
+  };
+  return el("section", { class: "card mm-card" }, el("h3", { text: "มอเตอร์คอมเพรสเซอร์" }),
+    el("div", { class: "tablewrap" }, el("table", { class: "mm-table" },
+      el("thead", {}, el("tr", {}, th("มอเตอร์"), th("กำลัง", "num"), th("แรงดัน Δ / Y", "num"), th("กระแส Δ", "num"), th("กระแส Y", "num"), th("รอบ", "num"), th("cos φ", "num"), th(""))),
+      el("tbody", {}, ...rows.map(line)))));
 }
 
 async function renderMachineMotor(m) {
   let rows = [];
   try { rows = ((await api("/api/machine-motors")).rows || []).filter((r) => r.machine_id === m.id); } catch (_) { /* the card is extra: the page still opens without it */ }
   $("mdMotor").hidden = !rows.length;
-  fill($("mdMotor"), ...rows.map((r) => motorCard(m, r)));
+  fill($("mdMotor"), rows.length ? motorCard(m, rows) : null);
 }
 
 // one row per part; the electrical details (hp, amps, breaker, contactor, overload) sit under the spec
