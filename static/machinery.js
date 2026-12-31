@@ -191,13 +191,18 @@ function openPartDialog(p, defaults = {}) {
     : { location: "", machine_id: "", shared_machine_ids: [], status: "", ...defaults };
   $("pdTitle").textContent = p ? "รายละเอียดอะไหล่ / สเปค" : "เพิ่มรายการอะไหล่ / สเปค";
   const d = mc.partDraft;
+  // Owner, 31 Dec 2026, on a compressor motor's form: "status not needed?? since we dont have like the queue for motors anyways /
+  // and the boxes". A motor's form has no สถานะ box; a compressor motor's has no ใช้ร่วมกับเครื่องอื่น ticks either (it drives one
+  // machine). What is already stored stays in the draft, so saving sends it back unchanged.
+  const isMotor = String(d.part || "").trim() === "มอเตอร์";
+  const isCompressorMotor = isMotor && String(d.equipment || "").trim().startsWith("คอม");
   const hasElectric = d.part === "มอเตอร์" || PART_ELECTRIC.some(([k]) => d[k] !== undefined && d[k] !== null && d[k] !== "");      // a motor's form opens on its nameplate boxes
   fill($("pdBody"),
     el("div", { class: "mfields" },
       ...PART_FIELDS.map(([k, l, o]) => mfield(d, k, l, o)),
       mselect(d, "machine_id", "ผูกกับเครื่อง", mc.machines.filter((m) => m.active !== false).map((m) => [m.id, m.name]), { blank: "— ไม่ผูกเครื่อง (พื้นที่ทั่วไป) —" }),
-      mselect(d, "status", "สถานะ", mc.opts.part_statuses.map((s) => [s, s]), { blank: "— ไม่ระบุ —" }),
-      sharedPicker(d)),
+      isMotor ? null : mselect(d, "status", "สถานะ", mc.opts.part_statuses.map((s) => [s, s]), { blank: "— ไม่ระบุ —" }),
+      isCompressorMotor ? null : sharedPicker(d)),
     el("details", { class: "mdetails", open: hasElectric }, el("summary", { text: "ข้อมูลมอเตอร์ / ไฟฟ้า" }),
       el("div", { class: "mfields" }, ...PART_ELECTRIC.map(([k, l, o]) => mfield(d, k, l, o)))),
     el("div", { class: "mfields" }, mfield(d, "notes", "หมายเหตุ", { wide: true })),
