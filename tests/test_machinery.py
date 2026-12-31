@@ -314,3 +314,60 @@ def test_options_say_whether_the_machinery_tables_exist(monkeypatch):
     monkeypatch.setattr(main.machinery, "has_v9", lambda: False)
     d = c.get("/api/machinery/options?token=secret").json()
     assert d["ready"] is False and "ซ่อม" in d["event_kinds"] and d["kinds"] == ["เครื่อง", "บ่อซอง"]
+
+
+# ------------------------------------------------------------------ the compressor motors' nameplate table
+def test_horsepower_becomes_the_nearest_standard_motor_size_in_kw():
+    assert mc.kw_from_hp(220) == 160          # 164 kW by the sum; motors are sold as 160
+    assert mc.kw_from_hp(150) == 110
+    assert mc.kw_from_hp(270) == 200
+    assert mc.kw_from_hp(7.5) == 5.5
+    assert mc.kw_from_hp(1) == 0.75
+    assert mc.kw_from_hp(None) is None and mc.kw_from_hp(0) is None
+
+
+def test_a_compressor_motor_is_the_motor_row_of_the_compressor_however_it_was_typed():
+    assert mc.is_compressor_motor({"equipment": "คอมม์", "part": "มอเตอร์"})
+    assert mc.is_compressor_motor({"equipment": "คอมเพรสเซอร์", "part": "มอเตอร์"})
+    assert not mc.is_compressor_motor({"equipment": "คอมม์", "part": "Magnetic Contactor"})
+    assert not mc.is_compressor_motor({"equipment": "ปั๊มคอนเดนเซอร์", "part": "มอเตอร์"})
+    assert not mc.is_compressor_motor({"equipment": None, "part": "มอเตอร์"})
+
+
+def test_the_motor_table_has_a_row_for_every_machine_also_one_with_nothing_recorded():
+    motor = {"id": P1, "machine_id": M1, "equipment": "คอมม์", "part": "มอเตอร์", "spec": "Elektrim 2Sg315M4B\n380/660V 50Hz", "motor_hp": 220, "delta_a": "296", "star_a": "171"}
+    pump = {"id": P2, "machine_id": M1, "equipment": "ปั๊มน้ำเย็น", "part": "ปั๊มน้ำ", "motor_hp": 7.5}
+    rows = mc.compressor_motors(list(MACHINES.values()), [pump, motor])
+    assert [(r["machine_id"], r["part"] and r["part"]["id"]) for r in rows] == [(M1, P1), (M2, None)]
+    assert rows[0]["kw"] == 160 and rows[0]["branch"] == "สระบุรี"
+    assert rows[1]["kw"] is None
+
+
+def test_the_kw_on_the_nameplate_wins_over_the_sum_from_horsepower():
+    motor = {"id": P1, "machine_id": M1, "equipment": "คอมม์", "part": "มอเตอร์", "motor_hp": 255, "motor_kw": 190}
+    assert mc.compressor_motors([MACHINES[M1]], [motor])[0]["kw"] == 190
+
+
+def test_a_compressor_motor_tied_to_no_machine_is_listed_last_and_a_retired_machine_is_left_out():
+    loose = {"id": P3, "machine_id": None, "location": "ซอง", "equipment": "คอมม์", "part": "มอเตอร์", "motor_hp": 220}
+    gone = {**MACHINES[M2], "active": False}
+    rows = mc.compressor_motors([MACHINES[M1], gone], [loose])
+    assert [(r["machine_id"], r["part"] and r["part"]["id"]) for r in rows] == [(M1, None), (None, P3)]
+    assert rows[1]["branch"] is None and rows[1]["kw"] == 160
+
+
+def test_the_nameplate_boxes_of_a_motor_are_checked():
+    v = mc.clean_part({"location": "เครื่อง 1", "equipment": "คอมม์", "part": "มอเตอร์", "motor_kw": "200", "motor_rpm": "1,490", "motor_volts": " 380 / 660 ", "motor_pf": "0.9"},
+                      machine_ids=set())
+    assert (v["motor_kw"], v["motor_rpm"], v["motor_volts"], v["motor_pf"]) == (200, 1490, "380 / 660", 0.9)
+    with pytest.raises(mc.InvalidMachinery):
+        mc.clean_part({"location": "เครื่อง 1", "part": "มอเตอร์", "motor_pf": "9"}, machine_ids=set())       # cos φ is never above 1
+
+
+def test_before_the_new_columns_exist_empty_nameplate_boxes_are_left_out_and_filled_ones_say_what_is_missing():
+    values = {"spec": "x", "motor_kw": None, "motor_rpm": None, "motor_volts": None, "motor_pf": None}
+    assert mc.without_v155(values, ready=False) == {"spec": "x"}
+    assert mc.without_v155(values, ready=True) == values
+    with pytest.raises(mc.InvalidMachinery) as exc:
+        mc.without_v155({"motor_kw": 200}, ready=False)
+    assert "schema_v155.sql" in str(exc.value)
