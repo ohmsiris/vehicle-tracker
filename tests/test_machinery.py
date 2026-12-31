@@ -371,3 +371,67 @@ def test_before_the_new_columns_exist_empty_nameplate_boxes_are_left_out_and_fil
     with pytest.raises(mc.InvalidMachinery) as exc:
         mc.without_v155({"motor_kw": 200}, ready=False)
     assert "schema_v155.sql" in str(exc.value)
+
+
+# ------------------------------------------------------------------ the freezer's spec (owner, 31 Dec 2026)
+def test_the_freezer_spec_of_a_machine_is_cleaned():
+    v = mc.clean_machine({"freezer_make": "  PATKOL ", "freezer_year": "2019", "freezer_tubes": "1,339", "freezer_plugged": "1",
+                          "freezer_tube_size": '1 1/2"', "freezer_tube_length": "3.6 ม.", "freezer_tube_material": "สเตนเลส 304"},
+                         existing=MACHINES[M1], others=[])
+    assert v == {"freezer_make": "PATKOL", "freezer_year": 2019, "freezer_tubes": 1339, "freezer_plugged": 1,
+                 "freezer_tube_size": '1 1/2"', "freezer_tube_length": "3.6 ม.", "freezer_tube_material": "สเตนเลส 304"}
+
+
+def test_an_emptied_freezer_box_goes_back_to_not_known():
+    v = mc.clean_machine({"freezer_make": "", "freezer_tubes": "", "freezer_plugged": None}, existing={**MACHINES[M1], "freezer_tubes": 500}, others=[])
+    assert v == {"freezer_make": None, "freezer_tubes": None, "freezer_plugged": None}
+
+
+def test_a_freezer_year_typed_in_the_buddhist_era_is_kept_as_the_common_year():
+    assert mc.clean_machine({"freezer_year": "2562"}, existing=MACHINES[M1], others=[], today=date(2026, 12, 31)) == {"freezer_year": 2019}
+
+
+@pytest.mark.parametrize("bad, fragment", [
+    ({"freezer_tubes": "12.5"}, "จำนวนหลอด"),
+    ({"freezer_tubes": "0"}, "จำนวนหลอด"),
+    ({"freezer_plugged": "1.5"}, "หลอดที่อุด"),
+    ({"freezer_tubes": "500", "freezer_plugged": "501"}, "มากกว่า"),
+    ({"freezer_plugged": "510"}, "มากกว่า"),                    # against the 509 tubes already recorded
+    ({"freezer_year": "1900"}, "ปีที่ติดตั้ง"),
+    ({"freezer_year": "2028"}, "ปีที่ติดตั้ง"),
+])
+def test_freezer_numbers_that_cannot_be_right_are_refused(bad, fragment):
+    with pytest.raises(mc.InvalidMachinery) as exc:
+        mc.clean_machine(bad, existing={**MACHINES[M1], "freezer_tubes": 509}, others=[], today=date(2026, 12, 31))
+    assert fragment in str(exc.value)
+
+
+def test_saving_other_details_of_a_machine_does_not_touch_its_freezer_spec():
+    assert mc.clean_machine({"notes": "ตรวจแล้ว"}, existing={**MACHINES[M1], "freezer_tubes": 509, "freezer_plugged": 46}, others=[]) == {"notes": "ตรวจแล้ว"}
+
+
+def test_before_the_freezer_columns_exist_empty_boxes_are_left_out_and_filled_ones_say_what_is_missing():
+    values = {"notes": "x", "freezer_make": None, "freezer_tubes": None}
+    assert mc.without_v156(values, ready=False) == {"notes": "x"}
+    assert mc.without_v156(values, ready=True) == values
+    with pytest.raises(mc.InvalidMachinery) as exc:
+        mc.without_v156({"freezer_tubes": 500}, ready=False)
+    assert "schema_v156.sql" in str(exc.value)
+
+
+def test_the_freezer_spec_is_saved_with_the_machine(db, monkeypatch):
+    monkeypatch.setitem(mc._probe156, "at", 0.0)
+    mc.edit_machine(M1, {"freezer_tubes": "509", "freezer_plugged": "46"})
+    assert db.updates[-1] == ("machines", {"id": f"eq.{M1}"}, {"freezer_tubes": 509, "freezer_plugged": 46})
+
+
+def test_a_machines_condenser_is_one_of_the_two_kinds_or_not_known():
+    """Owner, 31 Dec 2026: "leave kk bc its evaporative condenser" -- the system picture has a cooling tower, so it is not drawn there."""
+    assert mc.clean_machine({"condenser": "Evaporative"}, existing=MACHINES[M1], others=[]) == {"condenser": "Evaporative"}
+    assert mc.clean_machine({"condenser": ""}, existing=MACHINES[M1], others=[]) == {"condenser": None}
+    with pytest.raises(mc.InvalidMachinery) as exc:
+        mc.clean_machine({"condenser": "อื่นๆ"}, existing=MACHINES[M1], others=[])
+    assert "คอนเดนเซอร์" in str(exc.value)
+    assert mc.options()["condensers"] == ["คูลลิ่งทาวเวอร์", "Evaporative"]
+    with pytest.raises(mc.InvalidMachinery):
+        mc.without_v156({"condenser": "Evaporative"}, ready=False)

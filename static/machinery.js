@@ -114,6 +114,7 @@ async function renderMachineMotor(m) {
   try { rows = ((await api("/api/machine-motors")).rows || []).filter((r) => r.machine_id === m.id); } catch (_) { /* the card is extra: the page still opens without it */ }
   $("mdMotor").hidden = !rows.length;
   fill($("mdMotor"), rows.length ? motorCard(m, rows) : null);
+  return rows;
 }
 
 // one row per part; the electrical details (hp, amps, breaker, contactor, overload) sit under the spec
@@ -288,7 +289,7 @@ async function openMachinePage(id) {
 }
 
 const machineDraft = (m) => ({ branch: m.branch, kind: m.kind, number: m.number ?? "", tube_type: m.tube_type || "", make: m.make || "", model: m.model || "",
-  capacity_tons: m.capacity_tons ?? "", notes: m.notes || "", active: m.active !== false, name: m.name,
+  capacity_tons: m.capacity_tons ?? "", notes: m.notes || "", active: m.active !== false, name: m.name, condenser: m.condenser || "",
   hours_per_day: m.hours_per_day ?? "", days_per_week: m.days_per_week ?? "", never_overhauled: !!m.never_overhauled,
   overhaul_rounds: m.overhaul_plan && m.overhaul_plan.rounds ? m.overhaul_plan.rounds : "" });
 // "overhaul in N oil changes", set by hand on a compressor whose last overhaul has no date (machines.overhaul_plan)
@@ -315,6 +316,7 @@ async function renderMachinePage() {
       mfield(d, "tube_type", "ชนิดหลอด", { list: "mdTubeList", placeholder: "หลอดใหญ่ / หลอดเหลี่ยม / หลอดเล็ก" }),
       mfield(d, "make", "ยี่ห้อ", { placeholder: "MYCOM / Sabroe" }), mfield(d, "model", "รุ่น", { placeholder: "8WB-HE" }),
       mfield(d, "capacity_tons", "ขนาด (ตัน)", { type: "number" }),
+      mselect(d, "condenser", "คอนเดนเซอร์", (mc.opts.condensers || []).map((k) => [k, k])),
       mfield(d, "hours_per_day", "เดินเครื่องกี่ชม./วัน (ถ้าไม่มีมิเตอร์)", { type: "number", placeholder: "24" }),
       mfield(d, "days_per_week", "เดินเครื่องกี่วัน/สัปดาห์", { type: "number", placeholder: d.kind === "บ่อซอง" ? "6" : "7" }),
       mfield(d, "name", "ชื่อที่แสดง (ว่างไว้ = ตั้งให้เอง)", { wide: true, maxlength: 80 }),
@@ -333,7 +335,7 @@ async function renderMachinePage() {
   } else {
     const c = mc.current;
     cards.push(tkCard("ข้อมูลเครื่อง", kvAll("สาขา", c.branch), kvAll("ประเภท", c.kind), kvAll("เลขเครื่อง", c.number), kvAll("ชนิดหลอด", c.tube_type), kvAll("ยี่ห้อ", c.make), kvAll("รุ่น", c.model),
-      kvAll("ขนาด", c.capacity_tons ? `${c.capacity_tons} ตัน` : ""), kvAll("สถานะ", c.active === false ? "เลิกใช้แล้ว" : "ใช้งานอยู่"),
+      kvAll("ขนาด", c.capacity_tons ? `${c.capacity_tons} ตัน` : ""), kvAll("คอนเดนเซอร์", c.condenser), kvAll("สถานะ", c.active === false ? "เลิกใช้แล้ว" : "ใช้งานอยู่"),
       kvAll("เดินเครื่อง", Number(c.hours_per_day) === 0 && c.hours_per_day !== null && c.hours_per_day !== "" ? "พักใช้งาน (0 ชม./วัน)"
         : c.hours_per_day || c.days_per_week ? `${c.hours_per_day || 24} ชม./วัน × ${c.days_per_week || (c.kind === "บ่อซอง" ? 6 : 7)} วัน/สัปดาห์` : ""),
       kvAll("โอเวอร์ฮอล", c.never_overhauled ? "ไม่เคยโอเวอร์ฮอล" : overhaulSetText(c))));
@@ -342,12 +344,14 @@ async function renderMachinePage() {
   fill($("mdBody"), ...cards);
   // the machine's parts and latest reports (only for a saved machine)
   $("mdMotor").hidden = true;                                   // shown again below, for a saved machine in use that is not being edited
+  $("mdSystem").hidden = true;                                  // the system picture and the freezer's spec (machsystem.js): the same
+  $("mdFreezer").hidden = true;
   $("mdParts").hidden = !m || mc.editing;
   $("mdEvents").hidden = !m || mc.editing;
   $("mdPlan").hidden = !m || mc.editing;
   if (m && !mc.editing) {
     await renderMachinePlan(m);
-    if (mc.current.active !== false) await renderMachineMotor(mc.current);
+    renderMachineSystem(mc.current, mc.current.active !== false ? await renderMachineMotor(mc.current) : []);
     const [parts, events] = await Promise.all([api(`/api/machine-parts?machine_id=${m.id}&limit=500`), api(`/api/machine-events?machine_id=${m.id}&limit=8`)]);
     $("mdPartCount").textContent = parts.total ? `(${parts.total})` : "";
     fill($("mdPartList"), ...partRows(parts.rows, { emptyText: "ยังไม่มีรายการอะไหล่ของเครื่องนี้ — กด “+ เพิ่มรายการ”", showLocation: false, contextId: m.id }));
