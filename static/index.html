@@ -1446,12 +1446,6 @@
     <!-- อะไหล่และสเปค -->
     <div id="mcPaneParts" hidden>
     <p class="error" id="mpError" hidden></p>
-    <!-- the big motors: what each compressor motor's nameplate says, a row a machine (owner, 31 Dec 2026) -->
-    <div id="mmBox" hidden>
-      <div class="mchead"><h3 class="section-title">มอเตอร์คอมเพรสเซอร์ <span class="count" id="mmCount"></span></h3><span class="muted small">กดที่แถวเพื่อแก้ไข</span></div>
-      <div class="card mm-card"><div class="tablewrap"><table class="mm-table" id="mmTable"></table></div></div>
-      <div class="mchead"><h3 class="section-title">อะไหล่และสเปคทั้งหมด</h3></div>
-    </div>
     <div class="mchead"><p class="muted small mcx-note">มอเตอร์ ปั๊ม สายพาน ลูกปืน breaker contactor ของทุกเครื่อง — กดรายการเพื่อดู/แก้สเปค · อุปกรณ์ที่ใช้ร่วมกันหลายเครื่องมีป้าย “ใช้ร่วม”</p><span class="grow"></span><button id="mpAdd" class="btn small" type="button">+ เพิ่มรายการ</button></div>
     <div class="card mpbar">
       <input id="mpQ" type="search" placeholder="ค้นหา: สเปค อุปกรณ์ รุ่น เช่น Calpeda, สายพาน B-82, breaker 40A, เครื่อง 3" autocomplete="off" aria-label="ค้นหาอะไหล่">
@@ -1492,6 +1486,8 @@
     </div>
     <p class="error" id="mdError" hidden></p>
     <div class="card tkhead" id="mdHead"></div>
+    <!-- the compressor motor's nameplate, on the machine's own page (owner, 31 Dec 2026) -->
+    <div id="mdMotor" hidden></div>
     <div id="mdPlan" hidden>
       <div class="mchead"><h3 class="section-title">แผนซ่อมบำรุง <span class="count" id="mdPlanCount"></span></h3></div>
       <div id="mdProgram" class="card pl-groupbar"></div>

@@ -782,20 +782,17 @@ label.md-ohset input { width: 72px; padding: 4px 8px; text-align: center; }
 .mpbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 220px) minmax(150px, 220px); gap: 10px; padding: 14px 16px; }
 .mpbar input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 12px 14px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
 .mpbar input[type=search]:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
-/* the compressor motors' nameplate table at the top of อะไหล่และสเปค: a row a machine, a row opens the motor's form */
-.mm-card { padding: 0; overflow: hidden; }
-.mm-table { width: 100%; border-collapse: collapse; min-width: 860px; }
-.mm-table th { text-align: left; font-size: 12px; color: var(--muted); padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--line); font-weight: 600; white-space: nowrap; }
-.mm-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.mm-table tbody tr:last-child td { border-bottom: 0; }
-.mm-table th.num, .mm-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.mm-table tbody tr:not(.mm-branch) { cursor: pointer; }
-.mm-table tbody tr:not(.mm-branch):hover td, .mm-table tbody tr:not(.mm-branch):focus-visible td { background: var(--accent-soft); }
-.mm-table tbody tr:focus-visible { outline: none; }
-.mm-table tr.mm-branch td { background: var(--surface-2); font-weight: 650; font-size: 13px; color: var(--text-2); padding: 6px 12px; }
+/* the compressor motor's nameplate: a card at the top of the machine's own page, the boxes side by side */
+.mm-card { display: grid; gap: 10px; margin: 0 0 14px; }
+.mm-card h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 650; letter-spacing: .02em; display: flex; align-items: center; gap: 10px; }
+.mm-card h3 .grow { flex: 1; }
+.mm-cells { display: grid; grid-template-columns: minmax(180px, 1.7fr) repeat(6, minmax(96px, 1fr)); gap: 10px 20px; }
+.mm-cell { display: grid; gap: 2px; align-content: start; min-width: 0; }
+.mm-k { color: var(--muted); font-size: 13px; }
+.mm-v { font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }
 .mm-sub { color: var(--muted); font-size: 13px; font-weight: 400; }
 .mm-unk { color: var(--warn); background: var(--warn-soft); border-radius: 6px; padding: 0 7px; font-weight: 550; font-size: 13px; white-space: nowrap; }
-#mmBox .mchead:last-child { margin-top: 26px; }
+@media (max-width: 900px) { .mm-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .mplist { display: grid; gap: 8px; margin-top: 6px; }
 button.mprow { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 16px; align-items: start; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 14px; cursor: pointer; transition: border-color .15s, box-shadow .15s; width: 100%; }
 #mdPartList button.mprow { grid-template-columns: minmax(0, 1fr) auto; }

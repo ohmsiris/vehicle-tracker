@@ -440,7 +440,7 @@ def is_compressor_motor(part: dict) -> bool:
 
 
 def compressor_motors(machines: list[dict], parts: list[dict]) -> list[dict]:
-    """The nameplate table of the big motors (owner, 31 Dec 2026): a row for every machine in use, in the machines' order -- its
+    """The nameplates of the big motors (owner, 31 Dec 2026; shown as a card on each machine's page): a row for every machine in use, in the machines' order -- its
     compressor motor, or nothing yet (part None) -- then the compressor motors tied to no machine. kw = the nameplate's, else from the hp."""
     motors = [p for p in parts if is_compressor_motor(p)]
     live = [m for m in machines if m.get("active", True)]
@@ -553,7 +553,7 @@ def list_parts(*, q: str = "", machine_id: str = "", location: str = "", part: s
 
 
 def list_compressor_motors() -> dict:
-    """The compressor motors' nameplate table on the อะไหล่และสเปค tab."""
+    """Every machine's compressor motor nameplate; a machine's page shows its own as a card."""
     if not has_v9():
         return {"rows": []}
     parts = supabase.select_all("machine_parts", {"select": "*", "order": "sort_order.asc,location.asc,equipment.asc,id.asc"})
