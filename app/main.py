@@ -1911,6 +1911,12 @@ def api_machine_parts(q: str = "", machine_id: str = "", location: str = "", par
     return _machinery_call(machinery.list_parts, q=q, machine_id=machine_id, location=location, part=part, limit=limit, offset=offset)
 
 
+@app.get("/api/machine-motors")
+def api_machine_motors(x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    _check_token(x_app_token, token)
+    return _machinery_call(machinery.list_compressor_motors)
+
+
 @app.post("/api/machine-parts")
 def api_create_part(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     _check_token(x_app_token, token)

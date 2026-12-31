@@ -13,7 +13,7 @@
 const mc = {
   opts: { kinds: [], tube_types: [], event_kinds: [], part_statuses: [], ready: true },
   machines: [], parts: { rows: [], total: 0, facets: { locations: [], parts: [] } },
-  events: { rows: [], total: 0, stats: { count: 0, total_cost: 0 } }, evLimit: 50,
+  motors: { rows: [] }, events: { rows: [], total: 0, stats: { count: 0, total_cost: 0 } }, evLimit: 50,
   mechanics: [], current: null, editing: false, draft: {}, dirty: false,
   partTarget: null, partDraft: {}, evTarget: null, evDraft: {},
 };
@@ -56,11 +56,12 @@ const scheduleParts = (delay = 250) => { clearTimeout(partsTimer); partsTimer = 
 
 async function loadParts() {
   try {
-    mc.parts = await api(`/api/machine-parts?${partQuery()}`);
+    [mc.parts, mc.motors] = await Promise.all([api(`/api/machine-parts?${partQuery()}`), api("/api/machine-motors")]);
   } catch (err) {
     showErr("mpError", `โหลดรายการอะไหล่ไม่สำเร็จ: ${err.message}`);
     return;
   }
+  renderMotorTable();
   const keepL = $("mpLocation").value, keepP = $("mpPart").value;
   $("mpLocation").replaceChildren(el("option", { value: "", text: "ทุกที่" }), ...mc.parts.facets.locations.map((f) => el("option", { value: f.value, text: `${f.value} (${f.count})` })));
   $("mpPart").replaceChildren(el("option", { value: "", text: "ทุกชิ้นส่วน" }), ...mc.parts.facets.parts.map((f) => el("option", { value: f.value, text: `${f.value} (${f.count})` })));
@@ -68,6 +69,45 @@ async function loadParts() {
   $("mpPart").value = keepP;
   fill($("mpCount"), `พบ ${mc.parts.total} รายการ${mc.parts.total > mc.parts.rows.length ? ` (แสดง ${mc.parts.rows.length} รายการแรก — ค้นให้แคบลง)` : ""}`);
   fill($("mpList"), ...partRows(mc.parts.rows, { emptyText: "ไม่พบรายการที่ตรงกับตัวกรอง" }));
+}
+
+// ---- the compressor motors' nameplate table (owner, 31 Dec 2026: "the table that has the necessary details like the nameplate")
+// A row for every machine in use, by branch. Power is in kW: the nameplate's, else the horsepower taken to the nearest standard
+// motor size (the server's sum). Nothing recorded shows as ไม่ทราบ. A row opens the motor's own form; a machine with no motor
+// row yet opens a new one already tied to it. The starter is not a column: every machine here is star-delta.
+const mmUnknown = () => el("span", { class: "mm-unk", text: "ไม่ทราบ" });
+const mmLead = (v) => { const m = /^\s*([\d.,]+)/.exec(String(v ?? "")); return m ? m[1] : String(v ?? "").trim(); };      // "352 (380V)" -> 352: the volts have their own column
+const mmModel = (spec) => String(spec || "").split(/\n| · /)[0].trim();                                                   // the make and model: the spec's first line / first part
+const mmFig = (v) => (v === null || v === undefined || v === "" ? "" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2, useGrouping: false }));      // as on a nameplate: 1490, not 1,490
+
+function motorRow(r) {
+  const m = r.machine_id ? machineById(r.machine_id) : null;
+  const p = r.part || {};
+  const td = (v, cls = "") => el("td", { class: cls }, v === "" || v == null ? mmUnknown() : v);
+  const open = () => (r.part ? openPartDialog(r.part) : openPartDialog(null, { location: m.name, equipment: "คอมม์", part: "มอเตอร์", machine_id: m.id, qty: 1, unit: "ตัว" }));
+  const power = r.kw == null ? "" : el("span", {}, el("strong", { text: `${mmFig(r.kw)} kW` }), p.motor_hp ? el("div", { class: "mm-sub", text: `${mmFig(p.motor_hp)} hp` }) : null);
+  return el("tr", { tabindex: "0", onclick: open, onkeydown: (e) => { if (e.key === "Enter") open(); } },
+    el("td", {}, el("strong", { text: m ? m.name : p.location || "–" }),
+      m && machineSub(m) ? el("div", { class: "mm-sub", text: machineSub(m) }) : null),
+    td(mmModel(p.spec)), td(power, "num"), td(p.motor_volts || ""), td(mmLead(p.delta_a), "num"), td(mmLead(p.star_a), "num"), td(mmFig(p.motor_rpm), "num"), td(mmFig(p.motor_pf), "num"));
+}
+
+function renderMotorTable() {
+  const rows = (mc.motors && mc.motors.rows) || [];
+  $("mmBox").hidden = !rows.length;
+  if (!rows.length) return;
+  $("mmCount").textContent = `(${rows.filter((r) => r.machine_id).length} เครื่อง)`;
+  const order = [...(state.branches || [])];
+  for (const r of rows) if (!order.includes(r.branch)) order.push(r.branch);              // a branch not in the list, then the motors tied to no machine (null)
+  const body = [];
+  for (const b of order) {
+    const own = rows.filter((r) => r.branch === b);
+    if (!own.length) continue;
+    body.push(el("tr", { class: "mm-branch" }, el("td", { colspan: "8", text: b || "ยังไม่ผูกกับเครื่อง" })), ...own.map(motorRow));
+  }
+  const th = (text, cls = "") => el("th", { class: cls, text });
+  $("mmTable").replaceChildren(el("thead", {}, el("tr", {}, th("เครื่อง"), th("มอเตอร์"), th("กำลัง (kW)", "num"), th("แรงดัน Δ / Y (V)"), th("Δ (A)", "num"), th("Y (A)", "num"), th("รอบ (rpm)", "num"), th("cos φ", "num"))),
+    el("tbody", {}, ...body));
 }
 
 // one row per part; the electrical details (hp, amps, breaker, contactor, overload) sit under the spec
@@ -107,7 +147,10 @@ const PART_FIELDS = [
   ["bearing_bore", "รูลูกปืน", { placeholder: "เช่น หุน" }],
 ];
 const PART_ELECTRIC = [
-  ["motor_hp", "แรงม้า (hp)", { type: "number" }], ["delta_a", "Delta A"], ["star_a", "Star A"], ["link", "ลิงก์ datasheet / รุ่นใน catalogue", { wide: true }],
+  ["motor_hp", "แรงม้า (hp)", { type: "number" }], ["motor_kw", "กำลัง (kW) ตามป้าย", { type: "number", placeholder: "ว่างไว้ = คิดจากแรงม้า" }],
+  ["delta_a", "Delta A"], ["star_a", "Star A"],
+  ["motor_volts", "แรงดัน Δ / Y (V)", { placeholder: "380 / 660" }], ["motor_rpm", "รอบ (rpm)", { type: "number" }], ["motor_pf", "cos φ", { type: "number", placeholder: "0.9" }],
+  ["link", "ลิงก์ datasheet / รุ่นใน catalogue", { wide: true }],
   ["breaker", "Breaker", { wide: true }], ["contactor", "Magnetic Contactor", { area: true, wide: true }], ["overload", "Overload", { wide: true }],
   ["current_contactor", "Contactor ที่ใช้อยู่จริง", { area: true, wide: true }], ["current_overload", "Overload ที่ใช้อยู่จริง", { wide: true }], ["desired_a", "แอมป์ที่ต้องการ (Desired A)"],
 ];
@@ -142,7 +185,7 @@ function openPartDialog(p, defaults = {}) {
     : { location: "", machine_id: "", shared_machine_ids: [], status: "", ...defaults };
   $("pdTitle").textContent = p ? "รายละเอียดอะไหล่ / สเปค" : "เพิ่มรายการอะไหล่ / สเปค";
   const d = mc.partDraft;
-  const hasElectric = PART_ELECTRIC.some(([k]) => d[k] !== undefined && d[k] !== null && d[k] !== "");
+  const hasElectric = d.part === "มอเตอร์" || PART_ELECTRIC.some(([k]) => d[k] !== undefined && d[k] !== null && d[k] !== "");      // a motor's form opens on its nameplate boxes
   fill($("pdBody"),
     el("div", { class: "mfields" },
       ...PART_FIELDS.map(([k, l, o]) => mfield(d, k, l, o)),

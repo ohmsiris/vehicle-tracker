@@ -68,6 +68,34 @@ def has_v33() -> bool:
     return ok
 
 
+_probe155 = {"at": 0.0, "ok": False}
+NEEDS_V155 = "ต้องรัน schema_v155.sql ใน Supabase ก่อน จึงจะบันทึก kW / แรงดัน / รอบ / cos φ ของมอเตอร์ได้"
+V155_COLUMNS = ("motor_kw", "motor_volts", "motor_rpm", "motor_pf")
+
+
+def has_v155() -> bool:
+    """True once schema_v155.sql has been run: the nameplate columns of a motor (probed, cached 30 s)."""
+    now = time.time()
+    if now - _probe155["at"] < 30:
+        return _probe155["ok"]
+    try:
+        supabase.select("machine_parts", {"select": "motor_kw", "limit": "1"})
+        ok = True
+    except supabase.SupabaseError:
+        ok = False
+    _probe155.update(at=now, ok=ok)
+    return ok
+
+
+def without_v155(values: dict, *, ready: bool) -> dict:
+    """Until schema_v155.sql has been run the form still sends the nameplate boxes: empty ones are dropped, a filled one says what is missing."""
+    if ready:
+        return values
+    if any(values.get(k) not in (None, "") for k in V155_COLUMNS):
+        raise InvalidMachinery(NEEDS_V155)
+    return {k: v for k, v in values.items() if k not in V155_COLUMNS}
+
+
 # ------------------------------------------------------------------ helpers
 def _clean(value, limit: int) -> str:
     return re.sub(r"\s+", " ", str(value if value is not None else "")).strip()[:limit]
@@ -171,7 +199,9 @@ def clean_machine(data: dict, *, existing: Optional[dict] = None, others: list[d
 
 
 PART_TEXT = {"equipment": 80, "part": 60, "spec": 200, "unit": 20, "bearing_bore": 20, "delta_a": 30, "star_a": 30, "link": 400,
-             "desired_a": 30, "notes": 300}
+             "desired_a": 30, "notes": 300, "motor_volts": 30}
+# a motor's nameplate numbers (schema_v155): key -> (what it is called in a message, the most it can be)
+PART_NUMBERS = {"motor_kw": ("กำลัง (kW)", 10000), "motor_rpm": ("รอบ (rpm)", 100000), "motor_pf": ("cos φ", 1)}
 PART_LINES = {"breaker": 300, "contactor": 300, "overload": 300, "current_contactor": 300, "current_overload": 300}
 
 
@@ -193,6 +223,9 @@ def clean_part(data: dict, *, existing: Optional[dict] = None, machine_ids: set)
         values["qty"] = _number(data.get("qty"), "จำนวน", maximum=100000)
     if creating or "motor_hp" in data:
         values["motor_hp"] = _number(data.get("motor_hp"), "แรงม้า", maximum=10000)
+    for key, (what, most) in PART_NUMBERS.items():
+        if creating or key in data:
+            values[key] = _number(data.get(key), what, maximum=most)
     if "status" in data:
         status = _clean(data.get("status"), 20)
         if status and status not in PART_STATUSES:
@@ -386,6 +419,45 @@ def group_visits(events: list[dict]) -> list[dict]:
     return out
 
 
+# The sizes motors are sold in (kW, IEC). Owner, 31 Dec 2026: a motor's power is shown in kW straight away, horsepower taken to the nearest size.
+STANDARD_KW = (0.37, 0.55, 0.75, 1.1, 1.5, 2.2, 3, 4, 5.5, 7.5, 11, 15, 18.5, 22, 30, 37, 45, 55, 75, 90, 110, 132, 160, 200, 250, 315, 355, 400, 450, 500)
+
+
+def kw_from_hp(hp) -> Optional[float]:
+    """220 hp -> 160 (kW): the horsepower in kW, taken to the nearest size motors are sold in. None when there is no horsepower."""
+    try:
+        kw = float(hp) * 0.7457
+    except (TypeError, ValueError):
+        return None
+    if kw <= 0:
+        return None
+    return min(STANDARD_KW, key=lambda size: abs(size - kw))
+
+
+def is_compressor_motor(part: dict) -> bool:
+    """The motor that drives a machine's compressor: the row typed as คอมม์ (or คอมเพรสเซอร์) · มอเตอร์."""
+    return _squash(part.get("part")) == _squash("มอเตอร์") and _squash(part.get("equipment")).startswith(_squash("คอม"))
+
+
+def compressor_motors(machines: list[dict], parts: list[dict]) -> list[dict]:
+    """The nameplate table of the big motors (owner, 31 Dec 2026): a row for every machine in use, in the machines' order -- its
+    compressor motor, or nothing yet (part None) -- then the compressor motors tied to no machine. kw = the nameplate's, else from the hp."""
+    motors = [p for p in parts if is_compressor_motor(p)]
+    live = [m for m in machines if m.get("active", True)]
+    known = {m["id"] for m in machines}
+
+    def row(machine: Optional[dict], part: Optional[dict]) -> dict:
+        kw = (part or {}).get("motor_kw")
+        return {"machine_id": machine["id"] if machine else None, "branch": machine.get("branch") if machine else None, "part": part,
+                "kw": float(kw) if kw not in (None, "") else kw_from_hp((part or {}).get("motor_hp"))}
+    out = []
+    for m in live:
+        own = [p for p in motors if p.get("machine_id") == m["id"]]
+        out.extend(row(m, p) for p in own or [None])
+    out.extend(row(None, p) for p in motors if p.get("machine_id") not in known)
+    return out
+
+
 def facet_counts(values) -> list[dict]:
     c: dict[str, int] = {}
     for v in values:
@@ -480,13 +552,21 @@ def list_parts(*, q: str = "", machine_id: str = "", location: str = "", part: s
             "facets": {"locations": facet_counts(p["location"] for p in parts), "parts": facet_counts(p.get("part") for p in parts)}}
 
 
+def list_compressor_motors() -> dict:
+    """The compressor motors' nameplate table on the อะไหล่และสเปค tab."""
+    if not has_v9():
+        return {"rows": []}
+    parts = supabase.select_all("machine_parts", {"select": "*", "order": "sort_order.asc,location.asc,equipment.asc,id.asc"})
+    return {"rows": compressor_motors(_machines(), parts)}
+
+
 def _machine_ids() -> set:
     return {m["id"] for m in _machines()}
 
 
 def create_part(data: dict) -> dict:
     _require()
-    values = clean_part(data, machine_ids=_machine_ids())
+    values = without_v155(clean_part(data, machine_ids=_machine_ids()), ready=has_v155())
     _require_v33_for(values)
     return {"part_id": supabase.insert("machine_parts", [values])[0]["id"]}
 
@@ -502,7 +582,7 @@ def _get_part(part_id: str) -> dict:
 def edit_part(part_id: str, data: dict) -> dict:
     _require()
     existing = _get_part(part_id)
-    values = clean_part(data, existing=existing, machine_ids=_machine_ids())
+    values = without_v155(clean_part(data, existing=existing, machine_ids=_machine_ids()), ready=has_v155())
     _require_v33_for(values)
     if values:
         supabase.update("machine_parts", {"id": f"eq.{existing['id']}"}, values)
