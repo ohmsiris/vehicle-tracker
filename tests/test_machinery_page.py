@@ -74,3 +74,10 @@ def test_the_motor_table_stacks_delta_over_star_like_a_nameplate():
     assert card.index('th("แรงดัน"') < card.index('th("กระแส"')  # one volts column and one amps column for both lines
     assert "กระแส Δ" not in card and "กระแส Y" not in card
     assert "rows.flatMap(lines)" in card                          # two table rows a motor
+
+
+def test_the_delta_star_column_has_no_header_word():
+    """Owner, 31 Dec 2026, pinned on the header: "ต่อ not needed". The Δ and Y marks stay, they tell the two lines apart."""
+    js = (Path(__file__).resolve().parent.parent / "static" / "machinery.js").read_text(encoding="utf-8")
+    card = js[js.index("function motorCard"):js.index("async function renderMachineMotor")]
+    assert 'th("ต่อ"' not in card and 'th("", "mm-conn")' in card

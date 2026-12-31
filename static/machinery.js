@@ -104,7 +104,7 @@ function motorCard(m, rows) {
   };
   return el("section", { class: "card mm-card" }, el("h3", { text: "มอเตอร์คอมเพรสเซอร์" }),
     el("div", { class: "tablewrap" }, el("table", { class: "mm-table" },
-      el("thead", {}, el("tr", {}, th("มอเตอร์"), th("กำลัง", "num"), th("ต่อ", "mm-conn"), th("แรงดัน", "num"), th("กระแส", "num"), th("รอบ", "num"), th("cos φ", "num"), th(""))),
+      el("thead", {}, el("tr", {}, th("มอเตอร์"), th("กำลัง", "num"), th("", "mm-conn"), th("แรงดัน", "num"), th("กระแส", "num"), th("รอบ", "num"), th("cos φ", "num"), th(""))),
       el("tbody", {}, ...rows.flatMap(lines)))));
 }
 
