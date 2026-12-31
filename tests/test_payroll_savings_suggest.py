@@ -83,3 +83,60 @@ def test_the_pay_feed_is_the_newest_of_hqs_sheet_and_an_exported_month():
     assert home.newest_pay(None, "2026-12") == "2026-12" and home.newest_pay(None, None) is None
     chip = next(x for x in home.build_fresh({"payroll": home.newest_pay("2026-10", "2026-12")}, date(2027, 1, 5)) if x["label"] == "เงินเดือน")
     assert chip["value"] == home.month_text("2026-12") and chip["tone"] == "ok"
+
+
+# ---- HQ's last sheet (10/2026) stays the stand-in however old it gets
+HQ_READ = "ใบสรุปเงินเดือน HQ"                        # the read's name in "failed" (the other reads of the loader are not faked here)
+
+
+def hq_reads(monkeypatch, fail=False):
+    """A database whose newest HQ sheet is 10/2026: -> the list of the employee_pay_months reads asked."""
+    from app import supabase
+    asked = []
+
+    def fake(table, params=None, page=1000):
+        if table == "employees":
+            return [emp("A"), emp("B")]
+        if table != "employee_pay_months":
+            return []
+        m = params["month"]
+        asked.append(m)
+        if m.startswith("gte."):
+            return [prev("A", {"savings": 0}), prev("B", {"savings": 500})] if m[4:] <= "2026-10" else []
+        if m.startswith("lt."):
+            old = [{"month": x, "code": c, "employee_id": c, "grp": "factory", "refund": 0, "flags": [], "savings_balance": 3000, "bag": None, "other": None}
+                   for x in ("2026-09", "2026-10") for c in ("A", "B") if x < m[3:]]
+            return old
+        if fail:
+            raise supabase.SupabaseError("boom")
+        return [prev("A", {"savings": 0}), prev("B", {"savings": 500})] if m == "eq.2026-10" else []
+    monkeypatch.setattr(supabase, "select_all", fake)
+    return asked
+
+
+def test_the_last_hq_sheet_still_stands_in_when_it_is_older_than_the_look_back(monkeypatch):
+    """Owner, 31 Dec 2026: "hq doesnt do saraburi salaries anymore". From the pay month 2027-04 the 10/2026 sheet was out of the 5
+    months read, and everyone it says 0 for (95 people's สะสม, 112 people's ปกส.) would have turned red and held every form."""
+    asked = hq_reads(monkeypatch)
+    s = pw._read("2027-04")
+    assert sorted(asked[:2]) == ["gte.2026-11", "lt.2026-11"] and asked[2:] == ["eq.2026-10"] and HQ_READ not in s["failed"]
+    assert sorted((r["month"], r["code"]) for r in s["pay_prev"]) == [("2026-10", "A"), ("2026-10", "B")]
+    assert sorted((r["month"], r["code"]) for r in s["pay_tail"]) == [("2026-09", "A"), ("2026-09", "B"), ("2026-10", "A"), ("2026-10", "B")]      # each row once
+    out = pw.build(s, "2027-04", date(2027, 4, 27))
+    a, b = one(out, "A")["cells"], one(out, "B")["cells"]
+    assert a["savings"]["state"] == "na" and a["sso"]["state"] == "na"                      # as the sheet says: nothing, and not asked
+    assert (b["savings"]["state"], b["savings"]["value"]) == ("ok", 500)
+    assert next(f for f in out["files"] if f["key"] == "prev_sheet")["summary"] == "ยังไม่มีใบ 03/2027 — ใช้ใบ 10/2026 แทน (2 คน)"
+
+
+def test_inside_the_look_back_nothing_more_is_read(monkeypatch):
+    asked = hq_reads(monkeypatch)
+    s = pw._read("2027-03")
+    assert sorted(asked) == ["gte.2026-10", "lt.2026-10"] and len(s["pay_prev"]) == 2 and len(s["pay_tail"]) == 4
+
+
+def test_a_last_sheet_that_cannot_be_read_is_a_failed_read_not_no_sheet(monkeypatch):
+    hq_reads(monkeypatch, fail=True)
+    s = pw._read("2027-04")
+    assert s["pay_prev"] is None and HQ_READ in s["failed"]
+    assert one(pw.build(s, "2027-04", date(2027, 4, 27)), "A")["cells"]["savings"]["note"] == "โหลดใบสรุปเงินเดือน HQ ไม่สำเร็จ"
