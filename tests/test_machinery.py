@@ -316,7 +316,7 @@ def test_options_say_whether_the_machinery_tables_exist(monkeypatch):
     assert d["ready"] is False and "ซ่อม" in d["event_kinds"] and d["kinds"] == ["เครื่อง", "บ่อซอง"]
 
 
-# ------------------------------------------------------------------ the compressor motors' nameplate table
+# ------------------------------------------------------------------ the compressor motors' nameplates
 def test_horsepower_becomes_the_nearest_standard_motor_size_in_kw():
     assert mc.kw_from_hp(220) == 160          # 164 kW by the sum; motors are sold as 160
     assert mc.kw_from_hp(150) == 110

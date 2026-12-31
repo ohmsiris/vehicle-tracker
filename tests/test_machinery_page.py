@@ -55,3 +55,12 @@ def test_the_files_are_asked_for_one_branch_at_a_time():
         block = main[main.index(f'"{route}"'):main.index(f'"{route}"') + 900]
         assert 'branch: str = ""' in block and "branch=" in block
     assert "&branch=" in PLAN_JS
+
+
+def test_the_compressor_motor_nameplate_is_on_the_machines_own_page_not_on_the_parts_tab():
+    """Owner, 31 Dec 2026: "why is it in the main page cant it be on the machine"."""
+    html = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text(encoding="utf-8")
+    machine_page = html[html.index('<section id="machineView"'):]
+    assert 'id="mdMotor"' in machine_page[:machine_page.index("</section>")]
+    assert machine_page.index('id="mdHead"') < machine_page.index('id="mdMotor"') < machine_page.index('id="mdPlan"')
+    assert "mmTable" not in html and "mmBox" not in html
