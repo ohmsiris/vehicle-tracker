@@ -2426,7 +2426,10 @@ main:has(#tyreStockView:not([hidden])) { max-width: 1680px; }      /* ยาง�
 
 /* ---- บัญชี › งบกำไรขาดทุน (accounts.js) */
 .acx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; }
-.acx-bar select { font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
+/* the bar's dropdowns are as wide as their words and stand on one line (the app's text-box rule makes a dropdown 100% wide, so the
+   month, งวด and สาขา boxes each took a whole line of the bar; owner, 31 Dec 2026, screenshot) */
+.acx-bar select { font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text);
+  width: auto; max-width: 100%; flex: 0 1 auto; }
 .acx-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .acx-feeds, .acx-tree { padding: 14px 18px; margin-bottom: 14px; }
 .acx-feeds h3, .acx-tree h3 { margin: 0 0 8px; font-size: 15px; }
@@ -2663,6 +2666,15 @@ dialog.ibx-dialog { width: min(1100px, 96vw); max-width: 96vw; max-height: 92vh;
   .el-table-row > :nth-child(n+6):not(:nth-child(9)) { display: none; } }
 .el-kpi .kpi-value { font-size: 22px; white-space: nowrap; }
 #electricityView .acx-bar select { width: auto; min-width: 150px; flex: 0 1 auto; }
+/* The month's six totals on งบกำไรขาดทุน (accounts.js renderAccounts). Six to a row left a tile 132 px for its figure, and since money
+   is shown with 2 decimals "4,006,745.00 ฿" is wider than that: the ฿ stood outside the card (owner, 31 Dec 2026, screenshot). Three
+   to a row, six where the page is wide; the figure's size follows its own tile (a figure is about 7 to 8.5 times its font size
+   wide), so no width of window and no size of number can push it out. */
+.acx-sum { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 2000px) { .acx-sum { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .acx-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.acx-sum .kpi { container-type: inline-size; min-width: 0; }
+.acx-sum .kpi .kpi-value { font-size: 22px; font-size: clamp(14px, 11.5cqi, 28px); white-space: nowrap; }
 
 /* พนักงาน › จากเอกสารสิ้นเดือน (employees.js renderHrSuggestions) */
 .hrs { padding: 10px 16px; margin-bottom: 12px; }

@@ -144,7 +144,7 @@ function renderAccounts() {
               onclick: () => acxRouteSales(d.month) })) : null);
     }));
   const prev = !half && acx.year ? acx.year.months.find((x) => x.month === acxPrevMonth(d.month)) : null;
-  const summary = el("div", { class: "acx-kpis" },
+  const summary = el("div", { class: "acx-kpis acx-sum" },
     acxTile("Revenue · รายได้", p.revenue, p.revenue, prev && prev.revenue, "up", prev),
     acxTile("Cost of goods sold · ต้นทุนขาย", p.cogs, p.revenue, prev && prev.cogs, "down", prev),
     acxTile("Gross profit · กำไรขั้นต้น", p.gross_profit, p.revenue, prev && prev.gross_profit, "up", prev, true),
