@@ -787,12 +787,18 @@ label.md-ohset input { width: 72px; padding: 4px 8px; text-align: center; }
 .mm-card h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 650; letter-spacing: .02em; }
 .mm-table { width: 100%; border-collapse: collapse; min-width: 760px; border: 1px solid var(--line-strong); }
 .mm-table th, .mm-table td { border: 1px solid var(--line-strong); padding: 8px 12px; text-align: left; vertical-align: middle; }
-.mm-table th { font-size: 13px; color: var(--text-2); background: var(--surface-2); font-weight: 600; white-space: nowrap; }
+.mm-table th { font-size: 13px; color: var(--accent); background: var(--accent-soft); font-weight: 650; white-space: nowrap; }
 .mm-table td { font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }
 .mm-table th.num, .mm-table td.num { text-align: right; white-space: nowrap; }
 .mm-table td.mm-act, .mm-table th:last-child { width: 1%; text-align: center; white-space: nowrap; }
 .mm-table th.mm-conn, .mm-table td.mm-conn { width: 1%; text-align: center; white-space: nowrap; }
-.mm-table td.mm-conn { color: var(--text-2); }
+/* colour: the Δ line blue, the Y line violet (never red or green: those mean bad and good here) */
+.mm-table td.mm-conn { font-weight: 700; }
+.mm-table tr.mm-d td.mm-conn { color: var(--truck); background: var(--truck-soft); }
+.mm-table tr.mm-y td.mm-conn { color: var(--hr); background: var(--hr-soft); }
+.mm-table tr.mm-d td.mm-l { background: color-mix(in srgb, var(--truck-soft) 45%, var(--surface)); }
+.mm-table tr.mm-y td.mm-l { background: color-mix(in srgb, var(--hr-soft) 45%, var(--surface)); }
+.mm-kw { color: var(--accent); font-weight: 700; }
 .mm-table tbody tr.mm-first:not(:first-child) td { border-top-width: 2px; }
 .mm-sub { color: var(--muted); font-size: 13px; font-weight: 400; }
 .mm-unk { color: var(--warn); background: var(--warn-soft); border-radius: 6px; padding: 0 7px; font-weight: 550; font-size: 13px; white-space: nowrap; }

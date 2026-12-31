@@ -81,7 +81,8 @@ const mmFig = (v) => (v === null || v === undefined || v === "" ? "" : Number(v)
 
 // One table for the machine, read like the motor's own nameplate (owner, 31 Dec 2026: "why isnt it in a table", then "you could stack
 // it ... like stardelta V and A", "like a motor nameplate"): a motor takes two lines, Δ over Y, each with its own volts and amps;
-// the motor's name, power, speed and cos φ are written once beside the pair.
+// the motor's name, power, speed and cos φ are written once beside the pair. Colour (owner: "could do with more colours"): the header
+// and the kW in the app's blue, the Δ line blue and the Y line violet; never red or green, which mean bad and good here.
 const mmVolts = (v) => { const m = /^\s*(\d[\d.,]*)\s*\/\s*(\d[\d.,]*)/.exec(String(v ?? "")); return m ? [m[1], m[2]] : null; };      // "380 / 660" -> Δ 380, Y 660
 
 function motorCard(m, rows) {
@@ -91,15 +92,15 @@ function motorCard(m, rows) {
   const lines = (r) => {
     const p = r.part || {};
     const open = () => (r.part ? openPartDialog(r.part) : openPartDialog(null, { location: m.name, equipment: "คอมม์", part: "มอเตอร์", machine_id: m.id, qty: 1, unit: "ตัว" }));
-    const power = r.kw == null ? "" : el("span", {}, `${mmFig(r.kw)} kW`, p.motor_hp ? el("span", { class: "mm-sub", text: ` · ${mmFig(p.motor_hp)} hp` }) : null);
+    const power = r.kw == null ? "" : el("span", {}, el("span", { class: "mm-kw", text: `${mmFig(r.kw)} kW` }), p.motor_hp ? el("span", { class: "mm-sub", text: ` · ${mmFig(p.motor_hp)} hp` }) : null);
     const volts = mmVolts(p.motor_volts);
     const whole = !volts && String(p.motor_volts || "").trim();      // volts typed some other way: shown as typed, across both lines
     return [
-      el("tr", { class: "mm-first" }, td(mmModel(p.spec), "", "", 2), td(power, "num", "", 2), el("td", { class: "mm-conn", text: "Δ" }),
-        whole ? td(whole, "num", "V", 2) : td(volts ? volts[0] : "", "num", "V"), td(mmLead(p.delta_a), "num", "A"),
+      el("tr", { class: "mm-first mm-d" }, td(mmModel(p.spec), "", "", 2), td(power, "num", "", 2), el("td", { class: "mm-conn", text: "Δ" }),
+        whole ? td(whole, "num", "V", 2) : td(volts ? volts[0] : "", "num mm-l", "V"), td(mmLead(p.delta_a), "num mm-l", "A"),
         td(mmFig(p.motor_rpm), "num", "rpm", 2), td(mmFig(p.motor_pf), "num", "", 2),
         el("td", { class: "mm-act", rowspan: 2 }, el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: open }))),
-      el("tr", {}, el("td", { class: "mm-conn", text: "Y" }), whole ? null : td(volts ? volts[1] : "", "num", "V"), td(mmLead(p.star_a), "num", "A")),
+      el("tr", { class: "mm-y" }, el("td", { class: "mm-conn", text: "Y" }), whole ? null : td(volts ? volts[1] : "", "num mm-l", "V"), td(mmLead(p.star_a), "num mm-l", "A")),
     ];
   };
   return el("section", { class: "card mm-card" }, el("h3", { text: "มอเตอร์คอมเพรสเซอร์" }),

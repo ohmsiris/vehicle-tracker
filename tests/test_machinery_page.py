@@ -81,3 +81,13 @@ def test_the_delta_star_column_has_no_header_word():
     js = (Path(__file__).resolve().parent.parent / "static" / "machinery.js").read_text(encoding="utf-8")
     card = js[js.index("function motorCard"):js.index("async function renderMachineMotor")]
     assert 'th("ต่อ"' not in card and 'th("", "mm-conn")' in card
+
+
+def test_the_motor_table_is_coloured_without_red_or_green():
+    """Owner, 31 Dec 2026: "could do with more colours". Δ blue, Y violet, header and kW in the app's blue; red and green mean
+    bad and good in IceBox, so they stay off plain nameplate values."""
+    css = (Path(__file__).resolve().parent.parent / "static" / "app.css").read_text(encoding="utf-8")
+    rules = [line for line in css.splitlines() if line.startswith((".mm-table", ".mm-kw"))]
+    joined = "\n".join(rules)
+    assert "tr.mm-d td.mm-conn" in joined and "tr.mm-y td.mm-conn" in joined and ".mm-kw" in joined
+    assert "--ok" not in joined and "--bad" not in joined
