@@ -785,12 +785,15 @@ label.md-ohset input { width: 72px; padding: 4px 8px; text-align: center; }
 /* the compressor motor's nameplate: a table in a card at the top of the machine's own page */
 .mm-card { display: grid; gap: 10px; margin: 0 0 14px; }
 .mm-card h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 650; letter-spacing: .02em; }
-.mm-table { width: 100%; border-collapse: collapse; min-width: 820px; border: 1px solid var(--line-strong); }
+.mm-table { width: 100%; border-collapse: collapse; min-width: 760px; border: 1px solid var(--line-strong); }
 .mm-table th, .mm-table td { border: 1px solid var(--line-strong); padding: 8px 12px; text-align: left; vertical-align: middle; }
 .mm-table th { font-size: 13px; color: var(--text-2); background: var(--surface-2); font-weight: 600; white-space: nowrap; }
 .mm-table td { font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }
 .mm-table th.num, .mm-table td.num { text-align: right; white-space: nowrap; }
 .mm-table td.mm-act, .mm-table th:last-child { width: 1%; text-align: center; white-space: nowrap; }
+.mm-table th.mm-conn, .mm-table td.mm-conn { width: 1%; text-align: center; white-space: nowrap; }
+.mm-table td.mm-conn { color: var(--text-2); }
+.mm-table tbody tr.mm-first:not(:first-child) td { border-top-width: 2px; }
 .mm-sub { color: var(--muted); font-size: 13px; font-weight: 400; }
 .mm-unk { color: var(--warn); background: var(--warn-soft); border-radius: 6px; padding: 0 7px; font-weight: 550; font-size: 13px; white-space: nowrap; }
 .mplist { display: grid; gap: 8px; margin-top: 6px; }

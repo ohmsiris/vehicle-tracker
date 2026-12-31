@@ -79,21 +79,33 @@ const mmLead = (v) => { const m = /^\s*([\d.,]+)/.exec(String(v ?? "")); return 
 const mmModel = (spec) => String(spec || "").split(/\n| · /)[0].trim();                                                   // the make and model: the spec's first line / first part
 const mmFig = (v) => (v === null || v === undefined || v === "" ? "" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2, useGrouping: false }));      // as on a nameplate: 1490, not 1,490
 
-// One table for the machine: a header row and a row a motor (owner, 31 Dec 2026: "why isnt it in a table").
+// One table for the machine, read like the motor's own nameplate (owner, 31 Dec 2026: "why isnt it in a table", then "you could stack
+// it ... like stardelta V and A", "like a motor nameplate"): a motor takes two lines, Δ over Y, each with its own volts and amps;
+// the motor's name, power, speed and cos φ are written once beside the pair.
+const mmVolts = (v) => { const m = /^\s*(\d[\d.,]*)\s*\/\s*(\d[\d.,]*)/.exec(String(v ?? "")); return m ? [m[1], m[2]] : null; };      // "380 / 660" -> Δ 380, Y 660
+
 function motorCard(m, rows) {
   const th = (text, cls = "") => el("th", { class: cls, text });
-  const td = (v, cls = "", unit = "") => el("td", { class: cls }, v === "" || v == null ? mmUnknown() : v, v !== "" && v != null && unit ? el("span", { class: "mm-sub", text: ` ${unit}` }) : null);
-  const line = (r) => {
+  const td = (v, cls = "", unit = "", span = 1) => el("td", { class: cls, rowspan: span > 1 ? span : null },
+    v === "" || v == null ? mmUnknown() : v, v !== "" && v != null && unit ? el("span", { class: "mm-sub", text: ` ${unit}` }) : null);
+  const lines = (r) => {
     const p = r.part || {};
     const open = () => (r.part ? openPartDialog(r.part) : openPartDialog(null, { location: m.name, equipment: "คอมม์", part: "มอเตอร์", machine_id: m.id, qty: 1, unit: "ตัว" }));
     const power = r.kw == null ? "" : el("span", {}, `${mmFig(r.kw)} kW`, p.motor_hp ? el("span", { class: "mm-sub", text: ` · ${mmFig(p.motor_hp)} hp` }) : null);
-    return el("tr", {}, td(mmModel(p.spec)), td(power, "num"), td(p.motor_volts || "", "num", "V"), td(mmLead(p.delta_a), "num", "A"), td(mmLead(p.star_a), "num", "A"),
-      td(mmFig(p.motor_rpm), "num", "rpm"), td(mmFig(p.motor_pf), "num"), el("td", { class: "mm-act" }, el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: open })));
+    const volts = mmVolts(p.motor_volts);
+    const whole = !volts && String(p.motor_volts || "").trim();      // volts typed some other way: shown as typed, across both lines
+    return [
+      el("tr", { class: "mm-first" }, td(mmModel(p.spec), "", "", 2), td(power, "num", "", 2), el("td", { class: "mm-conn", text: "Δ" }),
+        whole ? td(whole, "num", "V", 2) : td(volts ? volts[0] : "", "num", "V"), td(mmLead(p.delta_a), "num", "A"),
+        td(mmFig(p.motor_rpm), "num", "rpm", 2), td(mmFig(p.motor_pf), "num", "", 2),
+        el("td", { class: "mm-act", rowspan: 2 }, el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: open }))),
+      el("tr", {}, el("td", { class: "mm-conn", text: "Y" }), whole ? null : td(volts ? volts[1] : "", "num", "V"), td(mmLead(p.star_a), "num", "A")),
+    ];
   };
   return el("section", { class: "card mm-card" }, el("h3", { text: "มอเตอร์คอมเพรสเซอร์" }),
     el("div", { class: "tablewrap" }, el("table", { class: "mm-table" },
-      el("thead", {}, el("tr", {}, th("มอเตอร์"), th("กำลัง", "num"), th("แรงดัน Δ / Y", "num"), th("กระแส Δ", "num"), th("กระแส Y", "num"), th("รอบ", "num"), th("cos φ", "num"), th(""))),
-      el("tbody", {}, ...rows.map(line)))));
+      el("thead", {}, el("tr", {}, th("มอเตอร์"), th("กำลัง", "num"), th("ต่อ", "mm-conn"), th("แรงดัน", "num"), th("กระแส", "num"), th("รอบ", "num"), th("cos φ", "num"), th(""))),
+      el("tbody", {}, ...rows.flatMap(lines)))));
 }
 
 async function renderMachineMotor(m) {
