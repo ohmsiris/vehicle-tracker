@@ -1113,6 +1113,26 @@ function pwGroupFill(rule, group, numbers) {
   return group === (r.pay_group || "") ? { pct: text(r.commission_pct), bag: text(r.bag_rate), own: true } : { pct: text(n.pct), bag: text(n.bag), own: false };
 }
 
+// หักสะสม left blank on the rule form: HQ's last sheet decides, so the box says what that takes (owner, 31 Dec 2026, SB-FR006 saving 500 a
+// month by HQ's sheet: "it doesnt show up on here i had to type 500 manually") -- the amount as the box's grey placeholder and in the
+// line under it. { placeholder, hint }. Pure (Node tests).
+function pwSaveHint(p) {
+  const base = "0 = ไม่หัก · ว่าง = ตามใบ HQ ล่าสุด", r = (p && p.rule) || {}, c = ((p && p.cells) || {}).savings;
+  if (r.savings_amount != null || !c || c.state === "miss") return { placeholder: "", hint: base };
+  const v = Number(c.value) || 0;
+  return v > 0 ? { placeholder: String(v), hint: `${base} · ตอนนี้หัก ${pwBaht(v)} ตามใบ HQ` } : { placeholder: "", hint: `${base} · ตอนนี้ไม่หัก` };
+}
+
+// หักสะสม of a new person (the server's savings_new: on no HQ sheet, nothing set, nothing saved yet): the usual amount and stop of the
+// group chosen in the form -- drivers' or everyone else's (the server's savings_usual) -- for the two boxes, his to change; nothing is
+// taken until he saves (owner, 31 Dec 2026: "so you can suggest when new ppl come in as well auto suggest"). null: not new, no group
+// yet, or a server without savings_usual. Pure (Node tests).
+function pwSaveFill(p, group, usual) {
+  const r = (p && p.rule) || {}, u = (usual || {})[PW_DRIVER_GROUPS.includes(group) ? "drivers" : "others"];
+  if (!p || !p.savings_new || !group || !u || u.amount == null || r.savings_amount != null || r.savings_cap != null) return null;
+  return { amount: String(u.amount), cap: u.cap == null ? "" : String(u.cap) };
+}
+
 // Does this person's daily wage go with a pay group (the saved one, or the one just chosen in the form)? { kind, badge, text, how } or
 // null. "fit": a rate of this period is not the group's normal one. "late": a new wage starts only after this pay month. f = the server's
 // wage_facts, end = the period's last day. A notice: no figure, no state and no export changes by it. Pure (Node tests).
@@ -1351,9 +1371,10 @@ function pwRuleBox(p) {
     drivers.unshift(was || { id: r.rides_with, code: "", name: "คนขับเดิม (ไม่อยู่ในรายชื่องวดนี้)" });
   }
   const msg = el("span", { class: "small pw-rule-msg", role: "status" });
-  const num = (name, label, value, hint) => el("label", { class: "pw-rule-f" }, el("span", { text: label }),
-    el("input", { name, type: "text", inputmode: "decimal", autocomplete: "off", value: value == null ? "" : String(value) }),
+  const num = (name, label, value, hint, placeholder) => el("label", { class: "pw-rule-f" }, el("span", { text: label }),
+    el("input", { name, type: "text", inputmode: "decimal", autocomplete: "off", value: value == null ? "" : String(value), ...(placeholder ? { placeholder } : {}) }),
     hint ? el("small", { class: "muted", text: hint }) : null);
+  const saveHint = pwSaveHint(p);
   const group = el("select", { name: "pay_group" }, r.pay_group ? null : el("option", { value: "", text: "ยังไม่ได้ตั้ง" }),
     ...PW_GROUPS.map((g) => el("option", { value: g, text: g })));
   group.value = r.pay_group || "";
@@ -1396,12 +1417,28 @@ function pwRuleBox(p) {
     num("rate2", "อัตราที่สอง (บาท/วัน)", r.rate2, "วันออกรถอย่างเดียว · ว่าง = ไม่มี"),
     el("label", { class: "pw-rule-f" }, el("span", { text: "เด็กรถ: ตามคนขับ" }), rides),
     num("sso", "ปกส. (บาท/เดือน)", r.sso, "0 = ไม่หัก (ไม่อยู่ในประกันสังคม) · ว่าง = ใช้ยอดจากใบ HQ ล่าสุด"),
-    num("savings_amount", "หักสะสม (บาท/เดือน)", r.savings_amount, "0 = ไม่หัก · ว่าง = ตามใบ HQ ล่าสุด"),
+    num("savings_amount", "หักสะสม (บาท/เดือน)", r.savings_amount, saveHint.hint, saveHint.placeholder),
     num("savings_cap", "หักสะสมจนครบ (บาท)", r.savings_cap, "หยุดหักเมื่อสะสมถึงยอดนี้ · ว่าง = ไม่กำหนด"),
     ...trucks,
     ...offs,
     fits,
     el("div", { class: "pw-rule-act" }, save, msg));
+  // a new person: the usual หักสะสม of the group in the form goes in the two boxes -- now, and again when another group is chosen -- until
+  // he types his own there (owner, 31 Dec 2026). Only what is in the boxes when he saves is sent.
+  let usual = null;
+  const suggest = () => {
+    const f = form.elements, x = pwSaveFill(p, group.value, d.savings_usual);
+    const untouched = usual ? f.savings_amount.value === usual.amount && f.savings_cap.value === usual.cap : f.savings_amount.value === "" && f.savings_cap.value === "";
+    const box = f.savings_amount.closest(".pw-rule-f");
+    box.querySelectorAll(".pw-rule-auto").forEach((n) => n.remove());
+    if (!untouched) return;                    // his own figure now: no longer the usual one, and left alone
+    f.savings_amount.value = x ? x.amount : "";
+    f.savings_cap.value = x ? x.cap : "";
+    usual = x;
+    if (x) box.append(el("small", { class: "pw-rule-auto", text: "ยอดปกติ · หักเมื่อกดบันทึก" }));
+  };
+  group.addEventListener("change", suggest);
+  suggest();
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = form.elements;

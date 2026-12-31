@@ -1077,6 +1077,19 @@ def _newest(table: str, column: str, **where) -> Optional[str]:
     return rows[0][column] if rows else None
 
 
+def newest_pay(hq: Optional[str], exported: Optional[str]) -> Optional[str]:
+    """How far the pay reaches, 'YYYY-MM': the later of HQ's newest sheet and the newest pay month exported from the pay page. Pure."""
+    known = [m for m in (hq, exported) if m]
+    return max(known) if known else None
+
+
+def _exported_month() -> Optional[str]:
+    try:
+        return _newest("pay_closings", "month")
+    except Exception:                                         # the table is not there yet (schema_v99.sql): HQ's sheets alone, as before
+        return None
+
+
 def _src_feeds(today: date, fresh: bool) -> dict:
     """The newest date of the feeds no other part of the page reads. One small read each (newest row only), side by side; a read that
     fails leaves its feed out and is named in "failed"."""
@@ -1089,7 +1102,9 @@ def _src_feeds(today: date, fresh: bool) -> dict:
                 "program_sbr": lambda: _day(_newest("sales_lines", "sale_date", branch="eq.สระบุรี")),
                 "program_kk": lambda: _day(_newest("sales_lines", "sale_date", branch="eq.แก่งคอย")),
                 "elec_bills": lambda: _newest("elec_bills", "bill_period"),
-                "payroll": lambda: _newest("employee_pay_months", "month")}      # the month only: no pay or bank column is read
+                # the month only: no pay or bank column is read. HQ's sheets stopped at 10/2026 (the owner works the pay out himself since
+                # pay month 2026-11), so the pay page's own exported months count too (owner, 31 Dec 2026: the chip said 10/2026)
+                "payroll": lambda: newest_pay(_newest("employee_pay_months", "month"), _exported_month())}
         futures = {k: _side.submit(fn) for k, fn in asks.items()}
         out, failed = {}, []
         for k, f in futures.items():
