@@ -5323,6 +5323,21 @@ def _read(month: str) -> dict:
             src[name] = rows
     # every HQ row, light: for the savings of people who left, and for "is HQ's own sheet of this month in"
     recent, old = src.get("pay_prev"), src.pop("pay_old", None)
+    # HQ's last sheet is 10/2026 -- the owner works the pay out himself since (31 Dec 2026: "hq doesnt do saraburi salaries anymore").
+    # The newest sheet before the month stays the stand-in however old it gets: read whole when it is older than the LOOK_BACK months,
+    # or from the pay month 2027-04 everyone it says 0 for (สะสม of who finished saving, ปกส. of who is not insured) would turn red and
+    # hold every form. Its rows leave `old`, so no row is in pay_tail twice. It cannot be read: a failed read, not "no sheet".
+    if recent is not None and old and not any(str(r.get("month") or "") < month for r in recent):
+        last = max((str(r["month"]) for r in old if r.get("month") and str(r["month"]) < month), default=None)
+        if last:
+            try:
+                recent = recent + supabase.select_all("employee_pay_months", {"select": SELECTS["pay_prev"], "month": f"eq.{last}", "order": "id.asc"})
+                old = [r for r in old if str(r.get("month") or "") != last]
+            except (supabase.SupabaseError, httpx.HTTPError):
+                logger.exception("payroll checklist: the last HQ sheet (%s)", last)
+                recent = None
+                src["failed"].append("ใบสรุปเงินเดือน HQ")
+            src["pay_prev"] = recent
     src["pay_tail"] = None if recent is None or old is None else old + [
         {"month": r.get("month"), "code": r.get("code"), "employee_id": r.get("employee_id"), "grp": r.get("grp"), "refund": r.get("refund"), "flags": r.get("flags"),
          "savings_balance": r.get("savings_balance"), "bag": (r.get("parts") or {}).get("bag"), "other": (r.get("parts") or {}).get("other")} for r in recent]
