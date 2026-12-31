@@ -156,6 +156,9 @@ GROUP_RULES = {
 }
 OPTIONAL = {"FAC-COM": "(+ % ของยอดขาย ถ้ามี)"}
 # the workbook's own numbers (sheet กติกา), used for a group nobody on the list is in
+# หักสะสม a month and the savings it stops at: drivers (DRIVER_GROUPS, both branches) / everyone else. HQ's sheets to 10/2026 and every
+# new hire the owner set since; checked on the December 2026 sheets, 31 Dec 2026: 12 drivers save 1,000, 44 others 500 (savings_usual)
+SAVINGS_USUAL = {"drivers": (1000, 20000), "others": (500, 10000)}
 GROUP_DEFAULTS = {"DRV-A": {"rate": 120, "pct": 5}, "DRV-B": {"rate": 120, "pct": 5, "bag": 10}, "DRV-C": {"rate": 203, "pct": 3.5, "bag": 3},
                   "DRV-D": {"rate": 368, "pct": 2, "bag": 3}, "DRV-E": {"rate": 350, "pct": 2}, "KK-PROD": {"ot": 40}}
 # one per input of the calculation, in the workbook's column order (sheet คำนวณ: F วันทำงาน, G ยอดขาย, H ซอง, I น้ำมัน, J OT, K ค่าเที่ยว,
@@ -2604,6 +2607,28 @@ def group_numbers(rows: list[dict], ctx: dict) -> dict:
     return out
 
 
+def savings_usual(rows: list[dict]) -> dict:
+    """{drivers | others: {amount, cap}}: the usual หักสะสม a month and the savings it stops at -- what the rule form puts in a new
+    person's boxes (owner, 31 Dec 2026: "so you can suggest when new ppl come in as well auto suggest"). The pair more than half of
+    the people who have their own amount and stop share, when they are 3 or more (he changed everyone's: no code to change), else
+    SAVINGS_USUAL. Someone set to take nothing, or saving with no stop (SB-FR006), says nothing about the usual one."""
+    out = {}
+    for key, drivers in (("drivers", True), ("others", False)):
+        got = [(round(_f(r["savings_amount"]), 2), round(_f(r["savings_cap"]), 2)) for p in rows
+               if (p["group"] in DRIVER_GROUPS) == drivers and p["status"]["key"] != "left_before" and (r := p["rule"] or {})
+               and r.get("savings_amount") not in (None, "") and _f(r["savings_amount"]) > 0 and r.get("savings_cap") not in (None, "")]
+        amount, cap = SAVINGS_USUAL[key]
+        most = max(set(got), key=got.count) if got else None
+        if most and len(got) >= 3 and got.count(most) * 2 > len(got):
+            amount, cap = most
+        out[key] = {"amount": _whole(amount), "cap": _whole(cap)}
+    return out
+
+
+def _whole(v: float):
+    return int(v) if float(v).is_integer() else v
+
+
 def wage_facts(p: dict, rule: Optional[dict], rates: list[dict], start: date, end: date, today: date) -> Optional[dict]:
     """What the page needs to say that a wage does not go with the pay group, or starts only after the pay month: {rates: the daily rates of
     this period, from: the date a new one must start on to count for all of it, later: {rate, from, look} | None}. later = the next wage,
@@ -3448,6 +3473,10 @@ def build_person(p: dict, ctx: dict) -> dict:
     mine = None if own else savings_rule_cell(rule, ctx.get("save_bf", {}).get(p["id"]), ctx)      # the owner's own สะสม wins over HQ's sheet
     if mine:
         cells["savings"] = mine
+    # a new person (owner, 31 Dec 2026): on no HQ sheet, nothing set, nothing saved yet -- the rule form then puts the usual amount
+    # and stop in his boxes (savings_usual), his to change or save. A notice for the form: no figure reads it.
+    base["savings_new"] = bool(not own and prev is None and not ctx["prev_failed"] and (rule or {}).get("savings_amount") is None
+                               and not _f((ctx.get("save_bf", {}).get(p["id"]) or {}).get("value")))
     listed_sso = (rule or {}).get("sso")
     if not own and listed_sso is not None:                   # owner, 27 Nov 2026: the สปส.1-10 list says each person's ปกส. -- it replaces the stand-in
         v = _f(listed_sso)
@@ -4937,7 +4966,7 @@ def build(src: dict, month: str, today: date) -> dict:
     hq = hq_months(src, rows)                                  # per form: HQ's months of it (its สะสมยกไป is final)
     return {"ready": True, **frame(month, today), "hq_done": ctx["hq_done"], "hold_branches": list(HOLD_BRANCHES),
             "summary": {"people": len(worked), **n, "hq_paid": hq_paid, "worked": len(worked), "left_before": len(rows) - len(paid), "hold": len(paid) - len(worked)},
-            "rules": build_rules(rows, ctx), "group_numbers": group_numbers(rows, ctx),
+            "rules": build_rules(rows, ctx), "group_numbers": group_numbers(rows, ctx), "savings_usual": savings_usual(rows),
             "files": build_files(rows, src, ctx, month), "kinds": build_kinds(rows, kind_notes(ctx), sources),
             "columns": [{"key": k[0], "label": k[1], "short": k[2]} for k in KINDS], "people": rows,
             "advance_unmatched": advance_unmatched(ctx["advance"], rows, employees) if not ctx["hq_done"] else [],
