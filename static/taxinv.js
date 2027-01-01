@@ -434,7 +434,7 @@ async function tiLinesSaved(res) {
 function tiLinesRow(r) {
   const lines = ti_.lines[r.id];
   const c = tiCust(r.customer_code) || {};
-  if (!lines) return el("tr", { class: "ti-linesrow" }, el("td", {}), el("td", { colspan: "10", class: "muted small", text: "กำลังโหลดรายการส่งของ…" }));
+  if (!lines) return el("tr", { class: "ti-linesrow" }, el("td", { colspan: "11", class: "muted small", text: "กำลังโหลดรายการส่งของ…" }));
   const dlBill = el("button", { class: "btn small", type: "button", text: "ดาวน์โหลดใบวางบิล",
     onclick: async () => { if (await tbDownload(`/api/tax-invoices/monthly/${r.id}/file.xlsx`, `ใบวางบิล ${c.name || ""} ${r.month}.xlsx`, dlBill)) tiSetPrinted([r.id], true); } });
   const dlTax = tiHasTaxDoc(r) ? el("button", { class: "btn small", type: "button", text: "ดาวน์โหลดใบกำกับภาษี", onclick: () => tbDownload(tiTaxUrl(r), tiTaxName(r), dlTax) }) : null;
@@ -446,7 +446,8 @@ function tiLinesRow(r) {
     el("td", { text: l.item || "" }), el("td", { class: "r", text: l.bags != null ? tiB(l.bags, 0) : "–" }), el("td", { class: "r", text: tiB(l.kg, 0) }),
     el("td", { class: "r", text: String(Number(l.price)) }), el("td", { class: "r", text: tiB(l.amount) }),
     el("td", { class: "r" }, el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: () => { ti_.lineEdit = l.id; tiRedrawList(); } })))));
-  return el("tr", { class: "ti-linesrow" }, el("td", {}), el("td", { colspan: "10" }, el("div", { class: "ti-lines" },
+  // the whole width of the list (owner, 1 Jan 2027: the panel sat in a 1,180 px column on his 2560 screen)
+  return el("tr", { class: "ti-linesrow" }, el("td", { colspan: "11" }, el("div", { class: "ti-lines" },
     el("div", { class: "ti-lineshead" }, el("b", { text: `รายการส่งของในใบวางบิล ${r.doc_no} — ${lines.length} รายการ` }), el("span", { class: "ti-linesbtns" }, dlBill, dlTax)),
     el("table", { class: "lc-table ti-list ti-linetable" },
       el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i >= 4 && i <= 7 ? "r" : "", text: h })))),
