@@ -182,6 +182,14 @@ function tbMonthly(c) {
   return box;
 }
 
+// a line of the ใบวางบิล was edited in the list below (taxinv.js): the box shows the bill and its lines again
+async function tbMonthlyRefresh() {
+  const box = document.getElementById("tbMonthly"), c = tb_.monthly && tiCust(tb_.monthly.code);
+  if (!box || !c || tb_.monthly.month !== ti_.month) return;
+  try { tb_.monthly = await api(`/api/tax-invoices/deliveries?code=${encodeURIComponent(c.code)}&month=${ti_.month}`); } catch (err) { return; }
+  if (document.getElementById("tbMonthly") === box) tbMonthlyDraw(c, box);
+}
+
 function tbMonthlyDraw(c, box) {
   const d = tb_.monthly, month = ti_.month;
   const byBags = c.entry === "bags" && c.kg_per_bag;
@@ -239,8 +247,11 @@ function tbMonthlyDraw(c, box) {
       if (!confirm(`ยกเลิกใบวางบิล ${d.bill.doc_no}? รายการส่งของจะกลับมาเป็นยังไม่วางบิล`)) return;
       try { await api(`/api/tax-invoices/monthly/${d.bill.id}`, { method: "DELETE" }); tb_.monthly = await api(`/api/tax-invoices/deliveries?code=${encodeURIComponent(c.code)}&month=${month}`); tbMonthlyDraw(c, box); tiReloadQuiet(); }
       catch (err) { showErr("tiError", err.message); } } });
+    const hasTax = !!((ti_.data.templates || {})[c.code] || {}).tax;    // โรงหมู: the one-line ใบกำกับภาษี that goes with the ใบวางบิล (owner, 1 Jan 2027)
+    const dlTax = hasTax ? el("button", { class: "btn", type: "button", text: "ดาวน์โหลดใบกำกับภาษี (Excel)",
+      onclick: () => tbDownload(`/api/tax-invoices/monthly/${d.bill.id}/tax.xlsx`, `ใบกำกับภาษี ${c.name} ${month}.xlsx`, dlTax) }) : null;
     parts.push(el("div", { class: "tb-day" },
-      el("div", { class: "ti-listhead" }, el("b", { text: `ใบวางบิล ${tiMonthTH(month)}: ${d.bill.doc_no} — ${d.billed.length} รายการ · ${tiB(d.bill.total)} บาท (รวม VAT)` }), el("span", {}, dl, " ", undo)),
+      el("div", { class: "ti-listhead" }, el("b", { text: `ใบวางบิล ${tiMonthTH(month)}: ${d.bill.doc_no} — ${d.billed.length} รายการ · ${tiB(d.bill.total)} บาท (รวม VAT)` }), el("span", {}, dl, " ", dlTax, dlTax ? " " : null, undo)),
       tableOf(d.billed, false)));
   }
   if (open.length) {

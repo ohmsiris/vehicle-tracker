@@ -3385,7 +3385,7 @@ main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* t
 /* the edit row (owner, 19 Nov 2026): one full-width strip of labelled boxes */
 .ti-editbox { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 6px 4px; }
 .ti-editbox .ti-f { flex: 0 0 100px; min-width: 0; gap: 4px; margin-bottom: 0; }        /* น้ำหนัก (others below) */
-.ti-editbox .ti-f:nth-child(1) { flex-basis: 140px; }                  /* เลขที่ */
+.ti-editbox .ti-f:nth-child(1) { flex-basis: 165px; }                  /* เลขที่ (SRI-2569-1012012 in full) */
 .ti-editbox .ti-f:nth-child(2) { flex-basis: 145px; }                  /* วันที่ */
 .ti-editbox .ti-f:nth-child(3) { flex-basis: 160px; }                  /* ลูกค้า */
 .ti-editbox .ti-f:nth-child(6) { flex-basis: 75px; }                   /* ราคา */
@@ -3398,6 +3398,25 @@ main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* t
 .ti-editbtns { display: flex; gap: 8px; margin-left: auto; }
 .ti-editbtns .btn { height: 38px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
 .ti-pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+/* a ใบวางบิล's delivery lines under its row, each with its own แก้ไข (owner, 1 Jan 2027) */
+.ti-linesbtn { margin-left: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; min-height: 0; }
+.ti-list td.ti-custcell { white-space: normal; }
+.ti-nw { white-space: nowrap; }
+.ti-linesbtn.on { border-color: var(--accent); color: var(--accent); }
+.ti-list tr.ti-linesrow > td { background: var(--surface) !important; padding: 2px 0 12px; }
+.ti-lines { border: 1px solid var(--line-strong); border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 14px 8px; max-width: 1180px; }
+.ti-lineshead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.ti-linesbtns { display: flex; gap: 8px; flex-wrap: wrap; }
+.ti-linetable { width: 100%; }
+.ti-linetable th, .ti-linetable td { padding: 5px 10px; }
+.ti-linetable tfoot td { border-top: 1px solid var(--line-strong); font-weight: 600; }
+.ti-linebox .ti-f:nth-child(1) { flex-basis: 150px; }                  /* วันที่ส่ง */
+.ti-linebox .ti-f:nth-child(2) { flex-basis: 160px; }                  /* เลขที่บิลส่งของ */
+.ti-linebox .ti-f:nth-child(3) { flex-basis: 110px; }                  /* จำนวนกระสอบ */
+.ti-linebox .ti-f:nth-child(4) { flex-basis: 140px; }                  /* น้ำหนัก */
+.ti-linebox .ti-f:nth-child(5) { flex-basis: 80px; }                   /* ราคา */
+.ti-linebox .ti-lineinfo { align-self: center; padding-top: 18px; white-space: nowrap; }
+.ti-linebox input[readonly] { background: var(--surface-2, var(--surface)); color: var(--muted); }
 .ti-printed { white-space: nowrap; text-align: center; }
 .ti-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .ti-sortable:hover, .ti-sortable.on { color: var(--accent) !important; }

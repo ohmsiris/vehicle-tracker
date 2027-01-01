@@ -310,4 +310,119 @@ def test_the_view_names_the_monthly_bills_that_can_be_printed(monkeypatch):
     v = ti.view("2026-12")
     assert v["monthly_ids"] == [7024]                                                    # the one made from deliveries; not the typed one
     assert ("tax_invoice_deliveries", "in.(7024,359)") in asked                         # only the monthly customers' bills are looked up
-    assert v["templates"]["06"] == {"bill": False, "monthly": True}
+    assert v["templates"]["06"] == {"bill": False, "monthly": True, "tax": False}
+    assert v["monthly_lines"] == {7024: 2}                                               # the row's "2 รายการ" button
+
+
+# ---- a ใบวางบิล's lines edited one by one under it (owner, 1 Jan 2027: December's โรงหมู bill was one row, 27 deliveries behind it) ----
+
+PIG = {"code": "10", "name": "CPF โรงหมู", "billing": "monthly", "entry": "bags", "kg_per_bag": 20, "item_format": "น้ำแข็งหลอดบด"}
+
+
+class _TwoTables:
+    """tax_invoices + tax_invoice_deliveries, with the few PostgREST filters the code uses (eq., in.)."""
+
+    def __init__(self, invoices, deliveries):
+        self.t = {"tax_invoices": invoices, "tax_invoice_deliveries": deliveries}
+
+    def _match(self, row, params):
+        for k, v in params.items():
+            if k in ("select", "order"):
+                continue
+            if v.startswith("eq."):
+                if str(row.get(k)) != v[3:]:
+                    return False
+            elif v.startswith("in.("):
+                if str(row.get(k)) not in v[4:-1].split(","):
+                    return False
+        return True
+
+    def select(self, table, params=None, page=1000):
+        rows = [dict(r) for r in self.t[table] if self._match(r, params or {})]
+        return sorted(rows, key=lambda r: (str(r.get("day") or ""), r["id"]))
+
+    def update(self, table, match, values):
+        hit = [r for r in self.t[table] if self._match(r, match)]
+        for r in hit:
+            r.update(values)
+        return [dict(r) for r in hit]
+
+    def delete(self, table, match):
+        self.t[table][:] = [r for r in self.t[table] if not self._match(r, match)]
+
+
+@pytest.fixture
+def pig(monkeypatch):
+    line = lambda i, day, bags, inv=7129: {"id": i, "customer_code": "10", "day": day, "note_no": f"4790/23949{i}", "item": "น้ำแข็งหลอดบด",   # noqa: E731
+                                           "bags": bags, "kg": bags * 20, "price": 0.65, "amount": round(bags * 20 * 0.65, 2), "invoice_id": inv}
+    fake = _TwoTables(
+        [{"id": 7129, "branch": ti.BRANCH, "kind": "invoice", "doc_no": "SRI-2569-1012012", "doc_date": "2026-12-31", "month": "2026-12", "customer_code": "10",
+          "customer_name": "CPF โรงหมู", "kg": 36000, "price": 0.65, "amount": 23400.0, "vat": 1638.0, "total": 25038.0, "printed_at": "2027-01-01T07:55:00+00:00",
+          "note": "ใบวางบิล 3 รายการส่งของ", "cn_id": None},
+         {"id": 12, "branch": ti.BRANCH, "kind": "invoice", "doc_no": "SRI-2569-12001", "doc_date": "2026-12-01", "month": "2026-12", "customer_code": "P",
+          "kg": 7000, "price": 0.51, "amount": 3570.0, "vat": 249.9, "total": 3819.9, "printed_at": None, "cn_id": None}],
+        [line(1, "2026-12-06", 600), line(2, "2026-12-06", 600), line(3, "2026-12-07", 600), line(4, "2027-01-02", 500, None)])
+    monkeypatch.setattr(ti.supabase, "select", fake.select)
+    monkeypatch.setattr(ti.supabase, "select_all", fake.select)
+    monkeypatch.setattr(ti.supabase, "update", fake.update)
+    monkeypatch.setattr(ti.supabase, "delete", fake.delete)
+    monkeypatch.setattr(ti, "_customers", lambda: {"10": PIG, "P": {"code": "P", "name": "CP ซิลเลอร์"}})
+    monkeypatch.setattr(ti, "_prices", lambda: [{"code": "10", "price": 0.65, "from_date": "2026-07-01"}])
+    return fake
+
+
+def test_the_lines_of_a_monthly_bill(pig):
+    got = ti.monthly_lines(7129)
+    assert got["invoice"]["doc_no"] == "SRI-2569-1012012" and [ln["id"] for ln in got["lines"]] == [1, 2, 3]       # not the one still open
+    with pytest.raises(ti.TaxInvoiceError, match="ไม่พบใบวางบิล"):
+        ti.monthly_lines(999)
+
+
+def test_one_line_is_changed_and_the_bill_follows(pig):
+    got = ti.update_monthly_line(3, {"bags": "500", "note_no": "4790/239500"}, "owner")
+    line = next(ln for ln in got["lines"] if ln["id"] == 3)
+    assert (line["bags"], line["kg"], line["amount"], line["note_no"], line["updated_by"], line["invoice_id"]) == (500, 10000, 6500.0, "4790/239500", "owner", 7129)
+    inv = got["invoice"]                                       # the same ใบวางบิล, the same number: 1,700 กระสอบ x 20 x 0.65
+    assert (inv["doc_no"], inv["kg"], inv["price"], inv["amount"], inv["vat"], inv["total"]) == ("SRI-2569-1012012", 34000, 0.65, 22100.0, 1547.0, 23647.0)
+    assert inv["printed_at"] is None and inv["updated_by"] == "owner"      # the printed paper no longer matches: พิมพ์แล้ว is cleared
+    assert inv["note"] == "ใบวางบิล 3 รายการส่งของ"
+    kept = ti.update_monthly_line(1, {"day": "2026-12-05"}, "owner")["lines"][0]          # only what was sent changes
+    assert (kept["day"], kept["bags"], kept["price"], kept["amount"]) == ("2026-12-05", 600, 0.65, 7800.0)
+    priced = ti.update_monthly_line(1, {"price": "0.6"}, "owner")["invoice"]              # two prices on one bill: no single price on the row
+    assert priced["price"] is None and priced["amount"] == 21500.0
+    with pytest.raises(ti.TaxInvoiceError, match="ยังไม่อยู่ในใบวางบิล"):                    # an open delivery is edited in the ออกบิล box
+        ti.update_monthly_line(4, {"bags": 1}, "owner")
+    with pytest.raises(ti.TaxInvoiceError, match="กรุณาใส่จำนวนกระสอบ"):
+        ti.update_monthly_line(2, {"bags": ""}, "owner")
+
+
+def test_a_line_typed_twice_is_taken_off_but_never_the_last(pig):
+    got = ti.delete_monthly_line(2, "owner")
+    assert [ln["id"] for ln in got["lines"]] == [1, 3] and not any(d["id"] == 2 for d in pig.t["tax_invoice_deliveries"])
+    assert (got["invoice"]["kg"], got["invoice"]["amount"], got["invoice"]["total"], got["invoice"]["note"]) == (24000, 15600.0, 16692.0, "ใบวางบิล 2 รายการส่งของ")
+    assert got["invoice"]["printed_at"] is None
+    ti.delete_monthly_line(3, "owner")
+    with pytest.raises(ti.TaxInvoiceError, match="อย่างน้อย 1 รายการ"):
+        ti.delete_monthly_line(1, "owner")
+    assert len(pig.t["tax_invoice_deliveries"]) == 2                                      # line 1 and the open one
+
+
+def test_the_list_edits_only_the_number_and_date_of_a_monthly_bill(pig):
+    got = ti.update(7129, {"doc_no": "SRI-2569-1012013", "doc_date": "2026-12-31", "kg": "1", "price": "9", "customer_code": "P"}, "owner")
+    assert (got["doc_no"], got["kg"], got["price"], got["amount"], got["total"], got["customer_code"], got["month"]) == \
+        ("SRI-2569-1012013", 36000, 0.65, 23400.0, 25038.0, "10", "2026-12")             # its sums are its lines', whatever was sent
+    assert got["printed_at"] is None                                                     # a new number: the paper is printed again
+    same = ti.update(7129, {"doc_no": "SRI-2569-1012013", "doc_date": "2026-12-31"}, "owner")
+    pig.t["tax_invoices"][0]["printed_at"] = "x"
+    assert ti.update(7129, {"doc_no": "SRI-2569-1012013"}, "owner")["printed_at"] == "x" and same["doc_no"] == "SRI-2569-1012013"   # nothing changed: the tick stays
+    with pytest.raises(ti.TaxInvoiceError, match="มีอยู่แล้ว"):
+        ti.update(7129, {"doc_no": "SRI-2569-12001"}, "owner")
+    with pytest.raises(ti.TaxInvoiceError, match="เลขที่ไม่ถูกต้อง"):
+        ti.update(7129, {"doc_no": "CN2569/011"}, "owner")
+
+
+def test_the_tax_invoice_file_of_a_monthly_bill(pig, monkeypatch):
+    body, name = ti.monthly_tax_file(7129)
+    assert name == "ใบกำกับภาษี CPF โรงหมู 2026-12.xlsx" and body[:2] == b"PK"
+    with pytest.raises(ti.TaxInvoiceError, match="ไม่มีแบบฟอร์มใบกำกับภาษีรายเดือน"):
+        ti.monthly_tax_file(12)                                                          # CP ซิลเลอร์ has its own bill per delivery

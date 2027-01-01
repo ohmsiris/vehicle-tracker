@@ -53,3 +53,20 @@ def test_the_files_for_what_is_ticked(tmp_path):
       [tiPrintUrls(two), tiPrintUrls([ti_.data.rows[0], {{ ...ti_.data.rows[0], id: 7025 }}])]""", tmp_path)
     assert got[0] == [["/api/tax-invoices/bills.xlsx?ids=12,14", "บิล"]]                           # per-bill: one file, a page each
     assert got[1] == [["/api/tax-invoices/monthly/7024/file.xlsx", "ใบวางบิล"], ["/api/tax-invoices/monthly/7025/file.xlsx", "ใบวางบิล"]]
+
+
+# ---- the lines under a ใบวางบิล and โรงหมู's ใบกำกับภาษี (owner, 1 Jan 2027) ----
+
+def test_a_monthly_bill_with_a_tax_invoice_form_has_its_second_file(tmp_path):
+    data = {**DATA, "templates": {**DATA["templates"], "10": {"bill": False, "monthly": True, "tax": True}}, "monthly_ids": [7024, 7129], "monthly_lines": {"7129": 27},
+            "customers": [{"code": "10", "name": "CPF โรงหมู"}],
+            "rows": DATA["rows"] + [{"id": 7129, "kind": "invoice", "doc_no": "SRI-2569-1012012", "doc_date": "2026-12-31", "month": "2026-12", "customer_code": "10", "kg": 308000, "price": 0.65}]}
+    got = run(f"""ti_.data = {json.dumps(data)};
+      const pig = ti_.data.rows[4], nongdon = ti_.data.rows[0];
+      const before = tiLineCount(pig);
+      ti_.lines[7129] = [{{ id: 1 }}, {{ id: 2 }}];
+      [tiHasTaxDoc(pig), tiTaxUrl(pig), tiTaxName(pig), tiHasTaxDoc(nongdon), tiHasTaxDoc(ti_.data.rows[2]), before, tiLineCount(pig), tiLineCount(nongdon), tiPrintUrls([pig])]""", tmp_path)
+    assert got[:3] == [True, "/api/tax-invoices/monthly/7129/tax.xlsx", "ใบกำกับภาษี CPF โรงหมู 2026-12.xlsx"]
+    assert got[3:5] == [False, False]                                  # หนองโดน has no such form; a per-bill customer's bill IS its tax invoice
+    assert got[5:8] == [27, 2, 0]                                      # the count on the button: the view's, then the loaded lines'
+    assert got[8] == [["/api/tax-invoices/monthly/7129/file.xlsx", "ใบวางบิล"]]          # ดาวน์โหลดเพื่อพิมพ์ still gives the ใบวางบิล

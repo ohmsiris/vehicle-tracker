@@ -72,6 +72,29 @@ def test_the_monthly_bill_file_has_one_row_per_delivery_and_her_totals():
     assert ws.print_area.endswith("$A$1:$I$24") and ws["A16"].value is None
 
 
+def test_the_pig_plant_tax_invoice_is_one_line_for_the_month():
+    """โรงหมู's second paper (owner, 1 Jan 2027, off November's own: SRI-2569-1011011, 14,850 กระสอบ, 297,000 Kg x 0.65 = 193,050.00 +
+    13,513.50 = 206,563.50): the ใบวางบิล's number, the month's last day, ONE line, on A4."""
+    dels = [{"day": f"2026-11-{d:02d}", "bags": b, "kg": b * 20, "price": 0.65, "amount": b * 20 * 0.65, "item": "น้ำแข็งหลอดบด"} for d, b in ((1, 7000), (2, 7850))]
+    inv = {"doc_no": "SRI-2569-1011011", "doc_date": "2026-11-30", "month": "2026-11", "item": "น้ำแข็งหลอดบด"}
+    path = ti.template("10", "tax")
+    ws = openpyxl.load_workbook(io.BytesIO(ti.monthly_tax_workbook(inv, dels, path, {"item_format": "น้ำแข็งหลอดบด"}))).worksheets[0]
+    tpl = openpyxl.load_workbook(path).worksheets[0]
+    assert ws["A4"].value == "ใบเสร็จรับเงิน / ใบกำกับภาษี" and ws["E6"].value == "เลขที่   SRI-2569-1011011" and ws["E7"].value == "วันที่ 30/11/2569"
+    assert "(สาขาที่ 000217)" in ws["B6"].value and ws["D8"].value.strip() == "KK10010" and ws["A10"].value == "010"
+    assert (ws["B10"].value, ws["C10"].value, ws["D10"].value, ws["E10"].value) == ("น้ำแข็งหลอดบด จำนวน 14850 กระสอบ", 297000, "Kg", 0.65)
+    assert (ws["F10"].value, ws["F13"].value, ws["F14"].value, ws["F15"].value) == (193050, 193050, 13513.5, 206563.5)
+    assert ws["A15"].value == "(สองแสนหกพันห้าร้อยหกสิบสามบาทห้าสิบสตางค์)" and ws["F11"].value is None and ws["F12"].value is None
+    assert int(ws.page_setup.paperSize) == 9 and ws.print_area.endswith("$A$1:$F$18")       # A4 as the office prints it, one page
+    assert ws.page_setup.scale == tpl.page_setup.scale and ws.column_dimensions["B"].width == tpl.column_dimensions["B"].width
+    changed = {c.coordinate for row in tpl.iter_rows() for c in row if ws[c.coordinate].value != c.value}
+    assert changed <= {"E6", "E7", "B10", "C10", "E10", "A15", "F10", "F11", "F12", "F13", "F14", "F15"}
+    import pytest
+    dels[1]["price"] = 0.6
+    with pytest.raises(ti.TaxInvoiceError, match="ราคาไม่เท่ากัน"):                          # two prices cannot be one line
+        ti.monthly_tax_workbook(inv, dels, path)
+
+
 def test_many_bills_on_one_tab_one_page_each_and_nothing_outside_the_box():
     rows = [{"doc_no": f"SRI-2569-1115{i}", "doc_date": "2026-11-16", "item": "น้ำแข็งซอง 200 ก้อน (ไก่ชิ้นส่วน)", "kg": 7000 + i, "price": 0.51,
              "total": round((7000 + i) * 0.51 * 1.07, 2)} for i in range(3, 6)]

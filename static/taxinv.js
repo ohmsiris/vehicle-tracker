@@ -5,7 +5,8 @@
 // another month, missing), and the list -- filtered by customer, every row editable. Server: app/tax_invoices.py.
 // Hash: #tax-invoices/<YYYY-MM>.
 
-const ti_ = { data: null, month: null, to: null, sel: new Set(), pick: new Set(), sort: { key: "date", dir: -1 }, q: "", kind: "invoice", editing: null, date: null, showSetup: false };
+const ti_ = { data: null, month: null, to: null, sel: new Set(), pick: new Set(), sort: { key: "date", dir: -1 }, q: "", kind: "invoice", editing: null, date: null, showSetup: false,
+  open: new Set(), lines: {}, lineEdit: null };   // a ใบวางบิล's lines: which bills are open, their lines (by bill id), the line being edited
 const tiPicked = (code) => !ti_.sel.size || ti_.sel.has(code || "?");
 const tiB = (v, d = 2) => elN(v, d);
 const tiDMY = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${Number(iso.slice(0, 4)) + 543}` : "–");
@@ -45,7 +46,7 @@ async function openTaxInvoices(sub = "") {
   if (!ti_.data) fill($("tiBody"), el("p", { class: "muted", text: "กำลังโหลด…" }));
   try { ti_.data = await api(`/api/tax-invoices${month ? `?month=${month}${to ? `&to=${to}` : ""}` : ""}`); }
   catch (err) { fill($("tiBody"), null); showErr("tiError", `โหลดไม่สำเร็จ: ${err.message}`); return; }
-  if (ti_.month !== ti_.data.month || ti_.to !== ti_.data.to) { ti_.q = ""; ti_.editing = null; }
+  if (ti_.month !== ti_.data.month || ti_.to !== ti_.data.to) { ti_.q = ""; ti_.editing = null; ti_.open = new Set(); ti_.lines = {}; ti_.lineEdit = null; }
   const keep = ti_.month === ti_.data.month && !!document.getElementById("tbMaker");
   ti_.month = ti_.data.month; ti_.to = ti_.data.to;
   tiRender(keep);
@@ -259,6 +260,11 @@ function tiPrintUrls(rows) {
     ...monthly.map((r) => [`/api/tax-invoices/monthly/${r.id}/file.xlsx`, "ใบวางบิล"])];
 }
 
+// a ใบวางบิล whose customer also gets a one-line ใบเสร็จรับเงิน / ใบกำกับภาษี for the month (monthly_tax_<code>.xlsx: โรงหมู)
+const tiHasTaxDoc = (r) => tiMonthlyDoc(r) && !!r.doc_date && !!((ti_.data.templates || {})[r.customer_code] || {}).tax;
+const tiTaxUrl = (r) => `/api/tax-invoices/monthly/${r.id}/tax.xlsx`;
+const tiTaxName = (r) => `ใบกำกับภาษี ${(tiCust(r.customer_code) || {}).name || ""} ${r.month}.xlsx`;
+
 // the bar over the list: what is ticked to print, and the buttons (one Excel tab for all of them; the download ticks พิมพ์แล้ว)
 function tiPickBar() {
   const rows = ti_.data.rows.filter((r) => ti_.pick.has(r.id));
@@ -280,8 +286,11 @@ function tiPickBar() {
       if (ok) await tiSetPrinted(ids, true);
     } });
   const clear = el("button", { class: "btn", type: "button", text: "ไม่เลือก", onclick: () => { ti_.pick.clear(); tiRedrawList(); } });
+  const withTax = rows.filter(tiHasTaxDoc);              // โรงหมู: the one-line ใบกำกับภาษี that goes with each ticked ใบวางบิล (owner, 1 Jan 2027)
+  const dlTax = withTax.length ? el("button", { class: "btn", type: "button", text: `ดาวน์โหลดใบกำกับภาษี (${withTax.length} ใบ)`,
+    onclick: async () => { for (const r of withTax) await tbDownload(tiTaxUrl(r), tiTaxName(r), dlTax); } }) : null;
   return el("div", { class: "ti-pickbar" }, el("b", { text: `เลือก ${rows.length} ใบ` }),
-    codes.size > 1 ? el("span", { class: "ti-bad small", text: "เลือกได้ทีละลูกค้า" }) : null, dl, clear, pickUnprinted);
+    codes.size > 1 ? el("span", { class: "ti-bad small", text: "เลือกได้ทีละลูกค้า" }) : null, dl, dlTax, clear, pickUnprinted);
 }
 
 function tiRedrawList() {
@@ -306,7 +315,10 @@ function tiRows() {
   all.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * ti_.sort.dir || (a.doc_no < b.doc_no ? 1 : -1); });
   const LIMIT = 600, rows = all.slice(0, LIMIT);
   const body = el("tbody", { id: "tiRows" });
-  rows.forEach((r) => body.append(ti_.editing === r.id ? tiEditRow(r) : tiRow(r)));
+  rows.forEach((r) => {
+    body.append(ti_.editing === r.id ? tiEditRow(r) : tiRow(r));
+    if (tiMonthlyDoc(r) && ti_.open.has(r.id)) body.append(tiLinesRow(r));
+  });
   if (all.length > LIMIT) body.append(el("tr", {}, el("td", { colspan: "11", class: "muted small", text: `แสดง ${LIMIT} จาก ${all.length} ใบ — เลือกลูกค้าหรือค้นหาเลขที่เพื่อให้แคบลง` })));
   if (!rows.length) body.append(el("tr", {}, el("td", { colspan: "11", class: "muted", text: "ไม่มีรายการ" })));
   return body;
@@ -328,9 +340,12 @@ function tiRow(r) {
       r.cn_id && r.weighed_kg != null ? el("span", { class: "ti-cntag", title: onCn ? `อยู่ในใบลดหนี้ ${onCn.doc_no}` : "อยู่ในใบลดหนี้",
         text: `ลดหนี้ −${tiB(Number(r.kg) - Number(r.weighed_kg), 0)} กก.${onCn ? ` · ${onCn.doc_no}` : ""}` }) : null),
     el("td", { class: "nowrap", text: tiDMY(r.doc_date) }),
-    el("td", { class: "nowrap" }, (tiCust(r.customer_code) || {}).name || r.customer_name || "–",
+    el("td", { class: tiMonthlyDoc(r) ? "ti-custcell" : "nowrap" }, el("span", { class: "ti-nw", text: (tiCust(r.customer_code) || {}).name || r.customer_name || "–" }),
       tiItems(r.customer_code).length > 1 && r.item ? el("span", { class: "small muted", text: ` · ${tiItemShort(r.item)}` }) : null,
-      nBills ? el("span", { class: "small", text: ` · ${nBills} บิล` }) : null),
+      nBills ? el("span", { class: "small", text: ` · ${nBills} บิล` }) : null,
+      // a ใบวางบิล opens to its deliveries (in this column, and free to drop under the name: the list has no width to spare below 1920)
+      tiMonthlyDoc(r) ? el("button", { class: `btn small ti-linesbtn${ti_.open.has(r.id) ? " on" : ""}`, type: "button", "aria-expanded": ti_.open.has(r.id) ? "true" : "false",
+        title: "ดู / แก้ไขรายการส่งของทีละบรรทัด", text: `${ti_.open.has(r.id) ? "▾" : "▸"} ${tiLineCount(r)} รายการ`, onclick: () => tiToggleLines(r.id) }) : null),
     el("td", { class: "r", text: r.kg != null ? tiB(r.kg, 0) : "–" }),
     el("td", { class: "r", text: r.price != null ? String(Number(r.price)) : "–" }),
     el("td", { class: "r", text: tiB(sign * r.amount) }), el("td", { class: "r", text: tiB(sign * r.vat) }),
@@ -369,8 +384,10 @@ function tiEditRow(r) {
     catch (err) { showErr("tiError", `บันทึกไม่สำเร็จ: ${err.message}`); }
   };
   const made = tiCnBills(r) > 0;                           // a ใบลดหนี้ made from its bills: its sums are theirs, only the number and date are typed
+  const monthly = tiMonthlyDoc(r);                         // a ใบวางบิล made from deliveries: the same -- its lines are edited under it
   const del = async () => {
-    if (!confirm(made ? `ยกเลิกใบลดหนี้ ${r.doc_no}? บิลในใบจะกลับมาแก้น้ำหนักจริงได้ แล้วออกใบลดหนี้ใหม่ได้` : `ลบ ${r.doc_no}?`)) return;
+    if (!confirm(made ? `ยกเลิกใบลดหนี้ ${r.doc_no}? บิลในใบจะกลับมาแก้น้ำหนักจริงได้ แล้วออกใบลดหนี้ใหม่ได้`
+      : monthly ? `ยกเลิกใบวางบิล ${r.doc_no}? รายการส่งของจะกลับมาเป็นยังไม่วางบิล` : `ลบ ${r.doc_no}?`)) return;
     try { await api(`/api/tax-invoices/${r.id}`, { method: "DELETE" }); ti_.editing = null; await tiReload(); }
     catch (err) { showErr("tiError", `ลบไม่สำเร็จ: ${err.message}`); }
   };
@@ -379,12 +396,100 @@ function tiEditRow(r) {
     el("td", { colspan: "11" }, el("div", { class: "ti-editbox" },
       f("เลขที่", no, "ti-wide"), f("วันที่", date),
       ...(made ? [el("span", { class: "small muted", text: `ยอดมาจากบิล ${tiCnBills(r)} ใบที่น้ำหนักขาด — แก้น้ำหนักจริงที่โหมด ใบลดหนี้ ด้านบน` })]
+        : monthly ? [el("span", { class: "small muted", text: `ยอดมาจากรายการส่งของ ${tiLineCount(r)} รายการ — กด “${tiLineCount(r)} รายการ” ข้างชื่อลูกค้าเพื่อแก้ทีละบรรทัด` })]
         : [f("ลูกค้า", cust, "ti-wide"), itemBox, f("น้ำหนัก (กก.)", kg), f("ราคา", price), amountBox]),
       el("div", { class: "ti-editbtns" },
         el("button", { class: "btn primary", type: "button", text: "บันทึก", onclick: save }),
         el("button", { class: "btn", type: "button", text: "ยกเลิก", onclick: () => { ti_.editing = null; $("tiRows").replaceWith(tiRows()); } }),
-        el("button", { class: "btn danger", type: "button", text: made ? "ยกเลิกใบลดหนี้" : "ลบ", onclick: del })))),
+        el("button", { class: "btn danger", type: "button", text: made ? "ยกเลิกใบลดหนี้" : monthly ? "ยกเลิกใบวางบิล" : "ลบ", onclick: del })))),
   );
+}
+
+// ------------------------------------------------------------------ a ใบวางบิล's lines, under its row (owner, 1 Jan 2027)
+// December's โรงหมู bill was one row in the list: 27 deliveries behind it that could not be seen or fixed there. The row opens ("▸ 27 รายการ"):
+// the deliveries on it, each with its own แก้ไข (as every CP ซิลเลอร์ bill has) -- pressed first, then the boxes. The line stays on the same
+// ใบวางบิล; the bill's kg and money follow, and its พิมพ์แล้ว is cleared (the printed paper no longer matches).
+const tiLineCount = (r) => (ti_.lines[r.id] ? ti_.lines[r.id].length : (ti_.data.monthly_lines || {})[r.id] || 0);
+
+async function tiLoadLines(id) {
+  try { ti_.lines[id] = (await api(`/api/tax-invoices/monthly/${id}/lines`)).lines; }
+  catch (err) { showErr("tiError", `โหลดรายการส่งของไม่สำเร็จ: ${err.message}`); ti_.open.delete(id); }
+  tiRedrawList();
+}
+
+function tiToggleLines(id) {
+  if (ti_.open.has(id)) { ti_.open.delete(id); if (ti_.lineEdit && (ti_.lines[id] || []).some((l) => l.id === ti_.lineEdit)) ti_.lineEdit = null; }
+  else { ti_.open.add(id); tiLoadLines(id); }
+  tiRedrawList();
+}
+
+// after a line changed: the bill's new sums into the list (and the summary, the ออกบิล box and the ใบลดหนี้ box, which read the same rows)
+async function tiLinesSaved(res) {
+  ti_.lines[res.invoice.id] = res.lines;
+  ti_.lineEdit = null;
+  await tiReload();
+  if (typeof tbMonthlyRefresh === "function") tbMonthlyRefresh();
+}
+
+function tiLinesRow(r) {
+  const lines = ti_.lines[r.id];
+  const c = tiCust(r.customer_code) || {};
+  if (!lines) return el("tr", { class: "ti-linesrow" }, el("td", {}), el("td", { colspan: "10", class: "muted small", text: "กำลังโหลดรายการส่งของ…" }));
+  const dlBill = el("button", { class: "btn small", type: "button", text: "ดาวน์โหลดใบวางบิล",
+    onclick: async () => { if (await tbDownload(`/api/tax-invoices/monthly/${r.id}/file.xlsx`, `ใบวางบิล ${c.name || ""} ${r.month}.xlsx`, dlBill)) tiSetPrinted([r.id], true); } });
+  const dlTax = tiHasTaxDoc(r) ? el("button", { class: "btn small", type: "button", text: "ดาวน์โหลดใบกำกับภาษี", onclick: () => tbDownload(tiTaxUrl(r), tiTaxName(r), dlTax) }) : null;
+  const sum = (k) => lines.reduce((a, l) => a + (Number(l[k]) || 0), 0);
+  const head = ["", "วันที่ส่ง", "เลขที่บิลส่งของ", "รายการ", "กระสอบ", "น้ำหนัก", "ราคา", "จำนวนเงิน", ""];
+  const body = el("tbody", {});
+  lines.forEach((l, i) => body.append(ti_.lineEdit === l.id ? tiLineEdit(r, l, c, lines.length) : el("tr", {},
+    el("td", { class: "muted small", text: String(i + 1) }), el("td", { class: "nowrap", text: tiDMY(l.day) }), el("td", { class: "nowrap", text: l.note_no || "–" }),
+    el("td", { text: l.item || "" }), el("td", { class: "r", text: l.bags != null ? tiB(l.bags, 0) : "–" }), el("td", { class: "r", text: tiB(l.kg, 0) }),
+    el("td", { class: "r", text: String(Number(l.price)) }), el("td", { class: "r", text: tiB(l.amount) }),
+    el("td", { class: "r" }, el("button", { class: "btn small", type: "button", text: "แก้ไข", onclick: () => { ti_.lineEdit = l.id; tiRedrawList(); } })))));
+  return el("tr", { class: "ti-linesrow" }, el("td", {}), el("td", { colspan: "10" }, el("div", { class: "ti-lines" },
+    el("div", { class: "ti-lineshead" }, el("b", { text: `รายการส่งของในใบวางบิล ${r.doc_no} — ${lines.length} รายการ` }), el("span", { class: "ti-linesbtns" }, dlBill, dlTax)),
+    el("table", { class: "lc-table ti-list ti-linetable" },
+      el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i >= 4 && i <= 7 ? "r" : "", text: h })))),
+      body,
+      el("tfoot", {}, el("tr", {}, el("td", {}), el("td", { colspan: "3", text: "รวม" }), el("td", { class: "r", text: lines.some((l) => l.bags != null) ? tiB(sum("bags"), 0) : "" }),
+        el("td", { class: "r", text: tiB(sum("kg"), 0) }), el("td", {}), el("td", { class: "r" }, el("b", { text: tiB(sum("amount")) })), el("td", {})))))));
+}
+
+// one line's boxes (after แก้ไข): Enter saves, Esc leaves. กระสอบ x kg-per-bag gives the kg where the customer is billed by the bag (โรงหมู).
+function tiLineEdit(r, l, c, count) {
+  const byBags = c.entry === "bags" && c.kg_per_bag;
+  const inp = (v, attrs = {}) => el("input", { type: "text", value: v == null ? "" : String(Number(v)), autocomplete: "off", inputmode: "decimal", ...attrs });
+  const f = (label, node, cls = "") => el("label", { class: `ti-f ${cls}` }, el("span", { class: "small muted", text: label }), node);
+  const day = el("input", { type: "date", value: l.day || "" });
+  const note = el("input", { type: "text", value: l.note_no || "", autocomplete: "off" });
+  const bags = inp(l.bags), kg = inp(l.kg, { readOnly: !!byBags }), price = inp(l.price);
+  const info = el("span", { class: "small muted ti-lineinfo" });
+  const refresh = () => {
+    if (byBags) { const b = tiNum(bags.value); kg.value = b == null ? "" : String(b * Number(c.kg_per_bag)); }
+    const k = tiNum(kg.value), p = tiNum(price.value);
+    info.textContent = k != null && p != null ? `${tiB(k, 0)} กก. x ${p} = ${tiB(tiRound(k * p))} บาท` : "";
+  };
+  [bags, kg, price].forEach((n) => n.addEventListener("input", refresh));
+  refresh();
+  const close = () => { ti_.lineEdit = null; tiRedrawList(); };
+  const save = async () => {
+    showErr("tiError", "");
+    try { await tiLinesSaved(await api(`/api/tax-invoices/monthly/lines/${l.id}`, jsonOpts("PUT", { day: day.value, note_no: note.value, bags: bags.value, kg: kg.value, price: price.value }))); }
+    catch (err) { showErr("tiError", `บันทึกไม่สำเร็จ: ${err.message}`); }
+  };
+  const del = async () => {
+    if (!confirm(`ลบรายการส่งของ ${tiDMY(l.day)} ${l.note_no || ""} ออกจากใบวางบิล ${r.doc_no}?`)) return;
+    showErr("tiError", "");
+    try { await tiLinesSaved(await api(`/api/tax-invoices/monthly/lines/${l.id}`, { method: "DELETE" })); }
+    catch (err) { showErr("tiError", `ลบไม่สำเร็จ: ${err.message}`); }
+  };
+  return el("tr", { class: "ti-editrow", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } if (e.key === "Escape") close(); } },
+    el("td", { colspan: "9" }, el("div", { class: "ti-editbox ti-linebox" },
+      f("วันที่ส่ง", day), f("เลขที่บิลส่งของ", note), f("จำนวนกระสอบ", bags), f(byBags ? "น้ำหนัก (กก.) — คิดให้" : "น้ำหนัก (กก.)", kg), f("ราคา", price), info,
+      el("div", { class: "ti-editbtns" },
+        el("button", { class: "btn primary", type: "button", text: "บันทึก", onclick: save }),
+        el("button", { class: "btn", type: "button", text: "ยกเลิก", onclick: close }),
+        count > 1 ? el("button", { class: "btn danger", type: "button", text: "ลบ", onclick: del }) : null))));
 }
 
 // ------------------------------------------------------------------ customers and prices
