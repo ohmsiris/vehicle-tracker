@@ -3799,7 +3799,7 @@ def api_tax_deliveries_update(row_id: int, body: dict = Body(...), x_app_token: 
 def api_tax_deliveries_delete(row_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import tax_invoices
     _check_token(x_app_token, token)
-    _ti_call(tax_invoices.delete_delivery, row_id)
+    _ti_call(tax_invoices.delete_delivery, row_id, _who(x_app_token or token))
     return {"ok": True}
 
 
@@ -3815,7 +3815,7 @@ def api_tax_monthly(body: dict = Body(...), x_app_token: str = Header(default=""
 def api_tax_monthly_undo(invoice_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import tax_invoices
     _check_token(x_app_token, token)
-    _ti_call(tax_invoices.undo_monthly, invoice_id)
+    _ti_call(tax_invoices.undo_monthly, invoice_id, _who(x_app_token or token))
     return {"ok": True}
 
 
@@ -3881,7 +3881,7 @@ def api_tax_cn_make(body: dict = Body(...), x_app_token: str = Header(default=""
 def api_tax_cn_undo(cn_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import tax_invoices
     _check_token(x_app_token, token)
-    _ti_call(tax_invoices.undo_cn, cn_id)
+    _ti_call(tax_invoices.undo_cn, cn_id, _who(x_app_token or token))
     return {"ok": True}
 
 
@@ -3901,6 +3901,14 @@ def api_tax_invoices_weighed(row_id: int, body: dict = Body(...), x_app_token: s
     from app import tax_invoices
     _check_token(x_app_token, token)
     return _ti_call(tax_invoices.set_weighed, row_id, body, _who(x_app_token or token))
+
+
+@app.get("/api/tax-invoices/log")
+def api_tax_invoices_log(month: str = Query(...), to: str = Query(default=""), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """Who changed, deleted, cancelled or made what on the ใบกำกับภาษี page, with the old values. The owner's alone."""
+    from app import tax_invoices
+    _check_owner(x_app_token, token)
+    return _ti_call(tax_invoices.log_view, month, to or None)
 
 
 @app.get("/api/tax-invoices")
@@ -3931,7 +3939,7 @@ def api_tax_invoices_update(row_id: int, body: dict = Body(...), x_app_token: st
 def api_tax_invoices_delete(row_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import tax_invoices
     _check_token(x_app_token, token)
-    _ti_call(tax_invoices.delete, row_id)
+    _ti_call(tax_invoices.delete, row_id, _who(x_app_token or token))
     return {"ok": True}
 
 
@@ -3946,14 +3954,14 @@ def api_tax_invoice_customer(body: dict = Body(...), x_app_token: str = Header(d
 def api_tax_invoice_price(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import tax_invoices
     _check_token(x_app_token, token)
-    return _ti_call(tax_invoices.add_price, body)
+    return _ti_call(tax_invoices.add_price, body, _who(x_app_token or token))
 
 
 @app.delete("/api/tax-invoices-setup/prices/{price_id}")
 def api_tax_invoice_price_delete(price_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     from app import tax_invoices
     _check_token(x_app_token, token)
-    _ti_call(tax_invoices.delete_price, price_id)
+    _ti_call(tax_invoices.delete_price, price_id, _who(x_app_token or token))
     return {"ok": True}
 
 

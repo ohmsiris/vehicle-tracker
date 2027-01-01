@@ -183,6 +183,57 @@ def summarize(rows: list[dict], customers: dict) -> dict:
 
 
 # ------------------------------------------------------------------ database
+# ------------------------------------------------------------------ the log (owner, 1 Jan 2027)
+# December's โรงหมู bill was cancelled and made again twice in one afternoon, a line deleted and another retyped, and its number changed with
+# it: nothing said who or what the old values were. Every change on this page now leaves a row in tax_invoice_log (schema_v157): who, when,
+# what, the paper concerned, and the old and new values. Rows are only added, never changed; only the owner reads them.
+LOG_LINE = ("day", "note_no", "item", "bags", "kg", "price", "amount")
+LOG_DOC = ("doc_no", "doc_date", "month", "customer_code", "kg", "price", "amount", "vat", "total", "item", "note", "weighed_kg", "delivery_note")
+
+
+def _same(a, b) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    try:
+        return abs(float(a) - float(b)) < 1e-9
+    except (TypeError, ValueError):
+        return str(a) == str(b)
+
+
+def _facts(row: Optional[dict], keys: tuple) -> dict:
+    return {k: row[k] for k in keys if row and row.get(k) is not None}
+
+
+def _diff(old: dict, new: dict, keys: tuple) -> tuple[dict, dict]:
+    changed = [k for k in keys if not _same(old.get(k), new.get(k))]
+    return {k: old.get(k) for k in changed}, {k: new.get(k) for k in changed}
+
+
+def _log(who: str, action: str, *, doc: Optional[dict] = None, line: Optional[dict] = None, old: Optional[dict] = None, new: Optional[dict] = None,
+         code: Optional[str] = None) -> None:
+    """One row of the log. `doc` = the ใบวางบิล / ใบกำกับภาษี / ใบลดหนี้ concerned, `line` = the delivery line. Never stops the work."""
+    row = {"who": who or None, "action": action, "customer_code": code or (doc or {}).get("customer_code") or (line or {}).get("customer_code"),
+           "month": (doc or {}).get("month") or (str((line or {}).get("day") or "")[:7] or None), "doc_no": (doc or {}).get("doc_no"),
+           "invoice_id": (doc or {}).get("id"), "line_id": (line or {}).get("id"), "line_day": (line or {}).get("day"),
+           "line_note": (line or {}).get("note_no"), "old": old or None, "new": new or None}
+    try:
+        supabase.insert("tax_invoice_log", [row])
+    except supabase.SupabaseError:              # the log must not stop the work; the change itself is saved
+        pass
+
+
+def log_view(month: str, to: Optional[str] = None, limit: int = 500) -> dict:
+    """The log of the papers of a month (or months), newest first. The owner's alone (the route checks)."""
+    for m in (month, to or month):
+        if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", m or ""):
+            raise TaxInvoiceError("เดือนไม่ถูกต้อง")
+    if to and to < month:
+        month, to = to, month
+    rows = supabase.select("tax_invoice_log", {"select": "*", "month": f"gte.{month}", "and": f"(month.lte.{to or month})", "order": "id.desc",
+                                               "limit": str(int(limit))})
+    return {"month": month, "to": to or month, "rows": rows, "limit": limit}
+
+
 def _customers() -> dict:
     return {c["code"]: c for c in supabase.select_all("tax_invoice_customers", {"select": "*", "order": "sort.asc,code.asc"})}
 
@@ -255,13 +306,24 @@ def add(data: dict, who: str) -> dict:
     row["updated_by"] = who
     if not data.get("allow_duplicate") and supabase.select("tax_invoices", {"select": "id", "branch": f"eq.{BRANCH}", "doc_no": f"eq.{row['doc_no']}"}):
         raise TaxInvoiceError(f"เลขที่ {row['doc_no']} มีอยู่แล้ว")
-    return supabase.insert("tax_invoices", [row])[0]
+    made = supabase.insert("tax_invoices", [row])[0]
+    _log(who, "doc_add", doc=made, new=_facts(made, LOG_DOC))
+    return made
 
 
 def update(row_id: int, data: dict, who: str) -> dict:
     old = supabase.select("tax_invoices", {"select": "*", "id": f"eq.{int(row_id)}"})
     if not old:
         raise TaxInvoiceError("ไม่พบรายการนี้")
+    new = _update(old, data, who)
+    was, now = _diff(old[0], new, LOG_DOC)
+    if was or now:
+        _log(who, "doc_edit", doc={**new, "doc_no": old[0]["doc_no"], "month": old[0]["month"]}, old=was, new=now)
+    return new
+
+
+def _update(old: list, data: dict, who: str) -> dict:
+    row_id = old[0]["id"]
     if old[0]["kind"] == "credit_note" and _cn_bills(old[0]["id"]):
         return _update_cn(old[0], data, who)                # made from its bills: only the number, the date and the reason are typed
     if old[0]["kind"] == "invoice" and _monthly_lines(old[0]["id"]):
@@ -275,11 +337,14 @@ def update(row_id: int, data: dict, who: str) -> dict:
     return supabase.update("tax_invoices", {"id": f"eq.{int(row_id)}"}, row)[0]
 
 
-def delete(row_id: int) -> None:
-    old = supabase.select("tax_invoices", {"select": "id,cn_id", "id": f"eq.{int(row_id)}"})
+def delete(row_id: int, who: str = "") -> None:
+    old = supabase.select("tax_invoices", {"select": "*", "id": f"eq.{int(row_id)}"})
     if old and old[0].get("cn_id"):
         raise TaxInvoiceError("บิลนี้อยู่ในใบลดหนี้แล้ว — ยกเลิกใบลดหนี้ก่อนลบ")
+    lines = _monthly_lines(row_id) if old and old[0].get("kind") == "invoice" else []
     supabase.delete("tax_invoices", {"id": f"eq.{int(row_id)}"})      # a ใบลดหนี้: its bills are free again (cn_id is set null by the database)
+    if old:                                                            # a ใบวางบิล: its deliveries are open again (invoice_id set null)
+        _log(who, "bill_cancel" if lines else "doc_delete", doc=old[0], old={**_facts(old[0], LOG_DOC), **({"lines": len(lines)} if lines else {})})
 
 
 def save_customer(data: dict) -> dict:
@@ -295,7 +360,7 @@ def save_customer(data: dict) -> dict:
     return supabase.insert("tax_invoice_customers", [row], on_conflict="code")[0]
 
 
-def add_price(data: dict) -> dict:
+def add_price(data: dict, who: str = "") -> dict:
     code = str(data.get("code") or "")
     if code not in _customers():
         raise TaxInvoiceError("ไม่รู้จักลูกค้านี้")
@@ -304,11 +369,17 @@ def add_price(data: dict) -> dict:
         frm = date.fromisoformat(str(data.get("from_date") or "")).isoformat()
     except ValueError:
         raise TaxInvoiceError("กรุณาใส่วันที่เริ่มใช้ราคา")
-    return supabase.insert("tax_invoice_prices", [{"code": code, "price": price, "from_date": frm, "note": str(data.get("note") or "").strip() or None}])[0]
+    made = supabase.insert("tax_invoice_prices", [{"code": code, "price": price, "from_date": frm, "note": str(data.get("note") or "").strip() or None}])[0]
+    _log(who, "price_add", code=code, doc={"month": str(frm)[:7]}, new={"price": price, "from_date": frm})
+    return made
 
 
-def delete_price(price_id: int) -> None:
+def delete_price(price_id: int, who: str = "") -> None:
+    old = supabase.select("tax_invoice_prices", {"select": "*", "id": f"eq.{int(price_id)}"})
     supabase.delete("tax_invoice_prices", {"id": f"eq.{int(price_id)}"})
+    if old:
+        _log(who, "price_delete", code=old[0].get("code"), doc={"month": str(old[0].get("from_date") or "")[:7] or None},
+             old={"price": old[0].get("price"), "from_date": old[0].get("from_date")})
 
 
 def book() -> dict:
@@ -640,7 +711,9 @@ def add_delivery(data: dict, who: str) -> dict:
         raise TaxInvoiceError("ลูกค้านี้ไม่ได้วางบิลรายเดือน")
     row = clean_delivery(data, cust, _prices())
     row["updated_by"] = who
-    return supabase.insert("tax_invoice_deliveries", [row])[0]
+    made = supabase.insert("tax_invoice_deliveries", [row])[0]
+    _log(who, "line_add", line=made, new=_facts(made, LOG_LINE))
+    return made
 
 
 def update_delivery(row_id: int, data: dict, who: str) -> dict:
@@ -652,14 +725,20 @@ def update_delivery(row_id: int, data: dict, who: str) -> dict:
     cust = _customers()[old[0]["customer_code"]]
     row = clean_delivery({**old[0], **data}, cust, _prices())
     row["updated_by"] = who
-    return supabase.update("tax_invoice_deliveries", {"id": f"eq.{int(row_id)}"}, row)[0]
+    new = supabase.update("tax_invoice_deliveries", {"id": f"eq.{int(row_id)}"}, row)[0]
+    was, now = _diff(old[0], new, LOG_LINE)
+    if was or now:
+        _log(who, "line_edit", line=old[0], old=was, new=now)
+    return new
 
 
-def delete_delivery(row_id: int) -> None:
-    old = supabase.select("tax_invoice_deliveries", {"select": "invoice_id", "id": f"eq.{int(row_id)}"})
+def delete_delivery(row_id: int, who: str = "") -> None:
+    old = supabase.select("tax_invoice_deliveries", {"select": "*", "id": f"eq.{int(row_id)}"})
     if old and old[0].get("invoice_id"):
         raise TaxInvoiceError("รายการนี้อยู่ในใบวางบิลแล้ว — ยกเลิกใบวางบิลก่อนลบ")
     supabase.delete("tax_invoice_deliveries", {"id": f"eq.{int(row_id)}"})
+    if old:
+        _log(who, "line_delete", line=old[0], old=_facts(old[0], LOG_LINE))
 
 
 def make_monthly(code: str, month: str, delivery_ids: list, who: str) -> dict:
@@ -684,13 +763,18 @@ def make_monthly(code: str, month: str, delivery_ids: list, who: str) -> dict:
                                              "customer_code": code, "customer_name": cust["name"], **monthly_sums(rows),
                                              "item": cust.get("item_format"), "source": "app", "updated_by": who}])[0]
     supabase.update("tax_invoice_deliveries", {"id": f"in.({','.join(map(str, ids))})"}, {"invoice_id": inv["id"]})
+    _log(who, "bill_make", doc=inv, new={**_facts(inv, LOG_DOC), "lines": len(rows)})
     return inv
 
 
-def undo_monthly(invoice_id: int) -> None:
+def undo_monthly(invoice_id: int, who: str = "") -> None:
     """Take a ใบวางบิล back (its deliveries become open again) -- to fix a delivery and make it again."""
+    old = supabase.select("tax_invoices", {"select": "*", "id": f"eq.{int(invoice_id)}"})
+    lines = _monthly_lines(invoice_id)
     supabase.update("tax_invoice_deliveries", {"invoice_id": f"eq.{int(invoice_id)}"}, {"invoice_id": None})
     supabase.delete("tax_invoices", {"id": f"eq.{int(invoice_id)}"})
+    if old:
+        _log(who, "bill_cancel", doc=old[0], old={**_facts(old[0], LOG_DOC), "lines": len(lines)})
 
 
 def shift_formula(f, data_end_old: int, data_end_new: int, block_from: int, delta: int):
@@ -840,6 +924,9 @@ def update_monthly_line(row_id: int, data: dict, who: str) -> dict:
     row = clean_delivery({**keep, **{k: v for k, v in (data or {}).items() if k in keep}}, cust, _prices())
     row["updated_by"] = who
     supabase.update("tax_invoice_deliveries", {"id": f"eq.{int(row_id)}"}, row)
+    was, now = _diff(old, row, LOG_LINE)
+    if was or now:
+        _log(who, "line_edit", doc=inv, line=old, old=was, new=now)
     return _resum_monthly(inv["id"], who)
 
 
@@ -852,6 +939,7 @@ def delete_monthly_line(row_id: int, who: str) -> dict:
     if len(_monthly_lines(inv["id"])) <= 1:
         raise TaxInvoiceError("ใบวางบิลต้องมีอย่างน้อย 1 รายการ — ถ้าไม่ใช้ใบนี้แล้วให้กด ยกเลิกใบวางบิล")
     supabase.delete("tax_invoice_deliveries", {"id": f"eq.{int(row_id)}"})
+    _log(who, "line_delete", doc=inv, line=old, old=_facts(old, LOG_LINE))
     return _resum_monthly(inv["id"], who)
 
 
@@ -1092,6 +1180,9 @@ def set_weighed(row_id: int, data: dict, who: str) -> dict:
     if values:
         values.update(updated_by=who, updated_at=datetime.now(timezone.utc).isoformat())
         bill = supabase.update("tax_invoices", {"id": f"eq.{int(row_id)}"}, values)[0]
+        was, now = _diff(old[0], bill, LOG_DOC)
+        if was or now:
+            _log(who, "doc_edit", doc=old[0], old=was, new=now)
     return {"bill": bill, "draft": cn_draft(_month_bills(bill["customer_code"], bill["month"]))}
 
 
@@ -1124,6 +1215,7 @@ def make_cn(code: str, month: str, data: dict, who: str) -> dict:
                                             "source": "app", "updated_by": who}])[0]
     ids = [ln["invoice_id"] for ln in lines]
     supabase.update("tax_invoices", {"id": f"in.({','.join(str(int(i)) for i in ids)})"}, {"cn_id": cn["id"]})
+    _log(who, "cn_make", doc=cn, new={**_facts(cn, LOG_DOC), "bills": len(ids)})
     return cn
 
 
@@ -1144,13 +1236,14 @@ def _update_cn(old: dict, data: dict, who: str) -> dict:
                            {"doc_no": p["doc_no"], "doc_date": doc_date, "updated_by": who, "updated_at": datetime.now(timezone.utc).isoformat()})[0]
 
 
-def undo_cn(cn_id: int) -> None:
+def undo_cn(cn_id: int, who: str = "") -> None:
     """Take a ใบลดหนี้ back: its bills are free again (their weighed kg can be corrected) and it can be made again."""
-    old = supabase.select("tax_invoices", {"select": "id,kind", "id": f"eq.{int(cn_id)}"})
+    old = supabase.select("tax_invoices", {"select": "*", "id": f"eq.{int(cn_id)}"})
     if not old or old[0]["kind"] != "credit_note":
         raise TaxInvoiceError("ไม่พบใบลดหนี้นี้")
     supabase.update("tax_invoices", {"cn_id": f"eq.{int(cn_id)}"}, {"cn_id": None})
     supabase.delete("tax_invoices", {"id": f"eq.{int(cn_id)}"})
+    _log(who, "cn_cancel", doc=old[0], old=_facts(old[0], LOG_DOC))
 
 
 # ---- the ใบลดหนี้ as an Excel file ----
