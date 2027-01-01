@@ -3404,7 +3404,7 @@ main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* t
 .ti-nw { white-space: nowrap; }
 .ti-linesbtn.on { border-color: var(--accent); color: var(--accent); }
 .ti-list tr.ti-linesrow > td { background: var(--surface) !important; padding: 2px 0 12px; }
-.ti-lines { border: 1px solid var(--line-strong); border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 14px 8px; max-width: 1180px; }
+.ti-lines { border: 1px solid var(--line-strong); border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 14px 8px; }
 .ti-lineshead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
 .ti-linesbtns { display: flex; gap: 8px; flex-wrap: wrap; }
 .ti-linetable { width: 100%; }
