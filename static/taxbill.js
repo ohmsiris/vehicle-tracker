@@ -116,7 +116,7 @@ function tbBill(c) {
 
 async function tiReloadQuiet() {                       // the summary below follows, the box keeps its place
   try { ti_.data = await api(`/api/tax-invoices?month=${ti_.month}${ti_.to && ti_.to !== ti_.month ? `&to=${ti_.to}` : ""}`); } catch (err) { return; }
-  tiRender(true);
+  tiRender(true);  if (ti_.showLog && typeof tiLogLoad === "function") tiLogLoad();        // the owner's log follows what the box just did
 }
 
 async function tbDayList(c, box, day) {

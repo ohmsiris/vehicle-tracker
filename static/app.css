@@ -3402,6 +3402,10 @@ main:has(#taxInvoicesView:not([hidden]) #tcBox) { max-width: 1840px; }      /* t
 .ti-linesbtn { margin-left: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; min-height: 0; }
 .ti-list td.ti-custcell { white-space: normal; }
 .ti-nw { white-space: nowrap; }
+/* the owner's log of changes */
+.ti-logtable { width: 100%; }
+.ti-logtable td { padding: 6px 10px; vertical-align: top; }
+.ti-logtable td:last-child { white-space: normal; min-width: 260px; }
 .ti-linesbtn.on { border-color: var(--accent); color: var(--accent); }
 .ti-list tr.ti-linesrow > td { background: var(--surface) !important; padding: 2px 0 12px; }
 .ti-lines { border: 1px solid var(--line-strong); border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 14px 8px; }

@@ -137,7 +137,7 @@ class _FakeDb:
     """tax_invoices and its customers in memory, with the few PostgREST filters these functions use."""
 
     def __init__(self, rows):
-        self.rows, self.next_id = rows, 100
+        self.rows, self.next_id, self.log = rows, 100, []
 
     def _hit(self, r, params):
         for k, v in params.items():
@@ -154,11 +154,14 @@ class _FakeDb:
     def select(self, table, params=None):
         if table == "tax_invoice_customers":
             return [{"code": "07", "name": "CPF ศูนย์จำหน่าย", "mode": "kg", "cn_by_weight": True}, {"code": "P", "name": "CP ซิลเลอร์", "mode": "kg"}]
-        if table == "tax_invoice_prices":
+        if table in ("tax_invoice_prices", "tax_invoice_deliveries"):
             return []
         return [dict(r) for r in self.rows if self._hit(r, params or {})]
 
     def insert(self, table, rows, **kw):
+        if table == "tax_invoice_log":                        # the page's log (schema_v157): kept apart
+            self.log += rows
+            return rows
         out = []
         for r in rows:
             self.next_id += 1
@@ -323,7 +326,12 @@ class _TwoTables:
     """tax_invoices + tax_invoice_deliveries, with the few PostgREST filters the code uses (eq., in.)."""
 
     def __init__(self, invoices, deliveries):
-        self.t = {"tax_invoices": invoices, "tax_invoice_deliveries": deliveries}
+        self.t = {"tax_invoices": invoices, "tax_invoice_deliveries": deliveries, "tax_invoice_log": [], "tax_invoice_prices": []}
+
+    def insert(self, table, rows, **kw):
+        out = [{"id": 900 + len(self.t[table]) + i, **r} for i, r in enumerate(rows)]
+        self.t[table] += out
+        return [dict(r) for r in out]
 
     def _match(self, row, params):
         for k, v in params.items():
@@ -366,6 +374,7 @@ def pig(monkeypatch):
     monkeypatch.setattr(ti.supabase, "select_all", fake.select)
     monkeypatch.setattr(ti.supabase, "update", fake.update)
     monkeypatch.setattr(ti.supabase, "delete", fake.delete)
+    monkeypatch.setattr(ti.supabase, "insert", fake.insert)
     monkeypatch.setattr(ti, "_customers", lambda: {"10": PIG, "P": {"code": "P", "name": "CP ซิลเลอร์"}})
     monkeypatch.setattr(ti, "_prices", lambda: [{"code": "10", "price": 0.65, "from_date": "2026-07-01"}])
     return fake
@@ -426,3 +435,74 @@ def test_the_tax_invoice_file_of_a_monthly_bill(pig, monkeypatch):
     assert name == "ใบกำกับภาษี CPF โรงหมู 2026-12.xlsx" and body[:2] == b"PK"
     with pytest.raises(ti.TaxInvoiceError, match="ไม่มีแบบฟอร์มใบกำกับภาษีรายเดือน"):
         ti.monthly_tax_file(12)                                                          # CP ซิลเลอร์ has its own bill per delivery
+
+
+# ---- the log (owner, 1 Jan 2027: the bill was cancelled and made again twice, a line deleted, nothing said who or the old values) ----
+
+def test_every_change_to_a_line_or_a_bill_leaves_who_and_the_old_values(pig):
+    log = pig.t["tax_invoice_log"]
+    ti.update_monthly_line(3, {"bags": "500"}, "ปิยะวรรณ")
+    assert [(r["who"], r["action"], r["doc_no"], r["month"], r["line_id"], r["line_day"], r["line_note"], r["old"], r["new"]) for r in log] == \
+        [("ปิยะวรรณ", "line_edit", "SRI-2569-1012012", "2026-12", 3, "2026-12-07", "4790/239493",
+          {"bags": 600, "kg": 12000, "amount": 7800.0}, {"bags": 500.0, "kg": 10000.0, "amount": 6500.0})]       # only what changed
+    ti.update_monthly_line(3, {"bags": "500"}, "ปิยะวรรณ")
+    assert len(log) == 1                                                             # saved with nothing changed: no row
+    ti.delete_monthly_line(2, "ปิยะวรรณ")
+    assert (log[-1]["action"], log[-1]["line_id"], log[-1]["old"]["bags"], log[-1]["old"]["note_no"], log[-1]["doc_no"]) == \
+        ("line_delete", 2, 600, "4790/239492", "SRI-2569-1012012")                   # the whole deleted line is kept
+    ti.update(7129, {"doc_no": "SRI-2569-1012011"}, "ปิยะวรรณ")
+    assert (log[-1]["action"], log[-1]["doc_no"], log[-1]["old"], log[-1]["new"]) == ("doc_edit", "SRI-2569-1012012", {"doc_no": "SRI-2569-1012012"}, {"doc_no": "SRI-2569-1012011"})
+    ti.undo_monthly(7129, "ปิยะวรรณ")
+    assert (log[-1]["action"], log[-1]["who"], log[-1]["doc_no"], log[-1]["old"]["lines"], log[-1]["old"]["total"]) == ("bill_cancel", "ปิยะวรรณ", "SRI-2569-1012011", 2, 15301.0)       # 14,300.00 + 1,001.00
+    open_ids = [d["id"] for d in pig.t["tax_invoice_deliveries"] if not d["invoice_id"] and d["day"].startswith("2026-12")]
+    inv = ti.make_monthly("10", "2026-12", open_ids, "ปิยะวรรณ")
+    assert (log[-1]["action"], log[-1]["doc_no"], log[-1]["new"]["lines"], log[-1]["invoice_id"]) == ("bill_make", inv["doc_no"], 2, inv["id"])
+    ti.delete_delivery(4, "เจ้าของ")                                                 # a delivery not yet on a bill
+    assert (log[-1]["action"], log[-1]["who"], log[-1]["doc_no"], log[-1]["month"], log[-1]["old"]["bags"]) == ("line_delete", "เจ้าของ", None, "2027-01", 500)
+    made = ti.add_delivery({"customer_code": "10", "day": "2027-01-03", "note_no": "4815/240720", "bags": "300"}, "เจ้าของ")
+    assert (log[-1]["action"], log[-1]["line_id"], log[-1]["new"]["amount"]) == ("line_add", made["id"], 3900.0)
+    ti.delete(12, "เจ้าของ")                                                         # a typed row of the list
+    assert (log[-1]["action"], log[-1]["doc_no"], log[-1]["old"]["total"]) == ("doc_delete", "SRI-2569-12001", 3819.9)
+    assert all(r["who"] for r in log) and len(log) == 8
+
+
+def test_the_log_is_read_newest_first_by_the_papers_month(monkeypatch):
+    asked = {}
+    monkeypatch.setattr(ti.supabase, "select", lambda table, params=None: asked.update(table=table, **params) or [{"id": 2}, {"id": 1}])
+    got = ti.log_view("2026-12")
+    assert (asked["table"], asked["month"], asked["and"], asked["order"], asked["limit"]) == ("tax_invoice_log", "gte.2026-12", "(month.lte.2026-12)", "id.desc", "500")
+    assert [r["id"] for r in got["rows"]] == [2, 1]
+    with pytest.raises(ti.TaxInvoiceError, match="เดือนไม่ถูกต้อง"):
+        ti.log_view("2026-13")
+
+
+def test_the_log_never_stops_the_work(pig, monkeypatch):
+    def broken(table, rows, **kw):
+        raise ti.supabase.SupabaseError("no such table")
+    monkeypatch.setattr(ti.supabase, "insert", broken)
+    assert ti.update_monthly_line(3, {"bags": "500"}, "x")["invoice"]["kg"] == 34000       # saved all the same
+
+
+def test_only_the_owner_reads_the_log_and_a_delete_carries_the_persons_name(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.config import settings
+    object.__setattr__(settings, "app_token", "owner-code")
+    object.__setattr__(settings, "supabase_url", "http://x")
+    object.__setattr__(settings, "supabase_service_key", "k")
+    menu = next(k for k, m in main.users.MENUS.items() if any(a.startswith("/api/tax-invoices") for a in m.get("api", [])))
+    monkeypatch.setattr(main.users, "session_user", lambda tok: {"name": "ปิยะวรรณ", "role": "staff", "menus": [menu]} if tok == "u_book" else None)
+    seen = {}
+    monkeypatch.setattr(ti, "log_view", lambda month, to=None: {"month": month, "to": to, "rows": []})
+    monkeypatch.setattr(ti, "undo_monthly", lambda invoice_id, who="": seen.update(undo=(invoice_id, who)))
+    monkeypatch.setattr(ti, "delete_delivery", lambda row_id, who="": seen.update(line=(row_id, who)))
+    c = TestClient(main.app)
+    assert c.get("/api/tax-invoices/log?month=2026-12", headers={"X-App-Token": "owner-code"}).json() == {"month": "2026-12", "to": None, "rows": []}
+    r = c.get("/api/tax-invoices/log?month=2026-12", headers={"X-App-Token": "u_book"})          # the bookkeeper has the page, not its log
+    assert r.status_code == 403 and r.json()["detail"] == "เฉพาะเจ้าของ"
+    routes = {r.path: sorted(r.methods) for r in main.app.routes if getattr(r, "path", "").startswith("/api/tax-invoices") and "DELETE" in getattr(r, "methods", ())}
+    undo = next(p for p in routes if "monthly" in p and "lines" not in p)
+    line = next(p for p in routes if "deliveries" in p)
+    assert c.delete(undo.replace("{invoice_id}", "7129"), headers={"X-App-Token": "u_book"}).status_code == 200 and seen["undo"] == (7129, "ปิยะวรรณ")
+    assert c.delete(line.replace("{row_id}", "4"), headers={"X-App-Token": "owner-code"}).status_code == 200 and seen["line"] == (4, "เจ้าของ")

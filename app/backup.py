@@ -140,6 +140,7 @@ TABLES: dict[str, str] = {
     "tax_invoice_prices": "id.asc",
     "tax_invoices": "id.asc",
     "tax_invoice_deliveries": "id.asc",
+    "tax_invoice_log": "id.asc",                           # who changed / deleted / cancelled what, with the old values (schema_v157)
     "sunfood_prices": "id.asc",                            # บิลซันฟู้ด (schema_v119, owner 15 Dec 2026)
     "sunfood_bills": "id.asc",
     "sunfood_notes": "id.asc",

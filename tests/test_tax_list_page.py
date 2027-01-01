@@ -70,3 +70,25 @@ def test_a_monthly_bill_with_a_tax_invoice_form_has_its_second_file(tmp_path):
     assert got[3:5] == [False, False]                                  # หนองโดน has no such form; a per-bill customer's bill IS its tax invoice
     assert got[5:8] == [27, 2, 0]                                      # the count on the button: the view's, then the loaded lines'
     assert got[8] == [["/api/tax-invoices/monthly/7129/file.xlsx", "ใบวางบิล"]]          # ดาวน์โหลดเพื่อพิมพ์ still gives the ใบวางบิล
+
+
+# ---- the owner's log of changes (1 Jan 2027) ----
+
+def test_the_log_says_what_changed_in_plain_words(tmp_path):
+    rows = [{"at": "2027-01-01T09:19:05+00:00", "action": "line_delete", "doc_no": "SRI-2569-1012012", "line_day": "2026-12-06", "line_note": "4790/239491",
+             "old": {"day": "2026-12-06", "bags": 600, "kg": 12000, "price": 0.65, "amount": 7800}},
+            {"at": "2026-12-31T17:30:00+00:00", "action": "line_edit", "doc_no": "SRI-2569-1012012", "line_day": "2026-12-07", "line_note": "4790/239492",
+             "old": {"bags": 600, "kg": 12000, "amount": 7800}, "new": {"bags": 500, "kg": 10000, "amount": 6500}},
+            {"at": "2027-01-01T09:18:00+00:00", "action": "bill_cancel", "doc_no": "SRI-2569-1012012", "old": {"doc_no": "SRI-2569-1012012", "kg": 308000, "amount": 200200, "total": 214214, "lines": 27}},
+            {"at": "2027-01-01T09:34:00+00:00", "action": "doc_edit", "doc_no": "SRI-2569-1012011", "old": {"doc_no": "SRI-2569-1012011", "doc_date": "2026-12-31"}, "new": {"doc_no": "SRI-2569-1012012", "doc_date": "2026-12-30"}}]
+    got = run(f"""ti_.data = {json.dumps({**DATA, "customers": []})};
+      const elN = (x, d = 0) => Number(x).toLocaleString("th-TH", {{ minimumFractionDigits: d, maximumFractionDigits: d }});     // static/elec.js
+      const rows = {json.dumps(rows)};
+      [rows.map(tiLogDetail), rows.map(tiLogWhat), rows.map((r) => tiLogTime(r.at)), tiLog()]""", tmp_path)
+    assert got[0] == ["กระสอบ 600 · น้ำหนัก 12,000 · ราคา 0.65 · ก่อน VAT 7,800.00",                     # a deleted line: what it was
+                      "กระสอบ 600 → 500 · น้ำหนัก 12,000 → 10,000 · ก่อน VAT 7,800.00 → 6,500.00",        # an edit: old → new
+                      "รายการส่งของ 27 · น้ำหนัก 308,000 · ก่อน VAT 200,200.00 · สุทธิ 214,214.00",
+                      "เลขที่ SRI-2569-1012011 → SRI-2569-1012012 · วันที่ 31/12/2569 → 30/12/2569"]
+    assert got[1][0] == "SRI-2569-1012012 · 06/12/2569 · 4790/239491" and got[1][2] == "SRI-2569-1012012"
+    assert got[2] == ["01/01/2570 16:19", "01/01/2570 00:30", "01/01/2570 16:18", "01/01/2570 16:34"]    # Bangkok time, พ.ศ.
+    assert got[3] is None                                              # no signed-in owner: the card is not drawn at all

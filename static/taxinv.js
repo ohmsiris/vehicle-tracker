@@ -6,7 +6,8 @@
 // Hash: #tax-invoices/<YYYY-MM>.
 
 const ti_ = { data: null, month: null, to: null, sel: new Set(), pick: new Set(), sort: { key: "date", dir: -1 }, q: "", kind: "invoice", editing: null, date: null, showSetup: false,
-  open: new Set(), lines: {}, lineEdit: null };   // a ใบวางบิล's lines: which bills are open, their lines (by bill id), the line being edited
+  open: new Set(), lines: {}, lineEdit: null,
+  showLog: false, log: null };                    // the log of changes (the owner's alone): shown or not, its rows for the months in view   // a ใบวางบิล's lines: which bills are open, their lines (by bill id), the line being edited
 const tiPicked = (code) => !ti_.sel.size || ti_.sel.has(code || "?");
 const tiB = (v, d = 2) => elN(v, d);
 const tiDMY = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${Number(iso.slice(0, 4)) + 543}` : "–");
@@ -46,16 +47,18 @@ async function openTaxInvoices(sub = "") {
   if (!ti_.data) fill($("tiBody"), el("p", { class: "muted", text: "กำลังโหลด…" }));
   try { ti_.data = await api(`/api/tax-invoices${month ? `?month=${month}${to ? `&to=${to}` : ""}` : ""}`); }
   catch (err) { fill($("tiBody"), null); showErr("tiError", `โหลดไม่สำเร็จ: ${err.message}`); return; }
-  if (ti_.month !== ti_.data.month || ti_.to !== ti_.data.to) { ti_.q = ""; ti_.editing = null; ti_.open = new Set(); ti_.lines = {}; ti_.lineEdit = null; }
+  if (ti_.month !== ti_.data.month || ti_.to !== ti_.data.to) { ti_.q = ""; ti_.editing = null; ti_.open = new Set(); ti_.lines = {}; ti_.lineEdit = null; ti_.log = null; }
   const keep = ti_.month === ti_.data.month && !!document.getElementById("tbMaker");
   ti_.month = ti_.data.month; ti_.to = ti_.data.to;
   tiRender(keep);
+  if (ti_.showLog) tiLogLoad();
 }
 
 async function tiReload() {
   try { ti_.data = await api(`/api/tax-invoices?month=${ti_.month}${ti_.to && ti_.to !== ti_.month ? `&to=${ti_.to}` : ""}`); } catch (err) { showErr("tiError", `โหลดไม่สำเร็จ: ${err.message}`); return; }
   tiRender(true);
   if (typeof tcRefresh === "function") tcRefresh();        // the ใบลดหนี้ box (taxcn.js) follows an edit made in the list
+  if (ti_.showLog) tiLogLoad();
 }
 
 function tiRender(keepEntry = false) {
@@ -73,7 +76,7 @@ function tiRender(keepEntry = false) {
     el("button", { class: "btn small", type: "button", text: "›", title: "เดือนถัดไป", onclick: () => go(tiShift(d.month, 1)) }),
     range ? el("span", { class: "small muted", text: "ช่องออกบิลใช้เดือนแรก" }) : null);
   const entry = keepEntry && document.getElementById("tbMaker") ? document.getElementById("tbMaker") : tbMaker();
-  fill($("tiBody"), bar, entry, tiList(), tiSummary(s), tiChecks(s), tiSetup());
+  fill($("tiBody"), bar, entry, tiList(), tiSummary(s), tiChecks(s), tiSetup(), tiLog());
 }
 
 // ------------------------------------------------------------------ the fill-in box
@@ -526,5 +529,73 @@ function tiSetup() {
       catch (err) { showErr("tiError", err.message); } } }));
   card.append(el("div", { class: "lc-wrap" }, el("table", { class: "lc-table" },
     el("thead", {}, el("tr", {}, ...["รหัส", "ลูกค้า", "คิดเงิน", "ราคา (ล่าสุดก่อน)"].map((h) => el("th", { text: h })))), el("tbody", {}, ...rows))), addPrice, addCust);
+  return card;
+}
+
+// ------------------------------------------------------------------ the log of changes (the owner's alone; owner, 1 Jan 2027)
+// December's โรงหมู bill was cancelled and made again twice in an afternoon and a line deleted: nothing said who, or the old values. The
+// server now keeps every change on this page (app/tax_invoices.py _log); this card lists those of the months in view, newest first.
+const TI_LOG_ACT = { line_add: "เพิ่มรายการส่งของ", line_edit: "แก้รายการส่งของ", line_delete: "ลบรายการส่งของ", bill_make: "ออกใบวางบิล", bill_cancel: "ยกเลิกใบวางบิล",
+  doc_add: "เพิ่มใบ", doc_edit: "แก้ใบ", doc_delete: "ลบใบ", cn_make: "ออกใบลดหนี้", cn_cancel: "ยกเลิกใบลดหนี้", price_add: "เพิ่มราคา", price_delete: "ลบราคา" };
+const TI_LOG_GONE = new Set(["line_delete", "bill_cancel", "doc_delete", "cn_cancel", "price_delete"]);
+const TI_LOG_F = { day: "วันที่ส่ง", note_no: "เลขที่บิลส่งของ", item: "รายการ", bags: "กระสอบ", kg: "น้ำหนัก", price: "ราคา", amount: "ก่อน VAT", vat: "VAT", total: "สุทธิ",
+  doc_no: "เลขที่", doc_date: "วันที่", month: "เดือน", customer_code: "ลูกค้า", note: "หมายเหตุ", weighed_kg: "น้ำหนักจริง", delivery_note: "เลขที่บิลส่งของ",
+  lines: "รายการส่งของ", bills: "บิล", from_date: "ตั้งแต่" };
+// what a made / deleted thing shows of itself (an edit shows every value that changed)
+const TI_LOG_SHOW = { line: ["bags", "kg", "price", "amount"], doc: ["lines", "bills", "kg", "amount", "total"], price: ["price", "from_date"] };
+
+function tiLogVal(k, v) {
+  if (v == null || v === "") return "–";
+  if (["amount", "vat", "total"].includes(k)) return tiB(v);
+  if (["kg", "bags", "weighed_kg"].includes(k)) return tiB(v, Number(v) % 1 ? 2 : 0);
+  if (k === "price") return String(Number(v));
+  if (["day", "doc_date", "from_date"].includes(k)) return tiDMY(String(v));
+  if (k === "customer_code") return (tiCust(v) || {}).name || String(v);
+  return String(v);
+}
+
+function tiLogTime(iso) {                                  // Bangkok time, whatever zone the computer's clock is in
+  const d = new Date(new Date(iso).getTime() + 7 * 3600 * 1000), p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear() + 543} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
+// "กระสอบ 600 → 500 · น้ำหนัก 12,000 → 10,000" for an edit; what the thing was (or is) for a delete / a new one
+function tiLogDetail(r) {
+  const kind = r.action.split("_")[0] === "line" ? "line" : r.action.split("_")[0] === "price" ? "price" : "doc";
+  if (r.action.endsWith("_edit")) {
+    const keys = [...new Set([...Object.keys(r.old || {}), ...Object.keys(r.new || {})])];
+    return keys.map((k) => `${TI_LOG_F[k] || k} ${tiLogVal(k, (r.old || {})[k])} → ${tiLogVal(k, (r.new || {})[k])}`).join(" · ");
+  }
+  const v = r.old || r.new || {};
+  return TI_LOG_SHOW[kind].filter((k) => v[k] != null).map((k) => `${TI_LOG_F[k] || k} ${tiLogVal(k, v[k])}`).join(" · ");
+}
+
+const tiLogWhat = (r) => [r.doc_no, r.line_day ? tiDMY(r.line_day) : null, r.line_note].filter(Boolean).join(" · ") || "–";
+
+async function tiLogLoad() {
+  try { ti_.log = await api(`/api/tax-invoices/log?month=${ti_.month}${ti_.to && ti_.to !== ti_.month ? `&to=${ti_.to}` : ""}`); }
+  catch (err) { ti_.log = { rows: [], error: err.message }; }
+  const card = document.getElementById("tiLogCard"); if (card) card.replaceWith(tiLog());
+}
+
+function tiLog() {
+  if (typeof state === "undefined" || !state.me || state.me.role !== "owner") return null;
+  const head = el("button", { class: "btn small", type: "button", text: ti_.showLog ? "ซ่อน" : "ดู",
+    onclick: () => { ti_.showLog = !ti_.showLog; document.getElementById("tiLogCard").replaceWith(tiLog()); if (ti_.showLog) tiLogLoad(); } });
+  const card = el("section", { class: "card", id: "tiLogCard" }, el("div", { class: "ti-listhead" }, el("h3", { text: "ประวัติการแก้ไข" }), head),
+    el("p", { class: "small muted", text: "ใครเพิ่ม แก้ ลบ ยกเลิก หรือออกใบใหม่ พร้อมค่าเดิม · เจ้าของเห็นคนเดียว · ล่าสุดอยู่บน · เริ่มบันทึก 01/01/2570" }));
+  if (!ti_.showLog) return card;
+  const log = ti_.log;
+  if (!log) { card.append(el("p", { class: "muted small", text: "กำลังโหลด…" })); return card; }
+  if (log.error) { card.append(el("p", { class: "ti-bad", text: `โหลดไม่สำเร็จ: ${log.error}` })); return card; }
+  if (!log.rows.length) { card.append(el("p", { class: "muted", text: "ยังไม่มีการแก้ไขของเอกสารในช่วงนี้" })); return card; }
+  card.append(el("div", { class: "lc-wrap" }, el("table", { class: "lc-table ti-list ti-logtable" },
+    el("thead", {}, el("tr", {}, ...["เวลา", "ผู้ทำ", "ทำอะไร", "ลูกค้า", "เอกสาร / รายการ", "ค่าเดิม → ค่าใหม่"].map((h) => el("th", { text: h })))),
+    el("tbody", {}, ...log.rows.map((r) => el("tr", {},
+      el("td", { class: "nowrap", text: tiLogTime(r.at) }), el("td", { class: "nowrap", text: r.who || "–" }),
+      el("td", { class: "nowrap" }, el("span", { class: TI_LOG_GONE.has(r.action) ? "ti-bad" : "", text: TI_LOG_ACT[r.action] || r.action })),
+      el("td", { class: "nowrap", text: (tiCust(r.customer_code) || {}).name || r.customer_code || "–" }),
+      el("td", { class: "nowrap", text: tiLogWhat(r) }), el("td", { text: tiLogDetail(r) })))))));
+  if (log.rows.length >= (log.limit || 500)) card.append(el("p", { class: "small muted", text: `แสดง ${log.rows.length} รายการล่าสุด` }));
   return card;
 }
