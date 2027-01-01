@@ -214,6 +214,16 @@ def monthly_ids(rows: list[dict]) -> list[int]:
     return [i for i in ids if i in found]
 
 
+def monthly_line_counts(ids: list[int]) -> dict:
+    """{ใบวางบิล id: how many delivery lines are on it} -- the list's "27 รายการ" button (owner, 1 Jan 2027)."""
+    out: dict = defaultdict(int)
+    for i in range(0, len(ids), 100):
+        for d in supabase.select_all("tax_invoice_deliveries", {"select": "invoice_id", "invoice_id": f"in.({','.join(str(int(x)) for x in ids[i:i + 100])})",
+                                                                "order": "id.asc"}):
+            out[d["invoice_id"]] += 1
+    return dict(out)
+
+
 def view(month: str, to: Optional[str] = None) -> dict:
     """A month (or months `month`..`to`) of invoices: the rows, the summary by customer and its checks, the customers and their prices."""
     for m in (month, to or month):
@@ -232,9 +242,11 @@ def view(month: str, to: Optional[str] = None) -> dict:
                 elsewhere[r["doc_no"]].append(r["month"])
     summary["other_months"] = [{"doc_no": n, "months": sorted(set(ms))} for n, ms in sorted(elsewhere.items())]
     last = max(rows, key=lambda r: r.get("created_at") or "", default=None)
+    m_ids = monthly_ids(rows)
     return {"month": month, "to": to or month, "months": months(), "rows": rows, "summary": summary,
-            "customers": list(customers.values()), "prices": prices, "monthly_ids": monthly_ids(rows),
-            "templates": {c: {"bill": bool(template(c)), "monthly": bool(template(c, "monthly"))} for c in customers},
+            "customers": list(customers.values()), "prices": prices, "monthly_ids": m_ids,
+            "monthly_lines": monthly_line_counts(m_ids) if m_ids else {},
+            "templates": {c: {"bill": bool(template(c)), "monthly": bool(template(c, "monthly")), "tax": bool(template(c, "tax"))} for c in customers},
             "last": last and {"doc_no": last["doc_no"], "next": next_number(last["doc_no"]), "doc_date": last.get("doc_date")}}
 
 
@@ -252,6 +264,8 @@ def update(row_id: int, data: dict, who: str) -> dict:
         raise TaxInvoiceError("ไม่พบรายการนี้")
     if old[0]["kind"] == "credit_note" and _cn_bills(old[0]["id"]):
         return _update_cn(old[0], data, who)                # made from its bills: only the number, the date and the reason are typed
+    if old[0]["kind"] == "invoice" and _monthly_lines(old[0]["id"]):
+        return _update_monthly(old[0], data, who)           # made from its deliveries: only the number and the date are typed
     row = clean({**old[0], **data}, _customers(), _prices())
     if row["doc_no"] != old[0]["doc_no"] and supabase.select("tax_invoices", {"select": "id", "branch": f"eq.{BRANCH}", "doc_no": f"eq.{row['doc_no']}"}):
         raise TaxInvoiceError(f"เลขที่ {row['doc_no']} มีอยู่แล้ว")
@@ -354,9 +368,10 @@ TH_SHORT = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "�
 
 
 def template(code: str, kind: str = "bill"):
-    """Her own Excel for this customer: bill_<code>.xlsx (one bill) or monthly_<code>.xlsx (the month's ใบวางบิล); None when there is none
-    (ซันฟู้ด -- done by the owner's father -- and the occasional customers are typed only)."""
-    f = TEMPLATES / f"{'bill' if kind == 'bill' else 'monthly'}_{code}.xlsx"
+    """Her own Excel for this customer: bill_<code>.xlsx (one bill), monthly_<code>.xlsx (the month's ใบวางบิล) or monthly_tax_<code>.xlsx
+    (kind "tax": the one-line ใบเสร็จรับเงิน / ใบกำกับภาษี that goes with a ใบวางบิล); None when there is none (ซันฟู้ด -- done by the owner's
+    father -- and the occasional customers are typed only)."""
+    f = TEMPLATES / f"{ {'bill': 'bill', 'tax': 'monthly_tax'}.get(kind, 'monthly') }_{code}.xlsx"
     return f if f.exists() else None
 
 
@@ -665,12 +680,9 @@ def make_monthly(code: str, month: str, delivery_ids: list, who: str) -> dict:
     last = _month_end(month)
     used = [r["doc_no"] for r in supabase.select_all("tax_invoices", {"select": "doc_no", "customer_code": f"eq.{code}", "kind": "eq.invoice", "order": "id.asc"})]
     doc_no = next_for(cust, last, used)
-    sums = compute(None, None, sum(float(r["amount"]) for r in rows))
-    prices = {float(r["price"]) for r in rows}
     inv = supabase.insert("tax_invoices", [{"branch": BRANCH, "kind": "invoice", "doc_no": doc_no, "doc_date": last.isoformat(), "month": month,
-                                             "customer_code": code, "customer_name": cust["name"], "kg": sum(float(r["kg"]) for r in rows),
-                                             "price": prices.pop() if len(prices) == 1 else None, **sums, "item": cust.get("item_format"),
-                                             "note": f"ใบวางบิล {len(rows)} รายการส่งของ", "source": "app", "updated_by": who}])[0]
+                                             "customer_code": code, "customer_name": cust["name"], **monthly_sums(rows),
+                                             "item": cust.get("item_format"), "source": "app", "updated_by": who}])[0]
     supabase.update("tax_invoice_deliveries", {"id": f"in.({','.join(map(str, ids))})"}, {"invoice_id": inv["id"]})
     return inv
 
@@ -772,6 +784,144 @@ def monthly_file(invoice_id: int) -> tuple[bytes, str]:
     if not rows:
         raise TaxInvoiceError("ใบวางบิลนี้ไม่มีรายการส่งของ")
     return monthly_workbook(inv, rows, path), f"ใบวางบิล {inv.get('customer_name') or ''} {inv['month']}.xlsx"
+
+
+# ------------------------------------------------------------------ a ใบวางบิล's lines, edited one by one in the list (owner, 1 Jan 2027)
+# The owner opened December's โรงหมู bill in the list and found one row with no way to see or fix its 27 deliveries short of ยกเลิกใบวางบิล
+# (which gives the bill a new number). Now the row opens: each line has its own แก้ไข, stays on the same ใบวางบิล and number, and the bill's
+# kg and money follow. A changed line makes the printed paper out of date, so the bill's พิมพ์แล้ว is cleared.
+def _monthly_lines(invoice_id: int) -> list[dict]:
+    return supabase.select_all("tax_invoice_deliveries", {"select": "*", "invoice_id": f"eq.{int(invoice_id)}", "order": "day.asc,id.asc"})
+
+
+def _monthly_invoice(invoice_id: int) -> dict:
+    inv = supabase.select("tax_invoices", {"select": "*", "id": f"eq.{int(invoice_id)}"})
+    if not inv or inv[0].get("kind") != "invoice":
+        raise TaxInvoiceError("ไม่พบใบวางบิล")
+    return inv[0]
+
+
+def monthly_sums(rows: list[dict]) -> dict:
+    """What a ใบวางบิล carries, from its lines: kg, the price (None when the lines differ), money, and the note with the count."""
+    prices = {float(r["price"]) for r in rows}
+    return {"kg": sum(float(r["kg"]) for r in rows), "price": prices.pop() if len(prices) == 1 else None,
+            **compute(None, None, sum(float(r["amount"]) for r in rows)), "note": f"ใบวางบิล {len(rows)} รายการส่งของ"}
+
+
+def monthly_lines(invoice_id: int) -> dict:
+    inv = _monthly_invoice(invoice_id)
+    return {"invoice": inv, "lines": _monthly_lines(inv["id"])}
+
+
+def _resum_monthly(invoice_id: int, who: str) -> dict:
+    rows = _monthly_lines(invoice_id)
+    inv = supabase.update("tax_invoices", {"id": f"eq.{int(invoice_id)}"},
+                          {**monthly_sums(rows), "printed_at": None, "updated_by": who, "updated_at": datetime.now(timezone.utc).isoformat()})[0]
+    return {"invoice": inv, "lines": rows}
+
+
+def _billed_line(row_id: int) -> dict:
+    old = supabase.select("tax_invoice_deliveries", {"select": "*", "id": f"eq.{int(row_id)}"})
+    if not old:
+        raise TaxInvoiceError("ไม่พบรายการนี้")
+    if not old[0].get("invoice_id"):
+        raise TaxInvoiceError("รายการนี้ยังไม่อยู่ในใบวางบิล — แก้ที่ช่องออกบิลด้านบน")
+    return old[0]
+
+
+def update_monthly_line(row_id: int, data: dict, who: str) -> dict:
+    """One line of a ใบวางบิล changed (day, เลขที่บิลส่งของ, กระสอบ / kg, price); the bill's sums follow. -> {invoice, lines}."""
+    old = _billed_line(row_id)
+    inv = _monthly_invoice(old["invoice_id"])
+    if inv.get("cn_id"):
+        raise TaxInvoiceError("บิลนี้อยู่ในใบลดหนี้แล้ว — ยกเลิกใบลดหนี้ก่อนแก้")
+    cust = _customers()[old["customer_code"]]
+    keep = {k: old.get(k) for k in ("day", "note_no", "item", "bags", "kg", "price")}
+    row = clean_delivery({**keep, **{k: v for k, v in (data or {}).items() if k in keep}}, cust, _prices())
+    row["updated_by"] = who
+    supabase.update("tax_invoice_deliveries", {"id": f"eq.{int(row_id)}"}, row)
+    return _resum_monthly(inv["id"], who)
+
+
+def delete_monthly_line(row_id: int, who: str) -> dict:
+    """One line taken off a ใบวางบิล and deleted (typed twice); the bill's sums follow. The last line cannot go: that is ยกเลิกใบวางบิล."""
+    old = _billed_line(row_id)
+    inv = _monthly_invoice(old["invoice_id"])
+    if inv.get("cn_id"):
+        raise TaxInvoiceError("บิลนี้อยู่ในใบลดหนี้แล้ว — ยกเลิกใบลดหนี้ก่อนลบ")
+    if len(_monthly_lines(inv["id"])) <= 1:
+        raise TaxInvoiceError("ใบวางบิลต้องมีอย่างน้อย 1 รายการ — ถ้าไม่ใช้ใบนี้แล้วให้กด ยกเลิกใบวางบิล")
+    supabase.delete("tax_invoice_deliveries", {"id": f"eq.{int(row_id)}"})
+    return _resum_monthly(inv["id"], who)
+
+
+def _update_monthly(old: dict, data: dict, who: str) -> dict:
+    """A ใบวางบิล made from deliveries, edited in the list: its number and date. Its kg and money stay what its lines give; its month stays
+    the month it was made for."""
+    p = parse_number(str(data.get("doc_no") or old["doc_no"]))
+    if not p or p["kind"] != "invoice":
+        raise TaxInvoiceError("เลขที่ไม่ถูกต้อง — เช่น SRI-2569-1012012")
+    doc_date = str(data.get("doc_date") or old.get("doc_date") or "")
+    try:
+        date.fromisoformat(doc_date)
+    except ValueError:
+        raise TaxInvoiceError("วันที่ไม่ถูกต้อง")
+    if p["doc_no"] != old["doc_no"] and supabase.select("tax_invoices", {"select": "id", "branch": f"eq.{BRANCH}", "doc_no": f"eq.{p['doc_no']}"}):
+        raise TaxInvoiceError(f"เลขที่ {p['doc_no']} มีอยู่แล้ว")
+    changed = p["doc_no"] != old["doc_no"] or doc_date != (old.get("doc_date") or "")
+    return supabase.update("tax_invoices", {"id": f"eq.{int(old['id'])}"},
+                           {"doc_no": p["doc_no"], "doc_date": doc_date, **({"printed_at": None} if changed else {}),
+                            "updated_by": who, "updated_at": datetime.now(timezone.utc).isoformat()})[0]
+
+
+# ------------------------------------------------------------------ the one-line ใบเสร็จรับเงิน / ใบกำกับภาษี of a ใบวางบิล (โรงหมู; owner, 1 Jan 2027)
+# โรงหมู gets two papers a month: the ใบวางบิล (a row per delivery) and a tax invoice with ONE line for the month, same number, dated the
+# month's last day. The office typed the second by hand (November's: SRI-2569-1011011, "น้ำแข็งหลอดบด จำนวน 14850 กระสอบ", 297,000 Kg x 0.65).
+# monthly_tax_<code>.xlsx is that paper (bill_03's form with โรงหมู's name, on A4 as the office prints it).
+TAX_PAPER = 9                                   # A4
+
+
+def _bags_text(n: float) -> str:
+    return str(int(n)) if float(n) == int(n) else f"{n:g}"
+
+
+def monthly_tax_workbook(inv: dict, rows: list[dict], path, cust: Optional[dict] = None) -> bytes:
+    from app.bahttext import bahttext
+    sums = monthly_sums(rows)
+    if sums["price"] is None:
+        raise TaxInvoiceError("รายการส่งของในใบวางบิลนี้ราคาไม่เท่ากัน — ทำใบกำกับภาษีบรรทัดเดียวไม่ได้")
+    wb, ws = _workbook(path)
+    d = date.fromisoformat(inv["doc_date"])
+    item = (cust or {}).get("item_format") or inv.get("item") or rows[0].get("item") or ""
+    if all(r.get("bags") is not None for r in rows):
+        item = f"{item} จำนวน {_bags_text(sum(float(r['bags']) for r in rows))} กระสอบ"
+    ws["E6"] = f"เลขที่   {inv['doc_no']}"
+    ws["E7"] = f"วันที่ {d.day:02d}/{d.month:02d}/{d.year + 543}"
+    ws["B10"] = item
+    ws["C10"] = sums["kg"]
+    ws["E10"] = sums["price"]
+    ws["F10"] = ws["F13"] = sums["amount"]                  # as the list and the ใบวางบิล carry them, not worked out again
+    ws["F14"], ws["F15"] = sums["vat"], sums["total"]
+    ws["F11"] = ws["F12"] = None
+    ws["A15"] = f"({bahttext(sums['total'])})"
+    ws.title = sheet_title(inv["doc_no"])
+    ws.print_area = f"A1:{BILL_LAST_COL}{BILL_ROWS}"
+    ws.page_setup.paperSize = TAX_PAPER
+    return _save(wb)
+
+
+def monthly_tax_file(invoice_id: int) -> tuple[bytes, str]:
+    inv = _monthly_invoice(invoice_id)
+    path = template(inv.get("customer_code") or "", "tax")
+    if not path:
+        raise TaxInvoiceError("ลูกค้านี้ไม่มีแบบฟอร์มใบกำกับภาษีรายเดือนในโปรแกรม")
+    if not inv.get("doc_date"):
+        raise TaxInvoiceError("ใบวางบิลนี้ยังไม่มีวันที่")
+    rows = _monthly_lines(inv["id"])
+    if not rows:
+        raise TaxInvoiceError("ใบวางบิลนี้ไม่มีรายการส่งของ")
+    return (monthly_tax_workbook(inv, rows, path, _customers().get(inv["customer_code"])),
+            f"ใบกำกับภาษี {inv.get('customer_name') or ''} {inv['month']}.xlsx")
 
 
 # ------------------------------------------------------------------ ใบลดหนี้ from the weighed kg (ศูนย์จำหน่าย; owner, 22 Dec 2026)

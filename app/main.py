@@ -3828,6 +3828,39 @@ def api_tax_monthly_file(invoice_id: int, x_app_token: str = Header(default=""),
     return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
 
+@app.get("/api/tax-invoices/monthly/{invoice_id}/lines")
+def api_tax_monthly_lines(invoice_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """The delivery lines on a ใบวางบิล (the list opens the row to show and edit them)."""
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    return _ti_call(tax_invoices.monthly_lines, invoice_id)
+
+
+@app.put("/api/tax-invoices/monthly/lines/{row_id}")
+def api_tax_monthly_line_update(row_id: int, body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    """One line of a ใบวางบิล changed; the bill's sums follow and its พิมพ์แล้ว is cleared."""
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    return _ti_call(tax_invoices.update_monthly_line, row_id, body, _who(x_app_token or token))
+
+
+@app.delete("/api/tax-invoices/monthly/lines/{row_id}")
+def api_tax_monthly_line_delete(row_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    return _ti_call(tax_invoices.delete_monthly_line, row_id, _who(x_app_token or token))
+
+
+@app.get("/api/tax-invoices/monthly/{invoice_id}/tax.xlsx")
+def api_tax_monthly_tax_file(invoice_id: int, x_app_token: str = Header(default=""), token: str = Query(default="")):
+    """The one-line ใบเสร็จรับเงิน / ใบกำกับภาษี that goes with a ใบวางบิล (โรงหมู)."""
+    from urllib.parse import quote
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    body, name = _ti_call(tax_invoices.monthly_tax_file, invoice_id)
+    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
 @app.get("/api/tax-invoices/cn")
 def api_tax_cn(code: str = Query(...), month: str = Query(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """ใบลดหนี้ ศูนย์จำหน่าย: the month's bills with CP's weighed kg, the ใบลดหนี้ made or as it would be."""
