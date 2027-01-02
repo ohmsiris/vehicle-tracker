@@ -3,7 +3,9 @@ of the Google Sheet "สรุปใบกำกับภาษี แก่ง�
 
 The customer comes from the invoice number, as the sheet's formula did: SRI-2569-10001 (five digits after the year) is CP ซิลเลอร์;
 otherwise the first two digits after the year are the customer's code (SRI-2569-0710001 -> 07 CPF ศูนย์จำหน่าย; IV-2569-0510001 -> 05
-ซิลเวอร์ฟาร์ม; SRI-2568-18-06008 -> 18 นครหลวงคอนกรีต; IV-2569-0210 -> 02 ซันฟู้ด). The price per kg is the customer's price on the
+ซิลเวอร์ฟาร์ม; SRI-2568-18-06008 -> 18 นครหลวงคอนกรีต; IV-2569-0210 -> 02 ซันฟู้ด). From 2 Jan 2027 (owner: "one number for all cps",
+CP allows it) the CP places share ONE run: customers given the same number_format (tax_invoice_customers) draw from one count, so a number
+of that shape no longer tells the customer -- the row's customer_code does, and it must be chosen. The price per kg is the customer's price on the
 invoice's month (tax_invoice_prices, from a date). ซันฟู้ด is billed as one total a month (done on another website): its amount is typed,
 not kg x price. A credit note (ใบลดหนี้, CN2569/010) takes money off a customer's month.
 
@@ -60,6 +62,15 @@ def next_number(doc_no: str) -> str:
     return f"{p['series']}{str(p['seq'] + 1).zfill(p['width'])}"
 
 
+def run_codes(customers: dict, code: Optional[str]) -> list[str]:
+    """The customers that share this customer's number run: every customer with the same number_format (itself included). One code when
+    the run is its own. The CP places share SRI-{be}-{mm}{seq:03d} (owner, 2 Jan 2027)."""
+    fmt = (customers.get(code) or {}).get("number_format")
+    if not fmt:
+        return [code] if code in customers else []
+    return [c for c, row in customers.items() if row.get("number_format") == fmt]
+
+
 def money(x) -> float:
     return round(float(x or 0) + 1e-9, 2)
 
@@ -113,7 +124,10 @@ def clean(data: dict, customers: dict, prices: list[dict]) -> dict:
         month = doc_date[:7]
     if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month):
         raise TaxInvoiceError("กรุณาใส่วันที่ (หรือเดือน) ของใบนี้")
-    code = str(data.get("customer_code") or "") or p["code"]
+    code = str(data.get("customer_code") or "")
+    if not code and p["kind"] == "invoice" and len(run_codes(customers, p["code"])) > 1:
+        raise TaxInvoiceError("กรุณาเลือกลูกค้า — เลขที่นี้ใช้ร่วมกันหลายลูกค้า")        # a shared run: the number alone cannot say whose bill it is
+    code = code or p["code"]
     if code and code not in customers:
         raise TaxInvoiceError(f"ไม่รู้จักรหัสลูกค้า {code} — เพิ่มลูกค้ารหัสนี้ก่อน (หัวข้อ ลูกค้าและราคา)")
     if p["kind"] == "invoice" and not code:
@@ -402,7 +416,8 @@ def format_number(fmt: str, day: date, seq: int) -> str:
 
 def next_for(cust: dict, day: date, used: list[str]) -> Optional[str]:
     """The number the next bill of this customer on this day gets: one after the highest of this month's (or, for customers whose count
-    runs on through the year, of all of its numbers in that series), skipping none. `used` = this customer's numbers so far."""
+    runs on through the year, of all of its numbers in that series), skipping none. `used` = the numbers so far of this customer and of
+    every customer sharing its run (run_codes)."""
     fmt = cust.get("number_format")
     if not fmt:
         return None
@@ -428,9 +443,14 @@ def next_number_for(code: str, day_text: str) -> dict:
         day = date.fromisoformat(day_text)
     except ValueError:
         raise TaxInvoiceError("วันที่ไม่ถูกต้อง")
-    used = [r["doc_no"] for r in supabase.select_all("tax_invoices", {"select": "doc_no", "branch": f"eq.{BRANCH}", "customer_code": f"eq.{code}",
+    return {"code": code, "doc_no": next_for(cust, day, _used(customers, code))}
+
+
+def _used(customers: dict, code: str) -> list[str]:
+    """Every invoice number already given in this customer's run (its own and those of the customers sharing the run)."""
+    codes = run_codes(customers, code) or [code]
+    return [r["doc_no"] for r in supabase.select_all("tax_invoices", {"select": "doc_no", "branch": f"eq.{BRANCH}", "customer_code": f"in.({','.join(codes)})",
                                                                      "kind": "eq.invoice", "order": "id.asc"})]
-    return {"code": code, "doc_no": next_for(cust, day, used)}
 
 
 TEMPLATES = __import__("pathlib").Path(__file__).resolve().parent / "templates"
@@ -458,12 +478,15 @@ def item_text(cust: dict, bags=None, chosen: str = "") -> Optional[str]:
     return items[0] if items else None
 
 
-def sheet_title(doc_no: str) -> str:
-    """The tab name the bookkeeper used: SRI-2569-11152 -> CPF01-11152-2026, SRI-2569-0711022 -> CPF0711022-2026."""
+def sheet_title(doc_no: str, code: Optional[str] = None) -> str:
+    """The tab name the bookkeeper used: SRI-2569-11152 -> CPF01-11152-2026, SRI-2569-0711022 -> CPF0711022-2026. A number of the shared
+    run that is another place's bill carries that place's code: SRI-2570-01008 of 07 -> CPF07-01008-2027."""
     m = re.fullmatch(r"SRI-(\d{4})-(\d+)", doc_no)
     if m:
         tail, year = m.group(2), int(m.group(1)) - 543
-        return f"CPF01-{tail}-{year}" if len(tail) == 5 else f"CPF{tail}-{year}"
+        if len(tail) == 5:
+            return f"CPF{code if code and code != PRIMARY else '01'}-{tail}-{year}"
+        return f"CPF{tail}-{year}"
     return re.sub(r"[\\/*?:\[\]]", "-", doc_no)[:31]
 
 
@@ -629,7 +652,8 @@ def bills_workbook(rows: list[dict], path) -> bytes:
             if not ws[f"C{extra + off}"].value:
                 ws[f"F{extra + off}"] = None
     first, last = bills[0]["doc_no"], bills[-1]["doc_no"]
-    ws.title = sheet_title(first) if len(bills) == 1 else (sheet_title(first) + "-" + last[-3:])[:31]
+    code = bills[0].get("customer_code")
+    ws.title = sheet_title(first, code) if len(bills) == 1 else (sheet_title(first, code) + "-" + last[-3:])[:31]
     ws.print_area = f"A1:{last_col}{block * len(bills)}"
     ws.page_setup.paperSize = BILL_PAPER
     return _save(wb)
@@ -743,7 +767,8 @@ def delete_delivery(row_id: int, who: str = "") -> None:
 
 def make_monthly(code: str, month: str, delivery_ids: list, who: str) -> dict:
     """The month's ใบวางบิล: one tax invoice (the next number) for these deliveries, which are then on it."""
-    cust = _customers().get(code)
+    customers = _customers()
+    cust = customers.get(code)
     if not cust or cust.get("billing") != "monthly":
         raise TaxInvoiceError("ลูกค้านี้ไม่ได้วางบิลรายเดือน")
     if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month or ""):
@@ -757,8 +782,7 @@ def make_monthly(code: str, month: str, delivery_ids: list, who: str) -> dict:
     if len(rows) != len(set(ids)) or any(r["customer_code"] != code or r.get("invoice_id") for r in rows):
         raise TaxInvoiceError("มีรายการที่อยู่ในใบวางบิลอื่นแล้ว หรือไม่ใช่ของลูกค้านี้ — โหลดหน้าใหม่แล้วลองอีกครั้ง")
     last = _month_end(month)
-    used = [r["doc_no"] for r in supabase.select_all("tax_invoices", {"select": "doc_no", "customer_code": f"eq.{code}", "kind": "eq.invoice", "order": "id.asc"})]
-    doc_no = next_for(cust, last, used)
+    doc_no = next_for(cust, last, _used(customers, code))
     inv = supabase.insert("tax_invoices", [{"branch": BRANCH, "kind": "invoice", "doc_no": doc_no, "doc_date": last.isoformat(), "month": month,
                                              "customer_code": code, "customer_name": cust["name"], **monthly_sums(rows),
                                              "item": cust.get("item_format"), "source": "app", "updated_by": who}])[0]

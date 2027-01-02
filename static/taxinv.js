@@ -38,6 +38,8 @@ function tiPriceOn(code, isoDay) {
   return best ? Number(best.price) : null;
 }
 const tiCust = (code) => ti_.data.customers.find((c) => c.code === code) || null;
+// customers given the same number format share one run (the CP places, 2 Jan 2027): such a number does not tell whose bill it is
+const tiShared = (code) => { const c = tiCust(code); return !!(c && c.number_format) && ti_.data.customers.filter((x) => x.number_format === c.number_format).length > 1; };
 
 async function openTaxInvoices(sub = "") {
   showView("taxInvoices");
@@ -101,7 +103,7 @@ function tiEntry() {
   let priceAuto = true, custAuto = true;
   const refresh = () => {
     const p = tiParse(no.value);
-    if (custAuto) cust.value = p && p.code && tiCust(p.code) ? p.code : "";
+    if (custAuto) cust.value = p && p.code && tiCust(p.code) && !tiShared(p.code) ? p.code : "";
     const c = tiCust(cust.value);
     const byTotal = c && c.mode === "total";
     const cn = ti_.kind === "credit_note";
@@ -116,6 +118,7 @@ function tiEntry() {
     if (no.value.trim() && !p) parts.push(el("span", { class: "ti-bad", text: "เลขที่ไม่ถูกต้อง" }));
     else if (p && p.kind !== ti_.kind) parts.push(el("span", { class: "ti-bad", text: p.kind === "credit_note" ? "เลขนี้เป็นใบลดหนี้ — เลือกประเภท ใบลดหนี้" : "เลขนี้เป็นใบกำกับภาษี — เลือกประเภท ใบกำกับภาษี" }));
     else if (p && p.code && !tiCust(p.code)) parts.push(el("span", { class: "ti-bad", text: `ไม่รู้จักรหัสลูกค้า ${p.code} — เพิ่มที่ “ลูกค้าและราคา” ด้านล่าง` }));
+    else if (p && p.code && !c && tiShared(p.code)) parts.push(el("span", { class: "ti-bad", text: "เลือกลูกค้า — เลขที่นี้ใช้ร่วมกันหลายลูกค้า" }));
     else if (c) parts.push(el("b", { text: c.name }), byTotal ? el("span", { class: "muted", text: " · ใส่ยอดรวมของเดือน" }) : null);
     if (base != null && Number.isFinite(base)) {
       const a2 = tiRound(base), v = tiRound(a2 * 0.07);

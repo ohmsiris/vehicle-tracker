@@ -2,6 +2,7 @@ import io
 from datetime import date
 
 import openpyxl
+import pytest
 
 from app import tax_invoices as ti
 from app.bahttext import bahttext
@@ -20,6 +21,50 @@ def test_next_number_runs_like_hers():
     nongdon = {"number_format": "SRI-{be}-06{mm}{seq:03d}", "seq_monthly": False}                       # runs on through the year
     assert ti.next_for(nongdon, date(2026, 11, 30), ["SRI-2569-0610034", "SRI-2569-0609033"]) == "SRI-2569-0611035"
     assert ti.next_for({"number_format": None}, date(2026, 11, 1), []) is None
+
+
+SHARED = "SRI-{be}-{mm}{seq:03d}"
+RUN = {"P": {"code": "P", "name": "CP ซิลเลอร์", "number_format": SHARED, "seq_monthly": True},
+       "03": {"code": "03", "name": "CPF โกลบอล", "number_format": SHARED, "seq_monthly": True},
+       "07": {"code": "07", "name": "CPF ศูนย์จำหน่าย", "number_format": SHARED, "seq_monthly": True},
+       "10": {"code": "10", "name": "CPF โรงหมู", "number_format": "SRI-{be}-10{mm}{seq:03d}", "seq_monthly": False, "billing": "monthly"},
+       "02": {"code": "02", "name": "ซันฟู้ด", "number_format": None}}
+
+
+def test_customers_with_one_number_format_share_one_run():
+    """Owner, 2 Jan 2027: "one number for all cps". The places given the same format draw from one count."""
+    assert ti.run_codes(RUN, "07") == ["P", "03", "07"] and ti.run_codes(RUN, "P") == ["P", "03", "07"]
+    assert ti.run_codes(RUN, "10") == ["10"] and ti.run_codes(RUN, "02") == ["02"] and ti.run_codes(RUN, "99") == []
+
+
+def test_the_next_number_of_a_shared_run_follows_whoever_took_the_last(monkeypatch):
+    asked = []
+    rows = {"P": ["SRI-2570-01001", "SRI-2570-01006"], "03": [], "07": ["SRI-2570-0701001", "SRI-2570-01007"], "10": ["SRI-2569-1012012"]}
+
+    def select_all(table, params):
+        asked.append(params["customer_code"])
+        codes = params["customer_code"][4:-1].split(",")
+        return [{"doc_no": n} for c in codes for n in rows[c]]
+    monkeypatch.setattr(ti, "_customers", lambda: RUN)
+    monkeypatch.setattr(ti.supabase, "select_all", select_all)
+    # ศูนย์จำหน่าย's old 7-digit number stays as it is and is not counted; the run goes on after 01007, whichever place asks
+    assert ti.next_number_for("P", "2027-01-04")["doc_no"] == "SRI-2570-01008"
+    assert ti.next_number_for("03", "2027-01-04")["doc_no"] == "SRI-2570-01008"
+    assert ti.next_number_for("07", "2027-01-04")["doc_no"] == "SRI-2570-01008"
+    assert ti.next_number_for("07", "2027-02-01")["doc_no"] == "SRI-2570-02001"            # a new month starts at 001 for all of them
+    assert asked[0] == "in.(P,03,07)"
+    assert ti.next_number_for("10", "2027-01-31")["doc_no"] == "SRI-2570-1001001" and asked[-1] == "in.(10)"   # a run of its own is untouched (a new year: 001)
+
+
+def test_a_shared_number_needs_its_customer_chosen():
+    prices = [{"code": c, "price": 0.45, "from_date": "2027-01-01"} for c in ("P", "03", "07")]
+    with pytest.raises(ti.TaxInvoiceError, match="เลือกลูกค้า"):
+        ti.clean({"doc_no": "SRI-2570-01008", "doc_date": "2027-01-04", "kg": 7800}, RUN, prices)
+    row = ti.clean({"doc_no": "SRI-2570-01008", "doc_date": "2027-01-04", "kg": 7800, "customer_code": "07"}, RUN, prices)
+    assert row["customer_code"] == "07" and row["customer_name"] == "CPF ศูนย์จำหน่าย" and row["amount"] == 3510.0
+    old = ti.clean({"doc_no": "SRI-2570-1001001", "doc_date": "2027-01-31", "kg": 100, "price": 0.59}, RUN, prices)
+    assert old["customer_code"] == "10"                                                      # a number of its own run still tells the customer
+    assert ti.sheet_title("SRI-2570-01008", "07") == "CPF07-01008-2027" and ti.sheet_title("SRI-2570-01008", "P") == "CPF01-01008-2027"
 
 
 def test_items_with_bags_and_tab_names():
