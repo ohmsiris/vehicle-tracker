@@ -147,7 +147,10 @@ async function tbDayList(c, box, day) {
         try { await api("/api/tax-invoices/printed", jsonOpts("POST", { ids, printed: true })); } catch (err) { showErr("tiError", err.message); }
         draw(); tiReloadQuiet();
       } });
-    fill(actions, dl);
+    // the day's summary for CP (owner, 2 Jan 2027): every CP place's own bills of the day, and the numbers that went elsewhere
+    const sumBtn = el("button", { class: "btn", type: "button", text: "สรุปประจำวัน (ส่ง CP)", title: "สรุปใบกำกับภาษีของวันนี้ แยกแท็บตามลูกค้า CP เปิดใน Excel แล้วพิมพ์",
+      onclick: () => tbDownload(`/api/tax-invoices/daily.xlsx?day=${day}`, `สรุปใบกำกับภาษี CP ${day}.xlsx`, sumBtn) });
+    fill(actions, dl, " ", sumBtn);
   };
   bar();
   fill(box, el("div", { class: "tb-day" },

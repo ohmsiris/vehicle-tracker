@@ -3765,6 +3765,16 @@ def api_tax_invoices_bills(ids: str = Query(...), x_app_token: str = Header(defa
     return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
 
+@app.get("/api/tax-invoices/daily.xlsx")
+def api_tax_invoices_daily(day: str = Query(...), x_app_token: str = Header(default=""), token: str = Query(default="")):
+    """The day's summary for CP: one tab per CP place with its own bills and the numbers of the day that went elsewhere."""
+    from urllib.parse import quote
+    from app import tax_invoices
+    _check_token(x_app_token, token)
+    body, name = _ti_call(tax_invoices.daily_file, day)
+    return Response(content=body, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
 @app.post("/api/tax-invoices/printed")
 def api_tax_invoices_printed(body: dict = Body(...), x_app_token: str = Header(default=""), token: str = Query(default="")) -> dict:
     """พิมพ์แล้ว: tick or untick these bills."""
