@@ -682,6 +682,162 @@ def bills_file(ids: list[int]) -> tuple[bytes, str]:
     return bills_workbook(rows, path), f"บิล {name} {days[0]}" + (f" ถึง {days[-1]}" if len(days) > 1 else "") + ".xlsx"
 
 
+# ------------------------------------------------------------------ the day's summary for CP (owner, 2 Jan 2027)
+# The CP places share one number run, so each place's own numbers jump. Every day each place gets a sheet of its own bills that also says
+# which numbers of the day went elsewhere, so CP can see nothing of theirs is missing. Owner: "dont include internal ways we do it like
+# GPS or line just tell them the necessary details only" -- the sheet carries what is on the bills and nothing about how we check; the
+# other numbers are "issued to other customers", never named (ซันฟู้ด is in the run too). Only a number that really has a bill is
+# listed. Format approved on the sample of 2 Jan 2027: A4 upright, Sarabun, white, one tab per place, column heads on every page.
+DAILY_COMPANY = "บริษัท สระบุรีวารีเทพ จำกัด สาขาที่ 2 (แก่งคอย)"
+DAILY_FONT, DAILY_SIZE = "Sarabun", 13
+
+
+def qty_text(item) -> str:
+    """'น้ำแข็งซอง 200 ก้อน (ไก่ชิ้นส่วน)' -> '200 ก้อน'; 'น้ำแข็งซองบด  จำนวน 90  กระสอบ' -> '90 กระสอบ'; '' when the item names no count."""
+    m = re.search(r"(\d[\d,]*)\s*(ก้อน|กระสอบ)", str(item or ""))
+    return f"{m.group(1)} {m.group(2)}" if m else ""
+
+
+def _in_shared_shape(doc_no: str) -> bool:
+    p = parse_number(doc_no)
+    return bool(p and p["kind"] == "invoice" and p["code"] == PRIMARY)
+
+
+def _tails(numbers: list[str]) -> str:
+    """The numbers that went elsewhere, short: SRI-2570-01088, -01092, -01093 -> '088, 092 ถึง 093' (the whole numbers when they do not
+    share the month's head)."""
+    if not numbers:
+        return ""
+    head = numbers[0][:-3]
+    if not all(n.startswith(head) and n[len(head):].isdigit() and len(n) == len(head) + 3 for n in numbers):
+        return ", ".join(numbers)
+    seqs, out, start = sorted(int(n[-3:]) for n in numbers), [], None
+    for k, n in enumerate(seqs):
+        start = n if start is None else start
+        if k + 1 == len(seqs) or seqs[k + 1] != n + 1:
+            out.append(f"{start:03d}" if start == n else f"{start:03d} ถึง {n:03d}")
+            start = None
+    return ", ".join(out)
+
+
+def daily_sheets(day: str, rows: list[dict], customers: dict) -> list[dict]:
+    """One sheet per CP place billed per delivery that has a bill on this day: its bills in number order, the day's first and last number
+    of the shared run, and the run's numbers of the day that are on someone else's bill. `rows` = the day's invoices."""
+    run = run_codes(customers, PRIMARY) or [PRIMARY]
+    mine = [r for r in rows if r.get("kind") == "invoice" and r.get("doc_date") == day and r.get("customer_code") in run]
+    shared = sorted(r["doc_no"] for r in mine if _in_shared_shape(r["doc_no"]))
+    out = []
+    for code in run:
+        cust = customers.get(code) or {}
+        bills = sorted((r for r in mine if r["customer_code"] == code), key=lambda r: r["doc_no"])
+        if not bills or cust.get("billing") != "per_bill":
+            continue
+        own = {b["doc_no"] for b in bills}
+        prices = {float(b["price"]) for b in bills if b.get("price") is not None}
+        out.append({"code": code, "name": cust.get("name") or code, "price": prices.pop() if len(prices) == 1 else None,
+                    "bills": [{"doc_no": b["doc_no"], "ticket_no": b.get("ticket_no") or "", "qty": qty_text(b.get("item")),
+                               "kg": float(b.get("kg") or 0), "amount": float(b.get("amount") or 0), "vat": float(b.get("vat") or 0),
+                               "total": float(b.get("total") or 0)} for b in bills],
+                    "first": shared[0] if shared else None, "last": shared[-1] if shared else None,
+                    "others": [n for n in shared if n not in own]})
+    return out
+
+
+def daily_workbook(day: date, sheets: list[dict]) -> bytes:
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, Side
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.page import PageMargins
+    thin = Side(style="thin", color="000000")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    size = DAILY_SIZE
+    font = lambda bold=False, sz=size: Font(name=DAILY_FONT, size=sz, bold=bold, color="000000")  # noqa: E731
+    day_text = f"{day.day} {TH_SHORT[day.month - 1]} {day.year + 543}"
+    wb = Workbook()
+    wb.remove(wb.active)
+    for sh in sheets:
+        ticket = any(b["ticket_no"] for b in sh["bills"])              # the ใบชั่ง column only when a bill of the day carries one
+        cols = [("ลำดับ", 8, "center", None), ("เลขที่ใบกำกับภาษี", 26, "center", None)]
+        if ticket:
+            cols.append(("เลขที่ใบชั่ง", 18, "center", None))
+        cols += [("จำนวน", 18, "center", None), ("น้ำหนัก (กก.)", 18, "right", "#,##0"), ("มูลค่าสินค้า", 19, "right", "#,##0.00"),
+                 ("ภาษีมูลค่าเพิ่ม", 19, "right", "#,##0.00"), ("รวมเงิน", 19, "right", "#,##0.00")]
+        n = len(cols)
+        ws = wb.create_sheet(re.sub(r"[\\/*?:\[\]]", "-", sh["name"])[:31])
+
+        def line(r, text, bold=False, sz=size, h=26):
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=n)
+            c = ws.cell(r, 1, text)
+            c.font, c.alignment = font(bold, sz), Alignment(horizontal="left", vertical="center", wrap_text=True)
+            ws.row_dimensions[r].height = h
+
+        def row(r, values, bold=False):
+            for i, v in enumerate(values):
+                c = ws.cell(r, i + 1, v)
+                c.font, c.border = font(bold), box
+                c.alignment = Alignment(horizontal=cols[i][2], vertical="center", indent=1 if cols[i][2] == "right" else 0)
+                if cols[i][3] and v != "":
+                    c.number_format = cols[i][3]
+            ws.row_dimensions[r].height = 26
+
+        for i, (_, width, _, _) in enumerate(cols):
+            ws.column_dimensions[get_column_letter(i + 1)].width = width
+        line(1, f"{DAILY_COMPANY}     สรุปใบกำกับภาษีประจำวัน", True, 15, 30)
+        line(2, f"ลูกค้า {sh['name']}          วันที่ {day_text}" + (f"          ราคา {sh['price']:.2f} บาท/กก." if sh["price"] is not None else ""), True, size, 27)
+        for i, (head, _, _, _) in enumerate(cols):
+            c = ws.cell(3, i + 1, head)
+            c.font, c.border, c.alignment = font(True), box, Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[3].height = 27
+        r = 4
+        for k, b in enumerate(sh["bills"], 1):
+            row(r, [k, b["doc_no"]] + ([b["ticket_no"]] if ticket else []) + [b["qty"], b["kg"], b["amount"], b["vat"], b["total"]])
+            r += 1
+        lead = n - 4
+        row(r, [f"รวม {len(sh['bills'])} ใบ"] + [""] * (lead - 1) + [money(sum(b[f] for b in sh["bills"])) for f in ("kg", "amount", "vat", "total")], bold=True)
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=lead)
+        ws.cell(r, 1).alignment = Alignment(horizontal="center", vertical="center")
+        r += 2
+        if sh["first"]:
+            line(r, f"เลขที่ใบกำกับภาษีของวันนี้ทั้งหมด {sh['first']} ถึง {sh['last']}")
+            r += 1
+        if sh["others"]:
+            line(r, f"เลขที่ที่ไม่อยู่ในใบนี้ ออกให้ลูกค้ารายอื่น {len(sh['others'])} เลข: {_tails(sh['others'])}")
+            r += 1
+        r += 2
+        half = n // 2
+        for c0, c1, who in ((1, half, "ผู้ส่งเอกสาร"), (n - half + 1, n, "ผู้ตรวจรับ")):
+            for rr, text in ((r, "." * 34), (r + 1, who)):
+                ws.merge_cells(start_row=rr, start_column=c0, end_row=rr, end_column=c1)
+                c = ws.cell(rr, c0, text)
+                c.font, c.alignment = font(), Alignment(horizontal="center", vertical="center")
+                ws.row_dimensions[rr].height = 26
+        ws.page_setup.paperSize, ws.page_setup.orientation = 9, "portrait"          # A4
+        ws.page_margins = PageMargins(left=0.25, right=0.25, top=0.3, bottom=0.25, header=0, footer=0)
+        ws.print_options.horizontalCentered = True
+        ws.print_title_rows = "1:3"                                                 # a long day: the heads again on the next page
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def daily_file(day_text: str) -> tuple[bytes, str]:
+    """The day's summary for CP as an Excel file: one tab per CP place that has a bill that day."""
+    try:
+        day = date.fromisoformat(str(day_text or ""))
+    except ValueError:
+        raise TaxInvoiceError("วันที่ไม่ถูกต้อง")
+    rows = supabase.select_all("tax_invoices", {"select": "doc_no,doc_date,kind,customer_code,kg,price,amount,vat,total,item,ticket_no",
+                                                "branch": f"eq.{BRANCH}", "kind": "eq.invoice", "doc_date": f"eq.{day.isoformat()}",
+                                                "order": "doc_no.asc"})
+    sheets = daily_sheets(day.isoformat(), rows, _customers())
+    if not sheets:
+        raise TaxInvoiceError(f"ไม่มีบิล CP วันที่ {day.day:02d}/{day.month:02d}/{day.year + 543}")
+    return daily_workbook(day, sheets), f"สรุปใบกำกับภาษี CP {day.isoformat()}.xlsx"
+
+
 # ------------------------------------------------------------------ the monthly customers: deliveries, and the month's ใบวางบิล
 def clean_delivery(data: dict, cust: dict, prices: list[dict]) -> dict:
     try:

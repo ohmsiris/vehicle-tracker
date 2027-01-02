@@ -170,6 +170,18 @@ def iv_no(bill_day: date) -> str:
     return f"IV-{bill_day.year + 543}-02{bill_day.month:02d}"
 
 
+def next_iv_no(bill_day: date) -> str:
+    """The tax invoice number the period's bill gets. His own IV-2569-0212 while ซันฟู้ด's number format (tax_invoice_customers) has no
+    count; once it is given the format the CP places share (owner, 2 Jan 2027: "sunfood will become the same as well") the bill takes
+    the next number of that shared run on its day. The ใบวางบิล number (KK002-) and the ใบส่งของ numbers are not part of this."""
+    from app import tax_invoices
+    customers = tax_invoices._customers()
+    cust = customers.get(CUSTOMER) or {}
+    if "{seq" not in (cust.get("number_format") or ""):
+        return iv_no(bill_day)
+    return tax_invoices.next_for(cust, bill_day, tax_invoices._used(customers, CUSTOMER))
+
+
 def day_text(kind: str, nos: list[int]) -> str:
     """'น้ำแข็งบด: 156-7753, 156-7754' as he wrote it."""
     return f"{'น้ำแข็งบด' if kind == 'crushed' else 'น้ำแข็งก้อน'}: {', '.join(label(n) for n in nos)}"
@@ -275,7 +287,7 @@ def view(period: str = "") -> dict:
         "notes": sorted(mine, key=lambda n: (n["day"], int(n["note_no"]), n["id"]), reverse=True),
         "totals": t, "duplicates": dup_here, "gaps": gap_here, "spare": [{"book": k, "notes": v} for k, v in sorted(spare.items())],
         "next_no": main, "next_label": label(main) if main else "", "last_day": max((n["day"] for n in notes), default=today.isoformat()),
-        "bill": bill, "next_bill_no": bill["bill_no"] if bill else next_bill_no(used_bills), "next_iv_no": bill["iv_no"] if bill else iv_no(bill_day),
+        "bill": bill, "next_bill_no": bill["bill_no"] if bill else next_bill_no(used_bills), "next_iv_no": bill["iv_no"] if bill else next_iv_no(bill_day),
         "can_bill": not reasons, "why_not": reasons,
         "history": open_rows + history,
     }

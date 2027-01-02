@@ -192,3 +192,61 @@ def check(data, re, zipfile):
         assert not m or int(m.group(1)) < n, (attr, n)
     for v in re.findall(r"<v>([^<]+)</v>", sheet):
         assert len(v.split(".")[1]) <= 2 if "." in v and "e" not in v.lower() else True, v
+
+
+DAY_ROWS = [
+    {"doc_no": "SRI-2570-01085", "doc_date": "2027-01-12", "kind": "invoice", "customer_code": "P", "kg": 12500, "price": 0.45, "amount": 5625.0, "vat": 393.75, "total": 6018.75, "item": "น้ำแข็งซอง 200 ก้อน (ไก่ชิ้นส่วน)", "ticket_no": None},
+    {"doc_no": "SRI-2570-01086", "doc_date": "2027-01-12", "kind": "invoice", "customer_code": "07", "kg": 7800, "price": 0.45, "amount": 3510.0, "vat": 245.7, "total": 3755.7, "item": "น้ำแข็งซอง 120 ก้อน (ศูนย์จำหน่าย)", "ticket_no": None},
+    {"doc_no": "SRI-2570-01087", "doc_date": "2027-01-12", "kind": "invoice", "customer_code": "02", "kg": 300000, "price": None, "amount": 170000.0, "vat": 11900.0, "total": 181900.0, "item": None, "ticket_no": None},
+    {"doc_no": "SRI-2570-01089", "doc_date": "2027-01-12", "kind": "invoice", "customer_code": "P", "kg": 6990, "price": 0.45, "amount": 3145.5, "vat": 220.19, "total": 3365.69, "item": "น้ำแข็งซอง 100 ก้อน (ไก่ชิ้นส่วน)", "ticket_no": None},
+    {"doc_no": "SRI-2570-01090", "doc_date": "2027-01-12", "kind": "invoice", "customer_code": "03", "kg": 2500, "price": 0.53, "amount": 1325.0, "vat": 92.75, "total": 1417.75, "item": "น้ำแข็งซองบด  จำนวน 100  กระสอบ", "ticket_no": None},
+    {"doc_no": "SRI-2570-1001001", "doc_date": "2027-01-12", "kind": "invoice", "customer_code": "10", "kg": 1, "price": 0.59, "amount": 0.59, "vat": 0.04, "total": 0.63, "item": None, "ticket_no": None},
+    {"doc_no": "SRI-2570-01084", "doc_date": "2027-01-11", "kind": "invoice", "customer_code": "P", "kg": 1, "price": 0.45, "amount": 0.45, "vat": 0.03, "total": 0.48, "item": None, "ticket_no": None},
+]
+DAY_CUST = {**{c: {**RUN[c], "billing": "per_bill"} for c in ("P", "03", "07")}, "10": RUN["10"],
+            "02": {"code": "02", "name": "ซันฟู้ด", "number_format": SHARED, "seq_monthly": True, "billing": "manual"}}
+
+
+def test_the_days_summary_for_cp_has_one_sheet_per_cp_place_and_names_nobody_else():
+    """Owner, 2 Jan 2027: a sheet a day for CP, "just tell them the necessary details only"; ซันฟู้ด is in the run too, so a number that
+    is not on a place's sheet went to "other customers" -- and only a number that has a bill is listed (01088 has none)."""
+    sheets = ti.daily_sheets("2027-01-12", DAY_ROWS, DAY_CUST)
+    assert [s["code"] for s in sheets] == ["P", "03", "07"]                          # ซันฟู้ด and the monthly โรงหมู get no sheet
+    p = sheets[0]
+    assert [b["doc_no"][-3:] for b in p["bills"]] == ["085", "089"] and [b["qty"] for b in p["bills"]] == ["200 ก้อน", "100 ก้อน"]
+    assert (p["first"], p["last"], p["price"]) == ("SRI-2570-01085", "SRI-2570-01090", 0.45)
+    assert p["others"] == ["SRI-2570-01086", "SRI-2570-01087", "SRI-2570-01090"] and ti._tails(p["others"]) == "086 ถึง 087, 090"
+    assert sheets[1]["bills"][0]["qty"] == "100 กระสอบ" and ti.qty_text("น้ำแข็งหลอดบด") == ""
+    assert ti.daily_sheets("2027-01-13", DAY_ROWS, DAY_CUST) == []
+
+
+def test_the_days_summary_file_carries_only_what_cp_needs():
+    wb = openpyxl.load_workbook(io.BytesIO(ti.daily_workbook(date(2027, 1, 12), ti.daily_sheets("2027-01-12", DAY_ROWS, DAY_CUST))))
+    assert wb.sheetnames == ["CP ซิลเลอร์", "CPF โกลบอล", "CPF ศูนย์จำหน่าย"]
+    ws = wb["CP ซิลเลอร์"]
+    assert ws["A1"].value.endswith("สรุปใบกำกับภาษีประจำวัน") and "วันที่ 12 ม.ค. 2570" in ws["A2"].value and "ราคา 0.45 บาท/กก." in ws["A2"].value
+    assert [c.value for c in ws[3]] == ["ลำดับ", "เลขที่ใบกำกับภาษี", "จำนวน", "น้ำหนัก (กก.)", "มูลค่าสินค้า", "ภาษีมูลค่าเพิ่ม", "รวมเงิน"]
+    assert [c.value for c in ws[4]] == [1, "SRI-2570-01085", "200 ก้อน", 12500, 5625, 393.75, 6018.75]
+    assert [c.value for c in ws[6]][0] == "รวม 2 ใบ" and [c.value for c in ws[6]][3:] == [19490, 8770.5, 613.94, 9384.44]
+    text = " ".join(str(c.value) for r in ws.iter_rows() for c in r if c.value is not None)
+    assert "เลขที่ใบกำกับภาษีของวันนี้ทั้งหมด SRI-2570-01085 ถึง SRI-2570-01090" in text
+    assert "ออกให้ลูกค้ารายอื่น 3 เลข: 086 ถึง 087, 090" in text and "ผู้ตรวจรับ" in text
+    assert not any(w in text for w in ("ซันฟู้ด", "GPS", "LINE", "ศูนย์จำหน่าย", "โกลบอล"))          # nobody else named, nothing about how we check
+    cells = [c for r in ws.iter_rows() for c in r if c.value is not None]
+    assert {c.font.name for c in cells} == {"Sarabun"} and not any(c.fill.fill_type for c in cells)
+    assert (ws.page_setup.paperSize, ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight) == (9, "portrait", 1, 0)
+    assert ws.print_title_rows == "$1:$3" and ws.oddFooter.center.text is None
+    # a bill that carries its ใบชั่ง number brings the column
+    rows = [{**r, "ticket_no": "0112-01"} if r["doc_no"].endswith("085") else r for r in DAY_ROWS]
+    ws = openpyxl.load_workbook(io.BytesIO(ti.daily_workbook(date(2027, 1, 12), ti.daily_sheets("2027-01-12", rows, DAY_CUST))))["CP ซิลเลอร์"]
+    assert [c.value for c in ws[3]][2] == "เลขที่ใบชั่ง" and ws["C4"].value == "0112-01" and ws["C5"].value in (None, "")
+
+
+def test_sunfood_takes_the_shared_number_once_its_format_says_so(monkeypatch):
+    from app import sunfood as sf
+    used = [{"doc_no": "SRI-2570-01001"}, {"doc_no": "SRI-2570-01229"}]
+    monkeypatch.setattr(ti.supabase, "select_all", lambda table, params: used)
+    monkeypatch.setattr(ti, "_customers", lambda: {"02": {"code": "02", "number_format": "IV-{be}-02{mm}", "seq_monthly": False}})
+    assert sf.next_iv_no(date(2027, 1, 26)) == "IV-2570-0201"                       # his own number until the format is changed
+    monkeypatch.setattr(ti, "_customers", lambda: DAY_CUST)
+    assert sf.next_iv_no(date(2027, 1, 26)) == "SRI-2570-01230" and sf.next_iv_no(date(2027, 2, 26)) == "SRI-2570-02001"
