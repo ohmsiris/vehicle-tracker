@@ -93,14 +93,21 @@ function tiEntry() {
   const date = el("input", { type: "date", id: "tiDate", value: ti_.date });
   const no = el("input", { type: "text", id: "tiNo", placeholder: ti_.kind === "credit_note" ? "CN2569/011" : "SRI-2569-10001", autocomplete: "off",
     value: ti_.kind === "invoice" && d.last && d.last.next && !d.last.next.startsWith("CN") ? d.last.next : "" });
-  const cust = el("select", { id: "tiCust" }, el("option", { value: "", text: "— จากเลขที่ —" }),
+  // every customer on one run (owner, 2 Jan 2027: "everyone has 1 number running"): the number cannot say whose bill it is, she picks
+  const pickFirst = d.customers.some((c) => tiShared(c.code));
+  const cust = el("select", { id: "tiCust" }, el("option", { value: "", text: pickFirst ? "— เลือกลูกค้า —" : "— จากเลขที่ —" }),
     ...d.customers.filter((c) => c.active !== false).map((c) => el("option", { value: c.code, text: `${c.code === "P" ? "" : `${c.code} · `}${c.name}` })));
   const kg = el("input", { type: "text", id: "tiKg", inputmode: "decimal", autocomplete: "off" });
   const price = el("input", { type: "text", id: "tiPrice", inputmode: "decimal", autocomplete: "off" });
   const amount = el("input", { type: "text", id: "tiAmount", inputmode: "decimal", autocomplete: "off" });
   const info = el("div", { class: "ti-info small" });
   const kgBox = f("น้ำหนัก (กก.)", kg), priceBox = f("ราคาต่อ กก.", price), amountBox = f("ยอดก่อน VAT (บาท)", amount);
-  let priceAuto = true, custAuto = true;
+  let priceAuto = true, custAuto = true, noAuto = true;      // noAuto: the number is ours to fill until she types one
+  const loadNo = async () => {                               // a customer of a shared run: the run's next number on this day
+    if (!noAuto || ti_.kind !== "invoice" || !cust.value || !tiShared(cust.value) || !date.value) return;
+    try { const r = await api(`/api/tax-invoices/next?code=${encodeURIComponent(cust.value)}&day=${date.value}`); if (noAuto && r.doc_no) { no.value = r.doc_no; refresh(); } }
+    catch (err) { /* the number can still be typed */ }
+  };
   const refresh = () => {
     const p = tiParse(no.value);
     if (custAuto) cust.value = p && p.code && tiCust(p.code) && !tiShared(p.code) ? p.code : "";
@@ -126,11 +133,16 @@ function tiEntry() {
     }
     fill(info, ...parts);
   };
-  no.addEventListener("input", () => { custAuto = true; priceAuto = true; refresh(); });
-  cust.addEventListener("change", () => { custAuto = !cust.value; priceAuto = true; refresh(); });
+  no.addEventListener("input", () => {
+    noAuto = no.value === "";
+    const p = tiParse(no.value);
+    if (!(p && p.code && tiShared(p.code))) custAuto = true;       // a shared number keeps the customer she picked
+    priceAuto = true; refresh();
+  });
+  cust.addEventListener("change", () => { custAuto = !cust.value; priceAuto = true; refresh(); loadNo(); });
   price.addEventListener("input", () => { priceAuto = price.value === ""; refresh(); });
   [kg, amount].forEach((n) => n.addEventListener("input", refresh));
-  date.addEventListener("change", () => { ti_.date = date.value; priceAuto = true; refresh(); });
+  date.addEventListener("change", () => { ti_.date = date.value; priceAuto = true; refresh(); loadNo(); });
   const submit = async () => {
     showErr("tiError", "");
     const body = { doc_no: no.value, doc_date: date.value, customer_code: cust.value || null, kg: kg.value, price: price.value,
